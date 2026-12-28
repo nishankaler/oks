@@ -206,16 +206,59 @@ header {
 .traffic {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   padding: 0 12px 0 88px;
 }
 .studioWordmark {
   flex: none;
-  font: 640 16px/1.25 -apple-system, BlinkMacSystemFont, sans-serif;
-  letter-spacing: -0.55px;
+  /* Match the wordmark in the openkey.site masthead. */
+  font: 700 24px/1 -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, 'Segoe UI', Arial, sans-serif;
+  letter-spacing: -0.075em;
   color: var(--fg);
   user-select: none;
-  -webkit-app-region: drag;
+}
+.sidebarBrand {
+  flex: none;
+  height: 34px;
+  padding: 0 16px;
+  margin-bottom: 6px;
+  gap: 8px;
+  container-type: inline-size;
+}
+.brandButton {
+  anchor-name: --openkey-account;
+  margin: 0 auto 0 -7px;
+  padding: 5px 7px;
+  gap: 6px;
+  border-radius: 8px;
+}
+.brandButton svg {
+  width: 13px;
+  height: 13px;
+  color: var(--faint);
+}
+.brandButton:has(+ :popover-open) {
+  background: var(--hover);
+}
+#account-links {
+  position: fixed;
+  position-anchor: --openkey-account;
+  position-area: bottom span-right;
+  inset: auto;
+  margin: 5px 0 0;
+  width: 185px;
+}
+header.noSide .studioWordmark,
+.settingsBar .studioWordmark {
+  font-size: 19px;
+}
+@container (max-width: 188px) {
+  .sidebarBrand .studioWordmark {
+    font-size: 19px;
+  }
+  .sidebarBrand .brandButton {
+    gap: 3px;
+    padding-right: 3px;
+  }
 }
 .traffic svg,
 header > .icon svg {

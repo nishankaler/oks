@@ -169,9 +169,24 @@ async function test() {
   key('Home')
   key('Enter')
   await wait(effort + '.value === "default"')
-  await wait('document.querySelector(".side .traffic .studioWordmark")?.innerText === "OpenKey"')
+  await wait('document.querySelector(".side .sidebarBrand .studioWordmark")?.innerText === "OpenKey"')
   assert.equal(await evaluate('document.querySelectorAll(".studioWordmark").length'), 1)
   assert.equal(await evaluate('document.querySelector(".studioWordmark").childElementCount'), 0)
+  assert.ok(
+    await evaluate(`(() => {
+    const word = document.querySelector('.studioWordmark')
+    const style = getComputedStyle(word)
+    const rect = word.getBoundingClientRect()
+    return style.fontWeight === '700' && style.fontSize === '24px' &&
+      Math.abs(parseFloat(style.letterSpacing) + 1.8) < 0.01 &&
+      rect.top >= document.querySelector('.traffic').getBoundingClientRect().bottom &&
+      rect.bottom < document.querySelector('.side nav').getBoundingClientRect().top &&
+      rect.left < 20
+  })()`)
+  )
+  await click('.sidebarBrand [title^="Search chats"]')
+  await wait('!!document.querySelector(\'.modal[aria-label="Search chats"]\')')
+  await click('.modal [title="Close"]')
   assert.equal(
     await evaluate('document.querySelector("header").innerText.includes("OpenKey Studio")'),
     false

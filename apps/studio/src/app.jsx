@@ -12,7 +12,7 @@ import { promptLink } from '../main/prompt-link.cjs'
 import { GuestsDialog } from './guests'
 import { Users } from 'lucide-react'
 import { useOrganizer, OrganizeDialog, Folders, ResizeSide } from './organizer'
-import { SlidersHorizontal, Layers } from 'lucide-react'
+import { ListFilter, Layers } from 'lucide-react'
 import { Compare, Companion } from './comparison'
 import { Columns2 } from 'lucide-react'
 import { SourceControl } from './source-control'
@@ -90,7 +90,7 @@ import './appearance.css'
 import './dropdown.css'
 import { Appearance, ThemeSwitch, useAppearance } from './appearance'
 import { ModelMarketplace } from './marketplace'
-import { Settings } from './settings'
+import { AccountMenu, Settings } from './settings'
 
 import { countThreadSearchOccurrences } from '../main/shared/threadSearch.mjs'
 function SearchChats({ library, rows, close, select }) {
@@ -1190,9 +1190,24 @@ function App() {
           style={small ? undefined : { flexBasis: Math.min(org.width, innerWidth * 0.48) }}
         >
           {!small && <ResizeSide org={org} hide={() => show(false)} />}
-          <div className="traffic">
-            <Wordmark />
-            {sideButton}
+          <div className="traffic">{sideButton}</div>
+          <div className="row sidebarBrand">
+            <AccountMenu
+              choose={(id) => {
+                setSection(id)
+                go('Settings')
+              }}
+            />
+            <Icon
+              title="Sidebar Views"
+              active={Object.values(org.view).some(Boolean)}
+              onClick={() => org.open({ filters: true })}
+            >
+              <ListFilter />
+            </Icon>
+            <Icon title="Search chats (⌘K)" onClick={() => modal('search')}>
+              <Search />
+            </Icon>
           </div>
           <nav>
             <button onClick={fresh}>
@@ -1205,10 +1220,6 @@ function App() {
                 Chat without folder
               </button>
             )}
-            <button onClick={() => modal('search')}>
-              <Search />
-              Search<kbd>⌘K</kbd>
-            </button>
             <button onClick={() => modal('inbox')}>
               <Inbox />
               Inbox{inbox.length ? <kbd>{inbox.length}</kbd> : null}
@@ -1246,13 +1257,6 @@ function App() {
           </nav>
           <div className="relative row sideTitle">
             <span className="grow">Projects</span>
-            <Icon
-              title="Sidebar Views"
-              active={!!Object.values(org.view).some(Boolean)}
-              onClick={() => org.open({ filters: true })}
-            >
-              <SlidersHorizontal />
-            </Icon>
             <Icon title="Add project" onClick={() => menu(!adding)}>
               <FolderPlus />
             </Icon>
@@ -1304,8 +1308,8 @@ function App() {
         <header className={'row ' + (visibleSide ? '' : 'noSide')}>
           {!visibleSide && !inSettings && (
             <>
-              <Wordmark />
               {sideButton}
+              <Wordmark />
             </>
           )}
           {!isChat && (

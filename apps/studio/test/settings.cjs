@@ -153,6 +153,21 @@ async function run() {
   await wait(background('html') + '===' + charcoal)
   await shot('Charcoal-chat')
   await input(draft, 'Keep this draft')
+  await click('.brandButton')
+  await wait('!!document.querySelector("#account-links:popover-open")')
+  assert.ok(
+    await evaluate(`(() => {
+    const menu = document.querySelector('#account-links').getBoundingClientRect()
+    const trigger = document.querySelector('.brandButton').getBoundingClientRect()
+    return menu.top >= trigger.bottom && menu.left === trigger.left && menu.right <= innerWidth
+  })()`)
+  )
+  await shot('OpenKey-menu')
+  await click('#account-links button:first-child')
+  await wait('!!document.querySelector(".settingsView")')
+  assert.equal(await selected(), 'account')
+  await click('.settingsBack')
+  await wait(find(draft) + '?.value==="Keep this draft"')
   await click('.bottomnav button')
   await wait('document.body.innerText.includes("$34.25")')
   assert.equal(await selected(), 'account')
@@ -161,6 +176,10 @@ async function run() {
   assert.equal(
     await evaluate('document.querySelector("#settings-sidebar .studioWordmark")?.innerText'),
     'OpenKey'
+  )
+  assert.ok(
+    await evaluate(`document.querySelector('#settings-sidebar .studioWordmark').getBoundingClientRect().top >=
+    document.querySelector('#settings-sidebar .traffic').getBoundingClientRect().bottom`)
   )
   await shot('Account')
   blocked = true

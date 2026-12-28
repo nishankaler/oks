@@ -75,6 +75,22 @@ async function checkHome() {
   return run(home)
 }
 async function checkSidebar() {
+  async function checkBrand(name) {
+    assert.ok(
+      await run(`(() => {
+      const brand = document.querySelector('.sidebarBrand')
+      const search = brand.querySelector('[title^="Search chats"]')
+      return brand.scrollWidth <= brand.clientWidth &&
+        search.getBoundingClientRect().right <= brand.getBoundingClientRect().right - 8
+    })()`)
+    )
+    if (!process.env.STUDIO_SHOTS) return
+    await delay(160)
+    const width = await run('document.querySelector(".side").offsetWidth')
+    const image = await win.webContents.capturePage({ x: 0, y: 0, width, height: 163 })
+    fs.writeFileSync(path.join(process.env.STUDIO_SHOTS, name + '.png'), image.toPNG())
+  }
+  await checkBrand('OpenKey')
   const short = '.chatRow button[aria-label="hi"]'
   const transparent = 'rgba(0, 0, 0, 0)'
   const fill = (selector) => run(`getComputedStyle(document.querySelector('${selector}')).backgroundColor`)
@@ -92,6 +108,7 @@ async function checkSidebar() {
   assert.equal(await fill('.chatRow:hover .icon'), transparent)
   const original = await run("document.querySelector('.side').style.flexBasis")
   await run("document.querySelector('.side').style.flexBasis = '195px'")
+  await checkBrand('OpenKey-narrow')
   await hover(win, '.chatRow button[aria-label="Last conversation"]', 'ClippedChat')
   assert.equal(await run(row + '.title'), 'Last conversation')
   await hover(win, '.project:has(.chatRow) .folder .grow', 'NarrowProject')
@@ -111,6 +128,7 @@ async function checkSidebar() {
   await wait("!document.querySelector('.side')")
   await run('document.querySelector(\'header button[aria-label^="Toggle sidebar"]\').click()')
   await wait("document.querySelector('.side')")
+  await checkBrand('OpenKey-drawer')
   await hover(win, short, 'Drawer')
   assert.ok(await run(`document.querySelector('.side').getBoundingClientRect().right <= innerWidth - 44`))
   win.setSize(...size)

@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   Bell,
+  ChevronDown,
   ChevronRight,
   CircleUserRound,
   Cpu,
@@ -252,6 +253,27 @@ const groups = [
 const sections = groups.flatMap(([, items]) => items)
 const compactWindow = matchMedia('(max-width: 699px)')
 
+const accountLinks = sections.filter(({ id }) => ['account', 'providers', 'usage'].includes(id))
+
+export function AccountMenu({ choose }) {
+  return (
+    <>
+      <button className="brandButton" popoverTarget="account-links" aria-label="OpenKey account menu">
+        <Wordmark />
+        <ChevronDown />
+      </button>
+      <div id="account-links" className="menu" popover="auto">
+        {accountLinks.map(({ id, title, Glyph }) => (
+          <button key={id} onClick={() => choose(id)}>
+            <Glyph />
+            {title}
+          </button>
+        ))}
+      </div>
+    </>
+  )
+}
+
 function searchSettings(terms) {
   const matches = (text) => terms.every((word) => text.toLowerCase().includes(word))
   const results = new Map()
@@ -364,10 +386,12 @@ export function Settings(props) {
         <button className="settingsShade" onClick={toggle} aria-label="Close settings sidebar" />
       )}
       <aside id="settings-sidebar" hidden={!visible} onKeyDown={navigate}>
-        <div className="traffic">
-          {visible && <Wordmark />}
-          {visible && sideButton}
-        </div>
+        <div className="traffic">{visible && sideButton}</div>
+        {visible && (
+          <div className="row sidebarBrand">
+            <Wordmark />
+          </div>
+        )}
         {visible && backButton}
         <div className="settingsSearch">
           <Search />
@@ -434,8 +458,8 @@ export function Settings(props) {
         <div className="settingsBar">
           {!visible && (
             <>
-              <Wordmark />
               {sideButton}
+              <Wordmark />
               {backButton}
             </>
           )}
