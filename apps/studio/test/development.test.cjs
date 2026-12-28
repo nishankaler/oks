@@ -143,7 +143,10 @@ test('embedded preview hosts a single site on an ephemeral loopback port and clo
   assert.equal((await get('/.hidden.js')).status, 404)
   assert.equal((await get('/', { headers: { origin: 'http://localhost:5173' } })).status, 403)
   assert.equal((await get('/', { method: 'POST' })).status, 404)
+  const browser = local.retain()
   local.close()
+  assert.equal((await get('/')).status, 200)
+  browser.close()
   await assert.rejects(get('/'))
 })
 

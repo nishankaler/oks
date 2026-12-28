@@ -195,7 +195,7 @@ const connections = [
 const web = tool('websearch', 'Search the web. Cite sources.', query, ['query'])
 const browser = tool(
   'browser',
-  'Use the selected browser. Inspect for current control refs.',
+  'Use the selected browser. Open local sites and web simulations here beside chat. Choose desktop, tablet or phone with device. Inspect for current control refs.',
   {
     action: str,
     tab: num,

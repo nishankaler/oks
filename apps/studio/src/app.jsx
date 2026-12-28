@@ -419,7 +419,10 @@ function App() {
   }, [marketChoice])
   const project = library.projects.find((p) => p.id === library.current)
   const folder = project?.noFolder ? null : project
-  const live = usePreview(folder?.id, launch, terminalPicker, notice)
+  const live = usePreview(project, id, launch, terminalPicker, notice, () => {
+    toggle(false)
+    setBeside(null)
+  })
   const active = library.chats.find((c) => c.id === id)
   const parentChat = active?.parent && library.chats.find((c) => c.id === active.parent)
   const current = id || project?.id || 'new'
@@ -654,7 +657,8 @@ function App() {
       if (event.method === 'chat/new') return showComposer()
       if (event.method === 'settings/open') return go('Settings')
       if (event.method === 'pr/changed') return event.params.message && notice(event.params.message)
-      if (['project/changed', 'preview/status', 'tasks/changed'].includes(event.method)) return
+      if (['project/changed', 'preview/status', 'preview/browser', 'tasks/changed'].includes(event.method))
+        return
       if (event.method === 'draft/link') return receiveLink()
       if (event.method === 'companion/state') return setRemote(event.params)
       if (event.method === 'guest/changed') return guests(event.params.rooms)
@@ -881,6 +885,12 @@ function App() {
         openLibrary(result.library)
         return
       }
+      if (name === 'preview') {
+        toggle(false)
+        setBeside(null)
+        server(messageId || terminalPicker.current?.server || '')
+        return modal('preview')
+      }
       if (project?.noFolder && folderCommands.has(name))
         return notice('Open a project folder to use this command.')
       if (name === 'cd' && project?.noFolder) messageId = null
@@ -888,12 +898,6 @@ function App() {
       if (name === 'workflows') return project ? modal(name) : notice('Open a project first.')
       if (['acp', 'claude'].includes(name)) return project ? modal(name) : notice('Open a project first.')
       if (name === 'actions') return project ? modal('actions') : notice('Open a project first.')
-      if (name === 'preview') {
-        toggle(false)
-        setBeside(null)
-        server(messageId || terminalPicker.current?.server || '')
-        return modal('preview')
-      }
       if (name === 'quote') {
         const next = [drafts[current], quoteMessage(messageId)].filter(Boolean).join('\n\n')
         if (next.length > 100000) return notice('Select a shorter passage to quote.')
@@ -1143,6 +1147,7 @@ function App() {
         Number(!!active?.comparison && a.comparison?.batch === active.comparison.batch)
     )
   const beside = besideId && besideChoices.find((c) => c.id === besideId)
+  const chatOnly = live.compact && (live.chatOnly || session.requests.length > 0)
   function alongside(chat) {
     if (!chat) return notice('Open another chat first.')
     toggle(false)
@@ -1395,17 +1400,32 @@ function App() {
             </>
           )}
         </header>
-        {isChat && small && (
+        {isChat && (small || live.compact) && (
           <div className="row slimTabs">
             <button
-              className={!panelOpen ? 'chosen' : ''}
+              className={!panelOpen && (!live.compact || chatOnly) ? 'chosen' : ''}
               onClick={() => {
+                live.showChat(true)
                 toggle(false)
                 showDock(false)
               }}
             >
               Chat
             </button>
+            {live.compact && (
+              <button
+                className={!panelOpen && !chatOnly ? 'chosen' : ''}
+                disabled={!!session.requests.length}
+                onClick={() => {
+                  toggle(false)
+                  setBeside(null)
+                  showDock(false)
+                  live.showChat(false)
+                }}
+              >
+                Preview
+              </button>
+            )}
             {folder && (
               <button
                 className={panel ? 'chosen' : ''}
@@ -1459,7 +1479,7 @@ function App() {
             </Icon>
           </div>
         )}
-        <div className="mainRow">
+        <div className="mainRow" ref={live.row}>
           {isChat && (
             <Chat
               key={current}
@@ -1514,6 +1534,9 @@ function App() {
               options={() => runCommand('preview', live.page.url)}
               close={live.close}
               notice={notice}
+              live={live}
+              chatOnly={chatOnly}
+              reviewing={!!session.requests.length}
             />
           )}
           {isChat && beside && !panelOpen && (
@@ -1713,13 +1736,17 @@ function App() {
           project={project}
           close={() => modal('')}
           launch={(row) => (row.web ? live.start(row) : launch.current(true, row))}
-          preview={(url) => runCommand('preview', url)}
+          preview={(url) => {
+            if (!url) return runCommand('preview')
+            modal('')
+            live.open({ url })
+          }}
         />
       )}
       {dialog === 'preview' && (
         <LocalPreview
           key={project?.id}
-          project={project}
+          project={folder}
           initial={serverUrl}
           live={live}
           actions={() => modal('actions')}

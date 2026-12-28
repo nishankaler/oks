@@ -136,6 +136,7 @@ function interact({ action, selector, x, y, text, direction, identity }) {
 }
 
 class BrowserInput {
+  static scales = new WeakMap()
   constructor(wc) {
     this.wc = wc
     this.refs = new Map()
@@ -355,11 +356,7 @@ class BrowserInput {
       }
       const code = ['Up', 'Down', 'Left', 'Right'].includes(keyCode) ? 'Arrow' + keyCode : keyCode
       const key = { key: code === 'Space' ? ' ' : code, code, windowsVirtualKeyCode: virtual[keyCode] }
-      await this.send(
-        'Input.dispatchKeyEvent',
-        { ...key, type: 'keyDown', text: character },
-        frame.session
-      )
+      await this.send('Input.dispatchKeyEvent', { ...key, type: 'keyDown', text: character }, frame.session)
       await this.send('Input.dispatchKeyEvent', { ...key, type: 'keyUp' }, frame.session)
     } else if (['click', 'hover', 'drag'].includes(action)) {
       let point = await this.point(frame, start)
@@ -369,8 +366,16 @@ class BrowserInput {
           throw Error('Drag between two viewport points.')
         end = await this.call(frame, { action: 'hover', x: op.toX, y: op.toY })
       }
-      const mouse = (type, extra = {}) =>
-        this.send('Input.dispatchMouseEvent', { type, ...point, ...extra }, frame.session)
+      // Hit testing above uses page CSS pixels. Chromium dispatches protocol
+      // input in the native surface's coordinates after device emulation.
+      const mouse = (type, extra = {}) => {
+        const scale = BrowserInput.scales.get(this.wc) ?? 1
+        return this.send(
+          'Input.dispatchMouseEvent',
+          { type, x: point.x * scale, y: point.y * scale, ...extra },
+          frame.session
+        )
+      }
       await mouse('mouseMoved')
       if (action === 'hover') return
       const count = op.count ?? 1

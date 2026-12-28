@@ -44,8 +44,8 @@
 }
 .siteSource [aria-pressed='true'] {
   background: var(--soft);
-  border-color: var(--fg);
-  box-shadow: inset 0 0 0 1px var(--fg);
+  color: var(--fg);
+  border-color: var(--secondary);
 }
 .previewWindows {
   margin-top: 18px;
@@ -75,91 +75,6 @@
   font-size: 12px;
 }
 
-.livePane {
-  display: flex;
-  flex-direction: column;
-  width: 50%;
-  min-width: 0;
-  background: var(--bg);
-  border-left: 1px solid var(--border);
-  container-type: inline-size;
-  font-size: 12px;
-}
-.livePane.expanded {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  z-index: 4;
-}
-.liveBar,
-.liveSizes {
-  padding: 7px 9px;
-  gap: 3px;
-}
-.liveAddress {
-  height: 29px;
-  background: var(--soft);
-  color: var(--secondary);
-  padding-inline: 9px;
-  justify-content: flex-start;
-}
-.liveAddress span {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.liveCanvas {
-  flex: 1;
-  min-height: 0;
-  margin: 0 9px;
-  background: var(--side);
-  outline: 1px solid var(--border);
-  display: grid;
-  place-items: center;
-}
-.liveSizes button {
-  padding: 6px 8px;
-  color: var(--secondary);
-}
-.liveSizes button[aria-pressed='true'] {
-  background: var(--selected);
-  color: var(--fg);
-}
-.liveSizes small {
-  margin-left: 8px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.livePane svg {
-  width: 15px;
-  height: 15px;
-}
-@container (max-width: 445px) {
-  .liveSizes button span {
-    display: none;
-  }
-}
-@container (max-width: 315px) {
-  .liveBar [title='Back'],
-  .liveBar [title='Forward'],
-  .liveSizes small {
-    display: none;
-  }
-}
-@media (max-width: 960px) {
-  .mainRow:has(.livePane:not([hidden], .expanded)) {
-    flex-direction: column;
-  }
-  .livePane {
-    width: 100%;
-    height: 47%;
-    border-left: 0;
-    border-top: 1px solid var(--border);
-  }
-  .livePane.expanded {
-    height: 100%;
-  }
-}
 .appViews {
   display: flex;
   gap: 6px;
@@ -174,30 +89,32 @@
 .startPreview {
   margin-bottom: 12px;
 }
-.previewFind {
-  margin: 0 9px 8px;
-  gap: 4px;
+.previewSource .footer {
+  flex-wrap: wrap;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
 }
-.previewFind input {
-  min-width: 0;
+.previewSource .footer .button {
   font-size: 13px;
-  height: 29px;
+  padding-inline: 11px;
 }
-.liveSizes .stopCapture {
-  color: #e96362;
-  font-variant-numeric: tabular-nums;
-  gap: 5px;
+.sourceActions {
+  margin-right: auto;
+  padding: 7px;
+  color: var(--secondary);
+  font-size: 12px;
 }
-@container (max-width: 550px) {
-  .liveSizes button span {
-    display: none;
-  }
+.deviceChoices {
+  gap: 7px;
+  margin: 14px 0;
 }
-@container (max-width: 412px) {
-  .liveSizes small {
-    display: none;
-  }
-  .liveSizes button {
-    padding-inline: 5px;
-  }
+.deviceChoices button {
+  min-width: 0;
+  color: var(--secondary);
+  border-radius: 11px;
+  font-size: 13px;
+}
+.deviceChoices small {
+  font-size: 11px;
 }

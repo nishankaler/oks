@@ -163,6 +163,7 @@ function emulate(win, device, resize = true) {
 }
 function fitDevice(wc, device, w, h, rotated = false) {
   const [width, height] = rotated ? [...sizes[device]].reverse() : sizes[device]
+  const scale = Math.min(1, w / width, h / height)
   wc.enableDeviceEmulation({
     // Mobile mode defaults to a 980px layout viewport on pages without a
     // viewport tag. These controls promise an exact CSS viewport on any site.
@@ -170,8 +171,9 @@ function fitDevice(wc, device, w, h, rotated = false) {
     screenSize: { width, height },
     viewSize: { width, height },
     deviceScaleFactor: 1,
-    scale: Math.min(1, w / width, h / height),
+    scale,
   })
+  BrowserInput.scales.set(wc, scale)
 }
 // The chat browser, standalone windows and embedded pane share the same
 // temporary partition, navigation restrictions and permission policy per view.
@@ -220,7 +222,14 @@ function createSurface(url, internet, staticPage, embedded = false) {
     },
   })
   const wc = win.webContents
-  const tab = { win, origin: url.origin, internet, logs: [] }
+  const tab = {
+    win,
+    origin: url.origin,
+    internet,
+    logs: [],
+    close: () => (embedded ? wc.close() : win.destroy()),
+    onClose: (fn) => (embedded ? wc.once('destroyed', fn) : win.once('closed', fn)),
+  }
   wc.setWindowOpenHandler(() => ({ action: 'deny' }))
   wc.on('will-navigate', (e) => {
     if (staticPage || !allowed(e.url)) e.preventDefault()
@@ -229,7 +238,7 @@ function createSurface(url, internet, staticPage, embedded = false) {
     wc.on('did-navigate', (_event, value) => {
       if (!allowed(value)) return
       tab.origin = new URL(value).origin
-      win.setTitle('OpenKey Studio • ' + tab.origin)
+      if (!embedded) win.setTitle('OpenKey Studio • ' + tab.origin)
     })
   wc.on('will-attach-webview', (e) => e.preventDefault())
   wc.on('page-title-updated', (e) => e.preventDefault())
@@ -250,10 +259,10 @@ class Browsers {
     this.groups = new Map()
     this.nextTab = 1
   }
-  create(id, url, internet, staticPage = false) {
-    const tab = createSurface(url, internet, staticPage)
+  create(id, url, internet, staticPage = false, embedded = false) {
+    const tab = createSurface(url, internet, staticPage, embedded)
     this.windows.set(id, tab)
-    tab.win.once('closed', () => {
+    tab.onClose(() => {
       if (this.windows.get(id) === tab) this.windows.delete(id)
     })
     return tab
@@ -264,14 +273,23 @@ class Browsers {
     if (!target) throw Error('Unknown browser tab. Use tabs to list this chat’s tabs.')
     return target
   }
-  openTab(id, url, internet) {
+  openTab(id, url, internet, thread) {
     const group = this.groups.get(id) || new Map()
     if (group.size >= 8) throw Error('Close a browser tab first. Each chat supports eight tabs.')
-    const tab = this.create(id, url, internet)
+    const embedded = !!this.embed && loopback(url)
+    const tab = this.create(id, url, internet, false, embedded)
+    if (embedded) {
+      try {
+        tab.pane = this.embed(tab, thread, url)
+      } catch (error) {
+        tab.close()
+        throw error
+      }
+    }
     tab.id = this.nextTab++
     group.set(tab.id, tab)
     this.groups.set(id, group)
-    tab.win.once('closed', () => {
+    tab.onClose(() => {
       group.delete(tab.id)
       if (!group.size) this.groups.delete(id)
       else if (!this.windows.has(id)) this.windows.set(id, Array.from(group.values()).at(-1))
@@ -282,7 +300,7 @@ class Browsers {
     for (const tab of this.groups.get(id)?.values() || [])
       if (!tab.internet) tab.version = (tab.version || 0) + 1
   }
-  async run(id, op, signal, preview, internet = false) {
+  async run(id, op, signal, preview, internet = false, thread = id) {
     signal.throwIfAborted()
     const { action, device } = op
     if (
@@ -324,10 +342,14 @@ class Browsers {
     const url = action === 'open' ? browserURL(op.url, internet) : null
     if (
       url &&
-      (op.newTab === true || !tab || tab.internet !== internet || (!internet && tab.origin !== url.origin))
+      (op.newTab === true ||
+        !tab ||
+        tab.internet !== internet ||
+        !!tab.pane !== (!!this.embed && loopback(url)) ||
+        ((!internet || tab.pane) && tab.origin !== url.origin))
     ) {
-      if (op.newTab !== true) tab?.win.destroy()
-      tab = this.openTab(id, url, internet)
+      if (op.newTab !== true) tab?.close()
+      tab = this.openTab(id, url, internet, thread)
     }
     if (!tab || tab.internet !== internet)
       throw Error(internet ? 'Open a web URL first.' : 'Open a local URL first.')
@@ -335,11 +357,11 @@ class Browsers {
     const { win, logs } = tab,
       wc = win.webContents
     if (action === 'close') {
-      win.destroy()
+      tab.close()
       return 'Closed preview.'
     }
     const stop = () => {
-      if (!win.isDestroyed()) win.destroy()
+      if (!wc.isDestroyed()) tab.close()
     }
     signal.throwIfAborted()
     signal.addEventListener('abort', stop, { once: true })
@@ -348,16 +370,24 @@ class Browsers {
       // Chromium needs a live render frame before enabling device emulation.
       // Set the viewport before the site loads so its mobile meta tag takes effect.
       if (url && !wc.getURL()) await wc.loadURL('about:blank')
-      if (device || action === 'resize') emulate(win, device || 'desktop')
+      if (tab.pane) {
+        tab.input ??= new BrowserInput(wc)
+        tab.pane.prepare(
+          device || (action === 'resize' ? 'desktop' : undefined),
+          !!url || action === 'switch'
+        )
+      } else if (device || action === 'resize') emulate(win, device || 'desktop')
       if (url || action === 'reload') {
         const version = tab.version
         logs.length = 0
-        if (url) win.showInactive()
+        if (url && !tab.pane) win.showInactive()
         await wc.loadURL(url?.href || wc.getURL())
         tab.loaded = version
       } else if (action === 'switch') {
-        if (win.isMinimized()) win.restore()
-        win.showInactive()
+        if (!tab.pane) {
+          if (win.isMinimized()) win.restore()
+          win.showInactive()
+        }
       } else if (action === 'back' || action === 'forward') {
         const history = wc.navigationHistory
         const index = history.getActiveIndex() + (action === 'back' ? -1 : 1)
@@ -368,8 +398,8 @@ class Browsers {
       } else if (!['inspect', 'resize', 'screenshot'].includes(action)) await tab.input.perform(op, signal)
       const { setTimeout: wait } = require('node:timers/promises')
       await wait(230, undefined, { signal })
-      while (!win.isDestroyed() && wc.isLoadingMainFrame()) await wait(80, undefined, { signal })
-      if (win.isDestroyed()) throw Error('Browser closed or navigation timed out.')
+      while (!wc.isDestroyed() && wc.isLoadingMainFrame()) await wait(80, undefined, { signal })
+      if (wc.isDestroyed()) throw Error('Browser closed or navigation timed out.')
       signal.throwIfAborted()
       const current = browserURL(wc.getURL(), internet)
       if (!internet && current.origin !== tab.origin) throw Error('Preview left its local origin.')
@@ -379,7 +409,7 @@ class Browsers {
       snapshot.tab = tab.id
       tab.title = snapshot.title
       signal.throwIfAborted()
-      if (preview) {
+      if (preview && (!tab.pane || action === 'screenshot')) {
         const image = await wc.capturePage()
         signal.throwIfAborted()
         if (action === 'screenshot') {
@@ -405,12 +435,17 @@ class Browsers {
     } finally {
       clearTimeout(timeout)
       signal.removeEventListener('abort', stop)
+      if (tab.pane && !tab.pane.active() && !wc.isDestroyed()) wc.setBackgroundThrottling(true)
     }
   }
-  close(id) {
+  close(id, completed = false) {
     const group = this.groups.get(id)
-    if (group) for (const tab of [...group.values()]) tab.win.destroy()
-    else this.windows.get(id)?.win.destroy()
+    if (group)
+      for (const tab of [...group.values()]) {
+        if (completed) tab.pane?.finish()
+        tab.close()
+      }
+    else this.windows.get(id)?.close()
   }
   closeAll() {
     for (const id of [...this.windows.keys()]) this.close(id)
@@ -419,6 +454,7 @@ class Browsers {
 const descriptions = {
   browser: [
     'Browse public internet HTTP/HTTPS sites or localhost in an isolated browser.',
+    'For local sites and web simulations, use open with the loopback URL to show the live page beside chat. Use resize to switch devices. Only launch an external browser if requested.',
     'open (url, optional newTab:true), tabs, switch (tab), close, back, forward, reload, resize (device phone/tablet/desktop). Actions can target a numeric tab ID.',
     'inspect returns page text, viewport and accessible controls. Use the newest ref like @e7, especially in frames. Each page result replaces earlier refs.',
     'click (ref or selector or viewport x,y, optional count 1-2), hover (same targets), drag (x,y,toX,toY), fill (ref or selector,text) replaces, type (ref or selector,text) inserts, key (key e.g. Enter/Tab/Escape/Space/Left/Right/Up/Down, optional ref or selector), submit (form control), scroll (direction up/down), waitFor (selector).',

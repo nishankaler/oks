@@ -1,24 +1,163 @@
+const { randomUUID } = require('node:crypto')
 const { createSurface, fitDevice, sizes, localURL } = require('./control.cjs')
 const { hostSite } = require('./site-files.cjs')
 const { PreviewInspector } = require('./preview-inspect.cjs')
 const { setTimeout: delay } = require('node:timers/promises')
 
-// One native view per Studio window. The site never runs inside the trusted
-// renderer. A new target gets a fresh session and closes its predecessor.
+// A Studio window displays at most one native view. Manual previews belong to
+// the window. Controlled browser tabs belong to the chat and can be detached
+// without reloading the page or interrupting an approved browser operation.
 class PreviewPanes {
   panes = new Map()
+  watching = new Map()
+  browsers = new Map()
+
+  forget(owner) {
+    this.watching.delete(owner)
+    this.close(owner)
+  }
   close(owner) {
     const pane = this.panes.get(owner)
     if (!pane) return
     this.panes.delete(owner)
     clearTimeout(pane.timer)
     pane.inspector?.stop()
-    pane.inspector?.clear()
-    pane.server?.close()
+    if (pane.inspector) {
+      pane.inspector.listening = false
+      pane.inspector.clear()
+    }
     if (pane.view) {
       if (!owner.isDestroyed()) owner.contentView.removeChildView(pane.view)
-      if (!pane.view.webContents.isDestroyed()) pane.view.webContents.close()
+      const wc = pane.view.webContents
+      if (wc && !wc.isDestroyed()) {
+        if (!pane.thread) wc.close()
+        else {
+          pane.view.setVisible(false)
+          wc.stopFindInPage('clearSelection')
+          wc.setBackgroundThrottling(true)
+        }
+      }
     }
+    if (!pane.thread) pane.server?.close()
+    pane.owner = null
+    pane.bounds = null
+  }
+  watch(owner, project, thread) {
+    this.watching.set(owner, { project, thread })
+    const pane = this.browsers.get(thread)
+    if (pane && !pane.owner) this.offer(owner, pane)
+  }
+  offer(owner, pane) {
+    const watching = this.watching.get(owner)
+    if (owner.isDestroyed() || watching?.project !== pane.project || watching.thread !== pane.thread) return
+    const { project, thread, key, size, rotated, address } = pane
+    owner.webContents.send('studio:event', {
+      method: 'preview/browser',
+      params: { project, thread, key, size, rotated, url: address, browser: true, automatic: false },
+    })
+    return true
+  }
+  bind(pane, owner) {
+    this.close(owner)
+    this.panes.set(owner, pane)
+    pane.owner = owner
+    pane.active = () => !!pane.owner && !pane.owner.isDestroyed() && this.panes.get(pane.owner) === pane
+    pane.notify = (data) => {
+      if (pane.active())
+        pane.owner.webContents.send('studio:event', {
+          method: 'preview/status',
+          params: { project: pane.project, key: pane.key, ...data },
+        })
+    }
+  }
+  browser(tab, thread, project, url) {
+    const view = tab.win
+    const wc = view.webContents
+    const pane = {
+      thread,
+      project,
+      key: randomUUID(),
+      size: 'desktop',
+      rotated: false,
+      revision: 0,
+      automatic: false,
+      view,
+      target: url.href,
+      address: url.origin + url.pathname,
+      active: () => false,
+      notify: () => {},
+    }
+    const existing = [...this.panes.values()].find(
+      (other) => other.project === project && other.server?.origin === url.origin
+    )
+    pane.server = existing?.server.retain()
+    this.observe(pane, url, tab)
+    wc.on('did-start-loading', () => pane.notify({ loading: true, error: '' }))
+    wc.on('did-finish-load', () => {
+      if (wc.getURL() === 'about:blank') return
+      pane.loaded = true
+      if (pane.active()) this.layout(pane.owner, pane)
+      pane.notify({ loading: false })
+    })
+    pane.prepare = (device, show) => {
+      if (wc.getBackgroundThrottling()) wc.setBackgroundThrottling(false)
+      if (pane.inspector.session) pane.inspector.stop()
+      if (device || !pane.ready) {
+        pane.size = device || pane.size
+        pane.rotated = false
+        pane.ready = true
+        if (pane.active() && pane.bounds) this.layout(pane.owner, pane)
+        else {
+          const [width, height] = sizes[pane.size]
+          view.setBounds({ x: 0, y: 0, width, height })
+          fitDevice(wc, pane.size, width, height)
+        }
+        pane.notify({ device: pane.size, rotated: false })
+      }
+      if (!show) return
+      this.browsers.set(thread, pane)
+      if (pane.active()) return this.offer(pane.owner, pane)
+      for (const owner of this.watching.keys()) if (this.offer(owner, pane)) break
+    }
+    // Full Access has a turn-scoped network session. Only the visible local
+    // route can continue in a fresh, origin-locked manual preview.
+    pane.finish = () => {
+      const location = URL.parse(wc.getURL())
+      if (pane.loaded && pane.active() && location?.origin === url.origin)
+        pane.resume = {
+          ...(pane.server
+            ? { folder: pane.server.folder, route: location.pathname }
+            : { url: location.origin + location.pathname }),
+          size: pane.size,
+          rotated: pane.rotated,
+        }
+    }
+    wc.once('destroyed', () => {
+      if (this.browsers.get(thread) === pane) this.browsers.delete(thread)
+      if (pane.active()) {
+        pane.notify({ closed: true, resume: pane.resume })
+        this.close(pane.owner)
+      }
+      pane.server?.close()
+    })
+    return pane
+  }
+  attach(owner, project, key) {
+    const selection = this.watching.get(owner)
+    const pane = this.browsers.get(selection?.thread)
+    if (!pane || pane.project !== project || pane.key !== key || (pane.owner && pane.owner !== owner))
+      throw Error('This browser tab is no longer available.')
+    if (pane.owner !== owner) {
+      this.bind(pane, owner)
+      pane.view.webContents.setBackgroundThrottling(false)
+      owner.contentView.addChildView(pane.view)
+    }
+    pane.location()
+    pane.notify({
+      loading: !pane.loaded || pane.view.webContents.isLoadingMainFrame(),
+      device: pane.size,
+      rotated: pane.rotated,
+    })
   }
   changed(project) {
     for (const pane of this.panes.values()) {
@@ -32,77 +171,26 @@ class PreviewPanes {
   closeProject(id) {
     for (const [owner, pane] of this.panes) if (pane.project === id) this.close(owner)
   }
-  async open(owner, project, { key, folder, url, automatic, size }) {
-    this.close(owner)
+  async open(owner, project, { key, folder, route, url, automatic, size }) {
     if (!Object.hasOwn(sizes, size)) throw Error('Unknown device.')
     const pane = { owner, project: project.id, key, size, automatic: automatic !== false, revision: 0 }
-    this.panes.set(owner, pane)
-    pane.active = () => !owner.isDestroyed() && this.panes.get(owner) === pane
-    pane.notify = (data) => {
-      if (pane.active())
-        owner.webContents.send('studio:event', {
-          method: 'preview/status',
-          params: { project: project.id, key, ...data },
-        })
-    }
+    this.bind(pane, owner)
     try {
       if (folder !== undefined) {
         const server = await hostSite(project, folder)
         if (!pane.active()) return server.close()
         pane.server = server
-        url = server.origin
+        const local = new URL(server.origin)
+        if (route) local.pathname = route
+        url = local.href
       }
       const target = localURL(url)
       const { win: view } = createSurface(target, false, false, true)
       pane.view = view
       pane.target = target.href
       const wc = view.webContents
-      view.setVisible(false)
+      this.observe(pane, target)
       owner.contentView.addChildView(view)
-      wc.setBackgroundThrottling(false)
-      pane.inspector = new PreviewInspector(wc, target.origin, pane.notify)
-      const navigated = () => {
-        const current = URL.parse(wc.getURL())
-        if (current?.origin !== target.origin) return
-        pane.target = current.href
-        pane.notify({
-          address: current.origin + current.pathname,
-          back: wc.navigationHistory.canGoBack(),
-          forward: wc.navigationHistory.canGoForward(),
-        })
-      }
-      // A cross-site navigation can replace the initial about:blank renderer.
-      wc.on('dom-ready', () => {
-        if (pane.active()) this.layout(owner, pane)
-      })
-      wc.on('did-navigate', navigated)
-      wc.on('did-navigate-in-page', navigated)
-      wc.on('found-in-page', (_, result) => {
-        if (result.requestId === pane.search)
-          pane.notify({ found: result.matches, ordinal: result.activeMatchOrdinal })
-      })
-      wc.on('before-input-event', (event, input) => {
-        if (pane.inspector.session && input.type === 'keyDown' && input.key === 'Enter') {
-          event.preventDefault()
-          pane.inspector.accept()
-          return
-        }
-        if (pane.inspector.session && input.type === 'keyDown' && input.key === 'Escape') {
-          event.preventDefault()
-          pane.inspector.stop()
-          owner.webContents.focus()
-          return
-        }
-        if (input.type === 'keyDown' && (input.meta || input.control) && input.code === 'KeyF') {
-          event.preventDefault()
-          owner.webContents.focus()
-          pane.notify({ find: true })
-        }
-        if (input.type === 'keyDown' && (input.meta || input.control) && input.code === 'KeyR') {
-          event.preventDefault()
-          this.load(pane)
-        }
-      })
       await wc.loadURL('about:blank')
       if (!pane.active()) return
       pane.ready = true
@@ -113,6 +201,60 @@ class PreviewPanes {
       this.close(owner)
       throw error
     }
+  }
+  observe(pane, target, tab) {
+    const { view } = pane
+    const wc = view.webContents
+    view.setVisible(false)
+    wc.setBackgroundThrottling(false)
+    pane.inspector = new PreviewInspector(wc, target.origin, (data) => pane.notify(data), tab)
+    pane.location = () => {
+      const current = URL.parse(wc.getURL())
+      if (!current || !['http:', 'https:'].includes(current.protocol)) return
+      pane.target = current.href
+      pane.address = current.origin + current.pathname
+      const history = wc.navigationHistory
+      const previous = history.canGoBack() && history.getEntryAtIndex(history.getActiveIndex() - 1)
+      pane.notify({
+        address: pane.address,
+        back: !!previous && previous.url !== 'about:blank',
+        forward: history.canGoForward(),
+      })
+    }
+    // A cross-site navigation can replace the initial about:blank renderer.
+    wc.on('dom-ready', () => {
+      if (pane.active()) this.layout(pane.owner, pane)
+    })
+    wc.on('did-navigate', pane.location)
+    wc.on('did-navigate-in-page', pane.location)
+    wc.on('found-in-page', (_, result) => {
+      if (result.requestId === pane.search)
+        pane.notify({ found: result.matches, ordinal: result.activeMatchOrdinal })
+    })
+    wc.on('before-input-event', (event, input) => {
+      if (!pane.active()) return
+      const owner = pane.owner
+      if (pane.inspector.session && input.type === 'keyDown' && input.key === 'Enter') {
+        event.preventDefault()
+        pane.inspector.accept()
+        return
+      }
+      if (pane.inspector.session && input.type === 'keyDown' && input.key === 'Escape') {
+        event.preventDefault()
+        pane.inspector.stop()
+        owner.webContents.focus()
+        return
+      }
+      if (input.type === 'keyDown' && (input.meta || input.control) && input.code === 'KeyF') {
+        event.preventDefault()
+        owner.webContents.focus()
+        pane.notify({ find: true })
+      }
+      if (input.type === 'keyDown' && (input.meta || input.control) && input.code === 'KeyR') {
+        event.preventDefault()
+        this.load(pane)
+      }
+    })
   }
   async load(pane) {
     const revision = ++pane.revision
@@ -173,6 +315,7 @@ class PreviewPanes {
     const scale = Math.min(1, (width * zoom) / dw, (height * zoom) / dh)
     const vw = Math.ceil(dw * scale),
       vh = Math.ceil(dh * scale)
+    view.setBorderRadius(Math.round((size === 'desktop' ? 6 : 12) * zoom))
     view.setBounds({
       x: Math.round((x + width / 2) * zoom - vw / 2),
       y: Math.round((y + height / 2) * zoom - vh / 2),
@@ -183,17 +326,22 @@ class PreviewPanes {
     view.setVisible(!!pane.loaded)
   }
   control(owner, project, action, data) {
-    if (action === 'open') return this.open(owner, project, data)
+    if (action === 'watch') return this.watch(owner, project.id, data.thread)
+    if (action === 'open') {
+      if (data.browser) return this.attach(owner, project.id, data.key)
+      return this.open(owner, project, data)
+    }
     const pane = this.panes.get(owner)
     if (!pane || pane.project !== project.id || pane.key !== data.key) return
-    if (action === 'close') return this.close(owner)
+    if (action === 'dismiss' && this.browsers.get(pane.thread) === pane) this.browsers.delete(pane.thread)
+    if (action === 'close' || action === 'dismiss') return this.close(owner)
     if (action === 'layout') {
       if (!Object.hasOwn(sizes, data.size)) throw Error('Unknown device.')
       pane.size = data.size
       pane.rotated = data.rotated === true
       pane.bounds = data.bounds
       if (!pane.bounds && pane.inspector?.session) pane.inspector.stop()
-      pane.automatic = data.automatic !== false
+      pane.automatic = !pane.thread && data.automatic !== false
       return this.layout(owner, pane)
     }
     if (!pane.ready) return
@@ -253,8 +401,11 @@ class PreviewPanes {
     }
     const history = wc.navigationHistory
     if (action === 'reload') return this.load(pane)
-    if (action === 'back' && history.canGoBack()) history.goBack()
-    if (action === 'forward' && history.canGoForward()) history.goForward()
+    if (action === 'back' || action === 'forward') {
+      const index = history.getActiveIndex() + (action === 'back' ? -1 : 1)
+      const entry = index >= 0 && index < history.length() && history.getEntryAtIndex(index)
+      if (entry && entry.url !== 'about:blank') history.goToIndex(index)
+    }
   }
 }
 module.exports = { PreviewPanes }

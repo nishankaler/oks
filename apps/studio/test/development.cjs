@@ -41,7 +41,12 @@ let requests = 0
 const site = http.createServer((req, res) => {
   if (req.url !== '/favicon.ico') requests++
   res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'max-age=86400' })
-  res.end(viewport + '<p>' + read('label.txt') + '</p>')
+  const label = read('label.txt')
+  const body =
+    req.url === '/assistant'
+      ? `<button style="position:absolute;right:10%;bottom:10%" onclick="this.textContent='Pressed'">${label}</button>`
+      : label
+  res.end(viewport + '<p>' + body + '</p>')
 })
 const ready = Promise.withResolvers()
 let main
@@ -295,9 +300,9 @@ async function test() {
   await click('[title="Website previews"]')
   await wait(() => !pane().getVisible(), 'Hide under modal')
   await click('.siteFolders button:nth-child(2)')
-  await click('.deviceChoices button:first-child')
+  await click('.deviceChoices [aria-label="Phone"]')
   await shot('devices')
-  await click('.modal .primary')
+  await click('.modal [title="Open in separate window"]')
   await wait(
     () => !!page('studio-site:') && evaluate('!document.querySelector(".modal")'),
     'Static preview'
@@ -419,7 +424,10 @@ async function test() {
   )
   let browserChat
   async function browse(op, action, expected, count) {
-    replies.push({ studio: 'browser', ...op }, 'Inspected.')
+    replies.push(
+      { studio: 'browser', ...op },
+      count === 9 ? '[View site](' + url + '/report)' : 'Inspected.'
+    )
     const result = await studio('send', {
       project,
       id: browserChat,
@@ -439,15 +447,65 @@ async function test() {
       history.at(-1).items.find((i) => i.operation === 'browser').aggregatedOutput
     )
     assert.equal(snapshot.text, expected)
+    return snapshot
   }
-  await browse({ action: 'open', device: 'desktop', url: url + '/assistant' }, 'open', 'Saved', 1)
-  const agentPage = page(url + '/assistant')
+  const first = await browse(
+    { action: 'open', device: 'desktop', url: url + '/assistant' },
+    'open',
+    'Saved',
+    1
+  )
+  assert.equal(page(url + '/assistant'), undefined)
+  assert.notEqual(
+    pane()?.webContents.getURL(),
+    url + '/assistant',
+    'Keep background tasks out of the current chat'
+  )
+  main.webContents.send('studio:event', { method: 'navigate', params: { threadId: browserChat } })
+  await wait(
+    () => pane()?.getVisible() && pane().webContents.getURL() === url + '/assistant',
+    'Follow this chat’s live browser'
+  )
+  const agentPage = pane().webContents
+  // macOS skips pointer dispatch to a guest whose host window has never
+  // been ordered on screen. Exercise the composited view without taking focus.
+  main.setOpacity(0)
+  main.setIgnoreMouseEvents(true)
+  BrowserWindow.prototype.showInactive.call(main)
   await edit('Saved', 'Fresh')
   await wait(async () => (await text(web)) === 'Fresh', 'Live server after chat')
   assert.equal(await text(agentPage), 'Saved')
   await browse({ action: 'inspect' }, 'reload', 'Fresh', 2)
   await browse({ action: 'inspect' }, 'inspect', 'Fresh', 3)
-  console.log('Passed reviewed local browser refresh and inspection.')
+  await click('[title="Inspect element"]')
+  await wait(() => visible('.previewPicking'), 'Inspect a controlled browser')
+  await click('[title="Close element inspector"]')
+  await browse({ action: 'click', selector: 'button' }, 'click', 'Pressed', 4)
+  assert.equal(await text(agentPage), 'Pressed')
+  await browse({ action: 'resize', device: 'phone' }, 'resize', 'Pressed', 5)
+  await wait(() => visible('.liveSizes [aria-label="Phone"][aria-pressed="true"]'), 'Follow chat resize')
+  assert.equal(await agentPage.executeJavaScript('innerWidth'), 390)
+  await click('.liveSizes [aria-label="Tablet"]')
+  const userSize = await browse({ action: 'inspect' }, 'inspect', 'Pressed', 6)
+  assert.deepEqual(userSize.viewport, [768, 1024])
+  await browse({ action: 'open', url: url + '/second', newTab: true }, 'open', 'Fresh', 7)
+  await wait(() => pane()?.webContents.getURL() === url + '/second', 'Follow new local tab')
+  await browse({ action: 'switch', tab: first.tab }, 'switch', 'Pressed', 8)
+  await wait(() => pane()?.webContents === agentPage && pane().getVisible(), 'Restore live browser tab')
+  assert.equal(await agentPage.executeJavaScript('innerWidth'), 768)
+  await click('[title="Close website preview"]')
+  await browse({ action: 'inspect' }, 'inspect', 'Pressed', 9)
+  assert.equal(pane(), undefined, 'A background inspection must respect dismissal')
+  await click('[title="Preview beside chat"]')
+  await wait(
+    () => pane()?.getVisible() && pane().webContents.getURL() === url + '/report',
+    'Open local link inline'
+  )
+  assert.equal(page(url + '/report'), undefined)
+  await click('[title="Close website preview"]')
+  console.log(
+    'Passed reviewed local browser refresh, scaled clicks, tab switching, resizing and chat links.'
+  )
   write('t3.json', JSON.stringify({ scripts: [{ name: 'Start server', command: 'node dev.cjs' }] }))
   write('dev.cjs', 'console.log("Local: ' + url + '/");setTimeout(()=>{},10000)')
   await click('[title="Build and run project"]')
@@ -458,6 +516,12 @@ async function test() {
   assert.equal(await evaluate('document.querySelector(".modal input[type=url]").value'), url)
   await shot('open-previews')
   await click('.modal [title="Close"]')
+  await click('[title="Preview local site"]')
+  await wait(
+    () => pane()?.getVisible() && pane().webContents.getURL() === url + '/',
+    'Dock the terminal server'
+  )
+  await click('[title="Close website preview"]')
   await click('[title="Close terminal"]')
   console.log('Passed dev server discovery and build coalescing.')
   if (process.env.STUDIO_TEST_SWIFT) {
@@ -500,6 +564,7 @@ async function liveApps() {
     `
     const http = require('node:http')
     const fs = require('node:fs')
+    if (process.env.BROWSER !== 'none') throw Error('Expected Studio to own the preview')
     const server = http.createServer((req,res) => {
       res.writeHead(200,{'content-type':'text/html'})
       res.end('<style>body{background:#fdf3dc}p{color:#302211;font-size:40px} @media(max-width:500px){p{color:green}}</style><p>Local dev app</p>')
@@ -549,7 +614,10 @@ async function liveApps() {
   await wait(() => evaluate('document.body.innerText.includes("as plain text")'), 'Unsafe reply rejected')
   await draft('Try that again.')
   await click('[title="Send message"]')
-  await wait(() => evaluate('document.body.innerText.includes("Ready for review.")'), 'Manual retry completed')
+  await wait(
+    () => evaluate('document.body.innerText.includes("Ready for review.")'),
+    'Manual retry completed'
+  )
   const id = (await studio('library')).current
   await studio('saveText', id, 'other.txt', 'Other', 'Edited')
   await delay(250)
@@ -593,6 +661,14 @@ async function liveApps() {
     'Start development server from Website previews'
   )
   assert.equal(launchReviews().length, 3)
+  assert.ok(
+    await evaluate(`{
+    const dock = document.querySelector('.dock').getBoundingClientRect()
+    const preview = document.querySelector('.livePane').getBoundingClientRect()
+    dock.right <= preview.left + 1 && Math.abs(dock.bottom - preview.bottom) < 2
+  }`),
+    'Keep the device at full height alongside Terminal'
+  )
   await click('[title="Hide terminal"]')
   assert.ok(!(await evaluate('document.body.innerText.includes(\'{"studio"\')')))
   const appView = pane().webContents

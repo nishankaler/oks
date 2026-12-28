@@ -18,6 +18,7 @@ import { nextGreeting, timeOfDay } from './greetings.mjs'
 import { Agents, Jump, WebSearch, Help } from './workflows'
 import { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo, memo } from 'react'
 import Markdown from 'react-markdown'
+import { localAddress } from './preview-url.mjs'
 import gfm from 'remark-gfm'
 import {
   Star,
@@ -69,8 +70,20 @@ const effortOptions = effortLevels.map((level) => [level, effortNames[level] + '
 const permissionNames = { read: 'Read Only', edit: 'Default Permissions', full: 'Full Access' }
 const markdown = {
   pre: CodeBlock,
-  a: ({ href, children }) =>
-    href?.startsWith('https://') ? <Link url={href}>{children}</Link> : <code>{children}</code>,
+  a: ({ href, children }) => {
+    const local = localAddress(href)
+    if (local)
+      return (
+        <button
+          className="link"
+          title="Preview beside chat"
+          onClick={() => window.dispatchEvent(new CustomEvent('studio:preview', { detail: local }))}
+        >
+          {children}
+        </button>
+      )
+    return href?.startsWith('https://') ? <Link url={href}>{children}</Link> : <code>{children}</code>
+  },
   img: ({ alt }) => <span>{alt}</span>,
 }
 function TagIcon({ tag }) {

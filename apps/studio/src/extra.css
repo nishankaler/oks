@@ -141,6 +141,19 @@
   display: block;
   margin-top: 4px;
 }
+.slimTabs {
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border);
+  justify-content: space-between;
+}
+.slimTabs button {
+  font-size: 13px;
+  padding: 6px 12px;
+  border-radius: 8px;
+}
+.slimTabs button.chosen {
+  background: var(--selected);
+}
 @media (max-width: 767px) {
   .shell .side {
     position: absolute;
@@ -165,19 +178,6 @@
     max-width: none;
     width: 100%;
     border: 0;
-  }
-  .slimTabs {
-    padding: 6px 14px;
-    border-bottom: 1px solid var(--border);
-    justify-content: space-between;
-  }
-  .slimTabs button {
-    font-size: 13px;
-    padding: 6px 12px;
-    border-radius: 8px;
-  }
-  .slimTabs button.chosen {
-    background: var(--selected);
   }
   .shell header .openFinder,
   .shell header .perfStats {

@@ -87,7 +87,8 @@ function describe(origin) {
 class PreviewInspector {
   rows = []
   serial = 0
-  constructor(wc, origin, notify) {
+  constructor(wc, origin, notify, tab) {
+    this.tab = tab
     this.wc = wc
     this.origin = origin
     this.notify = notify
@@ -144,7 +145,13 @@ class PreviewInspector {
       const { debug, onMessage, onDetach } = session
       debug.off('message', onMessage)
       debug.off('detach', onDetach)
-      if (!this.wc.isDestroyed() && debug.isAttached()) debug.detach()
+      if (!this.wc.isDestroyed() && debug.isAttached()) {
+        if (!session.shared) debug.detach()
+        else {
+          session.send('Overlay.setInspectMode', { mode: 'none' }).catch(() => {})
+          session.send('Overlay.disable').catch(() => {})
+        }
+      }
     }
     this.notify({ inspecting: false, element: null, inspectError: '', ...result })
   }
@@ -186,10 +193,14 @@ class PreviewInspector {
     if (this.session) return
     const debug = this.wc.debugger
     const unavailable = () => this.stop({ inspectError: 'Could not inspect this page. Try reloading it.' })
-    if (!this.local() || debug.isAttached()) return unavailable()
+    // BrowserInput owns the debugger on a chat tab. Borrow only the overlay
+    // and never detach the agent's session when the user finishes picking.
+    const shared = this.tab?.input?.debug === debug && debug.isAttached()
+    if (!this.local() || (debug.isAttached() && !shared)) return unavailable()
     const send = (method, args = {}) => debug.sendCommand(method, args)
     const session = {
       debug,
+      shared,
       onDetach: unavailable,
       send,
       onMessage: (_, method, params) => {
@@ -203,7 +214,7 @@ class PreviewInspector {
     try {
       // Chromium draws and handles the hover overlay. The preview page gets no
       // Studio API, injected nodes, event handlers or access to debugger commands.
-      debug.attach('1.3')
+      if (!shared) debug.attach('1.3')
     } catch {
       return unavailable()
     }

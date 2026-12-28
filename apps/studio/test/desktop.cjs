@@ -381,7 +381,7 @@ async function test() {
   await listen(site)
   const url = 'http://127.0.0.1:' + site.address().port
   answers.unshift(
-    { studio: 'browser', action: 'open', url },
+    { studio: 'browser', action: 'open', url, device: 'tablet' },
     { studio: 'run', argv: ['/usr/bin/touch', path.join(data, 'outside-project')] },
     'Full access test complete.'
   )
@@ -392,8 +392,17 @@ async function test() {
   )
   assert.ok(fs.existsSync(path.join(data, 'outside-project')))
   assert.ok(hits > 0, 'The browser should be able to contact the second origin.')
+  await wait('document.querySelector(".liveState")?.textContent === "Live"')
+  const local = main.contentView.children.find((v) => v.webContents?.getURL() === url + '/')
+  assert.ok(local?.getVisible(), 'A local preview should remain beside the completed answer')
+  assert.deepEqual(await local.webContents.executeJavaScript('[innerWidth, innerHeight]'), [768, 1024])
   hits = 0
+  await local.webContents.executeJavaScript(
+    `fetch("http://127.0.0.1:${other.address().port}/after").catch(() => {})`
+  )
+  assert.equal(hits, 0, 'Completion must discard Full Access browser permissions')
   assert.equal(BrowserWindow.getAllWindows().length, 1)
+  await click('[title="Close website preview"]')
   assert.equal(await evaluate(mode), 'full')
   await wait('!!document.querySelector(".chatRow .accessMark")')
   await click('button[title="New chat in fixture"]')

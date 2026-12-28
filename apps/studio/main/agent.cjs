@@ -1192,7 +1192,7 @@ class Agent {
       if (!signal.aborted) turn.error = { message: e.message }
     } finally {
       this.tools?.controlStop?.end(signal)
-      if (fullAccess) this.tools?.browsers?.close(signal)
+      if (fullAccess) this.tools?.browsers?.close(signal, turn.status === 'completed')
       this.steering.delete(threadId)
       turn.finished = Date.now()
       turns.push(turn)

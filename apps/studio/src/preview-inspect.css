@@ -80,19 +80,12 @@
   color: light-dark(#965506, #fcc582);
 }
 @container (max-width: 380px) {
-  .liveBar .icon {
-    width: 24px;
-  }
   .previewTools button[aria-pressed] {
     padding-inline: 4px;
   }
 }
 @container (max-width: 295px) {
-  .livePane .liveBar,
   .previewTools .row {
     flex-wrap: wrap;
-  }
-  .liveBar .liveAddress {
-    min-width: 50px;
   }
 }

@@ -1,6 +1,17 @@
 import { useEffect, useState } from 'react'
 import { devices } from './preview-pane'
-import { Play, RefreshCw, Globe, Hammer, X, FolderOpen, Repeat2 } from 'lucide-react'
+import { localAddress } from './preview-url.mjs'
+import {
+  Play,
+  RefreshCw,
+  Globe,
+  Hammer,
+  X,
+  FolderOpen,
+  Repeat2,
+  PanelRightOpen,
+  ArrowUpRight,
+} from 'lucide-react'
 import { call, Icon, Filter, Modal, Load, useLoad } from './ui'
 import './launchers.css'
 
@@ -108,7 +119,7 @@ export function Launchers({ project, close, launch, preview }) {
 export function LocalPreview({ project, initial, close, actions, live }) {
   const state = useProjectData('previewOptions', project?.id)
   const [url, edit] = useState(initial || ''),
-    [size, pick] = useState('desktop')
+    [size, pick] = useState(live.preferences?.size || live.page?.size || 'desktop')
   const [source, choose] = useState()
   const folder =
     source === undefined
@@ -118,7 +129,7 @@ export function LocalPreview({ project, initial, close, actions, live }) {
       : source === null
         ? undefined
         : source
-  const [automatic, toggle] = useState(true)
+  const [automatic, toggle] = useState(live.preferences?.automatic !== false)
   const [error, set] = useState(''),
     [busy, wait] = useState(false)
   async function control(id, action) {
@@ -130,29 +141,38 @@ export function LocalPreview({ project, initial, close, actions, live }) {
     }
     state.refresh()
   }
+  async function open(separate) {
+    if (busy) return
+    const address = folder === undefined ? localAddress(url) : undefined
+    if (folder === undefined && !address) return set('Enter a local address such as localhost:5173.')
+    wait(true)
+    set('')
+    try {
+      if (separate) await call('previewSite', address, size, project?.id, automatic, folder)
+      else live.open({ folder, size, automatic, url: address })
+      close()
+    } catch (e) {
+      set(e.message)
+    } finally {
+      wait(false)
+    }
+  }
+  const disabled = busy || (folder === undefined && !url.trim())
   return (
     <Modal title="Preview local site" close={close}>
       <form
-        onSubmit={async (e) => {
+        className="previewSource"
+        noValidate
+        onSubmit={(e) => {
           e.preventDefault()
-          if (busy) return
-          wait(true)
-          set('')
-          try {
-            await call('previewSite', url.trim(), size, project?.id, automatic, folder)
-            close()
-          } catch (e) {
-            set(e.message)
-          } finally {
-            wait(false)
-          }
+          open(false)
         }}
       >
         <fieldset className="siteSource" disabled={busy}>
           {state.data?.auto && !initial && (
             <button
               type="button"
-              className="button primary startPreview"
+              className="button startPreview"
               onClick={() => {
                 live.start(state.data.auto, size, automatic)
                 close()
@@ -191,15 +211,24 @@ export function LocalPreview({ project, initial, close, actions, live }) {
                 autoFocus
                 placeholder="http://localhost:5173"
                 value={url}
-                onChange={(e) => edit(e.target.value)}
+                onChange={(e) => {
+                  edit(e.target.value)
+                  set('')
+                }}
               />
             </label>
           ) : (
-            <p>Preview this folder on localhost beside chat, or open it directly in a separate window.</p>
+            <p>Studio will serve this folder on localhost.</p>
           )}
           <div className="row deviceChoices">
             {devices.map(([key, label, dimensions, Glyph]) => (
-              <button type="button" key={key} aria-pressed={size === key} onClick={() => pick(key)}>
+              <button
+                type="button"
+                key={key}
+                aria-label={label}
+                aria-pressed={size === key}
+                onClick={() => pick(key)}
+              >
                 <Glyph />
                 {label}
                 <small>{dimensions}</small>
@@ -213,38 +242,31 @@ export function LocalPreview({ project, initial, close, actions, live }) {
             </label>
           )}
         </fieldset>
-        <small>
-          Each window is isolated to this site. Right-click to switch devices or pause refresh. Press ⌘R to
-          reload.
-        </small>
-        {error && <p className="error">{error}</p>}
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
         <div className="row footer">
           {project && (
-            <button type="button" className="button" disabled={busy} onClick={actions}>
+            <button type="button" className="sourceActions" disabled={busy} onClick={actions}>
               <Play />
               Project actions
             </button>
           )}
           <button
-            type="submit"
-            className="button primary"
-            disabled={busy || (folder === undefined && !url.trim())}
+            type="button"
+            className="button"
+            title="Open in separate window"
+            disabled={disabled}
+            onClick={() => open(true)}
           >
-            {busy ? 'Connecting…' : 'Open window'}
+            Open window <ArrowUpRight />
           </button>
-          {project && (
-            <button
-              type="button"
-              className="button"
-              disabled={busy || (folder === undefined && !url.trim())}
-              onClick={() => {
-                live.open({ folder, size, automatic, url: url.trim() })
-                close()
-              }}
-            >
-              Beside chat
-            </button>
-          )}
+          <button type="submit" className="button primary" disabled={disabled}>
+            <PanelRightOpen />
+            {busy ? 'Connecting…' : 'Beside chat'}
+          </button>
         </div>
       </form>
       {state.data?.open.length > 0 && (

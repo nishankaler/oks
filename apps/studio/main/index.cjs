@@ -863,7 +863,16 @@ const handlers = {
       if (library.project(pid).root !== project.root || fs.realpathSync(project.root) !== project.root)
         throw Error('Project changed.')
     }
-    terminals.start(id, project, cols, rows, command, shell, action?.watch === true ? verify : null)
+    terminals.start(
+      id,
+      project,
+      cols,
+      rows,
+      command,
+      shell,
+      action?.watch === true ? verify : null,
+      action?.web === true
+    )
     return server ? { server } : true
   },
   terminalInput: (...args) => terminals.input(...args),
@@ -1526,12 +1535,12 @@ function createWindow(view = { key: '', current: library.data.current }) {
   win.webContents.on('will-navigate', (event) => event.preventDefault())
   win.webContents.on('will-attach-webview', (event) => event.preventDefault())
   win.once('ready-to-show', () => win.show())
-  win.webContents.on('render-process-gone', () => panes.close(win))
+  win.webContents.on('render-process-gone', () => panes.forget(win))
   win.webContents.on('did-start-navigation', (event) => {
-    if (event.isMainFrame && !event.isSameDocument) panes.close(win)
+    if (event.isMainFrame && !event.isSameDocument) panes.forget(win)
   })
   win.on('closed', () => {
-    panes.close(win)
+    panes.forget(win)
     windows.delete(win)
     closed.push(view)
     if (closed.length > 12) closed.shift()
@@ -1733,6 +1742,8 @@ else {
       }
       integrations.packs = new (require('./plugin-packs.cjs').PluginPacks)(data)
       tools = new Toolkit(data, connections, integrations)
+      tools.browsers.embed = (tab, thread, url) =>
+        panes.browser(tab, thread, library.chat(thread).project, url)
       tools.computer.invoke = desktopInvoker(computer, windows)
       chatgpt = new (require('./chatgpt-account.cjs').ChatGPTAccount)({
         dir: data,
@@ -1947,7 +1958,7 @@ else {
               throw Error('Switch to this project first.')
             const result = await panes.control(
               source,
-              action === 'close' ? { id: project } : folderProject(project),
+              action === 'open' && data.folder !== undefined ? folderProject(project) : { id: project },
               action,
               data
             )

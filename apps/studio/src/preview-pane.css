@@ -1,0 +1,318 @@
+main:has(.livePane:not([hidden])) {
+  --preview-column: clamp(310px, var(--preview-width, 50%), 100% - 350px);
+  --preview-terminal: clamp(175px, 31vh, 350px);
+}
+/* Keep the live device at full height next to the chat and its terminal.
+   The terminal stays mounted while resizing, expanding and changing tabs. */
+main:has(.livePane:not([hidden])) .dock:not(.maximized) {
+  flex-basis: var(--preview-terminal);
+  min-height: 0;
+}
+main:has(.livePane:not([hidden], .compact)) .dock:not(.maximized) {
+  width: calc(100% - var(--preview-column));
+  padding-inline: 8px;
+  container: dock-preview / inline-size;
+}
+.mainRow:has(.livePane:not([hidden], .compact)):has(+ .dock:not([hidden], .maximized)) {
+  overflow: visible;
+}
+.mainRow:has(+ .dock:not([hidden], .maximized)) .livePane:not(.compact) {
+  height: calc(100% + var(--preview-terminal));
+}
+main:has(.livePane:not([hidden])) .dockBar {
+  gap: 1px;
+}
+main:has(.livePane:not([hidden])) .dockBar .scroll {
+  min-width: 75px;
+}
+@container dock-preview (max-width: 545px) {
+  .dockBar:has(.runStatus) {
+    flex-wrap: wrap;
+    padding-block: 4px;
+  }
+  .dockBar:has(.runStatus) .scroll {
+    flex-basis: 54%;
+  }
+  .dockBar .icon {
+    width: 25px;
+  }
+  .dockBar select {
+    max-width: 68px;
+  }
+}
+.livePane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: var(--preview-column);
+  min-width: 0;
+  background: var(--bg);
+  border-left: 1px solid var(--border);
+  container-type: inline-size;
+  font-size: 12px;
+}
+.livePane.expanded {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  z-index: 4;
+}
+.liveSplitter {
+  position: absolute;
+  left: -5px;
+  top: 0;
+  bottom: 0;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 2;
+  -webkit-app-region: no-drag;
+}
+.liveSplitter::after {
+  content: '';
+  position: absolute;
+  inset: 0 3px;
+  background: var(--secondary);
+  opacity: 0;
+  transition: opacity 130ms ease;
+}
+.liveSplitter:is(:hover, :focus-visible, :active)::after {
+  opacity: 0.45;
+}
+.livePane:is(.expanded, .compact) .liveSplitter {
+  display: none;
+}
+.mainRow:has(.livePane:is(.expanded, .compact):not([hidden])) > .chat {
+  visibility: hidden;
+}
+.livePane.compact {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border-left: none;
+}
+.livePane svg {
+  width: 15px;
+  height: 15px;
+}
+.liveBar,
+.liveSizes,
+.liveTools {
+  flex: none;
+  gap: 3px;
+  padding-inline: 13px;
+}
+.liveBar {
+  padding-block: 10px 8px;
+}
+.livePane .icon {
+  width: 27px;
+  height: 27px;
+}
+.liveLocation {
+  gap: 0;
+  height: 30px;
+  margin-inline: 5px;
+  border-radius: 9px;
+  background: var(--soft);
+  box-shadow: inset 0 0 0 1px var(--border);
+  padding-inline: 2px;
+}
+.liveLocation button.liveAddress {
+  display: flex;
+  gap: 7px;
+  height: 26px;
+  padding-inline: 8px;
+  justify-content: flex-start;
+  color: var(--secondary);
+}
+.liveAddress span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--fg);
+}
+.liveLocation svg {
+  width: 13px;
+  height: 13px;
+}
+.liveSizes {
+  gap: 8px;
+  padding-bottom: 10px;
+}
+.liveDevices {
+  padding: 3px;
+  gap: 1px;
+  border-radius: 10px;
+  background: var(--soft);
+}
+.liveDevices button {
+  color: var(--secondary);
+  font-weight: 500;
+  gap: 6px;
+  padding: 0 11px;
+  height: 26px;
+}
+.liveDevices button[aria-pressed='true'] {
+  color: var(--fg);
+  background: light-dark(#fff, color-mix(in srgb, var(--soft), white 12%));
+  box-shadow:
+    var(--shade),
+    0 0 0 1px var(--border);
+}
+.liveSizes small {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+}
+.liveStage {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  margin-inline: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  background:
+    radial-gradient(
+        circle at 1px 1px,
+        color-mix(in srgb, var(--secondary) 16%, transparent) 0.7px,
+        transparent 1px
+      )
+      center / 14px 14px,
+    light-dark(#f6f6f6, color-mix(in srgb, var(--side), black 17%));
+  border-radius: 12px;
+  overflow: hidden;
+}
+.liveFrame {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  place-items: center;
+  container-type: size;
+}
+.liveCanvas {
+  display: grid;
+  place-items: center;
+  width: min(100cqw, calc(100cqh * var(--ratio)), var(--max));
+  aspect-ratio: var(--ratio);
+  background: var(--bg);
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 3px var(--line),
+    0 5px 19px #0002,
+    0 1px 4px #0002;
+}
+.livePane[data-device='desktop'] .liveCanvas {
+  border-radius: 6px;
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 4px 16px #0002;
+}
+.liveError {
+  max-width: min(300px, 100cqw);
+  max-height: 100cqh;
+  overflow: auto;
+  display: grid;
+  justify-items: center;
+  gap: 9px;
+  text-align: center;
+}
+.liveError > svg {
+  width: 20px;
+  height: 20px;
+  color: var(--secondary);
+}
+.liveError .button {
+  font-size: 12px;
+}
+.liveTools {
+  padding-block: 7px;
+}
+.liveState {
+  padding-left: 4px;
+  color: var(--secondary);
+  font-size: 11.5px;
+  gap: 7px;
+  white-space: nowrap;
+}
+.liveState i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+}
+.liveState[data-status='Offline'] i {
+  background: var(--red);
+}
+.liveState:is([data-status='Loading'], [data-status='Manual']) i {
+  background: var(--faint);
+}
+.liveRule {
+  width: 1px;
+  height: 15px;
+  background: var(--border);
+  margin-inline: 6px;
+}
+.liveTools .stopCapture {
+  color: #e96362;
+  font-variant-numeric: tabular-nums;
+  gap: 5px;
+}
+.previewFind {
+  flex: none;
+  margin: 0 12px 8px;
+  gap: 4px;
+}
+.previewFind input {
+  min-width: 0;
+  font-size: 13px;
+  height: 29px;
+}
+@container (max-width: 455px) {
+  .liveDevices button {
+    padding-inline: 7px;
+  }
+  .liveSizes {
+    gap: 3px;
+  }
+}
+@container (max-width: 406px) {
+  .liveDevices button:not([aria-pressed='true']) span {
+    display: none;
+  }
+  .liveBar,
+  .liveSizes,
+  .liveTools {
+    gap: 1px;
+    padding-inline: 9px;
+  }
+  .liveStage {
+    margin-inline: 8px;
+    padding: 9px;
+  }
+  .liveLocation {
+    margin-inline: 2px;
+  }
+}
+@container (max-width: 335px) {
+  .liveBar [title='Back'],
+  .liveBar [title='Forward'],
+  .liveTools:has(.stopCapture) .liveRule,
+  .liveSizes button span {
+    display: none;
+  }
+}
+
+@container chat (max-width: 444px) {
+  .toolbar .modelAdd.gptOpen span:last-child {
+    display: none;
+  }
+  .toolbar .modelAdd {
+    font-size: 12px;
+    padding-inline: 4px;
+  }
+  .toolbar .modelAdd.gptOpen {
+    flex: none;
+  }
+}

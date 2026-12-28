@@ -227,7 +227,7 @@ class Toolkit extends WorkspaceTools {
         location !== tab?.win?.webContents.getURL())
     )
       throw Error('The browser changed during approval. Inspect the page again.')
-    return this.browsers.run(browserId, op, signal, preview, internet)
+    return this.browsers.run(browserId, op, signal, preview, internet, id)
   }
 }
 module.exports = { Toolkit }

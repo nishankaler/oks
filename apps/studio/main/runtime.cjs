@@ -20,7 +20,7 @@ class Terminals {
     this.built = built
     this.tabs = new Map()
   }
-  start(id, project, cols, rows, command, choice, watch) {
+  start(id, project, cols, rows, command, choice, watch, web = false) {
     if (this.tabs.has(id) || !/^term-[a-f0-9-]{36}$/.test(id)) throw Error('Invalid terminal.')
     if (this.tabs.size >= 12) throw Error('Close a terminal first.')
     if (watch && this.watcher(project.id)) throw Error('Close the existing automatic build first.')
@@ -31,6 +31,7 @@ class Terminals {
       root: project.root,
       command,
       shell,
+      web,
       watch,
       cols: dimension(cols, 80),
       rows: dimension(rows, 24),
@@ -50,6 +51,8 @@ class Terminals {
       rows,
       env: {
         ...env,
+        // Supported dev servers should leave opening the page to Studio.
+        ...(tab.web ? { BROWSER: 'none' } : {}),
         COLORTERM: 'truecolor',
         TERM_PROGRAM: 'OpenKey Studio',
       },

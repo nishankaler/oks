@@ -120,12 +120,25 @@ async function hostSite(project, folder) {
   })
   await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
   origin = 'http://127.0.0.1:' + server.address().port
-  return {
-    origin,
-    close() {
-      server.close()
-      server.closeAllConnections()
-    },
+  // Replacing the manual preview with a browser tab must not take the
+  // underlying localhost server down while the new tab is loading it.
+  let clients = 0
+  function retain() {
+    clients++
+    let closed = false
+    return {
+      origin,
+      folder,
+      retain,
+      close() {
+        if (closed) return
+        closed = true
+        if (--clients) return
+        server.close()
+        server.closeAllConnections()
+      },
+    }
   }
+  return retain()
 }
 module.exports = { sites, serve, hostSite }

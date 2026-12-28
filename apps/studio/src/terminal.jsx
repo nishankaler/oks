@@ -341,7 +341,14 @@ export function Dock({
         <Icon title="Project actions" onClick={() => command('actions')}>
           <Play />
         </Icon>
-        <Icon title="Preview local site" onClick={() => command('preview', active?.action?.previewUrl)}>
+        <Icon
+          title="Preview local site"
+          onClick={() => {
+            const url = active?.target || active?.action?.previewUrl || active?.server
+            if (!url) return command('preview')
+            window.dispatchEvent(new CustomEvent('studio:preview', { detail: url }))
+          }}
+        >
           <Globe />
         </Icon>
         <Icon

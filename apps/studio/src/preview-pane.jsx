@@ -1,12 +1,14 @@
 import { Capture } from './preview-capture'
 import './preview-inspect.css'
+import './preview-pane.css'
 import { Search, RotateCw, ChevronUp, ChevronDown, MousePointer2, Terminal, Trash2 } from 'lucide-react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
   Copy,
   Globe,
+  CircleAlert,
   Maximize2,
   Minimize2,
   Monitor,
@@ -19,21 +21,27 @@ import {
 import { call, Icon, Spinner } from './ui'
 
 export const devices = [
-  ['phone', 'Phone', '390 × 844', Smartphone],
-  ['tablet', 'Tablet', '768 × 1024', Tablet],
   ['desktop', 'Desktop', '1280 × 800', Monitor],
+  ['tablet', 'Tablet', '768 × 1024', Tablet],
+  ['phone', 'Phone', '390 × 844', Smartphone],
 ]
 
 // Edits can create the first static index.html. Discovery may open that file,
 // but only a user action in Project actions or Website previews can run a script.
-export function usePreview(project, launch, picker, notice) {
+export function usePreview(source, thread, launch, picker, notice, reveal) {
+  const project = source?.id
   const [page, set] = useState()
+  const row = useRef()
+  const [narrow, compact] = useState(false)
+  const [chatOnly, showChat] = useState(false)
   const current = useRef()
-  function open(target) {
+  function open(target, foreground = true) {
     const state = current.current
     if (state?.project !== project) return
     state.chosen = true
-    set({ project, key: crypto.randomUUID(), ...target })
+    if (foreground) reveal()
+    showChat(false)
+    set({ project, key: crypto.randomUUID(), ...state.preferences, ...target })
   }
   function start(action, size = 'desktop', automatic = true) {
     const state = current.current
@@ -76,7 +84,7 @@ export function usePreview(project, launch, picker, notice) {
     const state = { project }
     current.current = state
     async function detectStatic(change) {
-      if (state.dismissed || state.chosen) return
+      if (source.noFolder || state.dismissed || state.chosen) return
       try {
         const { folders, auto, desktop } = await call('previewOptions', project)
         if (current.current !== state || state.dismissed || state.chosen) return
@@ -84,7 +92,7 @@ export function usePreview(project, launch, picker, notice) {
         const built = change?.built
         if (!desktop && folders.length && (built || !auto)) {
           const folder = !built && folders.includes('') ? '' : folders[0]
-          open({ folder, ...state.preferences })
+          open({ folder }, false)
         }
       } catch (error) {
         if (change && current.current === state) notice(error.message)
@@ -92,32 +100,120 @@ export function usePreview(project, launch, picker, notice) {
     }
     const off = window.studio.listen(({ method, params }) => {
       if (method === 'project/changed' && params.project === project) detectStatic(params)
+      if (method === 'preview/status' && params.project === project && params.closed) {
+        const resumed = params.resume && { project, key: crypto.randomUUID(), ...params.resume }
+        set((value) =>
+          value?.key !== params.key ? value : resumed && { ...resumed, thread: value.thread }
+        )
+      }
     })
+    const link = (e) => open({ url: e.detail })
+    window.addEventListener('studio:preview', link)
     detectStatic()
     return () => {
       off()
+      window.removeEventListener('studio:preview', link)
       current.current = undefined
     }
   }, [project])
+  useLayoutEffect(() => {
+    if (!project) return
+    const off = window.studio.listen(({ method, params }) => {
+      if (method !== 'preview/browser' || params.project !== project || params.thread !== thread) return
+      open(params)
+    })
+    call('previewPane', project, 'watch', { thread }).catch(() => {})
+    return off
+  }, [project, thread])
+  const selected = page?.project === project && (!page?.thread || page.thread === thread) ? page : undefined
+  useLayoutEffect(() => {
+    if (!selected) return
+    const node = row.current
+    const measure = () => {
+      if (node.clientWidth) compact(node.clientWidth < 664)
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    measure()
+    return () => observer.disconnect()
+  }, [selected?.key])
   return {
-    page: page?.project === project ? page : undefined,
+    page: selected,
+    row,
+    compact: !!selected && narrow,
+    chatOnly,
+    showChat,
+    preferences: current.current?.preferences,
+    remember(size, automatic) {
+      if (current.current?.project === project) current.current.preferences = { size, automatic }
+    },
     open,
     start,
     terminal,
     close() {
       if (current.current) current.current.dismissed = true
+      if (selected?.browser) call('previewPane', project, 'dismiss', { key: selected.key }).catch(() => {})
       set(undefined)
     },
   }
 }
 
-export function PreviewPane({ page, hidden, close, options, notice }) {
+function Splitter({ pane }) {
+  const [width, setWidth] = useState(() => Number(localStorage.getItem('previewWidth')) || 50)
+  function resize(next) {
+    const value = Math.round(Math.min(68, Math.max(32, next)))
+    setWidth(value)
+    pane.current.closest('main').style.setProperty('--preview-width', value + '%')
+    return value
+  }
+  useEffect(() => {
+    resize(width)
+  }, [])
+  function save(value) {
+    localStorage.setItem('previewWidth', resize(value))
+  }
+  return (
+    <div
+      className="liveSplitter"
+      role="separator"
+      aria-label="Resize preview"
+      title="Drag to resize • Double-click to reset"
+      aria-orientation="vertical"
+      aria-valuemin={32}
+      aria-valuemax={68}
+      aria-valuenow={width}
+      tabIndex={0}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return
+        e.preventDefault()
+        e.currentTarget.setPointerCapture(e.pointerId)
+      }}
+      onPointerMove={(e) => {
+        if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+        const row = pane.current.parentElement.getBoundingClientRect()
+        resize((100 * (row.right - e.clientX)) / row.width)
+      }}
+      onLostPointerCapture={() => save(width)}
+      onDoubleClick={() => save(50)}
+      onKeyDown={(e) => {
+        if (!['ArrowLeft', 'ArrowRight', 'Home'].includes(e.key)) return
+        e.preventDefault()
+        save(e.key === 'Home' ? 50 : width + (e.key === 'ArrowLeft' ? 4 : -4))
+      }}
+    />
+  )
+}
+
+export function PreviewPane({ page, hidden: covered, close, options, notice, live, chatOnly, reviewing }) {
+  const hidden = covered || chatOnly
+  const pane = useRef()
   const host = useRef()
   const [status, update] = useState({ loading: true })
   const [size, pick] = useState(page.size || 'desktop')
   const [automatic, toggle] = useState(page.automatic !== false)
-  const [expanded, expand] = useState(false)
-  const [rotated, rotate] = useState(false)
+  const [wide, expand] = useState(false)
+  const expanded = wide && !reviewing
+  const [rotated, rotate] = useState(!!page.rotated)
   const [find, searching] = useState(false)
   const [tool, chooseTool] = useState('')
   const [text, query] = useState('')
@@ -133,8 +229,14 @@ export function PreviewPane({ page, hidden, close, options, notice }) {
       if (['inspect', 'acceptElement', 'captureLogs', 'clearLogs'].includes(action)) {
         chooseTool('')
         notice(e.message)
-      } else if (action !== 'close') update({ loading: false, error: e.message })
+      } else if (action !== 'close')
+        update({ loading: false, error: e.message, retryOpen: action === 'open' })
     })
+  }
+  function reload() {
+    if (!status.retryOpen) return control('reload')
+    update({ loading: true })
+    control('open', { ...page, size, automatic })
   }
   function tools(next) {
     if (tool === 'console' && next !== tool) control('captureLogs', { enabled: false })
@@ -151,6 +253,7 @@ export function PreviewPane({ page, hidden, close, options, notice }) {
   function insert(text) {
     tools('')
     expand(false)
+    if (live.compact) live.showChat(true)
     window.dispatchEvent(new CustomEvent('studio:insert', { detail: text }))
   }
   useLayoutEffect(() => {
@@ -174,6 +277,10 @@ export function PreviewPane({ page, hidden, close, options, notice }) {
   useLayoutEffect(() => {
     const off = window.studio.listen(({ method, params }) => {
       if (method === 'preview/status' && params.key === key) {
+        if (params.device) {
+          pick(params.device)
+          rotate(params.rotated)
+        }
         if (params.find) {
           searching(true)
           searchBox.current?.select()
@@ -190,18 +297,18 @@ export function PreviewPane({ page, hidden, close, options, notice }) {
     }
   }, [key])
   useLayoutEffect(() => {
+    if (!page.browser) live.remember(size, automatic)
+  }, [size, automatic])
+  useLayoutEffect(() => {
     const node = host.current
+    const overlays = '.veil, [aria-modal="true"], .dock.maximized:not([hidden])'
     let last
     function layout() {
       // Native views are above DOM layers. Hide for dialogs, including
       // confirmations rendered by nested tools, and on other workspace tabs.
       const { x, y, width, height } = node.getBoundingClientRect()
       const bounds =
-        hidden ||
-        !!status.error ||
-        !!document.querySelector('.veil, [aria-modal="true"], .dock.maximized:not([hidden])') ||
-        !width ||
-        !height
+        hidden || !!status.error || !!document.querySelector(overlays) || !width || !height
           ? null
           : { x, y, width, height }
       const next = JSON.stringify(bounds)
@@ -211,9 +318,20 @@ export function PreviewPane({ page, hidden, close, options, notice }) {
     }
     const resize = new ResizeObserver(layout)
     resize.observe(node)
+    // A portrait viewport can move sideways without changing its own size.
+    resize.observe(pane.current)
+    resize.observe(pane.current.parentElement)
     let frame
-    const changes = new MutationObserver(() => {
-      if (!frame)
+    // Streaming chat output should not force a layout read for every token.
+    const changes = new MutationObserver((mutations) => {
+      if (frame) return
+      const overlayChanged = (child) =>
+        child.nodeType === 1 && (child.matches(overlays) || child.querySelector(overlays))
+      if (
+        mutations.some(
+          (m) => m.type === 'attributes' || [...m.addedNodes, ...m.removedNodes].some(overlayChanged)
+        )
+      )
         frame = requestAnimationFrame(() => {
           frame = null
           layout()
@@ -230,14 +348,31 @@ export function PreviewPane({ page, hidden, close, options, notice }) {
       cancelAnimationFrame(frame)
       window.removeEventListener('resize', layout)
     }
-  }, [key, size, automatic, hidden, expanded, status.error, rotated, find, tool])
+  }, [key, size, automatic, hidden, expanded, live.compact, status.error, rotated, find, tool])
   const address = status.address || page.url
+  const dims = devices
+    .find((d) => d[0] === size)[2]
+    .split(' × ')
+    .map(Number)
+  const [width, height] = rotated ? dims.reverse() : dims
+  const statusLabel = status.error
+    ? 'Offline'
+    : status.loading
+      ? 'Loading'
+      : page.browser
+        ? 'Chat browser'
+        : automatic
+          ? 'Live'
+          : 'Manual'
   return (
     <section
-      className={'livePane' + (expanded ? ' expanded' : '')}
+      ref={pane}
+      className={'livePane' + (live.compact ? ' compact' : expanded ? ' expanded' : '')}
       aria-label="Website preview"
       hidden={hidden}
+      data-device={size}
     >
+      <Splitter pane={pane} />
       <div className="row liveBar">
         <Icon title="Back" disabled={!status.back} onClick={() => control('back')}>
           <ArrowLeft />
@@ -245,49 +380,60 @@ export function PreviewPane({ page, hidden, close, options, notice }) {
         <Icon title="Forward" disabled={!status.forward} onClick={() => control('forward')}>
           <ArrowRight />
         </Icon>
-        <Icon title="Reload site" onClick={() => control('reload')}>
+        <Icon title="Reload site" onClick={reload}>
           {status.loading ? <Spinner /> : <RefreshCw />}
         </Icon>
-        <button className="grow liveAddress" title="Choose preview source" onClick={options}>
-          <Globe />
-          <span>{address?.replace(/^https?:\/\//, '') || 'Starting localhost…'}</span>
-        </button>
-        <Icon
-          title="Copy local address"
-          disabled={!address}
-          onClick={() =>
-            navigator.clipboard.writeText(address).then(
-              () => notice('Address copied.'),
-              () => notice('Could not copy address.')
-            )
-          }
-        >
-          <Copy />
-        </Icon>
-        <Icon
-          title="Inspect element"
-          active={tool === 'element'}
-          disabled={status.loading || !!status.error}
-          onClick={() => tools(tool === 'element' ? '' : 'element')}
-        >
-          <MousePointer2 />
-        </Icon>
-        <Icon
-          title="Preview console"
-          active={tool === 'console'}
-          disabled={status.loading && !status.address}
-          onClick={() => tools(tool === 'console' ? '' : 'console')}
-        >
-          <Terminal />
-        </Icon>
-        <Icon title="Find in preview" active={find} onClick={() => (find ? closeFind() : searching(true))}>
-          <Search />
-        </Icon>
-        <Icon title={expanded ? 'Restore preview' : 'Expand preview'} onClick={() => expand(!expanded)}>
-          {expanded ? <Minimize2 /> : <Maximize2 />}
-        </Icon>
+        <div className="row grow liveLocation">
+          <button className="grow liveAddress" title="Choose preview source" onClick={options}>
+            <Globe />
+            <span>{address?.replace(/^https?:\/\//, '').replace(/\/$/, '') || 'Starting localhost…'}</span>
+          </button>
+          <Icon
+            title="Copy local address"
+            disabled={!address}
+            onClick={() =>
+              navigator.clipboard.writeText(address).then(
+                () => notice('Address copied.'),
+                () => notice('Could not copy address.')
+              )
+            }
+          >
+            <Copy />
+          </Icon>
+        </div>
+        {!live.compact && (
+          <Icon title={expanded ? 'Restore preview' : 'Expand preview'} onClick={() => expand(!expanded)}>
+            {expanded ? <Minimize2 /> : <Maximize2 />}
+          </Icon>
+        )}
         <Icon title="Close website preview" onClick={close}>
           <X />
+        </Icon>
+      </div>
+      <div className="row liveSizes">
+        <div className="row liveDevices" role="group" aria-label="Preview device">
+          {devices.map(([key, label, dimensions, Glyph]) => (
+            <button
+              key={key}
+              title={label + ' · ' + dimensions}
+              aria-label={label}
+              aria-pressed={size === key}
+              onClick={() => {
+                pick(key)
+                rotate(false)
+              }}
+            >
+              <Glyph />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+        <span className="grow" />
+        <small>
+          {width} × {height}
+        </small>
+        <Icon title="Rotate viewport" active={rotated} onClick={() => rotate(!rotated)}>
+          <RotateCw />
         </Icon>
       </div>
       {find && (
@@ -330,17 +476,32 @@ export function PreviewPane({ page, hidden, close, options, notice }) {
           </Icon>
         </div>
       )}
-      <div className="liveCanvas" ref={host}>
-        {status.error ? (
-          <div className="empty">
-            <p>{status.error}</p>
-            <button className="button" onClick={options}>
-              Preview options
-            </button>
+      <div className="liveStage">
+        <div className="liveFrame">
+          <div
+            className="liveCanvas"
+            ref={host}
+            style={{ '--ratio': width / height, '--max': width + 'px' }}
+            hidden={!!status.error}
+          >
+            {status.loading && <Spinner />}
           </div>
-        ) : (
-          status.loading && <Spinner />
-        )}
+          {status.error && (
+            <div className="liveError" role="alert">
+              <CircleAlert />
+              <strong>Preview unavailable</strong>
+              <p>{status.error}</p>
+              <div className="row">
+                <button className="button" onClick={options}>
+                  Change source
+                </button>
+                <button className="button primary" onClick={reload}>
+                  Retry
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
       {tool === 'element' && (
         <ElementDetails
@@ -359,35 +520,32 @@ export function PreviewPane({ page, hidden, close, options, notice }) {
           close={() => tools('')}
         />
       )}
-      <div className="row liveSizes">
-        {devices.map(([key, label, dimensions, Glyph]) => (
-          <button
-            key={key}
-            title={label + ' · ' + dimensions}
-            aria-label={label}
-            aria-pressed={size === key}
-            onClick={() => {
-              pick(key)
-              rotate(false)
-            }}
-          >
-            <Glyph />
-            <span>{label}</span>
-          </button>
-        ))}
-        <Icon title="Rotate viewport" active={rotated} onClick={() => rotate(!rotated)}>
-          <RotateCw />
-        </Icon>
-        <small>
-          {rotated
-            ? devices
-                .find((d) => d[0] === size)[2]
-                .split(' × ')
-                .reverse()
-                .join(' × ')
-            : devices.find((d) => d[0] === size)[2]}
-        </small>
+      <div className="row liveTools">
+        <div className="row liveState" role="status" data-status={statusLabel}>
+          <i />
+          {statusLabel}
+        </div>
         <span className="grow" />
+        <Icon
+          title="Inspect element"
+          active={tool === 'element'}
+          disabled={status.loading || !!status.error}
+          onClick={() => tools(tool === 'element' ? '' : 'element')}
+        >
+          <MousePointer2 />
+        </Icon>
+        <Icon
+          title="Preview console"
+          active={tool === 'console'}
+          disabled={status.loading && !status.address}
+          onClick={() => tools(tool === 'console' ? '' : 'console')}
+        >
+          <Terminal />
+        </Icon>
+        <Icon title="Find in preview" active={find} onClick={() => (find ? closeFind() : searching(true))}>
+          <Search />
+        </Icon>
+        <span className="liveRule" />
         <Capture
           project={project}
           id={key}
@@ -395,13 +553,15 @@ export function PreviewPane({ page, hidden, close, options, notice }) {
           notice={notice}
           disabled={!!status.error || status.loading}
         />
-        <Icon
-          title={automatic ? 'Pause live refresh' : 'Resume live refresh'}
-          active={automatic}
-          onClick={() => toggle(!automatic)}
-        >
-          <Repeat2 />
-        </Icon>
+        {!page.browser && (
+          <Icon
+            title={automatic ? 'Pause live refresh' : 'Resume live refresh'}
+            active={automatic}
+            onClick={() => toggle(!automatic)}
+          >
+            <Repeat2 />
+          </Icon>
+        )}
       </div>
     </section>
   )
@@ -435,9 +595,7 @@ function ElementDetails({ status, pick, insert, close }) {
         {element && (
           <button
             className="button primary"
-            onClick={() =>
-              insert(['Preview element', element.selector, box, style.join('; ')].join('\n'))
-            }
+            onClick={() => insert(['Preview element', element.selector, box, style.join('; ')].join('\n'))}
           >
             Add to draft
           </button>
