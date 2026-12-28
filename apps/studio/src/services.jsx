@@ -4,7 +4,7 @@ import { call, Modal, Spinner, Icon, matches, useLoad } from './ui'
 import { builtins } from './palette.mjs'
 import { AppIcon } from './app-icon'
 import { AppLink } from './app-link'
-import { linkedApp, browserApps } from '../main/shared/apps.cjs'
+import { linkedApp, browserApps, connectionStatus, publicTools } from '../main/shared/apps.cjs'
 export function Connect({ target, close, done }) {
   const [vault, useVault] = useState(false)
   const [type, choose] = useState(target.type === 'stdio' ? 'stdio' : 'http'),
@@ -257,8 +257,7 @@ export function Services({ data, query, usePlugin, connect, refresh, notice, ser
                         {r.chatgpt && 'This session · '}
                         {browserApps[r.app] && 'Chrome · '}
                         {r.account && '@' + r.account + ' · '}
-                        {r.tools.length} tools ·{' '}
-                        {r.disabled ? 'Disabled' : r.connected ? 'Connected' : 'Saved'}
+                        {r.tools.length} tools · {connectionStatus(r)}
                       </button>
                     ) : (
                       <small>{r.description}</small>
@@ -407,7 +406,9 @@ export function Services({ data, query, usePlugin, connect, refresh, notice, ser
                         ? 'Vercel CLI · Teams, projects and deployments'
                         : browserApps[name]
                           ? 'Chrome · Read and search the signed-in page'
-                          : 'Browser sign-in · Provider tools'}
+                          : Object.hasOwn(publicTools, name)
+                            ? 'No sign-in required'
+                            : 'Browser sign-in · Provider tools'}
                   </small>
                 </div>
                 <button

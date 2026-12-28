@@ -109,12 +109,6 @@ const entries = {
 export function pluginWebsite(id) {
   return Object.hasOwn(entries, id) ? entries[id][0][1] : null
 }
-export function pluginAccount(id) {
-  if (!Object.hasOwn(entries, id)) return
-  const [site] = entries[id]
-  if (site === githubSite) return 'GitHub'
-  if (site === figmaSite) return 'Figma'
-}
 export function PluginIcon({ plugin, tile = false }) {
   if (!Object.hasOwn(entries, plugin.id)) {
     const Glyph = plugin.kind === 'skill' ? BookOpen : FileText

@@ -672,7 +672,7 @@ async function liveApps() {
   assert.deepEqual(connected.apps, ['display'])
   const { Connections } = require(path.join(source, 'main/connections.cjs'))
   const saved = new Connections(dir, null, null, {})
-  assert.deepEqual(saved.list()[0].apps, ['display'])
+  assert.deepEqual(saved.list().find((r) => r.id === connected.id).apps, ['display'])
   assert.equal(saved.active.size, 0)
   await draft('/apps')
   await wait(

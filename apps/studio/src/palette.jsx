@@ -18,7 +18,7 @@ import {
 import { call, useLoad, Spinner } from './ui'
 import { rank, builtins } from './palette.mjs'
 import { AppIcon } from './app-icon'
-import { linkedApp, browserApps } from '../main/shared/apps.cjs'
+import { linkedApp, browserApps, publicTools } from '../main/shared/apps.cjs'
 const icons = {
   agent: AtSign,
   chat: MessageSquare,
@@ -93,7 +93,11 @@ export function Palette({
             id: name,
             provider: name,
             name,
-            description: browserApps[name] ? 'Connect in Chrome' : 'Connect in Safari',
+            description: Object.hasOwn(publicTools, name)
+              ? 'Connect without sign-in'
+              : browserApps[name]
+                ? 'Connect in Chrome'
+                : 'Connect in Safari',
           }))
       : []),
     ...(plugins.data || []).map((p) => ({

@@ -1,6 +1,7 @@
 [
   {
     "id": "t3-contribution-triage",
+    "provider": "GitHub",
     "name": "Contribution triage",
     "summary": "Check pull requests against T3’s contribution policy.",
     "source": "T3 Code",
@@ -97,6 +98,7 @@
   },
   {
     "id": "oc-issues",
+    "provider": "GitHub",
     "name": "Find related issues",
     "summary": "Look for matching symptoms and existing GitHub reports.",
     "source": "OpenCode",
@@ -161,6 +163,7 @@
   },
   {
     "id": "oc-pull-request",
+    "provider": "GitHub",
     "name": "Pull request",
     "summary": "Prepare and review GitHub pull requests using OpenCode conventions.",
     "source": "OpenCode",

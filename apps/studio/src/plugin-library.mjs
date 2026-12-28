@@ -89,8 +89,9 @@ export function pluginLibrary({ data, installed, plugins, services, builtins }, 
       ...saved.flatMap((p) => [p.name, p.description, ...(instructions.get(p.id) || [])]),
       ...variants.flatMap((v) => [v.name, v.title, v.description, v.category, v.repo]),
     ])
-    // Saved items stay within reach, then Studio actions and publisher order.
-    card.priority = card.installed ? 0 : plugin || card.provider || account?.available ? 1 : 2
+    // Keep saved connections and imports visible ahead of the bundled guides.
+    if (card.installed) card.priority = plugin?.category && !plugin.provider ? 1 : 0
+    else card.priority = plugin || card.provider || account?.available ? 2 : 3
   }
   return cards.sort((a, b) => a.priority - b.priority)
 }

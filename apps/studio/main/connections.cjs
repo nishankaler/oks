@@ -8,7 +8,7 @@ const { env } = require('./environment.cjs')
 function providerURL(url) {
   return !/(^|\.)chatgpt\.com\.?$/i.test(url.hostname)
 }
-const { providers, browserApps, appName, linkedApp } = require('./shared/apps.cjs')
+const { providers, browserApps, appName, linkedApp, publicApp } = require('./shared/apps.cjs')
 // Match the configured service, even after a rename. Never infer a logo from a user-supplied name.
 const providerOrigins = new Map(Object.entries(providers).map(([name, url]) => [new URL(url).origin, name]))
 // One short-lived loopback receiver per interactive sign-in. Never pass codes to the renderer.
@@ -60,9 +60,10 @@ class Connections {
     this.pending = new Map()
     this.linking = new Map()
   }
-  save() {
-    fs.writeFileSync(this.file + '.tmp', JSON.stringify(this.rows), { mode: 0o600 })
+  save(rows = this.rows) {
+    fs.writeFileSync(this.file + '.tmp', JSON.stringify(rows), { mode: 0o600 })
     fs.renameSync(this.file + '.tmp', this.file)
+    this.rows = rows
   }
   // Import only definitions explicitly saved in this workspace. Starting a
   // server or opening provider sign-in always requires a later user action.
@@ -270,6 +271,7 @@ class Connections {
     if (bearer && /^(openkey_p1|ok_live_p1)\./.test(bearer.trim()))
       throw Error('Use the service provider’s access token.')
     if (row.tokenEnv && !bearer) throw Error('Set ' + row.tokenEnv + ' before launching OpenKey Studio.')
+    const anonymous = publicApp(row) && !row.secret && !row.tokenEnv
     let callback,
       verifier,
       transport,
@@ -281,7 +283,7 @@ class Connections {
     signal.addEventListener('abort', cancel, { once: true })
     try {
       if (row.url) {
-        if (interactive && !bearer) callback = await receiver()
+        if (interactive && !bearer && !anonymous) callback = await receiver()
         signal.throwIfAborted()
         if (callback) {
           if (session.redirect !== callback.url && !session.tokens) delete session.client
@@ -324,15 +326,18 @@ class Connections {
             authorizing = true
           },
         }
-        const options = bearer
-          ? { requestInit: { headers: { Authorization: 'Bearer ' + bearer } } }
-          : { authProvider }
+        const options = anonymous
+          ? {}
+          : bearer
+            ? { requestInit: { headers: { Authorization: 'Bearer ' + bearer } } }
+            : { authProvider }
         makeTransport = () =>
           new StreamableHTTPClientTransport(new URL(row.url), {
             ...options,
             fetch: (url, init) =>
               fetch(url, {
                 ...init,
+                ...(anonymous ? { credentials: 'omit', redirect: 'error' } : {}),
                 ...(session.vaultField ? { redirect: 'error' } : {}),
                 signal: AbortSignal.any(
                   [signInSignal, AbortSignal.timeout(30000), init?.signal].filter(Boolean)
@@ -442,6 +447,8 @@ class Connections {
       await client?.close().catch(() => {})
       signal.throwIfAborted()
       if (['Sign-in cancelled.', 'Sign-in stopped.', 'Sign-in timed out.'].includes(err.message)) throw err
+      if (anonymous)
+        throw Error('Could not reach ' + row.app + '. Try again later or check your connection.')
       if (provider)
         throw Error(
           provider +

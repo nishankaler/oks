@@ -114,6 +114,7 @@ async function test() {
   const data = await studio('library')
   const folder = data.projects.find((p) => p.id === data.current)
   assert.ok(folder.noFolder)
+  const localApps = (await studio('connections')).rows
   fs.writeFileSync(path.join(folder.root, 'AGENTS.md'), 'UNINTENDED_FILE')
   assert.deepEqual(await studio('keys'), [])
   assert.equal(fs.existsSync(path.join(dir, 'chatgpt-profile')), false)
@@ -220,7 +221,7 @@ async function test() {
   await wait(el('.gptSignIn'))
   assert.equal((await studio('chatGPTStatus')).connected, false)
   assert.deepEqual(await studio('keys'), [])
-  assert.deepEqual((await studio('connections')).rows, [])
+  assert.deepEqual((await studio('connections')).rows, localApps)
   assert.ok(!fs.existsSync(path.join(dir, 'chatgpt-enabled')))
   assert.ok(!fs.existsSync(path.join(dir, 'chatgpt-profile', 'fixture-login')))
   assert.equal((await studio('library')).chats.length, 1)

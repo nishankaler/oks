@@ -21,6 +21,20 @@ const providers = {
   Vercel: 'https://mcp.vercel.com',
   Zoom: 'https://mcp.zoom.us/mcp/productivity/streamable',
 }
+// Discovery hints only. Verify the live tool list and schemas on first use.
+const publicTools = {
+  Exa: ['web_search_exa', 'web_fetch_exa'],
+  Firecrawl: ['firecrawl_scrape', 'firecrawl_search', 'firecrawl_parse'],
+  Parallel: ['web_search', 'web_fetch'],
+}
+function publicApp(row) {
+  return Object.hasOwn(publicTools, row.app) && row.url === providers[row.app]
+}
+function connectionStatus(row) {
+  if (row.disabled) return 'Disabled'
+  if (row.connected) return 'Connected'
+  return publicApp(row) ? 'Installed' : 'Saved'
+}
 // Providers without automatic public OAuth registration use a dedicated
 // Chrome profile. The explicit MCP option always uses the original endpoint.
 const browserApps = {
@@ -58,8 +72,8 @@ function requestedApp(text) {
   )
 }
 function appDetail(name) {
-  if (['Exa', 'Firecrawl', 'Parallel'].includes(name))
-    return 'Connect to ' + new URL(providers[name]).hostname + '. Free usage may be limited.'
+  if (Object.hasOwn(publicTools, name))
+    return 'No sign-in required. Free usage at ' + new URL(providers[name]).hostname + ' may be limited.'
   if (browserApps[name])
     return (
       'Sign in to ' +
@@ -74,4 +88,14 @@ function appDetail(name) {
 function linkedApp(row, name) {
   return row.app === name
 }
-module.exports = { linkedApp, providers, browserApps, appName, requestedApp, appDetail }
+module.exports = {
+  linkedApp,
+  providers,
+  publicTools,
+  publicApp,
+  connectionStatus,
+  browserApps,
+  appName,
+  requestedApp,
+  appDetail,
+}

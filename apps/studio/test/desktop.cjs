@@ -9,6 +9,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const { Browsers } = require('../main/control.cjs')
 const { Vault } = require('../main/openkey.cjs')
 const { providers, Connections } = require('../main/connections.cjs')
+const { publicTools } = require('../main/shared/apps.cjs')
 dialog.showErrorBox = (title, message) => {
   console.error(title, message)
   app.exit(1)
@@ -398,6 +399,15 @@ async function test() {
       'document.querySelector(' + JSON.stringify('.marketRow[data-provider="' + name + '"]') + ')'
     await wait(card + '?.querySelector(".appIcon img")?.naturalWidth > 0')
     sources.push(await evaluate(card + '.querySelector(".appIcon img").src'))
+    if (Object.hasOwn(publicTools, name)) {
+      assert.equal(await evaluate(card + '.querySelector(".quickAction").innerText'), 'Use in chat')
+      assert.equal(
+        await evaluate(card + '.querySelector(".connectorMeta").innerText'),
+        'Installed · ' + publicTools[name].length + ' tools'
+      )
+      assert.ok(await evaluate('!' + card + '.querySelector(".appConnect")'))
+      continue
+    }
     const button = card + '.querySelector(".appConnect")'
     assert.ok(await evaluate(button + '.getClientRects().length'))
     await evaluate(card + '.querySelector(".pluginIdentity").click()')
@@ -447,6 +457,7 @@ async function test() {
   await wait(has('Code review'))
   await click('.marketRow[data-instruction="review"] .instructionDetail')
   await wait(has('Review the changed code'))
+  await wait(has('Uninstall'))
   await click('button[title="Close"]')
   await searchPlugins('')
   await evaluate(`(() => {
@@ -471,12 +482,19 @@ async function test() {
   } finally {
     shell.openExternal = originalExternal
   }
+  await wait(has('Uninstall'))
+  await click('.modal .footer .danger')
+  await wait('!document.querySelector(".modal")')
+  await wait(
+    `document.querySelector('.marketRow[data-instruction="t3-t3-workflows"] .instructionDetail')?.innerText === 'View'`
+  )
+  await click('.marketRow[data-instruction="t3-t3-workflows"] .instructionDetail')
   await click('.modal .footer .primary')
   await wait('!document.querySelector(".modal")')
   await wait(
     `document.querySelector('.marketRow[data-instruction="t3-t3-workflows"] .instructionDetail')?.innerText === 'Manage'`
   )
-  console.log('Passed offline T3 guides, source filter, publisher link and installation.')
+  console.log('Passed preinstalled apps and guides, source filter, publisher link and reinstallation.')
   await click('.bottomnav button')
   await wait(has('Computer use'))
   await wait(has('Personalization'))

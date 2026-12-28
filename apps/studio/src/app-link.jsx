@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
-import { appDetail, browserApps } from '../main/shared/apps.cjs'
+import { appDetail, browserApps, publicTools } from '../main/shared/apps.cjs'
 import { AppIcon } from './app-icon'
 import { Spinner, call } from './ui'
 import './app-link.css'
@@ -50,9 +50,11 @@ export function AppLink({ name, close, done, autoStart = false }) {
           <strong>{busy ? 'Connecting to ' + name + '…' : 'Connect ' + name + '?'}</strong>
           <small>
             {busy
-              ? browserApps[name]
-                ? 'Finish signing in through Chrome. Studio will check for your workspace.'
-                : 'Finish signing in through Safari. Studio will verify the connection.'
+              ? Object.hasOwn(publicTools, name)
+                ? 'Checking available tools. No sign-in required.'
+                : browserApps[name]
+                  ? 'Finish signing in through Chrome. Studio will check for your workspace.'
+                  : 'Finish signing in through Safari. Studio will verify the connection.'
               : appDetail(name) + ' Your connection is saved on this Mac.'}
           </small>
         </div>

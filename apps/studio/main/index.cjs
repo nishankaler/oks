@@ -1714,6 +1714,11 @@ else {
       })
       connections.migrate(library)
       integrations = new Integrations(data)
+      try {
+        require('./plugin-defaults.cjs').installDefaults(data, integrations, connections)
+      } catch (error) {
+        console.warn('Could not install bundled plugins.', error.code || error.name)
+      }
       integrations.packs = new (require('./plugin-packs.cjs').PluginPacks)(data)
       tools = new Toolkit(data, connections, integrations)
       tools.computer.invoke = desktopInvoker(computer, windows)

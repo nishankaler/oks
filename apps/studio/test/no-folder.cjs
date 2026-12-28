@@ -223,7 +223,7 @@ async function test() {
   assert.equal(restored.chat(chat.id).project, group.id)
   await wait(el('[title="Fork after this turn"]'))
   assert.equal(await run(el('[title="Undo from this prompt"]') + ' != null'), false)
-  await studio('pluginChange', 'review', true)
+  assert.ok((await studio('plugins')).some((p) => p.id === 'review' && p.installed))
   await set('alternate', 'select[aria-label="Model"]')
   await set('read', 'select[aria-label="File permissions"]')
   await command('plan')

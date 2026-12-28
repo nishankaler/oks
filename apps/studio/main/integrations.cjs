@@ -76,6 +76,7 @@ const catalog = [
   })),
   ...require('./catalog/figma.cjs'),
 ]
+const bundled = new Map(catalog.map((p) => [p.id, p]))
 class Integrations {
   constructor(dir) {
     this.file = path.join(dir, 'studio-plugins.json')
@@ -88,22 +89,23 @@ class Integrations {
   }
   plugins(browse = false) {
     const rows = browse ? catalog : this.installed
+    const installed = new Set(this.installed.map((p) => p.id))
     const plugins = rows.map(({ id, name, summary, category, requires, provider, source }) => ({
       id,
       name,
       summary,
       kind: 'plugin',
-      installed: this.installed.some((p) => p.id === id),
+      installed: installed.has(id),
       category,
       requires,
-      provider,
-      source: source || (catalog.some((p) => p.id === id) ? 'OpenKey Studio' : 'Imported Markdown'),
+      provider: bundled.get(id)?.provider || provider,
+      source: source || (bundled.has(id) ? 'OpenKey Studio' : 'Imported Markdown'),
     }))
     return browse || !this.packs ? plugins : [...plugins, ...this.packs.plugins()]
   }
   details(id) {
     if (this.packs && id.startsWith('pack-')) return this.packs.detail(id)
-    const row = this.installed.find((p) => p.id === id) || catalog.find((p) => p.id === id)
+    const row = this.installed.find((p) => p.id === id) || bundled.get(id)
     if (!row) throw Error('Plugin unavailable. Refresh the list.')
     return row
   }
@@ -135,8 +137,7 @@ class Integrations {
     const row =
       id.startsWith('pack-') && this.packs ? this.packs.detail(id) : this.installed.find((p) => p.id === id)
     if (!row) throw Error('Install this plugin before using it.')
-    if (catalog.some((p) => p.id === id && p.category))
-      return 'Selected plugin ' + row.name + '\n' + row.instructions
+    if (bundled.get(id)?.category) return 'Selected plugin ' + row.name + '\n' + row.instructions
     const end = row.instructions.length > 35000 ? '\n[Instruction truncated at 35,000 characters]' : ''
     return 'Selected plugin ' + row.name + '\n' + row.instructions.slice(0, 35000) + end
   }

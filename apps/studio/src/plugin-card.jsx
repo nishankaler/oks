@@ -1,7 +1,7 @@
 import { PluginIcon, pluginWebsite } from './plugin-icon'
 import { useState } from 'react'
 import { ChevronDown, Check, Globe, Monitor } from 'lucide-react'
-import { appDetail } from '../main/shared/apps.cjs'
+import { appDetail, connectionStatus, publicApp } from '../main/shared/apps.cjs'
 import { ConnectorIcon } from './connector-icon'
 import { AppIcon } from './app-icon'
 
@@ -106,7 +106,7 @@ export function PluginCard({
     pack?.description ||
     tool?.description ||
     plugin?.summary ||
-    (provider && !connection && appDetail(provider.name)) ||
+    (provider && (!connection || publicApp(connection)) && appDetail(provider.name)) ||
     account?.description ||
     listing?.description
   const alternatives = variants
@@ -125,10 +125,7 @@ export function PluginCard({
     listing?.legacy && 'Legacy',
   ].filter(Boolean)
   const item = listing || pack || plugin || account || card
-  const status = (row) =>
-    [row.disabled ? 'Disabled' : row.connected ? 'Connected' : 'Saved', row.tools.length + ' tools'].join(
-      ' · '
-    )
+  const status = (row) => connectionStatus(row) + ' · ' + row.tools.length + ' tools'
   return (
     <article
       className={'marketRow' + (expanded ? ' isOpen' : '')}

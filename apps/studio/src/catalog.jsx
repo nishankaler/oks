@@ -1,4 +1,4 @@
-import { PluginIcon, pluginWebsite, pluginAccount } from './plugin-icon'
+import { PluginIcon, pluginWebsite } from './plugin-icon'
 import { linkedApp } from '../main/shared/apps.cjs'
 import { ToolSets } from './tool-sets'
 import { PluginPacks } from './plugin-packs'
@@ -132,7 +132,7 @@ export function GitHub({ open, notice }) {
 }
 function PluginDetail({ p, close, refresh, usePlugin, notice, services, connect }) {
   const website = pluginWebsite(p.id)
-  const account = p.provider || pluginAccount(p.id)
+  const account = p.provider
   const url = services.data?.providers?.[account]
   const linked = account && services.data?.rows?.find((r) => linkedApp(r, account))
   const [linking, link] = useState(false)

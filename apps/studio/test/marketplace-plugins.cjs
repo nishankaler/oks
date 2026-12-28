@@ -68,6 +68,7 @@ module.exports = async ({
   const { traffic, previous, base, raw, documents, sha } = fixture
   try {
     const baseline = (await studio('pluginPacks', 'list')).length
+    const localApps = (await studio('connections')).rows
     const search = '.pluginControls input[placeholder="Search plugins"]'
     await wait(el('.pluginMarkets .marketRow'))
     assert.equal(await run('document.querySelectorAll(".pluginMarkets .filter input").length'), 1)
@@ -283,7 +284,7 @@ module.exports = async ({
     assert.equal(library.length, baseline + 3)
     assert.equal((await studio('pluginPacks', 'language-servers'))[0].command, 'typescript-language-server')
     assert.equal(library.find((p) => p.catalog?.name === 'fixture-scope').instructions, 1)
-    assert.equal((await studio('connections')).rows.length, 0)
+    assert.deepEqual((await studio('connections')).rows, localApps)
     await set('', search)
     choose(path.join(dir, folder))
     await press('Sources', '.pluginMarkets')
