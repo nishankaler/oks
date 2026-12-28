@@ -3,6 +3,9 @@ import {
   Blocks,
   BookOpen,
   Bot,
+  CircleCheck,
+  CircleAlert,
+  CircleDashed,
   ChevronDown,
   FilePenLine,
   FileText,
@@ -16,6 +19,7 @@ import {
   Terminal,
 } from 'lucide-react'
 import { AppIcon } from './app-icon'
+import { checkUpdate } from './chat-progress.mjs'
 import './chat-activity.css'
 
 const operations = {
@@ -100,6 +104,19 @@ function Changes({ diff }) {
       {added > 0 && <span className="added">+{added}</span>} {removed > 0 && <span>−{removed}</span>}
     </small>
   ) : null
+}
+
+export function CheckUpdate({ item }) {
+  const result = checkUpdate(item)
+  if (!result) return null
+  const Icon =
+    result.tone === 'passed' ? CircleCheck : result.tone === 'failed' ? CircleAlert : CircleDashed
+  return (
+    <div className={'checkUpdate ' + result.tone} role="status" aria-atomic="true">
+      <Icon aria-hidden="true" />
+      <span>{result.text}</span>
+    </div>
+  )
 }
 
 export function ToolActivity({ item, detailed, indicator, approval }) {

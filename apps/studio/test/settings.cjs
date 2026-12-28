@@ -210,6 +210,8 @@ async function run() {
   await input('[aria-label="Speaking rate"]', '225')
   await input('[aria-label="Tool activity"]', 'detailed')
   await click('[aria-label="Group inspections"]')
+  await click('[aria-label="Progress updates"]')
+  await wait('localStorage["studio.progressUpdates"]==="false"')
   await click('[aria-label="Model summaries"]')
   await wait(
     'JSON.parse(localStorage.getItem("studio.prefs")).speechRate===225 && localStorage.showSummaries==="false" && localStorage["studio.grouped"]==="true" && JSON.parse(localStorage["studio.verbosity"])==="detailed"'

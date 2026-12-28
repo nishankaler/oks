@@ -180,6 +180,7 @@ class Engine {
       signal,
       finish,
       steering,
+      updates: options.updates,
       append: options.append,
       emit: options.emit,
       observations: [],
@@ -197,12 +198,12 @@ class Engine {
                 ...available().map((t) => 'studio_' + t.name),
               ],
       }),
-      execute: async (name, input) => {
+      execute: async (name, input, messageID) => {
         signal.throwIfAborted()
         const tools = available()
         if (!tools.some((tool) => tool.name === name))
           throw Error('This tool is not enabled for this chat.')
-        const result = await options.execute(name, input, tools)
+        const result = await options.execute(name, input, tools, messageID)
         if (result.end) {
           run.moved = true
           finish.resolve()

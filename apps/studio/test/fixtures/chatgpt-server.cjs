@@ -166,8 +166,10 @@ module.exports = function runFixture() {
             const target = text.match(/then studio_mcp with server (chatgpt-[a-f0-9-]+)/)
             assert.ok(target)
             assert.ok(p.outputSchema.properties.name.enum.includes('studio_mcp'))
+            assert.ok(p.outputSchema.required.includes('update'))
             answer = {
               name: 'studio_mcp',
+              update: 'I’ll look for the launch note in Studio Notes.',
               payload: JSON.stringify({
                 server: target[1],
                 tool: 'find_notes',
@@ -183,7 +185,13 @@ module.exports = function runFixture() {
           }
           if (p.outputSchema)
             answer = JSON.stringify(
-              typeof answer === 'string' ? { name: 'answer', payload: answer } : answer
+              typeof answer === 'string'
+                ? {
+                    name: 'answer',
+                    payload: answer,
+                    ...(p.outputSchema.properties.update && { update: '' }),
+                  }
+                : answer
             )
           const turn = { id: 'turn-' + threads, status: 'inProgress', items: [] }
           const ids = { threadId: p.threadId, turnId: turn.id }

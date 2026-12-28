@@ -5,14 +5,22 @@ const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
 const { setTimeout: delay } = require('node:timers/promises')
-const { completion } = require('./chat-fixture.cjs')
+const { completion, toolCall } = require('./chat-fixture.cjs')
 const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'studio-activity-')))
 process.env.STUDIO_DATA_DIR = process.env.HOME = dir
 const root = path.join(dir, 'Website')
 fs.mkdirSync(path.join(root, '.agents/skills'), { recursive: true })
 fs.writeFileSync(path.join(root, '.agents/skills/verify.md'), 'Private skill content')
 fs.writeFileSync(path.join(root, 'index.js'), 'const version = 1')
-fs.writeFileSync(path.join(root, 'verify.sh'), 'echo "Checking index.js…"\nsleep 2\necho "Passed"\n')
+fs.writeFileSync(
+  path.join(root, 'verify.test.cjs'),
+  [
+    "const test = require('node:test')",
+    "console.log('Checking index.js…')",
+    "test('entry point loads', () => require('./index.js'))",
+    "test('delayed check', () => require('node:timers/promises').setTimeout(2200))",
+  ].join('\n')
+)
 process.argv.push('--project=' + root)
 const source = process.env.STUDIO_TEST_ASAR || path.resolve(__dirname, '..')
 const { Vault } = require(path.join(source, 'main/openkey.cjs'))
@@ -22,7 +30,10 @@ require(path.join(source, 'main/engine/runtime.cjs'))
 const tools = [
   { studio: 'skill', id: 'Project/.agents/skills/verify.md' },
   { studio: 'read', path: 'index.js' },
-  { studio: 'run', argv: 'sh verify.sh' },
+  {
+    content: 'I found the entry point. I’ll run both checks to verify it loads.',
+    tool_calls: [toolCall({ studio: 'run', argv: 'node --test --test-reporter=tap verify.test.cjs' })],
+  },
 ]
 let requests = 0
 let release
@@ -96,7 +107,7 @@ async function test() {
   }`)
   await wait('!!document.querySelector(\'[title="Send message"]:enabled\')')
   await run('document.querySelector(\'[title="Send message"]\').click()')
-  for (const text of ['Load skill', 'sh verify.sh']) {
+  for (const text of ['Load skill', 'verify.test.cjs']) {
     await wait('document.querySelector(".approval")?.innerText.includes(' + JSON.stringify(text) + ')')
     await run('document.querySelector(".approval .primary").click()')
   }
@@ -104,6 +115,9 @@ async function test() {
     'document.querySelector(".toolActivity.running[open] pre")?.innerText.includes("Checking index.js")'
   )
   const output = await run('document.body.innerText')
+  await wait('document.querySelector(".progressUpdate")?.innerText.includes("I found the entry point.")')
+  await wait('document.querySelector(".checkUpdate.running")?.innerText.includes("Running tests")')
+  assert.equal(await run('document.querySelectorAll(".checkUpdate.passed").length'), 0)
   assert.match(output, /Loaded skill\s+verify/)
   assert.match(output, /Read\s+index.js/)
   assert.equal(
@@ -114,6 +128,7 @@ async function test() {
   assert.equal(requests, 3)
   await shot('Running')
   await wait('document.querySelector(".modelSummary[open]")?.innerText.includes("project requirements.")')
+  await wait('document.querySelector(".checkUpdate.passed")?.innerText === "2 tests passed."')
   assert.match(
     await run('document.querySelector(".modelSummary .activity").innerText'),
     /Thinking\s+Step 4/
@@ -123,14 +138,18 @@ async function test() {
   assert.match(await run('document.body.innerText'), /Exit 0/)
   await shot('Thinking')
   release()
-  await wait('document.querySelector(".agentMsg:not(.live)")?.innerText.includes("The checks passed.")')
+  await wait(
+    'document.querySelector(".agentMsg:not(.live):not(.progressUpdate)")?.innerText.includes("The checks passed.")'
+  )
   await wait('!document.querySelector(".activity, .toolActivity.running, .modelSummary[open]")')
   await run('document.querySelectorAll(".toolActivity summary")[2].click()')
-  await wait('document.querySelector(".toolActivity[open] pre")?.innerText.includes("Passed")')
+  await wait('document.querySelector(".toolActivity[open] pre")?.innerText.includes("# pass 2")')
   await shot('Finished')
   assert.deepEqual(errors, [])
   assert.equal(requests, 4)
-  console.log('Passed idle warmup, command streaming, skills, summaries, approvals and final output.')
+  console.log(
+    'Passed warmup, same-request updates, real Node test counts, skills, summaries, approvals and final output.'
+  )
 }
 require(source + '/main/index.cjs')
 const timer = setTimeout(() => app.exit(1), 45000)

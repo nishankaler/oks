@@ -131,6 +131,7 @@ Type `@` anywhere after a space to search for project files, folders, selected s
 - `/goal` and `/persistent` keep a local objective for follow-ups. Use `/pause`, `/resume` or `/clear` to manage it. A side chat copies completed turns and links back to the main chat.
 - `/status` and `/usage` show reported token usage. `/reasoning` toggles public model summaries when the provider supplies them. Studio never requests private reasoning.
 - **Thinking** appears when Studio sends a model request. The step number and elapsed time update while you wait. Expand a row to inspect a skill, file read, edit, app call or search.
+- **Settings → Chat & voice → Progress updates** shows brief messages from the model alongside tool calls. On multi-step tasks Studio asks for milestones within the existing requests. Models can skip these messages. Studio also shows results from recognized test, build, lint and type-check commands. Test counts come from the runner output. A running count is provisional until the process exits.
 - Foreground commands show a live preview of up to 16 KB of output. When a command finishes, expand its row to review the result and exit code. Failed commands stay expanded.
 
 ## Run an app and preview a website

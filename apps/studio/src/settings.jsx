@@ -144,7 +144,14 @@ const groups = [
         Glyph: MessageCircle,
         title: 'Chat & voice',
         description: 'Customize chat activity, spoken replies and dictation.',
-        topics: ['Tool activity', 'Group inspections', 'Model summaries', 'Speaking rate', 'Dictation'],
+        topics: [
+          'Tool activity',
+          'Progress updates',
+          'Group inspections',
+          'Model summaries',
+          'Speaking rate',
+          'Dictation',
+        ],
         keywords:
           'steps verbosity compact detailed reasoning read aloud speed speech microphone transcription',
       },
@@ -481,7 +488,8 @@ function GitHubAccount() {
 }
 
 function ChatSettings({ keys, prefs, setPrefs, modal }) {
-  const { grouped, group, level, verbosity, summaries, showSummaries, concise } = useChatDisplay()
+  const { grouped, group, level, verbosity, updates, showUpdates, summaries, showSummaries, concise } =
+    useChatDisplay()
   const [media, setMedia] = useStored('mediaModels', {})
   const providers = keys.filter((key) => key.base && ['chat', 'responses'].includes(key.protocol || 'chat'))
   return (
@@ -502,6 +510,12 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
           <option value="detailed">Detailed</option>
         </select>
       </label>
+      <SwitchRow
+        label="Progress updates"
+        description="Show messages between tool calls and live results from tests, builds, type checks and linting."
+        checked={updates}
+        change={showUpdates}
+      />
       <SwitchRow
         label="Group inspections"
         description="Combine consecutive project inspections into one expandable step."

@@ -674,6 +674,14 @@ test('only an explicit screenshot sends pixels once and never stores them in a t
 })
 
 const { toolCall, completion: nativeCompletion } = require('./chat-fixture.cjs')
+test('disabling progress leaves a single normal model request without update instructions', async (t) => {
+  const ctx = await harness(t, ['Done.'])
+  const { turn } = await ctx.send({ progressUpdates: false })
+  assert.equal(turn.status, 'completed')
+  assert.equal(ctx.actions.length, 1)
+  assert.doesNotMatch(ctx.actions[0].messages[0].content, /public progress update/)
+})
+
 function nativeHarness(t, answers, allow) {
   return harness(t, answers, allow, true)
 }
@@ -691,6 +699,7 @@ test('prose and several native calls share one request and return matched result
   assert.ok(first.tools.some((tool) => tool.function.name === 'read'))
   assert.ok(!first.tools.some((tool) => tool.function.name === 'computer'))
   assert.doesNotMatch(first.messages[0].content, /"studio"|ONLY.*JSON/)
+  assert.match(first.messages[0].content, /public progress update in the same response/)
   const [assistant, list, read] = next.messages.slice(-3)
   assert.equal(assistant.content, 'Checking the project.')
   assert.deepEqual(

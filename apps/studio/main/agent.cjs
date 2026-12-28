@@ -7,6 +7,7 @@ const { cwd } = require('./workspaces.cjs')
 const { manageArtifact } = require('./artifacts.cjs')
 const { complete } = require('./models.cjs')
 const { Engine } = require('./engine/index.cjs')
+const { checkKind, testCounts } = require('./shared/checks.cjs')
 const { modelLabel } = require('./model-label.cjs')
 const { profiles, builtin, questions } = require('./profiles.cjs')
 const { searchHistory, batch, symbols } = require('./project.cjs')
@@ -34,7 +35,7 @@ const chatTools = new Set([
 ])
 const limit = 16000
 const { redact: redacted } = require('./stream.cjs')
-const { hasStudioAction } = require('./shared/studio-reply.mjs')
+const { hasStudioAction, messagePosition } = require('./shared/studio-reply.mjs')
 function skillName(id) {
   if (typeof id !== 'string' || !id) return ''
   return redacted(path.basename(id.replace(/\/SKILL\.md$/, ''), '.md')).slice(0, 120)
@@ -395,6 +396,7 @@ class Agent {
       effort = 'default',
       goal = false,
       fast = false,
+      progressUpdates = true,
       autoEdit = false,
       shell = false,
       refs = [],
@@ -499,6 +501,7 @@ class Agent {
       root: folder,
       fullAccess,
       autoEdit: autoEdit === true,
+      progressUpdates: progressUpdates !== false,
       turns,
       text: redacted(text),
       tags,
@@ -527,6 +530,7 @@ class Agent {
     profile,
     shell = false,
     child = false,
+    progressUpdates = true,
     fullAccess = false,
     autoEdit = false,
     signal,
@@ -549,7 +553,7 @@ class Agent {
     const emit = (method, params) => this.emit({ method, params: { threadId, turnId: turn.id, ...params } })
     const append = (item) => {
       if (item.started && item.duration === undefined) item.duration = Date.now() - item.started
-      turn.items.push(item)
+      turn.items.splice(messagePosition(turn.items, item), 0, item)
       emit('item/completed', { item })
     }
     const previous = chat.memoryOff ? [] : turns.slice(chat.compactedThrough || 0)
@@ -608,6 +612,7 @@ class Agent {
           type: 'commandExecution',
           operation: 'shell',
           command: text,
+          check: checkKind(text),
           status: 'inProgress',
         }
         await approve('Local shell · ' + root + '\n\n' + text, true)
@@ -623,6 +628,8 @@ class Agent {
           : item.aggregatedOutput.startsWith('Exit 0')
             ? 'completed'
             : 'failed'
+        if (item.status === 'completed') item.exit = 0
+        if (item.check === 'test') item.tests = testCounts(item.aggregatedOutput)
         append(item)
         signal.throwIfAborted()
         turn.status = item.status
@@ -660,9 +667,13 @@ class Agent {
           status: 'completed',
         })
       }
+      const updates = progressUpdates && !child && (!noFolder || tags.length > 0)
       const guidance = [
         'Permission mode: ' + mode,
         'You are the coding assistant in OpenKey Studio. Use the available functions for actions. Never put tool calls in prose or ask for credentials. Use studio_tools to discover selected apps and studio_connect to request access.',
+        updates
+          ? 'For multi-step work, include a brief public progress update in the same response as your first tool calls and at meaningful milestones. Say what you are doing and why. Share concrete findings, blockers, verified test results and the next step in plain language. Wait for actual results before claiming success. Skip routine narration, private reasoning and updates for simple or output-only requests. Never make extra calls just to give updates.'
+          : '',
         this.instructions ? 'Personal instructions from the user:\n' + this.instructions : '',
         noFolder ? 'This chat has no project folder. Do not inspect files or run shell commands.' : '',
         profile.source
@@ -710,11 +721,12 @@ class Agent {
       ]
         .filter(Boolean)
         .join('\n\n')
-      const execute = async (op, call, tools) => {
+      const execute = async (op, call, tools, messageID) => {
         let result, answerImages, screenshot
         const item = {
           id: randomUUID(),
           type: 'commandExecution',
+          messageID,
           operation: /^[a-z]{1,24}$/.test(op.studio) ? op.studio : 'other',
           started: Date.now(),
           progress: typeof op.progress === 'string' ? redacted(op.progress).slice(0, 200) : undefined,
@@ -1157,12 +1169,13 @@ class Agent {
         approve,
         text: prompt,
         instructions,
+        updates,
         selected: tags.length > 0,
         last: previous.at(-1)?.id,
         tools: () =>
           nativeTools.agentTools(mode, child, tags).filter((t) => !noFolder || chatTools.has(t.name)),
-        execute: async (name, input, tools) => {
-          const outcome = await execute({ ...input, studio: name }, { name, input }, tools)
+        execute: async (name, input, tools, messageID) => {
+          const outcome = await execute({ ...input, studio: name }, { name, input }, tools, messageID)
           const content = [{ type: 'text', text: outcome.result }]
           for (const img of outcome.answerImages || [])
             content.push({

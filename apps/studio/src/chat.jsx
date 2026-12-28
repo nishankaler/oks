@@ -2,7 +2,8 @@ import { ChatModelDetails, ContextLabel, SpecLine } from './model-specs'
 import { PluginIcon } from './plugin-icon'
 import { Markup } from './markup'
 import { ChatGPTPanel } from './chatgpt-account'
-import { ToolActivity, elapsed, phase } from './chat-activity'
+import { CheckUpdate, ToolActivity, elapsed, phase } from './chat-activity'
+import { progressMessages } from './chat-progress.mjs'
 import { ReviewTextFiles } from './text-files.jsx'
 import { readTextFiles } from './text-files.mjs'
 import { promptFromURL } from '../main/prompt-link.cjs'
@@ -14,7 +15,7 @@ import { effortNames, Presets, useChatDisplay, useStored } from './studio'
 import { WelcomeMark } from './logo/WelcomeMark'
 import { nextGreeting, timeOfDay } from './greetings.mjs'
 import { Agents, Jump, WebSearch, Help } from './workflows'
-import { useState, useRef, useEffect, useCallback, useLayoutEffect, memo } from 'react'
+import { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo, memo } from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import {
@@ -153,7 +154,18 @@ function groupItems(items, enabled) {
   }
   return rows
 }
-const Message = memo(function Message({ item, image, command, detailed, thinking, activity, approval }) {
+const Message = memo(function Message({
+  item,
+  image,
+  command,
+  detailed,
+  thinking,
+  activity,
+  approval,
+  interim,
+  check,
+  compact,
+}) {
   const [copied, set] = useState(false)
   if (item.type === 'tasks') return <Tasks entries={item.entries} />
   if (item.type === 'agentMessage' || item.type === 'plan')
@@ -162,7 +174,7 @@ const Message = memo(function Message({ item, image, command, detailed, thinking
         <div
           data-message={item.id}
           dir={markdownProseDirection(item.text)}
-          className={item.live ? 'agentMsg live' : 'agentMsg'}
+          className={item.live ? 'agentMsg live' : interim ? 'agentMsg progressUpdate' : 'agentMsg'}
         >
           {item.live ? (
             <span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.text}</span>
@@ -181,7 +193,7 @@ const Message = memo(function Message({ item, image, command, detailed, thinking
           >
             {copied ? <Check /> : <Clipboard />}
           </Icon>
-          {!item.live && <ReplyControls command={command} text={item.text} />}
+          {!item.live && !interim && <ReplyControls command={command} text={item.text} />}
         </div>
       )
     )
@@ -197,6 +209,7 @@ const Message = memo(function Message({ item, image, command, detailed, thinking
         </p>
       </details>
     )
+  if (compact && check && item.status === 'completed') return <CheckUpdate item={item} />
   return (
     <>
       <ToolActivity
@@ -205,6 +218,7 @@ const Message = memo(function Message({ item, image, command, detailed, thinking
         approval={approval}
         indicator={activity && <Activity session={activity} inline />}
       />
+      {check && !approval && <CheckUpdate item={item} />}
       {item.skipped && <small>No file snapshot for this command.</small>}
       {item.view && (
         <button className="button" onClick={() => command('open-app', item)}>
@@ -416,7 +430,7 @@ export function Chat({
   chooseModel,
   prefs,
 }) {
-  const { grouped, group, level, verbosity, summaries, showSummaries, concise, hideTools } =
+  const { grouped, group, level, verbosity, updates, summaries, showSummaries, concise, hideTools } =
     useChatDisplay()
   const messageCommand = useMessageAction(command)
   const reuseMessage = useMessageAction(reuse)
@@ -541,6 +555,7 @@ export function Chat({
   const [depth, unpack] = useState(70)
   const [foldPaste, collapse] = useState(false)
   const first = Math.max(0, session.items.length - depth)
+  const interim = useMemo(() => progressMessages(session.items, first), [session.items, first])
   const loadingPage = useRef(false)
   useEffect(() => {
     if (!active || running || first < 1 || dialog) return
@@ -842,6 +857,7 @@ export function Chat({
         profile: agent,
         effort,
         fast,
+        progressUpdates: updates,
         accessToken: fullAccess ? grant.token : undefined,
         autoEdit: !fullAccess && autoEdit && !shell && mode === 'edit' && !currentAgent?.readOnly,
         shell,
@@ -1208,10 +1224,12 @@ export function Chat({
               session.items
                 .slice(first)
                 .filter((item) => !item.cold)
+                .filter((item) => updates || !interim.has(item.id))
                 .filter((item) => summaries || item.type !== 'summary')
                 .filter(
                   (item) =>
                     !concise ||
+                    (updates && item.check) ||
                     !['command', 'tool', 'browser', 'computer'].includes(item.type) ||
                     item.child ||
                     item.status !== 'completed'
@@ -1242,6 +1260,9 @@ export function Chat({
                   key={item.id}
                   item={item}
                   detailed={level === 'detailed'}
+                  interim={interim.has(item.id)}
+                  check={updates && item.check}
+                  compact={concise}
                   thinking={thinking && item === last ? session : null}
                   activity={inline && item === last ? session : null}
                   approval={!!request && item === last && item.live}

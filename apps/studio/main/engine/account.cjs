@@ -1,5 +1,7 @@
 const { randomUUID } = require('node:crypto')
 const { publicSummary } = require('./summary.cjs')
+const { redact } = require('../stream.cjs')
+const { hasStudioAction } = require('../shared/studio-reply.mjs')
 
 // The optional account transport accepts a constrained final message. Map it
 // to one OpenCode call. Only OpenCode can dispatch it and request permissions.
@@ -12,16 +14,21 @@ async function accountReply(run, body, res, signal) {
       type: 'object',
       properties: {
         name: { type: 'string', enum: ['answer', ...names] },
+        ...(run.updates && { update: { type: 'string' } }),
         payload: { type: 'string' },
       },
-      required: ['name', 'payload'],
+      required: run.updates ? ['name', 'update', 'payload'] : ['name', 'payload'],
       additionalProperties: false,
     }
     body.toolInstructions = [
       'Return name "answer" and the response as payload, or select one function and supply its arguments as a JSON object encoded in payload.',
+      run.updates &&
+        'Use update for a short, public progress sentence alongside a function call at a meaningful milestone. Leave it empty for routine calls and answers.',
       'OpenCode dispatches the chosen function after permission checks. Never put a call in the answer.',
       JSON.stringify(schema),
-    ].join('\n')
+    ]
+      .filter(Boolean)
+      .join('\n')
   }
   const summary = publicSummary(run)
   const reply = await run.pair.runChatGPT(
@@ -40,13 +47,15 @@ async function accountReply(run, body, res, signal) {
     delta.content = 'Pending action canceled after your update.'
   else {
     try {
-      const { name, payload } = JSON.parse(reply)
+      const { name, payload, update } = JSON.parse(reply)
       if (typeof payload !== 'string') throw Error()
       if (name === 'answer') delta.content = payload
       else {
         const input = JSON.parse(payload)
         if (!names.includes(name) || !input || Array.isArray(input) || typeof input !== 'object')
           throw Error()
+        if (run.updates && typeof update === 'string' && update.trim() && !hasStudioAction(update))
+          delta.content = redact(update.trim()).slice(0, 600)
         delta.tool_calls = [
           {
             index: 0,

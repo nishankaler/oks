@@ -3,6 +3,7 @@ const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { setTimeout: delay } = require('node:timers/promises')
 const { publicDelta, redact } = require('../stream.cjs')
+const { checkKind, testCounts } = require('../shared/checks.cjs')
 const { usageContext } = require('../shared/model-specs.cjs')
 
 // One event subscription per server, even when multiple chats are running.
@@ -133,7 +134,12 @@ function receiveEvents({
         emit('studio/progress', { message: 'Thinking' })
         break
       case 'session.text.started': {
-        const item = { id: randomUUID(), type: 'agentMessage', text: '' }
+        const item = {
+          id: randomUUID(),
+          type: 'agentMessage',
+          messageID: data.assistantMessageID,
+          text: '',
+        }
         emit('item/started', { item })
         messages.set(key, {
           item,
@@ -145,7 +151,11 @@ function receiveEvents({
         messages.get(key)?.write(data.delta)
         break
       case 'session.text.ended': {
-        const item = messages.get(key)?.item || { id: randomUUID(), type: 'agentMessage' }
+        const item = messages.get(key)?.item || {
+          id: randomUUID(),
+          type: 'agentMessage',
+          messageID: data.assistantMessageID,
+        }
         if (data.text.trim()) append({ ...item, text: redact(data.text) })
         else emit('item/discarded', { itemId: item.id })
         messages.delete(key)
@@ -158,6 +168,7 @@ function receiveEvents({
           break
         tools.set(data.id, {
           id: randomUUID(),
+          messageID: data.assistantMessageID,
           type: 'commandExecution',
           operation: data.name,
           started: Date.now(),
@@ -172,6 +183,7 @@ function receiveEvents({
           .filter((value) => typeof value === 'string' && value)
           .join(' · ')
         item.command = redact([item.operation, target].filter(Boolean).join(' · ')).slice(0, 2000)
+        if (item.operation === 'shell') item.check = checkKind(input.command)
         if (item.operation === 'shell' && typeof input.workdir === 'string')
           item.workdir = redact(input.workdir).slice(0, 500)
         emit('item/started', { item: { ...item } })
@@ -208,6 +220,8 @@ function receiveEvents({
             .join('\n') ||
           ''
         const files = data.metadata?.files
+        if (item.check === 'test' && !item.background && Number.isInteger(item.exit))
+          item.tests = testCounts(output)
         if (!data.error && files?.length && ['edit', 'write', 'patch'].includes(item.operation)) {
           const before = edits.get(data.id) || []
           const changes = files.map((file) => ({
@@ -226,7 +240,10 @@ function receiveEvents({
         append({
           ...item,
           status:
-            data.error || item.exit || (item.operation === 'shell' && data.metadata?.signal)
+            type === 'session.tool.failed' ||
+            data.error ||
+            item.exit ||
+            (item.operation === 'shell' && data.metadata?.signal)
               ? 'failed'
               : 'completed',
           aggregatedOutput: redact(output).slice(0, 16000),

@@ -1,4 +1,4 @@
-import { hasStudioAction } from '../main/shared/studio-reply.mjs'
+import { hasStudioAction, messagePosition } from '../main/shared/studio-reply.mjs'
 
 function clean(item) {
   switch (item.type) {
@@ -19,12 +19,15 @@ function clean(item) {
     case 'summary':
     case 'agentMessage':
       if (hasStudioAction(item.text)) return null
-      return { id: item.id, type: item.type, text: item.text }
+      return { id: item.id, type: item.type, text: item.text, messageID: item.messageID }
     case 'commandExecution':
       return {
         id: item.id,
         type: item.toolType || 'command',
         operation: item.operation,
+        messageID: item.messageID,
+        check: item.check,
+        tests: item.tests,
         duration: item.duration,
         exit: item.exit,
         background: item.background,
@@ -45,6 +48,7 @@ function clean(item) {
       return {
         id: item.id,
         type: 'file',
+        messageID: item.messageID,
         operation: item.operation,
         duration: item.duration,
         progress: item.progress,
@@ -59,7 +63,7 @@ function clean(item) {
 function upsert(items, item) {
   if (!item) return items
   const i = items.findLastIndex((row) => row.id === item.id)
-  if (i === -1) return [...items, item]
+  if (i === -1) return items.toSpliced(messagePosition(items, item), 0, item)
   return items.with(i, item)
 }
 export const blank = { items: [], requests: [], busy: false }

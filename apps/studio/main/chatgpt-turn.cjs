@@ -11,6 +11,7 @@ function prepare(chat, row) {
     if (message.role === 'assistant' && message.tool_calls?.length) {
       history.push({
         role: 'assistant',
+        ...(typeof message.content === 'string' && message.content && { content: redact(message.content) }),
         calls: message.tool_calls.map((call) => ({
           name: call.function.name,
           arguments: redact(call.function.arguments),

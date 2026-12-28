@@ -176,6 +176,7 @@ async function test() {
   await wait(el('.chips button'))
   await send('Find my launch note')
   await wait(el('.approval .primary'))
+  await wait(el('.progressUpdate') + '?.innerText.includes("I’ll look for the launch note")')
   const trace = () => fs.readFileSync(path.join(dir, 'chatgpt-profile', 'trace.log'), 'utf8')
   assert.doesNotMatch(trace(), /mcpServer\/tool\/call/)
   await click('.approval .primary')

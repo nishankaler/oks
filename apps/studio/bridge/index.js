@@ -43,7 +43,12 @@ export default {
           input: tool.inputSchema,
           options: { codemode: false },
           execute(input, context) {
-            return call('/tool', context.sessionID, { name: tool.name, input }, context.signal)
+            return call(
+              '/tool',
+              context.sessionID,
+              { name: tool.name, input, messageID: context.messageID },
+              context.signal
+            )
           },
         })
       }

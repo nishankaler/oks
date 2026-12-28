@@ -34,6 +34,7 @@ export function useStored(key, fallback) {
 // Share the existing chat preferences with Settings, including the two older, unprefixed keys.
 export function useChatDisplay() {
   const [grouped, group] = useStored('grouped', false)
+  const [updates, showUpdates] = useStored('progressUpdates', true)
   const [level, setLevel] = useStored('verbosity', 'normal')
   const [summaries, setSummaries] = useState(() => localStorage.getItem('showSummaries') !== 'false')
   const [concise, setConcise] = useState(() => localStorage.getItem('compactView') === 'true')
@@ -49,7 +50,7 @@ export function useChatDisplay() {
     setLevel(value)
     hideTools(value === 'compact')
   }
-  return { grouped, group, level, verbosity, summaries, showSummaries, concise, hideTools }
+  return { grouped, group, level, verbosity, updates, showUpdates, summaries, showSummaries, concise, hideTools }
 }
 export function HistoryList({ kind, rows, projects, sessions, close, select, mark }) {
   const [query, filter] = useState('')

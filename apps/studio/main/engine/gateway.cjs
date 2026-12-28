@@ -127,7 +127,7 @@ async function gateway(active) {
       res.setHeader('content-type', 'application/json')
       if (req.url === '/context') return res.end(JSON.stringify(run.context()))
       if (req.url === '/tool') {
-        const result = await run.execute(body.name, body.input)
+        const result = await run.execute(body.name, body.input, body.messageID)
         return res.end(JSON.stringify(result))
       }
       res.writeHead(404).end()

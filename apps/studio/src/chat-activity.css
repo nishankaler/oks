@@ -2,6 +2,35 @@
   margin: 3px 0;
   font-variant-numeric: tabular-nums;
 }
+.messages .checkUpdate {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 6px 0 14px;
+  font-size: 14px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+.checkUpdate svg {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  align-self: flex-start;
+  margin-top: 3px;
+  color: var(--secondary);
+}
+.checkUpdate.passed svg {
+  color: var(--green);
+}
+.checkUpdate.failed svg {
+  color: var(--red);
+}
+.messages .agentMsg.progressUpdate {
+  margin: 16px 0 8px;
+}
+.messages .progressUpdate .icon {
+  display: none;
+}
 .toolActivity .toolHeader {
   min-height: 29px;
   display: flex;
