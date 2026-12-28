@@ -1,0 +1,91 @@
+.modal:has(> .codeContext) {
+  width: min(820px, 94vw);
+}
+
+.codeContext {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.codeContext .contextMatches {
+  max-height: min(49vh, 560px);
+  display: grid;
+  gap: 10px;
+  scrollbar-gutter: stable;
+}
+
+.contextMatches article {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  min-width: 0;
+  padding: 10px 12px;
+}
+
+.contextMatches .included {
+  border-color: var(--secondary);
+}
+
+.modal .contextMatches label {
+  flex: 1;
+  min-width: 0;
+  flex-direction: row;
+  align-items: center;
+  font-weight: 550;
+  cursor: pointer;
+  margin: 0;
+}
+
+.contextMatches label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.contextMatches pre {
+  overflow: auto;
+  user-select: text;
+  tab-size: 2;
+  line-height: 1.6;
+  border-radius: 7px;
+  padding-block: 6px;
+  margin-block: 9px;
+  background: var(--soft);
+}
+
+.contextMatches pre > span {
+  display: block;
+  min-width: 100%;
+  width: max-content;
+  padding-right: 10px;
+}
+
+.contextMatches pre b {
+  display: inline-block;
+  width: 5ch;
+  margin-right: 1.5ch;
+  text-align: right;
+  font-weight: 400;
+  color: var(--secondary);
+  user-select: none;
+}
+
+.contextMatches .matchLine {
+  background: var(--selected);
+  box-shadow: inset 2px 0 var(--green);
+}
+
+.contextMatches small {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 560px) {
+  .modal:has(> .codeContext) {
+    padding-inline: 14px;
+  }
+
+  .codeContext .contextMatches {
+    max-height: 40vh;
+  }
+}

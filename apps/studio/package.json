@@ -1,0 +1,59 @@
+{
+  "name": "openkey-studio",
+  "productName": "OpenKey Studio",
+  "studioBundleId": "site.openkey.studio.desktop",
+  "version": "0.8.3",
+  "private": true,
+  "description": "OpenKey Studio, an OpenCode desktop workspace for OpenKey",
+  "main": "main/index.cjs",
+  "scripts": {
+    "build": "node scripts/build.cjs",
+    "start": "npm run build && electron .",
+    "test": "node --test test/*.test.cjs",
+    "test:workbench": "npm run build && electron test/workbench.cjs",
+    "test:marketplace": "npm run build && electron test/marketplace.cjs",
+    "test:settings": "npm run build && electron test/settings.cjs",
+    "test:desktop": "npm run build && electron test/desktop.cjs",
+    "test:reopen": "npm run build && electron test/reopen.cjs",
+    "test:development": "npm run build && electron test/development.cjs",
+    "test:transport": "electron test/openkey-transport.cjs",
+    "test:browser": "electron test/browser-controls.cjs",
+    "test:native": "npm run build && node --test test/native.cjs",
+    "package": "npm run build && node scripts/package.cjs",
+    "test:chat": "npm run build && electron test/no-folder.cjs",
+    "test:chatgpt": "npm run build && electron test/chatgpt.cjs",
+    "test:workspace": "npm run build && electron test/workspace.cjs",
+    "build:engine": "node scripts/engine.cjs",
+    "bundle": "npm run build && node scripts/package.cjs --app"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "@jitl/quickjs-singlefile-cjs-release-sync": "0.32.0",
+    "@resvg/resvg-js": "2.6.2",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "electron": "45.8.2",
+    "esbuild": "0.28.2",
+    "lucide-react": "1.96.0",
+    "node-api-headers": "1.9.0",
+    "prettier": "3.10.3",
+    "puppeteer-core": "24.43.1",
+    "qrcode-generator": "1.4.4",
+    "quickjs-emscripten-core": "0.32.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@opencode/ai": "2.6.7",
+    "ajv": "8.21.0",
+    "node-pty": "1.1.0"
+  },
+  "optionalDependencies": {
+    "@vercel/vc-native-darwin-arm64": "69.10.0",
+    "@vercel/vc-native-darwin-x64": "69.10.0"
+  },
+  "openCodeVersion": "2.6.7"
+}

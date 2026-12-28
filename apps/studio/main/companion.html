@@ -1,0 +1,558 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>Studio Companion</title>
+    <style nonce="COMPANION_NONCE">
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color-scheme: light dark;
+        --bg: light-dark(#fff, #000);
+        --edge: light-dark(#e8e8e7, #2b2b2b);
+        --fg: light-dark(#222, #eee);
+        --sub: light-dark(#767676, #b5b5b5);
+        --tint: light-dark(#f4f4f4, #171717);
+        --accent: light-dark(#137e51, #84dab0);
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          15px/1.5 -apple-system,
+          BlinkMacSystemFont,
+          system-ui,
+          sans-serif;
+      }
+      button,
+      textarea {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        background: none;
+        border: 0;
+        border-radius: 10px;
+        padding: 9px 13px;
+        cursor: pointer;
+        min-height: 42px;
+      }
+      button:hover,
+      button.selected {
+        background: var(--tint);
+      }
+      button:disabled {
+        opacity: 0.5;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      header,
+      .bar,
+      footer {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      header {
+        padding: calc(12px + env(safe-area-inset-top)) 16px 12px;
+        border-bottom: 1px solid var(--edge);
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: 16px;
+      }
+      h2 {
+        font-size: 20px;
+        letter-spacing: -0.5px;
+        font-weight: 600;
+      }
+      small,
+      footer {
+        color: var(--sub);
+        font-size: 13px;
+      }
+      .flex {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .primary,
+      .primary:hover {
+        background: var(--fg);
+        color: var(--bg);
+        font-weight: 550;
+      }
+      #app {
+        height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        max-width: 1450px;
+        margin: auto;
+      }
+      #lock {
+        text-align: center;
+        max-width: 400px;
+        padding: 14vh 24px 30px;
+        margin: 0 auto;
+      }
+      #lock .mark {
+        width: 48px;
+        height: 48px;
+        margin: 0 auto 24px;
+      }
+      #lock p {
+        color: var(--sub);
+        margin: 14px auto;
+      }
+      #pin {
+        font:
+          600 35px ui-monospace,
+          monospace;
+        letter-spacing: 7px;
+        margin: 16px 0;
+      }
+      .mark {
+        width: 31px;
+        height: 31px;
+        display: block;
+        flex: none;
+      }
+      main {
+        display: grid;
+        grid-template-columns: 310px 1fr;
+        min-height: 0;
+        flex: 1;
+      }
+      nav {
+        border-right: 1px solid var(--edge);
+        padding: 12px;
+        min-height: 0;
+        overflow: auto;
+      }
+      nav > div:first-child {
+        padding: 10px 8px 16px;
+      }
+      #list button {
+        width: 100%;
+        text-align: left;
+        display: block;
+        overflow: hidden;
+        margin-bottom: 4px;
+      }
+      #list span {
+        display: block;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-weight: 500;
+      }
+      .live {
+        color: var(--accent);
+      }
+      article {
+        min-width: 0;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      article .bar {
+        padding: 11px 18px;
+        border-bottom: 1px solid var(--edge);
+        min-height: 62px;
+      }
+      #messages {
+        overflow-y: auto;
+        flex: 1;
+        overscroll-behavior: contain;
+        padding: 20px clamp(14px, 5vw, 72px);
+      }
+      #messages p {
+        margin: 0 auto 25px;
+        max-width: 780px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        line-height: 1.65;
+      }
+      #messages .user {
+        max-width: min(80%, 650px);
+        width: fit-content;
+        margin-right: 0;
+        border-radius: 18px;
+        padding: 11px 15px;
+        background: var(--tint);
+      }
+      #messages .hint {
+        color: var(--sub);
+        text-align: center;
+        margin: 15vh auto;
+      }
+      #back {
+        display: none;
+      }
+      #composer {
+        margin: 10px auto max(14px, env(safe-area-inset-bottom));
+        padding: 12px;
+        border-radius: 21px;
+        border: 1px solid var(--edge);
+        width: min(95%, 710px);
+      }
+      textarea {
+        resize: vertical;
+        background: none;
+        border: 0;
+        width: 100%;
+        min-height: 84px;
+        font-size: 16px;
+      }
+      #composer .bar {
+        border: 0;
+        padding: 0;
+        min-height: 0;
+      }
+      footer {
+        padding: 8px 14px max(10px, env(safe-area-inset-bottom));
+        border-top: 1px solid var(--edge);
+      }
+      footer button {
+        padding: 0;
+        min-height: 32px;
+      }
+      #problem {
+        padding: 8px 15px;
+        overflow-wrap: anywhere;
+      }
+      @media (max-width: 710px) {
+        main {
+          display: block;
+        }
+        article,
+        nav {
+          height: 100%;
+          border: 0;
+        }
+        main:not(.detail) article,
+        main.detail nav {
+          display: none;
+        }
+        #back {
+          display: block;
+        }
+        article .bar {
+          padding: 8px;
+        }
+        header {
+          padding-inline: 10px;
+        }
+        #messages {
+          padding: 14px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <section id="lock">
+        <svg viewBox="0 0 36 36" class="mark" aria-hidden="true"><g id="dots" fill="currentColor"></g></svg>
+        <h2 id="headline">Studio Companion</h2>
+        <p id="intro">Connecting to your Mac…</p>
+        <div id="pin"></div>
+        <button id="pair" hidden class="primary">Request Access</button>
+      </section>
+      <header hidden id="header">
+        <h1 class="flex" id="title">Studio</h1>
+        <button id="notify">Alerts</button><button id="leave">Disconnect</button>
+      </header>
+      <main hidden id="panes">
+        <nav>
+          <div class="bar">
+            <strong class="flex">Chats</strong><button id="ask" hidden class="primary">+ Ask</button>
+          </div>
+          <div id="list"></div>
+        </nav>
+        <article>
+          <div class="bar">
+            <button id="back">‹ Chats</button><strong class="flex" id="subject">Activity</strong
+            ><small id="activity"></small>
+          </div>
+          <div id="messages"></div>
+          <div id="composer" hidden>
+            <textarea
+              aria-label="Question"
+              placeholder="Ask about this project…"
+              maxlength="6000"
+            ></textarea>
+            <div class="bar">
+              <small class="flex" id="budget"></small><button id="send" class="primary">Ask</button>
+            </div>
+          </div>
+          <small id="problem" role="alert"></small>
+        </article>
+      </main>
+      <footer id="foot" hidden><span class="flex" id="stats"></span><span id="sync"></span></footer>
+    </div>
+    <script nonce="COMPANION_NONCE">
+      const $ = (id) => document.getElementById(id)
+      const node = (tag, text, cls = '') => {
+        const item = document.createElement(tag)
+        item.textContent = text
+        item.className = cls
+        return item
+      }
+      for (let i = 0; i < 18; i++) {
+        const angle = (i * Math.PI) / 9
+        const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle')
+        dot.setAttribute('cx', 18 + 14 * Math.cos(angle))
+        dot.setAttribute('cy', 18 + 14 * Math.sin(angle))
+        dot.setAttribute('r', 1.94)
+        $('dots').append(dot)
+      }
+      let invitation = location.hash.slice(1),
+        session = invitation ? '' : sessionStorage.getItem('companion'),
+        current = '',
+        pairing = false,
+        asking = false,
+        previous = [],
+        alerts = false,
+        busy = false,
+        posting = false,
+        rendered = '',
+        listKey = '',
+        generation = 0
+      history.replaceState(null, '', '/')
+      const input = document.querySelector('textarea')
+      function lock(text, code = '') {
+        $('lock').hidden = false
+        for (const section of ['header', 'panes', 'foot']) $(section).hidden = true
+        $('intro').textContent = text
+        $('pin').textContent = code
+        $('pair').hidden = !invitation || pairing
+      }
+      function clear() {
+        generation++
+        sessionStorage.removeItem('companion')
+        invitation = session = current = ''
+        $('messages').replaceChildren()
+        $('list').replaceChildren()
+        input.value = ''
+        $('subject').textContent = ''
+        $('title').textContent = ''
+        $('stats').textContent = ''
+        $('budget').textContent = ''
+        previous = []
+        lock('Disconnected. Pair again from Settings → Studio Companion on your Mac.')
+      }
+      async function request(path, body = {}, key = session) {
+        const r = await fetch('/' + path, {
+          method: 'POST',
+          credentials: 'omit',
+          redirect: 'error',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(9000),
+        })
+        if (r.status === 403 || r.status === 410) {
+          clear()
+          return
+        }
+        if (!r.ok)
+          throw Error(
+            r.status === 409
+              ? 'Wait for the current answer or check access on your Mac.'
+              : 'Could not reach Studio. Check your connection.'
+          )
+        return r.json()
+      }
+      $('pair').onclick = async () => {
+        if (pairing || !invitation) return
+        pairing = true
+        $('pair').disabled = true
+        try {
+          const result = await request(
+            'pair',
+            {
+              name: /iPhone|iPad/.test(navigator.userAgent)
+                ? 'iOS browser'
+                : /Android/.test(navigator.userAgent)
+                  ? 'Android browser'
+                  : 'Web browser',
+            },
+            invitation
+          )
+          if (!result) return
+          session = result.session
+          sessionStorage.setItem('companion', session)
+          invitation = ''
+          lock('Match this code in Studio Companion on your Mac, then approve this browser.', result.code)
+        } catch (e) {
+          lock(e.message)
+        } finally {
+          pairing = false
+          $('pair').disabled = false
+          $('pair').hidden = !invitation
+        }
+      }
+      function open(id, write = false) {
+        current = id
+        asking = write
+        generation++
+        $('panes').classList.add('detail')
+        $('messages').replaceChildren()
+        rendered = ''
+        $('subject').textContent = write ? 'New Question' : 'Loading…'
+        $('activity').textContent = ''
+        $('problem').textContent = ''
+        $('composer').hidden = !write
+        if (write) input.focus()
+      }
+      $('back').onclick = () => {
+        $('panes').classList.remove('detail')
+        current = ''
+        asking = false
+        generation++
+        $('composer').hidden = true
+      }
+      $('ask').onclick = () => open('', true)
+      $('leave').onclick = () => {
+        request('disconnect').catch(() => {})
+        clear()
+      }
+      $('notify').hidden = !('Notification' in window)
+      $('notify').onclick = async () => {
+        alerts = !alerts && (await Notification.requestPermission()) === 'granted'
+        $('notify').textContent = alerts ? 'Alerts On' : 'Alerts Off'
+      }
+      $('send').onclick = async () => {
+        const text = input.value.trim()
+        if (!text || posting) return
+        posting = true
+        $('send').disabled = true
+        $('problem').textContent = ''
+        try {
+          const r = await request('ask', { text })
+          if (r && session) {
+            input.value = ''
+            open(r.id)
+          }
+        } catch (e) {
+          $('problem').textContent = e.message
+        } finally {
+          posting = false
+          $('send').disabled = false
+        }
+      }
+      function render(s) {
+        $('lock').hidden = true
+        for (const section of ['header', 'panes', 'foot']) $(section).hidden = false
+        $('title').textContent = s.project
+        $('sync').textContent = 'Live'
+        $('stats').textContent =
+          s.chats.filter((c) => c.busy).length +
+          ' running · ' +
+          s.chats.filter((c) => c.attention).length +
+          ' need input · Ends ' +
+          new Date(s.expires).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+        $('ask').hidden = !s.remaining
+        $('budget').textContent = s.model
+          ? s.model + ' · Read Only · ' + s.remaining + ' left'
+          : 'View Only'
+        for (const row of s.chats) {
+          const old = previous.find((r) => r.id === row.id)
+          if (alerts && old && ((!old.attention && row.attention) || (old.busy && !row.busy)))
+            try {
+              new Notification('OpenKey Studio', {
+                body: row.attention ? 'A chat needs your input on your Mac.' : 'A reply finished.',
+              })
+            } catch {}
+        }
+        previous = s.chats
+        const key = JSON.stringify([s.chats, current])
+        if (key !== listKey) {
+          listKey = key
+          $('list').replaceChildren(
+            ...s.chats.map((c) => {
+              const b = node('button', '', current === c.id ? 'selected' : '')
+              b.append(
+                node('span', c.title),
+                node(
+                  'small',
+                  c.attention
+                    ? 'Needs input on Mac'
+                    : c.busy
+                      ? 'Working…'
+                      : new Date(c.updated).toLocaleString(),
+                  c.attention || c.busy ? 'live' : ''
+                )
+              )
+              b.onclick = () => open(c.id)
+              return b
+            })
+          )
+          if (!s.chats.length) $('list').append(node('small', 'No active chats'))
+        }
+        const row = s.chats.find((c) => c.id === s.selected)
+        $('subject').textContent = asking ? 'New Question' : row?.title || 'Studio Companion'
+        $('activity').textContent = row?.busy ? 'Working…' : ''
+        $('composer').hidden = !asking
+        const hash = JSON.stringify([s.messages, s.selected, asking])
+        if (hash !== rendered) {
+          const el = $('messages')
+          const follow = !rendered || el.scrollHeight - el.scrollTop - el.clientHeight < 90
+          rendered = hash
+          el.replaceChildren(...s.messages.map((m) => node('p', m.text, m.user ? 'user' : 'answer')))
+          if (!s.messages.length)
+            el.append(
+              node(
+                'p',
+                asking
+                  ? 'Each question starts a fresh chat. The selected model can inspect this project and may charge for usage.'
+                  : row
+                    ? 'No messages yet.'
+                    : 'Choose a chat to see the latest messages.',
+                'hint'
+              )
+            )
+          if (follow) el.scrollTop = el.scrollHeight
+        }
+      }
+      async function refresh() {
+        if (!session || busy) return
+        busy = true
+        const version = generation
+        try {
+          const result = await request('state', { id: current })
+          if (version !== generation || !session || !result) return
+          if (result.code)
+            lock('Match this code in Studio Companion on your Mac, then approve this browser.', result.code)
+          else render(result)
+        } catch (e) {
+          if (version !== generation || !session) return
+          $('messages').replaceChildren()
+          $('list').replaceChildren()
+          rendered = listKey = ''
+          lock('Reconnecting to Studio… ' + e.message)
+        } finally {
+          busy = false
+        }
+      }
+      if (!session)
+        lock(
+          invitation
+            ? 'Request access, then confirm the matching code on your Mac.'
+            : 'Open Studio Companion in Settings on your Mac to create an invitation.'
+        )
+      refresh()
+      setInterval(refresh, 1300)
+    </script>
+  </body>
+</html>

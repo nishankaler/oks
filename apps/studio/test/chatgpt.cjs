@@ -1,0 +1,245 @@
+// A fresh Electron profile and a local JSONL fixture exercise the actual composer,
+// account, plugin directory and approval path without logging in or spending usage.
+const { app, dialog, shell, nativeTheme } = require('electron')
+const fs = require('node:fs')
+const path = require('node:path')
+const os = require('node:os')
+const assert = require('node:assert/strict')
+const { setTimeout: delay } = require('node:timers/promises')
+const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'studio-plan-')))
+process.env.STUDIO_DATA_DIR = dir
+process.env.HOME = dir
+process.env.OPENAI_API_KEY = 'fixture-only'
+app.commandLine.appendSwitch('disable-gpu-shader-disk-cache')
+const source = process.env.STUDIO_TEST_ASAR || path.resolve(__dirname, '..')
+const executable = path.join(dir, 'fixture-codex')
+const node =
+  process.env.npm_node_execpath ||
+  require('node:child_process').execFileSync('/usr/bin/which', ['node'], { encoding: 'utf8' }).trim()
+fs.writeFileSync(
+  executable,
+  '#!' + node + '\n(' + require('./fixtures/chatgpt-server.cjs').toString() + ')()\n',
+  { mode: 0o700 }
+)
+require(path.join(source, 'main/chatgpt-rpc.cjs')).findCodex = () => executable
+require(path.join(source, 'main/library.cjs')).gh = async () => null
+const requests = [],
+  opened = [],
+  confirmations = []
+require(path.join(source, 'main/engine/runtime.cjs'))
+global.fetch = async (url) => {
+  requests.push(url)
+  throw Error('Unplanned network request')
+}
+shell.openExternal = async (url) => {
+  opened.push(url)
+}
+dialog.showMessageBox = async (_owner, options) => {
+  confirmations.push(options.message)
+  return { response: 1 }
+}
+dialog.showOpenDialog = async () => {
+  throw Error('Unexpected folder selection')
+}
+dialog.showErrorBox = (title, message) => {
+  console.error(title, message)
+  app.exit(1)
+}
+const ready = Promise.withResolvers(),
+  errors = []
+let win
+app.once('browser-window-created', (_e, w) => {
+  win = w
+  w.show = w.showInactive = () => {}
+  w.webContents.setBackgroundThrottling(false)
+  w.webContents.on('console-message', (e) => {
+    if (e.level === 'error') errors.push(e.message)
+  })
+  w.webContents.once('did-finish-load', ready.resolve)
+})
+const run = (code) => win.webContents.executeJavaScript(code)
+const el = (sel) => 'document.querySelector(' + JSON.stringify(sel) + ')'
+async function wait(expr) {
+  for (let i = 0; i < 220; i++) {
+    if (await run('Boolean(' + expr + ')')) return
+    await delay(50)
+  }
+  throw Error(
+    'Timeout on ' + expr + '\n' + (await run('document.body.innerText')) + '\n' + errors.join('\n')
+  )
+}
+async function click(sel) {
+  await wait(el(sel) + ' && !' + el(sel) + '.disabled')
+  await run(el(sel) + '.click()')
+}
+async function set(value, sel = 'textarea[aria-label=Message]') {
+  await wait(el(sel))
+  await run(
+    '{const e=' +
+      el(sel) +
+      ';Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e),"value").set.call(e,' +
+      JSON.stringify(value) +
+      ');e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}));}'
+  )
+}
+async function screenshot(name) {
+  if (!process.env.STUDIO_TEST_PREVIEWS) return
+  if (name.startsWith('plugin-catalog')) {
+    win.webContents.invalidate()
+    await delay(850)
+  }
+  await delay(300)
+  const shot = await win.webContents.capturePage()
+  fs.writeFileSync(
+    path.join(process.env.STUDIO_TEST_PREVIEWS, name + '.png'),
+    shot.resize({ width: 1120 }).toPNG()
+  )
+}
+const has = (s) => 'document.body.innerText.includes(' + JSON.stringify(s) + ')'
+
+const studio = (name, ...args) => run('window.studio.call(...' + JSON.stringify([name, ...args]) + ')')
+const input = 'textarea[aria-label=Message]'
+const plan = '.gptPanel'
+const model = 'select[aria-label=Model]'
+const send = async (text) => {
+  await set(text)
+  await click('[aria-label="Send message"]')
+}
+async function test() {
+  await ready.promise
+  nativeTheme.themeSource = 'dark'
+  win.setContentSize(1150, 810)
+  await wait(has('No folder'))
+  await wait(el(input))
+  const data = await studio('library')
+  const folder = data.projects.find((p) => p.id === data.current)
+  assert.ok(folder.noFolder)
+  fs.writeFileSync(path.join(folder.root, 'AGENTS.md'), 'UNINTENDED_FILE')
+  assert.deepEqual(await studio('keys'), [])
+  assert.equal(fs.existsSync(path.join(dir, 'chatgpt-profile')), false)
+  await set('What is a loop?')
+  await click('.gptOpen')
+  await wait(el('.modal .gptSignIn'))
+  await click('.gptSignIn')
+  await wait(has('Finish in your browser'))
+  await wait(el('.gptChoose') + ' && !' + el('.gptChoose') + '.disabled')
+  assert.deepEqual(opened, ['https://auth.openai.com/oauth/authorize?state=fixture'])
+  assert.equal(await run('document.querySelectorAll(".planWindows progress").length'), 2)
+  assert.equal(await run(el('.planWindows progress') + '.value'), 76)
+  assert.match(await run(el(plan) + '.innerText'), /61% left/)
+  assert.deepEqual(
+    (await studio('keys')).map((r) => r.model),
+    ['gpt-5.4', 'gpt-5.3-codex']
+  )
+  const account = await studio('chatGPTStatus')
+  assert.doesNotMatch(JSON.stringify(account), /authUrl|fixture-login|demo-private|demo-user-id/)
+  assert.equal(account.summary.lifetime, 1084200)
+  await click('.gptChoose')
+  await wait(el(model) + '?.value.startsWith("chatgpt-")')
+  assert.match(await run(el('.modelName') + '.innerText'), /ChatGPT/)
+  assert.equal(await run(el(input) + '.value'), 'What is a loop?')
+  await click('[aria-label="Send message"]')
+  await wait(has('A loop repeats an action.'))
+  await send('One more example')
+  await wait(has('Each iteration processes one item.'))
+  await wait(el('.usageButton'))
+  await click('.usageButton')
+  await wait(el('.modal .planWindows'))
+  await wait(has('34 tokens reported'))
+  await wait(has('31 of 128,000 tokens'))
+  assert.equal(await run(el('.contextReport progress') + '.max'), 128000)
+  assert.equal(await run(el('.contextReport progress') + '.value'), 31)
+  assert.match(await run(el('.chatModelFacts') + '.innerText'), /127,969 remaining/)
+  assert.match(await run(el('.usageButton') + '.innerText'), /<1% context/)
+  assert.match(await run(el('.chatModelFacts') + '.innerText'), /Not reported/)
+  assert.equal((await studio('keys'))[0].specs.context, 128000)
+  await screenshot('ChatGPT-status')
+  await click('.modal [title=Close]')
+  await wait('!' + el('.modal'))
+  await screenshot('ChatGPT-chat')
+  console.log(
+    'Passed browser sign-in fixture, model discovery, retained no-folder draft, streamed answer, follow-up and usage.'
+  )
+  await run(
+    '[...document.querySelectorAll("aside button")].find(b=>b.innerText.trim()==="Plugins").click()'
+  )
+  const filter = '.pluginControls .filter input'
+  await wait(el(filter))
+  await set('Studio Notes', filter)
+  const target = '.marketRow[data-account-id="fixture-studio-notes"]'
+  await wait(el(target + ' .accountLink') + '?.getClientRects().length')
+  await click(target + ' .accountLink')
+  await wait(el(target + ' .accountUse') + '?.getClientRects().length')
+  assert.equal(confirmations.filter((s) => s === 'Use Studio Notes through ChatGPT?').length, 1)
+  await click(target + ' .accountUse')
+  await wait(el('.chips button'))
+  await send('Find my launch note')
+  await wait(el('.approval .primary'))
+  const trace = () => fs.readFileSync(path.join(dir, 'chatgpt-profile', 'trace.log'), 'utf8')
+  assert.doesNotMatch(trace(), /mcpServer\/tool\/call/)
+  await click('.approval .primary')
+  await wait(has('The launch note was found.'))
+  assert.equal(trace().split('mcpServer/tool/call').length, 2)
+  await click('.bottomnav button')
+  await wait(el('.settingsDetail .gptRefresh'))
+  await click('.gptRefresh')
+  await wait(el('.gptChoose') + ' && !' + el('.gptChoose') + '.disabled')
+  const contrast = await run(`(()=>{
+    const s = getComputedStyle(document.querySelector('.settingsDetail .gptChoose'))
+    const luminance = c=>c.match(/\\d+(?:[.]\\d+)?/g).slice(0,3).map(i=>i/255).map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0)
+    const a=luminance(s.color),b=luminance(s.backgroundColor)
+    return (Math.max(a,b)+0.05)/(Math.min(a,b)+0.05)
+  })()`)
+  assert.ok(contrast >= 4.5, 'Use in chat text contrast ' + contrast)
+  assert.match(await run(el('.gptPanel .gptPick option:checked') + '.innerText'), /128K context/)
+  await click('.gptPanel .modelInfo summary')
+  await wait(has('128,000 tokens'))
+  await click('.gptPanel .modelInfo summary')
+  await screenshot('ChatGPT-account')
+  await click('[data-section=usage]')
+  await wait(el('.gptPanel .planWindows progress'))
+  await wait(has('Codex allowance'))
+  assert.ok(!(await run('document.querySelector(".usageModel details")')))
+  await click('[data-section=account]')
+  await wait(el('.settingsDetail .gptChoose'))
+  win.setContentSize(550, 700)
+  await wait('innerWidth===550')
+  await wait(el(plan) + '.scrollWidth<=' + el(plan) + '.clientWidth+1')
+  assert.equal(await run('getComputedStyle(' + el('.gptActions small') + ').whiteSpace'), 'normal')
+  await wait(el('.gptActions small') + '.scrollWidth<=' + el('.gptActions small') + '.clientWidth+1')
+  await screenshot('ChatGPT-small')
+  win.setContentSize(1150, 810)
+  await wait('innerWidth===1150')
+  const option = account.models[1]
+  await set(option.id, '.gptPick select')
+  await click('.gptChoose')
+  await wait(el(model) + '?.value===' + JSON.stringify(option.id))
+  await click('.bottomnav button')
+  await wait(el('.gptSignOut'))
+  await click('.gptSignOut')
+  await wait(el('.gptSignIn'))
+  assert.equal((await studio('chatGPTStatus')).connected, false)
+  assert.deepEqual(await studio('keys'), [])
+  assert.deepEqual((await studio('connections')).rows, [])
+  assert.ok(!fs.existsSync(path.join(dir, 'chatgpt-enabled')))
+  assert.ok(!fs.existsSync(path.join(dir, 'chatgpt-profile', 'fixture-login')))
+  assert.equal((await studio('library')).chats.length, 1)
+  assert.equal(requests.length, 0)
+  assert.deepEqual(errors, [])
+  console.log(
+    'Passed ChatGPT app discovery, explicit link and tool approval, account limits, compact layout, switching models and sign-out.'
+  )
+}
+const timeout = setTimeout(() => app.exit(1), 85000)
+app.on('quit', () => {
+  clearTimeout(timeout)
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
+})
+require(path.join(source, 'main/index.cjs'))
+test().then(
+  () => app.quit(),
+  (error) => {
+    console.error(error, errors)
+    app.exit(1)
+  }
+)

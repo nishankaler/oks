@@ -1,0 +1,122 @@
+.fileEdit .assistTrigger {
+  flex: none;
+  font-size: 12px;
+  padding: 5px 8px;
+}
+.fileEdit .assistTrigger kbd {
+  color: var(--secondary);
+}
+.fileEdit .assistTrigger[aria-expanded='true'],
+.fileEdit .editorAssist [aria-pressed='true'] {
+  background: var(--selected);
+}
+.fileEdit .editorAssist {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(460px, 100% - 16px);
+  max-height: calc(100% - 16px);
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow:
+    var(--shade),
+    0 7px 24px #0002;
+  background: var(--bg);
+  padding: 13px 15px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.fileEdit .editorAssist > * {
+  flex: none;
+}
+.fileEdit .editorAssist.reviewing {
+  width: min(760px, 100% - 16px);
+}
+.fileEdit .editorAssist [aria-pressed] {
+  padding: 5px 9px;
+}
+.fileEdit .editorAssist > .link {
+  align-self: flex-start;
+}
+.fileEdit .editBody .editorAssist > textarea {
+  width: 100%;
+  min-height: 70px;
+  max-height: 130px;
+  height: auto;
+  flex: none;
+  field-sizing: content;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  padding: 8px 10px;
+  white-space: pre-wrap;
+  font: inherit;
+}
+.fileEdit .editBody .editorAssist > textarea:focus {
+  border-color: var(--secondary);
+}
+.fileEdit .editorAssist .assistContext {
+  flex-direction: row;
+  align-items: center;
+  margin: 0;
+}
+.fileEdit .editorAssist summary {
+  cursor: pointer;
+}
+.fileEdit .editorAssist details b,
+.fileEdit .editorAssist details small {
+  display: block;
+  margin-top: 6px;
+}
+.fileEdit .editorAssist [role='alert'] {
+  color: var(--red);
+}
+.fileEdit .editorAssist pre {
+  white-space: pre;
+  background: var(--soft);
+  border-radius: 8px;
+  padding: 8px 10px;
+  max-height: 130px;
+  overflow: auto;
+  margin-top: 4px;
+  user-select: text;
+  tab-size: 4;
+}
+.fileEdit .assistComparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+.fileEdit .assistComparison pre {
+  max-height: 28vh;
+  border-left: 3px solid var(--line);
+}
+.fileEdit .assistComparison > div:last-child pre {
+  border-color: var(--green);
+}
+.fileEdit .assistButtons {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.fileEdit .editorAssist button.assistAction {
+  color: var(--bg);
+  background: var(--fg);
+  border-color: var(--fg);
+}
+@media (max-width: 690px) {
+  .fileEdit .assistComparison {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fileEdit .assistComparison pre {
+    max-height: 16vh;
+  }
+  .fileEdit .editorAssist {
+    padding: 9px;
+  }
+  .fileEdit .editorAssist .row {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+}

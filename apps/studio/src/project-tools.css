@@ -1,0 +1,104 @@
+.modal:has(.projectTools) {
+  width: min(660px, calc(100vw - 24px));
+}
+.projectTools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.ptNav {
+  flex-wrap: wrap;
+}
+.ptNav .tabs {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.ptResults {
+  max-height: 42vh;
+  min-height: 100px;
+  overscroll-behavior: contain;
+}
+.ptResults .empty,
+.projectTools > .empty {
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+  text-align: center;
+  padding: 26px 8px;
+}
+.ptResult + .ptResult {
+  border-top: 1px solid var(--border);
+}
+.ptResult .entry {
+  padding: 9px 7px;
+  gap: 10px;
+}
+.ptResult .entry strong {
+  font-size: 13px;
+}
+.ptResult .entry strong[title] {
+  display: -webkit-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.ptResult .entry small,
+.ptSummary {
+  font-variant-numeric: tabular-nums;
+}
+.ptJob {
+  background: var(--soft);
+  padding: 12px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+.ptJob > .row {
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.ptJob strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ptJob .grow {
+  min-width: 90px;
+}
+.ptJob summary {
+  margin-top: 8px;
+  cursor: pointer;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.ptJob pre {
+  background: var(--bg);
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 7px;
+  max-height: 19vh;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.ptState {
+  text-transform: capitalize;
+}
+.ptState.completed {
+  color: var(--green);
+}
+.ptState.failed,
+.ptError {
+  color: var(--red);
+}
+@media (max-width: 460px) {
+  .modal:has(.projectTools) {
+    padding: 15px;
+  }
+  .ptNav .tabs button,
+  .ptJob .button {
+    padding-inline: 7px;
+    font-size: 12px;
+  }
+}

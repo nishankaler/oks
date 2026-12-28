@@ -1,0 +1,2025 @@
+const {
+  app,
+  nativeTheme,
+  powerSaveBlocker,
+  Notification,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  shell,
+  Menu,
+  protocol,
+  session,
+  safeStorage,
+} = require('electron')
+const { takeConfiguredKey, macLoginKey } = require('./configured-key.cjs')
+let configuredKey = takeConfiguredKey(
+  process.env,
+  app.isPackaged && !process.env.STUDIO_DATA_DIR && process.platform === 'darwin' ? macLoginKey : null
+)
+if (process.env.STUDIO_DATA_DIR) configuredKey = ''
+const path = require('node:path')
+const fs = require('node:fs')
+const { Integrations } = require('./integrations.cjs')
+const {
+  Library,
+  files,
+  preview,
+  localPath,
+  branch,
+  branches,
+  switchBranch,
+  changes,
+  diff,
+  gh,
+  repos,
+  clone,
+} = require('./library.cjs')
+
+const { Vault } = require('./openkey.cjs')
+const { AccountSync, SessionStore } = require('./account-sync.cjs')
+let accountSync, chatgpt, chatgptApps, appDirectoryRequest, appDirectoryError
+async function refreshChatGPTApps() {
+  if (!chatgpt?.account) return []
+  if (!appDirectoryRequest) {
+    appDirectoryRequest = chatgptApps
+      .refresh()
+      .then(
+        (apps) => {
+          appDirectoryError = ''
+          return apps
+        },
+        (error) => {
+          if (chatgpt.account) appDirectoryError = 'Could not load your ChatGPT apps. Refresh to retry.'
+          throw error
+        }
+      )
+      .finally(() => {
+        appDirectoryRequest = null
+      })
+  }
+  return appDirectoryRequest
+}
+const { Agent } = require('./agent.cjs')
+const { Toolkit } = require('./toolkit.cjs')
+const { Connections, providers } = require('./connections.cjs')
+const { countThreadSearchOccurrences, findThreadSearchOccurrences } = require('./shared/threadSearch.mjs')
+const { findFiles } = require('./workspace-tools.cjs')
+const { computer } = require('./control.cjs')
+const { desktopInvoker, ControlStop } = require('./mac-input.cjs')
+const { command } = require('./commands.cjs')
+const { Schedules } = require('./schedules.cjs')
+const { Models } = require('./models.cjs')
+const { modelLabel } = require('./model-label.cjs')
+const { profiles, saveProfile } = require('./profiles.cjs')
+const { archive, restore } = require('./archive.cjs')
+const { Terminals } = require('./runtime.cjs')
+const { launchers, approvedCommand, currentAction } = require('./launchers.cjs')
+const { Previews } = require('./previews.cjs')
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'studio-site',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+  },
+])
+const previews = new Previews()
+const panes = new (require('./preview-pane.cjs').PreviewPanes)()
+const { Queue } = require('./queue.cjs')
+const { grep, templates, template, markdown } = require('./context.cjs')
+const { trees, removeTree, transfer } = require('./workspaces.cjs')
+const { Shares, saveBundle, artifact } = require('./outputs.cjs')
+const { LocalCommands } = require('./cli.cjs')
+let cli, extra
+const { desktop, log } = require('./desktop.cjs')
+const windows = new Set(),
+  closed = [],
+  owners = new Map(),
+  microphones = new Set()
+const trusted = (wc) => [...windows].find((w) => !w.isDestroyed() && w.webContents === wc)
+const broadcast = (message) => {
+  for (const win of windows) if (!win.isDestroyed()) win.webContents.send('studio:event', message)
+}
+function projectChanged(project, edits = true, built = false) {
+  if (!project) return
+  broadcast({ method: 'project/changed', params: { project, built } })
+  if (edits && terminals?.changed(project)) return
+  previews.changed(project)
+  panes.changed(project)
+  if (tools?.browsers.windows.size) {
+    for (const chat of library.data.chats) {
+      if (chat.project !== project) continue
+      tools.browsers.changed(chat.id)
+    }
+  }
+}
+function reset(id) {
+  agent.shellJobs?.close(id)
+  shares.stop(id)
+  revokeBundles(id)
+  tools.browsers.close(id)
+  agent.disableFullAccess(id)
+  queue.rows.delete(id)
+  queue.notify(id)
+}
+async function service() {
+  if (
+    !cli.server &&
+    (await ask(
+      'Start Local commands?',
+      'Processes running under your macOS account can list projects and chat names. Requests to use a model or export a conversation require review.',
+      'Start'
+    ))
+  ) {
+    await cli.start()
+    broadcast({ method: 'service/state', params: { enabled: true } })
+  }
+}
+const { Metrics, capture, totals } = require('./metrics.cjs')
+const metrics = new Metrics()
+const guests = new (require('./guest.cjs').Guests)(broadcast)
+const shares = new Shares()
+const bundleShares = new Shares()
+const bundleKey = (id, itemId) => id + '/' + itemId
+function revokeBundles(id) {
+  guests.stop(id)
+  for (const key of bundleShares.rows.keys()) if (key.startsWith(id + '/')) bundleShares.stop(key)
+}
+function bundleItem(turns, itemId) {
+  return require('./artifacts.cjs').getBundle(
+    turns.flatMap((t) => t.items),
+    itemId
+  )
+}
+async function confirmRemove(item) {
+  return ask(
+    'Remove “' + item.artifact.title + '” from this chat?',
+    'This removes this version and revokes its local link. Other versions, conversation text and exported files will remain.',
+    'Remove'
+  )
+}
+let settingsWindow
+let notifications = {}
+let window,
+  library,
+  integrations,
+  vault,
+  agent,
+  connections,
+  tools,
+  models,
+  schedules,
+  sequences,
+  scheduleTimer,
+  terminals,
+  queue,
+  searchController
+const busy = () =>
+  extra?.busy() ||
+  projectBusy() ||
+  agent?.active.size > 0 ||
+  agent?.consults.size > 0 ||
+  terminals?.tabs.size > 0
+const running = new Set()
+let blocker,
+  keepAwake = false
+function applySleepPolicy() {
+  if (keepAwake && running.size) {
+    blocker ??= powerSaveBlocker.start('prevent-app-suspension')
+  } else if (blocker !== undefined) {
+    powerSaveBlocker.stop(blocker)
+    blocker = undefined
+  }
+}
+const emit = (msg) => {
+  if (msg.method === 'turn/started' || msg.method === 'turn/completed') {
+    if (msg.method === 'turn/started') running.add(msg.params.turnId)
+    else running.delete(msg.params.turnId)
+    applySleepPolicy()
+  }
+  metrics.record(msg.method)
+  if (
+    ((notifications.replies && msg.method === 'turn/completed') ||
+      (notifications.approvals && msg.method === 'approval')) &&
+    (notifications.always || !window?.isFocused()) &&
+    Notification.isSupported()
+  ) {
+    const note = new Notification({
+      title: 'OpenKey Studio',
+      body:
+        msg.method === 'approval'
+          ? 'A chat needs your input.'
+          : msg.params.turn.status === 'completed'
+            ? 'A reply is ready.'
+            : 'A reply stopped.',
+    })
+    note.on('click', () => {
+      if (!window || window.isDestroyed()) return
+      window.show()
+      window.focus()
+      window.webContents.send('studio:event', {
+        method: 'navigate',
+        params: { threadId: msg.params.threadId },
+      })
+    })
+    note.show()
+  }
+  if (msg.method === 'turn/completed') {
+    const { turn } = msg.params
+    // An interrupted reply may already have written files. Pure conversations
+    // must leave the user's page, including any unsubmitted form, alone.
+    if (turn.items.some((i) => i.type === 'fileChange' || i.checkpoint || i.checkpoints?.length))
+      projectChanged(turn.project)
+    else if (
+      turn.items.some(
+        (i) =>
+          i.snapshotSkipped ||
+          (i.aggregatedOutput?.startsWith('Exit 0') &&
+            (i.operation === 'shell' ||
+              (i.operation === 'run' && i.command.startsWith('Build or package'))))
+      )
+    )
+      projectChanged(turn.project, false)
+    queue?.completed(msg.params)
+    schedules?.completed(msg.params)
+    sequences?.completed(msg.params)
+  }
+  if (!msg.method.toLowerCase().includes('delta')) log(msg.method, msg.params?.turn?.error?.message || '')
+  companion.event(msg)
+  guests.event(msg)
+  broadcast(msg)
+}
+const askIn = (owner) => (message, detail, button) => ask(message, detail, button, owner)
+async function ask(message, detail, button, owner = window) {
+  const { response } = await dialog.showMessageBox(owner, {
+    message,
+    detail,
+    type: 'question',
+    buttons: ['Cancel', button],
+    defaultId: 0,
+    cancelId: 0,
+  })
+  return response === 1
+}
+async function directory(title) {
+  const { filePaths } = await dialog.showOpenDialog(window, {
+    title,
+    properties: ['openDirectory', 'createDirectory'],
+  })
+  return filePaths[0]
+}
+async function external(raw) {
+  const url = new URL(raw)
+  if (url.protocol !== 'https:' || url.username || url.password)
+    throw Error('Only HTTPS links are supported.')
+  return shell.openExternal(url.href)
+}
+const appSignIns = new Map()
+async function safari(url) {
+  try {
+    await require('node:util').promisify(require('node:child_process').execFile)('/usr/bin/open', [
+      '-b',
+      'com.apple.Safari',
+      url.href,
+    ])
+  } catch {
+    throw Error('Could not open Safari.')
+  }
+}
+const scm = require('./revisions.cjs')
+const folderProject = (id) => {
+  const project = library.project(id)
+  if (project.noFolder) throw Error('Open a project folder to use this tool.')
+  return project
+}
+const root = (id) => folderProject(id).root
+function contextRoot(id) {
+  const project = library.project(id)
+  return project.noFolder ? null : project.root
+}
+const watches = new (require('./pr-watch.cjs').Watches)(root, (project, number, message) => {
+  const text = message ? 'PR #' + number + ' · ' + message : ''
+  broadcast({ method: 'pr/changed', params: { project, number, message: text } })
+  if (
+    text &&
+    notifications.reviews &&
+    (notifications.always || !window?.isFocused()) &&
+    Notification.isSupported()
+  )
+    new Notification({ title: 'OpenKey Studio', body: text }).show()
+})
+let background
+const companion = new (require('./companion.cjs').Companion)({
+  get library() {
+    return library
+  },
+  get agent() {
+    return agent
+  },
+  models: () => models.list(),
+  async submit(options) {
+    const chat = await queue.send(options)
+    emit({ method: 'chat/updated', params: { threadId: chat.id, chat } })
+    return chat
+  },
+  notify: (state) => broadcast({ method: 'companion/state', params: state }),
+})
+const t3Imports = new (require('./t3-import.cjs').Imports)()
+let linkedDraft
+const { closeProjectTools, projectToolsBusy, projectTools } = require('./project-tools.cjs')
+const { closeProjectDebug, projectDebugBusy, projectDebug } = require('./project-debug.cjs')
+const { closeLanguageTools, languageToolsBusy, languageTools } = require('./language-tools.cjs')
+const projectBusy = (id) => projectToolsBusy(id) || projectDebugBusy(id) || languageToolsBusy(id)
+function projectContext(id) {
+  const project = folderProject(id)
+  return { project, root: project.root, dir: app.getPath('userData') }
+}
+const handlers = {
+  async projectReplace(id, action, value) {
+    const result = await require('./project-replace.cjs').projectReplace(
+      { ...projectContext(id), ask },
+      action,
+      value
+    )
+    if (result?.changed) projectChanged(id)
+    return result
+  },
+  codeContext: (id, question) => require('./code-context.cjs').codeContext(projectContext(id), question),
+  projectTools: (id, action, value) => projectTools({ ...projectContext(id), ask }, action, value),
+  knowledge: (id, action, value) => require('./knowledge.cjs').knowledge(projectContext(id), action, value),
+  reviewNotes: (id, action, value) =>
+    require('./review-notes.cjs').reviewNotes(projectContext(id), action, value),
+  taskBoard: (id, action, value) =>
+    require('./task-board.cjs').taskBoard(
+      { ...projectContext(id), library, agent, models, queue, ask },
+      action,
+      value
+    ),
+  takeLinkedDraft() {
+    const text = linkedDraft
+    linkedDraft = undefined
+    return text
+  },
+  workflows: (project, action, value) => {
+    library.project(project)
+    if (action === 'list') return sequences.list(project)
+    if (action === 'create') return sequences.create(project, value)
+    return sequences.change(project, value, action)
+  },
+  selectClip: () => require('./screen-clip.cjs').selectClip(),
+  chooseAgentConfig: () => directory('Choose a trusted CLI sign-in and configuration folder'),
+  resumeOptions: (id) => require('./external-session.cjs').resumeOptions(agent, id),
+  installedAgents: () => require('./cli-provider.cjs').installed(),
+  externalSession: (options) => require('./external-session.cjs').runExternal(agent, queue, options, ask),
+  async chooseAgent() {
+    const { filePaths } = await dialog.showOpenDialog(window, {
+      title: 'Choose an ACP executable',
+      properties: ['openFile'],
+    })
+    return filePaths[0]
+  },
+  popChat(id) {
+    const chat = library.chat(id)
+    if (chat.archived) throw Error('Restore this chat first.')
+    createWindow({ key: require('node:crypto').randomUUID(), current: chat.project, chat: id })
+  },
+  newWindow(restore = false) {
+    if (restore && !closed.length) throw Error('No recently closed window.')
+    createWindow(
+      restore ? closed.pop() : { key: require('node:crypto').randomUUID(), current: window.view.current }
+    )
+  },
+  microphone() {},
+  narrate: (id, text, rate) => require('./narrator.cjs').narrate(id, text, rate),
+  stopReading: (id) => require('./narrator.cjs').stopReading(id),
+  async deleteChat(id) {
+    const chat = library.chat(id)
+    if (agent.active.has(id) || agent.consults.has(id)) throw Error('Finish the current reply first.')
+    if (
+      !(await ask(
+        'Delete this chat permanently?',
+        chat.title +
+          '\nThe transcript and its edit history will be deleted from this Mac. Independent copies and project files will remain.',
+        'Delete'
+      ))
+    )
+      return
+    if (agent.active.has(id) || agent.consults.has(id) || library.chat(id) !== chat)
+      throw Error('The chat changed.')
+    reset(id)
+    handlers.clearDraft(id)
+    const file = agent.file(id)
+    fs.rmSync(file, { force: true })
+    agent.engine.forget(id)
+    library.data.chats = library.data.chats.filter((c) => c.id !== id)
+    for (const other of library.data.chats) if (other.parent === id) delete other.parent
+    library.save()
+    emit({ method: 'chat/deleted', params: { threadId: id } })
+    return library.data
+  },
+  preferencesWindow() {
+    if (settingsWindow && !settingsWindow.isDestroyed()) return settingsWindow.show()
+    const prefs = (settingsWindow = new BrowserWindow({
+      title: 'Studio preferences',
+      backgroundColor: nativeTheme.shouldUseDarkColors ? '#29241f' : '#ffffff',
+      width: 520,
+      height: 680,
+      minWidth: 440,
+      minHeight: 440,
+      parent: window,
+      show: false,
+      webPreferences: {
+        preload: path.join(__dirname, 'preload.cjs'),
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+        webviewTag: false,
+      },
+    }))
+    prefs.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    prefs.webContents.on('will-navigate', (e) => e.preventDefault())
+    prefs.once('ready-to-show', () => prefs.show())
+    prefs.once('closed', () => {
+      settingsWindow = null
+    })
+    return prefs.loadFile(path.join(__dirname, '../build/index.html'), { hash: 'workspace-preferences' })
+  },
+  localCommands: async (enabled) => {
+    if (enabled === true) await cli.start()
+    else cli.close()
+  },
+  async saveClient() {
+    const { filePath } = await dialog.showSaveDialog(window, { defaultPath: 'openkey-cli.cjs' })
+    if (!filePath) return
+    fs.writeFileSync(filePath, fs.readFileSync(path.join(__dirname, 'openkey-cli.cjs')), { mode: 0o700 })
+    shell.showItemInFolder(filePath)
+    return true
+  },
+  engineStatus: () => agent.engine.status(),
+  prepareOpenKey(projectId, modelId) {
+    if (typeof modelId !== 'string' || !/^(key|cli)-/.test(modelId)) return
+    const project = library.project(projectId)
+    // Warming is opportunistic. No draft, attachments or credentials enter it.
+    agent.engine.warm(project.root).catch(() => {})
+    require('./openkey.cjs').preconnect()
+  },
+  behavior: (options) => {
+    keepAwake = options.awake === true
+    applySleepPolicy()
+    tools.browsing = ['off', 'local'].includes(options.browsing) ? options.browsing : 'review'
+    tools.blockedSites = new Set(
+      String(options.blockedSites || '')
+        .toLowerCase()
+        .split(/[\s,]+/)
+        .filter(Boolean)
+    )
+    agent.defaultMemoryOff = options.memoryOff === true
+  },
+  personalInstructions: () => agent.instructions || '',
+  saveInstructions: (value) => {
+    if (
+      typeof value !== 'string' ||
+      value.length > 12000 ||
+      require('./stream.cjs').redact(value) !== value
+    )
+      throw Error('Use up to 12,000 characters. Keep credentials out of personal instructions.')
+    if (value && !fs.existsSync(agent.instructionFile))
+      fs.mkdirSync(path.dirname(agent.instructionFile), { recursive: true })
+    fs.writeFileSync(agent.instructionFile + '.tmp', value, { mode: 0o600 })
+    fs.renameSync(agent.instructionFile + '.tmp', agent.instructionFile)
+    agent.instructions = value
+  },
+  notifications: (enabled, categories) => {
+    notifications = {
+      always: categories?.always === true,
+      replies: enabled === true && categories?.replies !== false,
+      approvals: enabled === true && categories?.approvals !== false,
+      reviews: enabled === true && categories?.reviews !== false,
+    }
+  },
+  renameService: (id, name) => connections.rename(id, name),
+  toggleService: (id) => connections.toggle(id),
+  recap: (year) => require('./recap.cjs').recap(agent, year),
+  async savePreviewCapture(bytes, movie) {
+    const ext = movie ? 'webm' : 'png'
+    const signature = Buffer.from(movie ? '1a45dfa3' : '89504e470d0a1a0a', 'hex')
+    if (
+      !(bytes instanceof Uint8Array) ||
+      bytes.length > 48 * 1024 * 1024 ||
+      !Buffer.from(bytes.subarray(0, signature.length)).equals(signature)
+    )
+      throw Error('Choose a smaller preview capture.')
+    const { filePath } = await dialog.showSaveDialog(window, {
+      title: 'Save preview',
+      defaultPath: 'Preview.' + ext,
+      filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+    })
+    if (!filePath) return false
+    if (!filePath.toLowerCase().endsWith('.' + ext)) throw Error('Use the .' + ext + ' file extension.')
+    await fs.promises.writeFile(filePath, bytes)
+    return true
+  },
+  saveRecap: (year, bytes) => require('./recap.cjs').saveCard(window, year, bytes),
+  usage: (id, days) => totals(agent, id, days, undefined, true),
+  metrics: () => metrics.read(app.getVersion(), agent, connections, terminals),
+  async diagnostics(action) {
+    if (action === 'save') {
+      const { filePath } = await dialog.showSaveDialog(window, {
+        defaultPath: 'OpenKey Studio diagnostics.json',
+      })
+      if (filePath) fs.writeFileSync(filePath, JSON.stringify(handlers.metrics(), null, 2), { mode: 0o600 })
+      return !!filePath
+    }
+    const { filePaths } = await dialog.showOpenDialog(window, {
+      title: 'Open diagnostics',
+      properties: ['openFile'],
+      filters: [{ name: 'Studio diagnostic capture', extensions: ['json'] }],
+    })
+    if (!filePaths[0]) return
+    if (fs.statSync(filePaths[0]).size > 128 * 1024) throw Error('Choose a smaller capture.')
+    return capture(JSON.parse(fs.readFileSync(filePaths[0], 'utf8')))
+  },
+  hostState: (action, on) => (action ? background.set(action, on) : background.status()),
+  async companion(action, data = {}) {
+    if (action === 'status') return companion.status()
+    if (action === 'stop') return companion.stop()
+    if (action === 'invite') return companion.invite()
+    if (action === 'revoke') return companion.revoke(data.id)
+    if (action === 'start') {
+      const p = library.project(data.project)
+      if (
+        data.proxy &&
+        !(await ask(
+          'Pair through a private HTTPS address?',
+          p.name +
+            '\n' +
+            data.proxy +
+            '\nOnly use a dedicated, trusted proxy. It can see all shared text and pairing tokens. The listener on this Mac will stop after eight hours.',
+          'Start Companion'
+        ))
+      )
+        return
+      if (library.project(data.project) !== p) throw Error('Project changed.')
+      return companion.start(p, data.proxy, data.port)
+    }
+    if (action === 'approve') {
+      let model
+      if (data.model) {
+        const m = models.list().find((row) => row.id === data.model)
+        if (!m) throw Error('Select an available model.')
+        model = { ...m, name: modelLabel(m.model) }
+        const c = companion.client(data.id)
+        if (!c || c.approved) throw Error('Pair again.')
+        if (
+          !(await ask(
+            'Allow read-only questions?',
+            c.name +
+              ' · ' +
+              c.code +
+              '\n' +
+              companion.project.name +
+              ' · ' +
+              model.name +
+              ' · ' +
+              (m.base || 'OpenKey') +
+              '\nThis browser can run up to ten new Explore chats, read this project and incur model charges. It cannot approve actions or run shell commands.',
+            'Allow Questions'
+          ))
+        )
+          return
+      }
+      return companion.approve(data.id, model)
+    }
+    throw Error('Unknown companion action.')
+  },
+  guestRooms: () => guests.list(),
+  async guest(id, action, key) {
+    if (action === 'stop') return guests.stop(id)
+    const chat = library.chat(id)
+    if (chat.archived) throw Error('Restore the chat first.')
+    if (action === 'get') return guests.get(id)
+    if (action === 'accept' || action === 'dismiss') return guests.dismiss(id, key)
+    if (action !== 'start') throw Error('Unknown guest action.')
+    const project = chat.project
+    if (
+      !(await ask(
+        'Share this chat live?',
+        'A guest with this single-use local link can read recent and new messages for one hour, including any private text. They can suggest follow-ups. No other chats, attachments or tool access are included.\n\n' +
+          chat.title,
+        'Create Link'
+      ))
+    )
+      return
+    if (library.chat(id) !== chat || chat.project !== project || chat.archived)
+      throw Error('Chat changed. Try again.')
+    return guests.start(id, () => {
+      if (!library.data.chats.includes(chat) || chat.archived || chat.project !== project) return null
+      return {
+        title: chat.title,
+        items: agent
+          .history(id)
+          .slice(-80)
+          .flatMap((t) => t.items),
+        busy: agent.active.has(id),
+      }
+    })
+  },
+  async share(id, action) {
+    const chat = library.chat(id)
+    if (action === 'stop') return shares.stop(id)
+    if (
+      action === 'start' &&
+      (await ask(
+        'Create a read-only link on this Mac?',
+        'Anyone on this Mac with the link can view the current message text for one hour or until you stop sharing or quit Studio. Review the chat for private content first.',
+        'Create link'
+      ))
+    )
+      return shares.start(library.chat(id), agent.history(id))
+    return shares.get(chat.id)
+  },
+  async bundleLink(id, itemId, action) {
+    const key = bundleKey(id, itemId)
+    if (action === 'stop') return bundleShares.stop(key)
+    if (action !== 'start') return bundleShares.get(key)
+    const chat = library.chat(id)
+    const item = bundleItem(agent.history(id), itemId)
+    const { title, files } = item.artifact
+    if (
+      !(await ask(
+        'Create a local link for “' + title + '”?',
+        'Anyone on this Mac with this link can read all ' +
+          files.length +
+          ' files for up to an hour. The page shows plain source. Review the files for private data before sharing.',
+        'Create link'
+      ))
+    )
+      return
+    if (
+      library.chat(id) !== chat ||
+      agent.active.has(id) ||
+      JSON.stringify(bundleItem(agent.history(id), itemId).artifact) !== JSON.stringify(item.artifact)
+    )
+      throw Error('Chat changed. Try again.')
+    return bundleShares.start({ id: key, title }, [
+      { items: files.map((f) => ({ type: 'agentMessage', text: f.name + '\n\n' + f.text })) },
+    ])
+  },
+  async removeBundle(id, itemId) {
+    const idle = () => {
+      library.chat(id)
+      if (agent.active.has(id) || agent.consults.has(id)) throw Error('Finish the reply first.')
+    }
+    idle()
+    const previous = bundleItem(agent.history(id), itemId)
+    if (!(await confirmRemove(previous))) return false
+    idle()
+    const turns = agent.history(id, true)
+    const item = bundleItem(turns, itemId)
+    if (JSON.stringify(item.artifact) !== JSON.stringify(previous.artifact))
+      throw Error('Chat changed. Try again.')
+    delete item.artifact
+    agent.saveHistory(id, turns)
+    bundleShares.stop(bundleKey(id, itemId))
+    emit({ method: 'item/completed', params: { threadId: id, item } })
+    return true
+  },
+  async saveArtifact(id, itemId) {
+    const item = agent
+      .history(id)
+      .flatMap((t) => t.items)
+      .find((i) => i.id === itemId)?.artifact
+    if (!item) throw Error('Finish the reply before saving this artifact.')
+    const output = artifact({
+      title: item.title,
+      files: Object.fromEntries(item.files.map((f) => [f.name, f.text])),
+    })
+    const folder = await directory('Save artifact in a new folder')
+    if (!folder) return
+    const saved = await saveBundle(fs.realpathSync(folder), output)
+    shell.showItemInFolder(saved)
+    return saved
+  },
+  trees: (project) => trees(root(project), app.getPath('userData')),
+  async moveToTree(id, folder) {
+    const chat = library.chat(id)
+    const project = chat.project
+    if (!(await handlers.trees(project)).some((t) => t.folder === folder))
+      throw Error('Worktree unavailable.')
+    return command(
+      { library, agent, queue, ask, reset, directory: async () => folder },
+      'cd',
+      id,
+      project,
+      null
+    )
+  },
+  async openTree(project, folder) {
+    if (!(await handlers.trees(project)).some((t) => t.folder === folder))
+      throw Error('Worktree unavailable.')
+    library.open(folder)
+    return library.data
+  },
+  removeTree: (project, folder) =>
+    removeTree(root(project), app.getPath('userData'), folder, ask, (f) =>
+      library.data.projects.some((p) => p.root === f || p.root.startsWith(f + path.sep))
+    ),
+  transfer: (id, dest) => transfer(agent, id, dest, ask, queue.rows),
+  async editor(project, file) {
+    const target = await localPath(root(project), file)
+    await preview(root(project), file)
+    await require('node:util').promisify(require('node:child_process').execFile)('/usr/bin/open', [
+      '-t',
+      target,
+    ])
+  },
+  registry: require('./registry.cjs').searchRegistry,
+  library: () => library.data,
+  findFiles: (id, q) => findFiles(root(id), q),
+  skills: (id) => tools.skills(contextRoot(id)),
+  prompts: () => tools.prompts(),
+  prompt: (name) => tools.prompt(name),
+  async grep(id, q, regex = false) {
+    searchController?.abort()
+    searchController = new AbortController()
+    return (regex ? require('./pattern.cjs').search : grep)(root(id), q, searchController.signal)
+  },
+  templates: (id) => templates(root(id)),
+  template: (id, name, args) => template(root(id), name, args),
+  schedules: (project) => schedules.list(project),
+  schedule: (project, data) => schedules.create(project, data),
+  scheduleChange: (project, id, action) => schedules.update(project, id, action),
+  profiles: (id) => profiles(tools.dir, contextRoot(id)),
+  saveProfile: (...args) => saveProfile(tools.dir, ...args),
+  copyChat: (id) => markdown(library.chat(id), agent.history(id)),
+  async t3Import(project, action, token, ids) {
+    library.project(project)
+    if (action === 'open') {
+      const { filePaths } = await dialog.showOpenDialog(window, {
+        title: 'Choose a T3 database',
+        properties: ['openFile', 'showHiddenFiles'],
+        filters: [{ name: 'T3 SQLite database', extensions: ['sqlite', 'db', 'sqlite3'] }],
+      })
+      if (filePaths[0]) return t3Imports.open(project, filePaths[0], library)
+      return
+    }
+    if (action === 'apply') return t3Imports.apply(agent, project, token, ids, ask)
+    throw Error('Unknown import action.')
+  },
+  async importChat(project) {
+    library.project(project)
+    const { filePaths } = await dialog.showOpenDialog(window, {
+      title: 'Import chat',
+      properties: ['openFile'],
+      filters: [{ name: 'Studio or agent transcript', extensions: ['json', 'jsonl', 'ndjson'] }],
+    })
+    if (!filePaths[0]) return
+    if (fs.statSync(filePaths[0]).size > 32 * 1024 * 1024) throw Error('Choose a transcript under 32 MB.')
+    const raw = fs.readFileSync(filePaths[0], 'utf8').replace(/^\uFEFF/, '')
+    const data = /\.(?:jsonl|ndjson)$/i.test(filePaths[0])
+      ? require('./session-import.cjs').agentTranscript(raw)
+      : JSON.parse(raw)
+    if (
+      !(await ask(
+        'Import this conversation?',
+        String(data?.title || '').slice(0, 90) +
+          '\n\nOnly message text is imported. Future prompts can send that text to the selected model. Import transcripts you trust.',
+        'Import'
+      ))
+    )
+      return
+    return restore(agent, project, data)
+  },
+  async exportChat(id, json = false) {
+    const chat = library.chat(id)
+    const { filePath } = await dialog.showSaveDialog(window, {
+      defaultPath: chat.title.replace(/[\\/:]/g, '-') + (json ? '.json' : '.md'),
+      filters: [
+        json
+          ? { name: 'Studio transcript', extensions: ['json'] }
+          : { name: 'Markdown', extensions: ['md'] },
+      ],
+    })
+    if (!filePath) return false
+    fs.writeFileSync(filePath, (json ? archive : markdown)(chat, agent.history(id)), { mode: 0o600 })
+    return true
+  },
+  chatExcerpt(project, id) {
+    const chat = library.chat(id)
+    if (chat.project !== project || chat.archived) throw Error('Select a chat from this project.')
+    const turn = agent.history(id).findLast((t) => t.items.some((i) => i.type === 'agentMessage' && i.text))
+    if (!turn) throw Error('This chat has no replies to quote.')
+    const question = turn.items.find((i) => i.type === 'userMessage')?.content?.[0]?.text || ''
+    const answer = turn.items.findLast((i) => i.type === 'agentMessage' && i.text).text
+    const clip = (text) => (text.length > 4000 ? text.slice(0, 4000) + '…' : text)
+    return require('./stream.cjs').redact([clip(question), clip(answer)].filter(Boolean).join('\n\n'))
+  },
+  async searchChats(raw) {
+    const q = raw.trim().slice(0, 256),
+      rows = []
+    if (!q) return []
+    for (const chat of library.data.chats) {
+      if (countThreadSearchOccurrences(chat.title, q)) continue
+      const body = await fs.promises.readFile(agent.file(chat.id), 'utf8').catch(() => null)
+      if (!body) continue
+      try {
+        const text = JSON.parse(body)
+          .filter((t) => !t.undone)
+          .flatMap((t) => t.items)
+          .map((i) =>
+            i.type === 'userMessage' ? i.content[0].text : i.type === 'agentMessage' ? i.text : ''
+          )
+          .find((s) => countThreadSearchOccurrences(s, q))
+        if (text) {
+          const start = Math.max(0, findThreadSearchOccurrences(text, q)[0] - 36)
+          rows.push({ id: chat.id, snippet: text.slice(start, start + 120) })
+        }
+      } catch {}
+      if (rows.length >= 80) break
+    }
+    return rows
+  },
+  consult: (...args) => agent.consult(...args),
+  cancelConsult: (id) => agent.consults.get(id)?.abort(),
+  steer: (id, text) => agent.steer(id, text),
+  queued: (id, key, action) => queue.change(id, key, action),
+  launchers: (id) => launchers(folderProject(id)),
+  previewOptions: (id) => previews.options(id ? folderProject(id) : null),
+  previewControl: (id, key, action) => previews.control(id ? folderProject(id) : null, key, action),
+  previewSite: (url, size, id, automatic, folder) =>
+    previews.open(id ? folderProject(id) : null, url, size, automatic, folder),
+  async terminal(id, pid, cols, rows, action, shell) {
+    const project = folderProject(pid)
+    let server
+    const command = action
+      ? await approvedCommand(project, action, ask, (url) => {
+          server = url
+        })
+      : null
+    if (action && !command) return false
+    if (library.project(pid) !== project) throw Error('Project changed.')
+    const verify = async () => {
+      await currentAction(project, action)
+      if (library.project(pid).root !== project.root || fs.realpathSync(project.root) !== project.root)
+        throw Error('Project changed.')
+    }
+    terminals.start(id, project, cols, rows, command, shell, action?.watch === true ? verify : null)
+    return server ? { server } : true
+  },
+  terminalInput: (...args) => terminals.input(...args),
+  terminalSize: (...args) => terminals.resize(...args),
+  terminalClose: (id) => terminals.close(id),
+  terminalRebuild(id) {
+    const tab = terminals.tabs.get(id)
+    if (!tab?.watch || tab.closing) throw Error('Choose an active automatic build.')
+    terminals.changed(tab.project)
+  },
+  async command(name, id, project, messageId) {
+    const result = await command(
+      { library, agent, queue, dir: app.getPath('userData'), ask, directory, reset },
+      name,
+      id,
+      project,
+      messageId
+    )
+    if (result?.filesRestored) projectChanged(project)
+    return result
+  },
+  async feedback(text) {
+    const { filePath } = await dialog.showSaveDialog(window, { defaultPath: 'OpenKey Studio feedback.txt' })
+    if (filePath) fs.writeFileSync(filePath, text, { mode: 0o600 })
+    return !!filePath
+  },
+  computerStatus: async (request = false) => {
+    const action = request === 'screen' ? 'authorizeScreen' : request === true ? 'authorize' : 'status'
+    const result = await computer({ action })
+    if (request === 'screen' && !result.screen)
+      await shell.openExternal(
+        'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'
+      )
+    return result
+  },
+  async revealFolder(folder) {
+    if (!['prompts', 'skills', 'agents'].includes(folder)) throw Error('Unknown folder.')
+    const error = await shell.openPath(path.join(tools.dir, folder))
+    if (error) throw Error(error)
+  },
+  async connections(includeApps = false) {
+    if (includeApps === true && chatgpt.account && !chatgptApps.list().length)
+      await refreshChatGPTApps().catch(() => {}) // Keep native plugins accessible while account apps are offline.
+    return {
+      rows: connections.list(),
+      providers,
+      accountApps: chatgptApps.list(),
+      appError: appDirectoryError,
+    }
+  },
+  refreshChatGPTApps,
+  openChatGPTApp: (id) => chatgptApps.open(id),
+  async linkChatGPTApp(id) {
+    const app = chatgptApps.list().find((a) => a.id === id && a.available)
+    if (!app) throw Error('Refresh your ChatGPT apps in Plugins.')
+    if (
+      !(await ask(
+        'Use ' + app.name + ' through ChatGPT?',
+        'Connect this app for this Studio session. Select it in chat to use it. You will review each call before its results go to the model you choose.',
+        'Use app'
+      ))
+    )
+      return null
+    return chatgptApps.link(id)
+  },
+  async linkApp(name, requestId) {
+    if (typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/.test(requestId) || appSignIns.has(requestId))
+      throw Error('Invalid sign-in request.')
+    const controller = new AbortController()
+    appSignIns.set(requestId, controller)
+    const parent = window
+    const cancel = () => controller.abort()
+    parent.once('closed', cancel)
+    try {
+      const row = await connections.link(name, controller.signal)
+      if (!parent.isDestroyed()) parent.focus()
+      return row
+    } finally {
+      parent.removeListener('closed', cancel)
+      appSignIns.delete(requestId)
+    }
+  },
+  cancelAppLink: (requestId) => appSignIns.get(requestId)?.abort(),
+  async connectService(input) {
+    const detail =
+      input.type === 'stdio' ? JSON.stringify([input.command, input.args]) : new URL(input.url).origin
+    if (
+      !(await ask(
+        'Connect ' + input.name + '?',
+        detail +
+          (input.opRef?.trim()
+            ? '\nUse 1Password field ' +
+              input.opRef.trim() +
+              ' as the provider token for this endpoint whenever it connects.'
+            : '') +
+          '\nOnly connect trusted providers. Local commands can run with your Mac permissions. Tool results are shared with the selected model after approval.',
+        'Connect'
+      ))
+    )
+      return null
+    return connections.add(input)
+  },
+  async disconnectService(id) {
+    const row = connections.list().find((r) => r.id === id)
+    if (
+      row &&
+      (await ask(
+        'Disconnect ' + row.name + '?',
+        row.chatgpt
+          ? 'Remove this connection for the current Studio session. Your ChatGPT app authorization stays in place.'
+          : 'Remove the saved connection and credentials from this Mac. You can revoke access at the provider.',
+        'Disconnect'
+      ))
+    )
+      await connections.remove(id)
+  },
+  async checkService(id) {
+    if (
+      !(await ask(
+        'Connect to this server?',
+        connections.target(id) +
+          '\nStudio will start the server or contact its provider to refresh the available tools.',
+        'Connect'
+      ))
+    )
+      return null
+    const { tools } = await connections.get(id, true)
+    return tools.map((t) => t.name)
+  },
+  keys: () => models.list(),
+  async unlockModel(id) {
+    await models.unlock(id)
+    return true
+  },
+  discoverModels: (input) => models.discover(input, ask, true),
+  connectModel: (input) => models.add(input, ask),
+  async disconnectModel(id) {
+    if (agent.active.size || agent.consults.size) throw Error('Finish active chats first.')
+    if (
+      await ask(
+        'Disconnect this model?',
+        'Remove its saved credentials from this Mac. Existing conversations stay here.',
+        'Disconnect'
+      )
+    )
+      return models.remove(id)
+    return models.list()
+  },
+  chatGPTStatus: () => chatgpt.status(),
+  async connectChatGPT() {
+    const status = await chatgpt.refresh(true)
+    if (status.connected && window && !window.isDestroyed()) {
+      window.show()
+      window.focus()
+    }
+    return status
+  },
+  refreshChatGPT: () => chatgpt.refresh(),
+  cancelChatGPT: () => chatgpt.cancel(),
+  async disconnectChatGPT() {
+    const checkIdle = () => {
+      if (agent.active.size || agent.consults.size) throw Error('Finish active chats before signing out.')
+    }
+    checkIdle()
+    if (
+      await ask(
+        'Sign out of ChatGPT?',
+        'Disconnect ChatGPT models and apps from Studio. Your conversations and other apps’ sign-ins stay on this Mac.',
+        'Sign out'
+      )
+    ) {
+      checkIdle()
+      await chatgpt.disconnect()
+    }
+    return chatgpt.status()
+  },
+  accountStatus: () => accountSync.status(),
+  async marketplace(model) {
+    const data = await accountSync.marketplace(model)
+    if (model === undefined && vault.rememberCatalog(data?.models))
+      broadcast({ method: 'keys/updated', params: {} })
+    return data
+  },
+  purchaseModel: (order) => accountSync.purchase(order, ask),
+  async refreshAccount() {
+    if (accountSync.busy || agent.active.size || agent.consults.size) return
+    await accountSync.sync()
+  },
+  async signIn(switchAccount = false, wallet = false) {
+    if (accountSync.busy) throw Error('Already syncing models.')
+    if (agent.active.size || agent.consults.size) throw Error('Finish active OpenKey chats first.')
+    if (app.isPackaged && !process.env.STUDIO_DATA_DIR && !app.isDefaultProtocolClient('openkey-studio'))
+      app.setAsDefaultProtocolClient('openkey-studio')
+    const result = await accountSync.sync({
+      interactive: true,
+      switchAccount: switchAccount === true,
+      wallet: wallet === true,
+    })
+    if (window && !window.isDestroyed()) {
+      window.show()
+      window.focus()
+    }
+    return { ...result, keys: models.list() }
+  },
+  cancelSignIn: () => accountSync.cancel(),
+  async signOut() {
+    if (accountSync.busy || agent.active.size || agent.consults.size)
+      throw Error('Finish active chats or sync first.')
+    if (
+      await ask(
+        'Sign out of OpenKey?',
+        'Stop automatic sync, forget your session and remove all OpenKey model keys stored in Studio on this Mac, including previously imported keys. Existing purchases remain active. Sign back in to use active purchases, including keys marked as saved.',
+        'Sign out'
+      )
+    ) {
+      if (accountSync.busy || agent.active.size || agent.consults.size)
+        throw Error('Finish active chats or sync first.')
+      accountSync.forget()
+      vault.save([])
+      models.cli?.clear()
+      broadcast({ method: 'keys/updated', params: {} })
+    }
+    return models.list()
+  },
+  async destination() {
+    const folder = await directory('Add destination project')
+    if (!folder) return
+    const before = library.data.current
+    library.open(folder)
+    library.data.current = before
+    return library.save()
+  },
+  async open() {
+    const folder = await directory('Open a project')
+    if (!folder) return
+    library.open(folder)
+    return library.data
+  },
+  select(id) {
+    library.project(id)
+    library.data.current = id
+    return library.save()
+  },
+  async forget(id) {
+    const p = folderProject(id)
+    if (library.data.chats.some((c) => c.project === id && agent.active.has(c.id)))
+      throw Error('Finish the running chat first.')
+    if (
+      await ask(
+        'Remove ' + p.name + ' from Studio?',
+        'Its files stay on disk. Studio will hide the project and its chats.',
+        'Remove'
+      )
+    ) {
+      for (const c of library.data.chats)
+        if (c.project === id) {
+          shares.stop(c.id)
+          revokeBundles(c.id)
+          agent.shellJobs?.close(c.id)
+          tools.browsers.close(c.id)
+          agent.disableFullAccess(c.id)
+          queue.rows.delete(c.id)
+        }
+      agent.disableFullAccess(id)
+      terminals.dispose(id)
+      closeProjectTools(id)
+      closeProjectDebug(id)
+      closeLanguageTools(id)
+      require('./project-replace.cjs').closeProjectReplace(id)
+      previews.closeProject(id)
+      panes.closeProject(id)
+      schedules.removeProject(id)
+      library.data.projects = library.data.projects.filter((p) => p.id !== id)
+      library.data.chats = library.data.chats.filter((c) => c.project !== id)
+      if (library.data.current === id) library.data.current = library.data.projects[0]?.id || null
+    }
+    library.ensureSelection()
+    return library.save()
+  },
+  async hideChat(id) {
+    if (agent.active.has(id)) throw Error('Stop the running chat first.')
+    if (await ask('Remove chat from Studio?', 'The local transcript will stay on disk.', 'Remove')) {
+      shares.stop(id)
+      revokeBundles(id)
+      agent.shellJobs?.close(id)
+      tools.browsers.close(id)
+      agent.disableFullAccess(id)
+      queue.rows.delete(id)
+      library.data.chats = library.data.chats.filter((c) => c.id !== id)
+    }
+    return library.save()
+  },
+  rename(id, title) {
+    if (!title.trim()) throw Error('Enter a title.')
+    library.chat(id).title = title.trim().slice(0, 90)
+    return library.save()
+  },
+  async explorer(id, action, value) {
+    const result = await require('./explorer.cjs').explorer({ root: root(id), ask }, action, value)
+    if (result && ['create', 'mkdir', 'rename', 'duplicate'].includes(action)) projectChanged(id)
+    return result
+  },
+  files: (id, rel) => files(root(id), rel),
+  async formatDraft(id, file, text) {
+    folderProject(id)
+    if (typeof file !== 'string' || typeof text !== 'string' || Buffer.byteLength(text) > 512 * 1024)
+      throw Error('Choose a text file up to 512 KB.')
+    // The build bundles Prettier and its built-in parsers. Do not evaluate
+    // configuration or load packages from the edited project.
+    const { formatted } = require('../build/format.cjs')
+    const result = await formatted(file, text)
+    if (Buffer.byteLength(result) > 512 * 1024) throw Error('Formatted text would exceed the editor limit.')
+    return result
+  },
+  async saveText(id, rel, from, to) {
+    const saved = await require('./file-editor.cjs').saveText(root(id), rel, from, to, ask)
+    if (saved && from !== to) projectChanged(id)
+    return saved
+  },
+  previewMarkup: (text) => require('./file-editor.cjs').previewMarkup(text),
+  preview: (id, rel) => preview(root(id), rel),
+  watchPR: (id, action, data) => watches.change(id, action, data),
+  sourceControl: (id, action, data) =>
+    require('./source-control.cjs').sourceControl(
+      root(id),
+      action,
+      data,
+      ask,
+      () =>
+        !projectBusy(id) &&
+        library.data.projects.some((p) => p.id === id) &&
+        !library.data.chats.some(
+          (c) => c.project === id && (agent.active.has(c.id) || queue.rows.has(c.id))
+        )
+    ),
+  branch: (id) => branch(root(id)),
+  branches: (id) => branches(root(id)),
+  async switchBranch(id, name, create) {
+    const next = await switchBranch(
+      root(id),
+      name,
+      !!create,
+      ask,
+      () =>
+        !library.data.chats.some((c) => c.project === id && agent.active.has(c.id)) &&
+        !projectBusy(id) &&
+        ![...terminals.tabs.values()].some((t) => t.project === id)
+    )
+    if (next) projectChanged(id)
+    return next
+  },
+  async repoGroup(id, action, value) {
+    const group = require('./repo-group.cjs')
+    const p = folderProject(id)
+    if (action === 'list') return group.list(p)
+    if (action === 'add' || action === 'workspace') {
+      const { filePaths } = await dialog.showOpenDialog(
+        window,
+        action === 'add'
+          ? { title: 'Choose repositories', properties: ['openDirectory', 'multiSelections'] }
+          : {
+              title: 'Choose a workspace',
+              properties: ['openFile'],
+              filters: [{ name: 'VS Code workspace', extensions: ['code-workspace'] }],
+            }
+      )
+      if (!filePaths.length) return
+      return group.add(
+        library,
+        p,
+        action === 'add' ? filePaths : await group.readWorkspace(filePaths[0]),
+        ask
+      )
+    }
+    if (action === 'unlink') {
+      p.repositories = p.repositories?.filter((dir) => dir !== value)
+      library.save()
+      return
+    }
+    if (action === 'open') {
+      if (!(await group.list(p)).some((r) => r.root === value && !r.missing))
+        throw Error('Choose an available repository.')
+      library.open(value)
+      return library.data
+    }
+    if (action === 'create') return group.create(library, p, app.getPath('userData'), value, ask)
+    throw Error('Unknown repository action.')
+  },
+  repositories: (id) => scm.repositories(root(id)),
+  gitOverview: async (id, repo) => scm.overview(await scm.repoRoot(root(id), repo)),
+  reviewAction: async (id, repo, name, params) => {
+    if (!['stage', 'unstage', 'commit'].includes(name)) throw Error('Choose a review action.')
+    const dir = await scm.repoRoot(root(id), repo)
+    return require('./source-control.cjs').sourceControl(
+      dir,
+      name,
+      params,
+      ask,
+      () =>
+        !projectBusy(id) &&
+        library.data.projects.some((p) => p.id === id) &&
+        !library.data.chats.some(
+          (c) =>
+            (c.project === id || library.data.projects.find((p) => p.id === c.project)?.root === dir) &&
+            (agent.active.has(c.id) || queue.rows.has(c.id))
+        )
+    )
+  },
+  turnReviews: (id, thread) => scm.savedReview(agent, id, thread),
+  changes: async (id, source, repo, thread) =>
+    !repo && source?.startsWith('turn:')
+      ? scm.savedReview(agent, id, thread, source.slice(5))
+      : scm.review(await scm.repoRoot(root(id), repo), source),
+  diff: async (id, rel, source, repo, thread) =>
+    !repo && source?.startsWith('turn:')
+      ? scm.savedReview(agent, id, thread, source.slice(5), rel)
+      : scm.review(await scm.repoRoot(root(id), repo), source, rel),
+  async reveal(id, rel) {
+    const file = await localPath(root(id), rel)
+    if (rel) shell.showItemInFolder(file)
+    else await shell.openPath(file)
+  },
+  async attach(id) {
+    const dir = root(id)
+    const { filePaths } = await dialog.showOpenDialog(window, {
+      title: 'Reference a project file',
+      defaultPath: dir,
+      properties: ['openFile', 'multiSelections'],
+    })
+    return Promise.all(
+      filePaths.map(async (file) => path.relative(dir, await localPath(dir, path.relative(dir, file))))
+    )
+  },
+  github: async () => (await gh(['api', 'user', '--jq', '.login'])).trim(),
+  repos,
+  async clone(name) {
+    const parent = await directory('Choose where to clone ' + name)
+    if (!parent) return null
+    library.open(await clone(name, parent))
+    return library.data
+  },
+  enableFullAccess: (scope) => {
+    if (queue.rows.has(scope.id)) throw Error('Finish queued messages before enabling full access.')
+    return agent.enableFullAccess(scope, async (model, profile) => {
+      const { response } = await dialog.showMessageBox(window, {
+        type: 'warning',
+        message: 'Enable full access for this chat?',
+        detail:
+          'This can damage your Mac or permanently delete files.\n\n' +
+          'The agent can run commands, change files anywhere your account can access, control the mouse and keyboard, send screenshots to the selected model, use selected connections and access the internet without asking again.\n\n' +
+          'A malicious file or website could trick it into sharing private data with the model or other sites. Only proceed if you trust the task and its sources.\n\n' +
+          'Access ends when you turn it off, switch models or agents, or quit Studio.\n\n' +
+          profile.name +
+          ' · ' +
+          modelLabel(model.model) +
+          ' · ' +
+          (model.base || 'OpenKey'),
+        buttons: ['Cancel', 'Enable full access'],
+        defaultId: 0,
+        cancelId: 0,
+      })
+      return response === 1
+    })
+  },
+  disableFullAccess: (id) => queue.disableFullAccess(id),
+  compare: (options) =>
+    require('./compare.cjs').compare(
+      { library, models, queue, ask, dir: app.getPath('userData') },
+      options
+    ),
+  async send(options) {
+    // Validate plugin attachments before the renderer clears a draft or enqueues it.
+    if (options.tags?.some((t) => t.kind === 'plugin')) {
+      const tags =
+        options.accessToken === undefined
+          ? options.tags
+          : [
+              { kind: 'builtin', id: 'computer' },
+              { kind: 'builtin', id: 'browser' },
+              ...options.tags.filter((t) => t.kind !== 'builtin'),
+            ]
+      await tools.context(tags, contextRoot(options.project), options.mode)
+    }
+    // Wait for a pass already being refreshed on launch, without delaying other models.
+    if (!options.shell && vault.list().some((k) => k.id === options.model && k.needsSync)) {
+      if (accountSync.pending) await accountSync.pending.catch(() => {})
+      else if (!accountSync.needsSignIn && !accountSync.busy && !agent.active.size && !agent.consults.size)
+        await accountSync.sync().catch(() => {})
+    }
+    return queue.send(options)
+  },
+  history: (id) => agent.history(id),
+  stop: (id) => agent.stop(id),
+  respond: (id, allow) => agent.respond(id, allow),
+  editorAccessibility: () => app.accessibilitySupportEnabled,
+  editorSnippets: (file) => integrations.packs.snippets(file),
+  editorLanguage: (file) => integrations.packs.language(file),
+  async pluginPacks(action, value) {
+    const packs = integrations.packs
+    switch (action) {
+      case 'list':
+        return packs.list()
+      case 'language-servers':
+        return packs.languageServers()
+      case 'catalog':
+        return packs.catalog.list()
+      case 'catalog-art':
+        return packs.catalog.artwork(value)
+      case 'catalog-refresh':
+        return packs.catalog.refresh(value)
+      case 'catalog-scan':
+        return packs.catalog.scan()
+      case 'catalog-add':
+        return packs.catalog.add(value)
+      case 'catalog-remove':
+        return packs.catalog.remove(value)
+      case 'catalog-inspect':
+        return packs.inspectCatalog(value)
+      case 'catalog-batch':
+        return packs.reviewBatch(value, true)
+      case 'batch-preview':
+        return packs.batchPreview(value)
+      case 'catalog-pick': {
+        const { filePaths } = await dialog.showOpenDialog(window, {
+          title: 'Choose a plugin source',
+          properties: ['openFile', 'openDirectory', 'showHiddenFiles', 'multiSelections'],
+          filters: [{ name: 'Marketplace manifests', extensions: ['json'] }],
+        })
+        return filePaths.length ? packs.catalog.scan(filePaths) : null
+      }
+      case 'scan':
+        return packs.scan()
+      case 'review-batch':
+        return packs.reviewBatch(value)
+      case 'import-batch':
+        return packs.importBatch(value, ask)
+      case 'cancel-batch':
+        if (packs.batch?.token === value) packs.batch = null
+        return true
+      case 'installed':
+        return packs.installed(value)
+      case 'inspect':
+        return packs.inspect(value)
+      case 'install':
+        return packs.install(value, ask)
+      case 'remove':
+        return packs.remove(value, ask)
+      case 'pick': {
+        const { filePaths } = await dialog.showOpenDialog(window, {
+          title: 'Inspect a local plugin',
+          properties: ['openFile', 'openDirectory', 'showHiddenFiles'],
+          filters: [
+            {
+              name: 'Plugin files',
+              extensions: [
+                'json',
+                'jsonc',
+                'zip',
+                'vsix',
+                'md',
+                'mdc',
+                'markdown',
+                'code-snippets',
+                'tmTheme',
+              ],
+            },
+          ],
+        })
+        return filePaths[0] ? packs.inspect(null, filePaths[0]) : null
+      }
+      default:
+        throw Error('Unknown plugin action.')
+    }
+  },
+  async selectionSize(tags) {
+    if (!Array.isArray(tags) || !tags.length || tags.length > 1000)
+      throw Error('Choose between 1 and 1,000 plugins and connections.')
+    const saved = {
+      plugin: new Map(integrations.plugins().map((row) => [row.id, row])),
+      connection: new Map(connections.list().map((row) => [row.id, row])),
+    }
+    for (const item of tags) {
+      const row = ['plugin', 'connection'].includes(item?.kind) && saved[item.kind].get(item.id)
+      if (!row || row.disabled || row.name !== item.name)
+        throw Error('A plugin or connection changed. Refresh Plugins and review the set.')
+    }
+    // Counting available definitions must never sign in, connect, or launch a process.
+    return (await tools.context(tags, null, 'edit', true)).length
+  },
+  plugins: (browse) => integrations.plugins(browse),
+  details: (id) => integrations.details(id),
+  async pluginChange(id, install) {
+    const row = integrations.details(id)
+    if (
+      !(await ask(
+        (install ? 'Install ' : 'Uninstall ') + row.name + '?',
+        install
+          ? 'Studio stores these instructions locally. Selecting the plugin sends them to your model.'
+          : 'Remove these instructions from Studio. Any original Markdown file stays on disk.',
+        install ? 'Install' : 'Uninstall'
+      ))
+    )
+      return false
+    integrations.change(id, install)
+    return true
+  },
+  async importPlugin() {
+    const { filePaths } = await dialog.showOpenDialog(window, {
+      title: 'Import a Markdown plugin',
+      properties: ['openFile'],
+      filters: [{ name: 'Markdown', extensions: ['md'] }],
+    })
+    const file = filePaths[0]
+    if (
+      !file ||
+      !(await ask(
+        'Import this plugin?',
+        file +
+          '\nStudio will copy its text. Selecting the plugin sends these instructions to your model. Only import files you trust.',
+        'Import'
+      ))
+    )
+      return false
+    integrations.importFile(file)
+    return true
+  },
+  external,
+}
+function createWindow(view = { key: '', current: library.data.current }) {
+  const win = new BrowserWindow({
+    title: 'OpenKey Studio',
+    width: 1310,
+    height: 852,
+    minWidth: 520,
+    minHeight: 620,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#000000' : '#ffffff',
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 18, y: 19 },
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      webviewTag: false,
+    },
+  })
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.on('will-navigate', (event) => event.preventDefault())
+  win.webContents.on('will-attach-webview', (event) => event.preventDefault())
+  win.once('ready-to-show', () => win.show())
+  win.webContents.on('render-process-gone', () => panes.close(win))
+  win.webContents.on('did-start-navigation', (event) => {
+    if (event.isMainFrame && !event.isSameDocument) panes.close(win)
+  })
+  win.on('closed', () => {
+    panes.close(win)
+    windows.delete(win)
+    closed.push(view)
+    if (closed.length > 12) closed.shift()
+    if (window === win) window = [...windows].at(-1)
+    for (const [id, owner] of owners) if (owner === win) terminals.close(id)
+    microphones.delete(win)
+    if (!windows.size) {
+      tools?.browsers.closeAll()
+      previews.closeAll()
+      require('./mcp-view.cjs').closeApps()
+    }
+  })
+  win.on('close', (e) => {
+    if (background?.hide(win, windows.size === 1)) {
+      e.preventDefault()
+      // Only a closed window gets a new chat. Focusing or unminimizing
+      // an open window must leave the current conversation alone.
+      win.once('show', () => win.webContents.send('studio:event', { method: 'chat/new' }))
+      return
+    }
+    if (
+      windows.size === 1 &&
+      busy() &&
+      dialog.showMessageBoxSync(win, {
+        type: 'question',
+        buttons: ['Keep working', 'Quit'],
+        cancelId: 0,
+        message: 'Quit Studio and stop active chats, tasks and terminals?',
+      }) === 0
+    ) {
+      e.preventDefault()
+      background.quitting = false
+    }
+  })
+  win.view = view
+  windows.add(win)
+  window = win
+  win.on('focus', () => {
+    window = win
+    if (accountSync?.lastSync && Date.now() - accountSync.lastSync > 60000)
+      handlers.refreshAccount().catch(() => {})
+  })
+  win.webContents.on('console-message', (d) => log('renderer ' + d.level, d.message))
+  win.webContents.on('render-process-gone', (_e, d) => log('renderer exited', d.reason))
+  win.webContents.once('did-finish-load', () => {
+    if (!view.key && process.argv.includes('--studio-service'))
+      service().catch((e) => log('service', e.message))
+  })
+  win.loadFile(path.join(__dirname, '../build/index.html'), {
+    query: { view: view.key, chat: view.chat || '' },
+  })
+}
+app.setName('OpenKey Studio')
+// Keep development, OpenCode Studio and the previous standalone Mac app independent.
+const studioData = process.env.STUDIO_DATA_DIR
+  ? path.resolve(process.env.STUDIO_DATA_DIR)
+  : path.join(
+      app.getPath('appData'),
+      app.isPackaged ? 'OpenKey Studio (OpenCode)' : 'OpenKey Studio Development'
+    )
+fs.mkdirSync(studioData, { recursive: true, mode: 0o700 })
+app.setPath('userData', studioData)
+if (!app.requestSingleInstanceLock()) app.quit()
+else {
+  app.on('open-url', (event, raw) => {
+    if (!raw.startsWith('openkey-studio://')) return
+    event.preventDefault()
+    const text = require('./prompt-link.cjs').promptFromURL(raw)
+    if (!text) return
+    linkedDraft = text
+    if (window && !window.isDestroyed()) {
+      window.show()
+      window.focus()
+      window.webContents.send('studio:event', { method: 'draft/link', params: {} })
+    }
+  })
+  app.on('second-instance', (_e, argv) => {
+    const serviceLaunch = argv.includes('--studio-service')
+    if (cli && serviceLaunch) service().catch((e) => log('service', e.message))
+    const project = argv.find((s) => s.startsWith('--project='))?.slice(10)
+    if (library && project) {
+      try {
+        const opened = library.open(project)
+        if (window?.view) window.view.current = opened.id
+        window?.webContents.send('studio:event', { method: 'library/changed', params: {} })
+      } catch (e) {
+        log('open project', e.message)
+      }
+    }
+    if (window?.isVisible() && !serviceLaunch && !argv.some((arg) => arg.startsWith('openkey-studio://')))
+      window.webContents.send('studio:event', { method: 'chat/new' })
+    window?.restore()
+    window?.show()
+    window?.focus()
+  })
+  app
+    .whenReady()
+    .then(() => {
+      const recording = (wc, p) => p === 'media' && microphones.has(trusted(wc))
+      if (!process.env.STUDIO_DATA_DIR) {
+        const network = session.fromPartition('openkey-api', { cache: false })
+        network.setPermissionRequestHandler((_window, _permission, reply) => reply(false))
+        require('./openkey.cjs').useTransport(network)
+      }
+      session.defaultSession.setPermissionRequestHandler((wc, p, cb, d) =>
+        cb(recording(wc, p) && d.mediaTypes?.join() === 'audio')
+      )
+      session.defaultSession.setPermissionCheckHandler(
+        (wc, p, _origin, d) => recording(wc, p) && d.mediaType === 'audio'
+      )
+      Menu.setApplicationMenu(
+        Menu.buildFromTemplate([
+          {
+            label: 'OpenKey Studio',
+            submenu: [
+              { role: 'about' },
+              {
+                label: 'Settings…',
+                accelerator: 'CmdOrCtrl+,',
+                click: () =>
+                  window?.webContents.send('studio:event', { method: 'settings/open', params: {} }),
+              },
+              { type: 'separator' },
+              { role: 'hide' },
+              { role: 'quit' },
+            ],
+          },
+          { role: 'editMenu' },
+          {
+            label: 'View',
+            submenu: [
+              {
+                label: 'New Studio window',
+                accelerator: 'CmdOrCtrl+Shift+N',
+                click: () => handlers.newWindow(),
+              },
+              {
+                label: 'Reopen closed window',
+                accelerator: 'CmdOrCtrl+Alt+Shift+T',
+                click: () => {
+                  if (closed.length) handlers.newWindow(true)
+                },
+              },
+              { role: 'resetZoom' },
+              { role: 'zoomIn' },
+              { role: 'zoomOut' },
+              { role: 'togglefullscreen' },
+            ],
+          },
+          { role: 'windowMenu' },
+        ])
+      )
+      const data = app.getPath('userData')
+      fs.mkdirSync(data, { recursive: true, mode: 0o700 })
+      background = new (require('./background.cjs').Background)(app, data)
+      app.on('activate', () => {
+        if (window && !window.isDestroyed()) {
+          window.show()
+          window.focus()
+        }
+      })
+      library = new Library(data)
+      vault = new Vault(data, safeStorage, configuredKey)
+      configuredKey = ''
+      connections = new Connections(data, safeStorage, async (raw, provider) => {
+        const url = new URL(raw)
+        if (url.protocol !== 'https:' || url.username || url.password)
+          throw Error('Unsupported authorization URL.')
+        if (
+          provider &&
+          (url.origin === new URL(providers[provider]).origin ||
+            (provider === 'Airtable' && url.origin === 'https://airtable.com') ||
+            (provider === 'Figma' && url.origin === 'https://www.figma.com') ||
+            (provider === 'Supabase' && url.origin === 'https://api.supabase.com') ||
+            (provider === 'Vercel' &&
+              url.origin === 'https://vercel.com' &&
+              url.pathname === '/oauth/device'))
+        )
+          return safari(url)
+        const { response } = await dialog.showMessageBox(window, {
+          message: 'Authorize this connection?',
+          detail:
+            url.origin +
+            '\nOpen this provider in your browser or copy a temporary authorization link. Keep it private.',
+          buttons: [provider ? 'Open Safari' : 'Open browser', 'Copy sign-in link', 'Cancel'],
+          cancelId: 2,
+          defaultId: 0,
+        })
+        if (response === 1) return require('electron').clipboard.writeText(url.href)
+        if (response === 0) return provider ? safari(url) : external(url.href)
+        throw Error('Sign-in cancelled.')
+      })
+      connections.migrate(library)
+      integrations = new Integrations(data)
+      integrations.packs = new (require('./plugin-packs.cjs').PluginPacks)(data)
+      tools = new Toolkit(data, connections, integrations)
+      tools.computer.invoke = desktopInvoker(computer, windows)
+      chatgpt = new (require('./chatgpt-account.cjs').ChatGPTAccount)({
+        dir: data,
+        openExternal: (url) => shell.openExternal(url),
+        clearApps: () => {
+          appDirectoryError = ''
+          chatgptApps?.clear()
+        },
+        notify: (status, changed) => {
+          broadcast({ method: 'chatgpt/status', params: status })
+          if (changed) broadcast({ method: 'keys/updated', params: {} })
+        },
+      })
+      connections.chatgptApps = chatgptApps = new (require('./chatgpt-apps.cjs').ChatGPTApps)({
+        server: () => chatgpt.appServer(),
+        openExternal: (url) => shell.openExternal(url),
+      })
+      // Custom profiles and tests must never inherit the user's terminal account.
+      const terminalModels =
+        app.isPackaged && process.platform === 'darwin' && !process.env.STUDIO_DATA_DIR
+          ? new (require('./cli-models.cjs').CliModels)(
+              path.join(app.getPath('home'), '.openkey', 'models.json')
+            )
+          : null
+      models = new Models(data, safeStorage, vault, chatgpt, terminalModels)
+      agent = new Agent(data, library, models, emit, tools)
+      tools.controlStop = new ControlStop(require('electron').globalShortcut, (id) => agent.stop(id))
+      tools.controlActive = (threadId) => emit({ method: 'studio/control', params: { threadId } })
+      accountSync = new AccountSync({
+        store: new SessionStore(data),
+        vault,
+        canApply: () => !agent.active.size && !agent.consults.size,
+        open: (url) => shell.openExternal(url),
+        notify: (status) => {
+          broadcast({ method: 'account/status', params: status })
+          if (status.state === 'ready') broadcast({ method: 'keys/updated', params: {} })
+        },
+      })
+      agent.removeArtifact = async (id, item, signal) => {
+        if (!(await confirmRemove(item))) throw Error('Action declined.')
+        signal.throwIfAborted()
+        bundleShares.stop(bundleKey(id, item.id))
+        delete item.artifact
+      }
+      agent.moveChat = async (current, op, turns, signal) => {
+        const target = library.chat(op.id || current.id)
+        const project = current.project
+        const folder = op.folder
+        const check = async () => {
+          const rows = await handlers.trees(project)
+          signal.throwIfAborted()
+          if (
+            folder === root(project) ||
+            !rows.some((t) => t.folder === folder) ||
+            fs.realpathSync(folder) !== folder
+          )
+            throw Error('Choose another Git worktree.')
+          if (
+            library.chat(target.id) !== target ||
+            target.project !== project ||
+            target.archived ||
+            agent.consults.has(target.id) ||
+            (target !== current && agent.active.has(target.id)) ||
+            queue.rows.has(target.id)
+          )
+            throw Error('Choose a project chat without pending work.')
+        }
+        await check()
+        if (
+          !(await ask(
+            'Move “' + target.title + '” to this worktree?',
+            folder +
+              '\nThe history will remain with the chat. Future requests can include earlier messages. This clears access grants and stops background commands for the chat.' +
+              (target === current ? ' This reply will end.' : ''),
+            'Move chat'
+          ))
+        )
+          throw Error('Action declined.')
+        await check()
+        require('./commands.cjs').relocate(
+          { library, agent, reset },
+          target,
+          folder,
+          target === current ? turns : agent.history(target.id, true)
+        )
+        emit({ method: 'library/changed', params: {} })
+        emit({ method: 'navigate', params: { threadId: target.id } })
+        return target === current
+      }
+      cli = new LocalCommands({
+        agent,
+        connections,
+        version: app.getVersion(),
+        ask,
+        navigate: (chat) => {
+          if (!window || window.isDestroyed()) return
+          window.show()
+          window.webContents.send('studio:event', { method: 'navigate', params: { threadId: chat.id } })
+        },
+      })
+      queue = new Queue(agent, emit)
+      schedules = new Schedules(data, agent, ask)
+      sequences = new (require('./sequences.cjs').Sequences)(agent, ask)
+      agent.schedules = schedules
+      scheduleTimer = setInterval(() => {
+        // Also pick up purchases made on another device while Studio stays open.
+        if (
+          window?.isFocused() &&
+          accountSync.state === 'ready' &&
+          Date.now() - accountSync.lastSync >= 300000
+        )
+          handlers.refreshAccount().catch(() => {})
+        if (!accountSync.busy && !window?.isDestroyed())
+          schedules.tick().catch((e) => console.error('Schedule update failed', e.message))
+      }, 30000)
+      scheduleTimer.unref()
+      terminals = new Terminals(
+        (data) => {
+          const owner = owners.get(data.id)
+          if (owner && !owner.isDestroyed()) owner.webContents.send('studio:terminal', data)
+          if (data.stopped || ('exitCode' in data && !data.watching)) owners.delete(data.id)
+        },
+        (project) => projectChanged(project, false, true)
+      )
+      if (process.platform === 'darwin') app.dock.setIcon(path.join(__dirname, '../build/icon.png'))
+      for (const arg of process.argv.filter((s) => s.startsWith('--project='))) library.open(arg.slice(10))
+      library.ensureSelection()
+      extra = desktop({
+        parent: () => window,
+        signingIn: () => accountSync.busy,
+        handlers,
+        agent,
+        cli,
+        connections,
+        models,
+        ask,
+        vault,
+        busy,
+        emit,
+        schedules,
+      })
+      Object.assign(handlers, extra.handlers)
+      log('Studio started', app.getVersion())
+      process.on('warning', (warning) => log('Process warning', warning.message))
+      process.on('uncaughtExceptionMonitor', (error) => log('Process error', error.stack))
+      app.on('child-process-gone', (_e, d) => log(d.type, d.reason))
+      for (const key of ['warn', 'error', 'info', 'log']) {
+        const write = console[key].bind(console)
+        console[key] = (...args) => {
+          log('Main · ' + key, require('node:util').format(...args))
+          write(...args)
+        }
+      }
+      ipcMain.handle('studio:invoke', async (event, key, args) => {
+        const source = trusted(event.sender)
+        const isPrefs =
+          key === 'saveClient' &&
+          settingsWindow &&
+          !settingsWindow.isDestroyed() &&
+          event.senderFrame === settingsWindow.webContents.mainFrame
+        if (
+          (!isPrefs && (!source || event.senderFrame !== source.webContents.mainFrame)) ||
+          (!Object.hasOwn(handlers, key) &&
+            !['previewPane', 'editorAssist', 'projectDebug', 'languageTools'].includes(key))
+        )
+          return { error: 'Unknown operation' }
+        try {
+          if (key === 'languageTools') {
+            const [id, action, value] = args
+            if (action !== 'stop' && source.view.current !== id)
+              throw Error('Switch to this project first.')
+            const choose = async () => {
+              const { filePaths } = await dialog.showOpenDialog(source, {
+                title: 'Choose a trusted language server',
+                properties: ['openFile'],
+              })
+              return filePaths[0]
+            }
+            const ctx = {
+              ...projectContext(id),
+              owner: source,
+              ask: askIn(source),
+              choose,
+              languageServers: () => handlers.pluginPacks('language-servers'),
+            }
+            const result = await languageTools(ctx, action, value)
+            if (result?.changed) projectChanged(id)
+            return { value: result }
+          }
+          if (key === 'projectDebug') {
+            const [id, action, value] = args
+            if (action !== 'stop' && source.view.current !== id)
+              throw Error('Switch to this project first.')
+            return {
+              value: await projectDebug(
+                { ...projectContext(id), owner: source, ask: askIn(source) },
+                action,
+                value
+              ),
+            }
+          }
+          if (key === 'editorAssist') {
+            const [id, action, value] = args
+            if (action !== 'cancel' && source.view.current !== id)
+              throw Error('Switch to this project first.')
+            const ctx = { project: folderProject(id), agent, ask: askIn(source), models, owner: source }
+            return { value: await require('./editor-assist.cjs').editorAssist(ctx, action, value) }
+          }
+          if (key === 'previewPane') {
+            const [project, action, data] = args
+            if (source.view.current !== project && action !== 'close')
+              throw Error('Switch to this project first.')
+            const result = await panes.control(
+              source,
+              action === 'close' ? { id: project } : folderProject(project),
+              action,
+              data
+            )
+            return { value: action === 'frame' ? result : true }
+          }
+          if (key === 'microphone') {
+            if (args[0] === true) microphones.add(source)
+            else microphones.delete(source)
+            return { value: true }
+          }
+          if (
+            key.startsWith('terminal') &&
+            key !== 'terminal' &&
+            owners.has(args[0]) &&
+            owners.get(args[0]) !== source
+          )
+            throw Error('Terminal belongs to another window.')
+          const value = await handlers[key](...args)
+          for (const id of guests.rooms.keys())
+            if (!library.data.chats.some((c) => c.id === id && !c.archived)) guests.stop(id)
+          if (key === 'terminal' && value) {
+            if (source.isDestroyed()) await terminals.close(args[0])
+            else owners.set(args[0], source)
+          }
+          const data =
+            value === library.data ? value : value?.library === library.data ? value.library : null
+          if (data && source) {
+            if (
+              ['select', 'open', 'openTree', 'repoGroup', 'moveToTree', 'clone', 'transfer'].includes(
+                key
+              ) ||
+              (key === 'command' && ['cd', 'chat', 'scratch', 'worktree'].includes(args[0])) ||
+              !data.projects.some((p) => p.id === source.view.current)
+            )
+              source.view.current =
+                key === 'command' && args[0] === 'cd' ? library.chat(args[1]).project : data.current
+            const resolved = { ...data, current: source.view.current }
+            if (key !== 'library')
+              for (const other of windows)
+                if (other !== source)
+                  other.webContents.send('studio:event', { method: 'library/changed', params: {} })
+            return { value: value === data ? resolved : { ...value, library: resolved } }
+          }
+          return { value }
+        } catch (e) {
+          log('Failure · ' + key, e.message)
+          return { error: e.message }
+        }
+      })
+      createWindow()
+      // Serve cached models immediately, even offline. Only run once per launch.
+      chatgpt.start()
+      accountSync.sync().catch(() => {}) // A recoverable status is shown under OpenKey account.
+    })
+    .catch((e) => {
+      dialog.showErrorBox('Cannot start Studio', e.message)
+      app.quit()
+    })
+  app.on('window-all-closed', () => app.quit())
+  let draining
+  app.on('will-quit', (event) => {
+    if (terminals?.tabs.size) {
+      event.preventDefault()
+      draining ??= terminals.dispose().then(() => app.quit())
+      return
+    }
+    closeProjectTools()
+    closeProjectDebug()
+    closeLanguageTools()
+    require('./narrator.cjs').stopReading()
+    clearInterval(scheduleTimer)
+    accountSync?.cancel()
+    agent?.engine.close()
+    running.clear()
+    applySleepPolicy()
+    chatgpt?.shutdown()
+    for (const id of agent?.active.keys() || []) agent.stop(id)
+    for (const c of agent?.consults.values() || []) c.abort()
+    extra?.shutdown()
+    cli?.close()
+    vault?.credentials.clear()
+    vault?.configured.clear()
+    models?.credentials.clear()
+    models?.cli?.clear()
+    watches.close()
+    companion.stop()
+    guests.close()
+    shares.close()
+    bundleShares.close()
+    connections?.close()
+  })
+}

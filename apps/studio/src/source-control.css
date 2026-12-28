@@ -1,0 +1,105 @@
+.sc {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.sc .tabs {
+  margin: 0;
+  flex-wrap: wrap;
+}
+.sc .tabs button {
+  font-size: 12.5px;
+  padding: 5px 10px;
+}
+.scTop > button.grow,
+.scFile > button.grow {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 8px;
+}
+.scTop small {
+  gap: 4px;
+}
+.scSectionHead,
+.scDetail {
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.scSectionHead {
+  color: var(--secondary);
+}
+.scFile {
+  gap: 2px;
+  padding: 2px 4px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.scFile > button.grow {
+  min-height: 30px;
+}
+.scFile:hover {
+  background: var(--hover);
+}
+.scFile code {
+  color: var(--secondary);
+  min-width: 20px;
+  font-size: 12px;
+}
+.scFile .down {
+  transform: rotate(90deg);
+}
+.scFile button svg {
+  width: 14px;
+  height: 14px;
+}
+.sc .gitPatch {
+  overflow: auto;
+  max-height: 230px;
+  white-space: pre;
+  font:
+    11.5px/1.6 Menlo,
+    monospace;
+  background: var(--soft);
+  border-radius: 8px;
+  padding: 9px;
+  user-select: text;
+}
+.gitPatch .added {
+  color: var(--green);
+}
+.gitPatch .removed {
+  color: var(--red);
+}
+.scChecks {
+  padding: 8px 10px;
+  background: var(--soft);
+  border-radius: 8px;
+  margin: 8px auto;
+}
+.scDetail .row + .row {
+  margin-top: 4px;
+}
+.sc .error {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.prLayers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin: 8px 0 3px;
+}
+.prLayers button {
+  background: var(--soft);
+  border-radius: 7px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.prLayers button.active {
+  background: var(--fg);
+  color: var(--bg);
+}

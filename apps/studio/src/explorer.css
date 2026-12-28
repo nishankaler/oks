@@ -1,0 +1,100 @@
+.inspector .explorerBar {
+  flex: none;
+  margin-bottom: 6px;
+  gap: 1px;
+  padding: 0 2px 5px;
+  border-bottom: 1px solid var(--border);
+}
+.explorerBar .icon {
+  width: 26px;
+  height: 26px;
+  flex: none;
+}
+.explorerBar small {
+  margin-inline: 5px;
+  color: var(--secondary);
+  direction: rtl;
+  text-align: left;
+}
+.inspector .fileTabs .terminalTab > button:first-child {
+  display: block;
+  max-width: 142px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.modal:has(.explorerHistory) {
+  width: min(810px, 94vw);
+}
+.modal:has(.explorerAction),
+.modal[aria-label='Recent files'] {
+  width: min(480px, 94vw);
+}
+.explorerAction input {
+  font:
+    13px/1.5 ui-monospace,
+    Menlo,
+    monospace;
+}
+.explorerHistory {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+}
+.explorerHistory > small,
+.explorerHistory .entry :is(strong, small) {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.explorerHistory > small {
+  user-select: text;
+}
+.explorerHistory > .button {
+  justify-self: start;
+}
+.explorerHistory svg {
+  width: 16px;
+  height: 16px;
+  color: var(--secondary);
+}
+.explorerHistory .explorerRows,
+.explorerHistory .explorerPatch {
+  max-height: 48vh;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 4px;
+}
+.explorerPatch {
+  white-space: pre;
+  user-select: text;
+}
+.explorerPatch > div {
+  min-width: 100%;
+  width: max-content;
+}
+.explorerPager {
+  gap: 4px;
+}
+.explorerLine {
+  padding: 4px;
+  font-size: 12px;
+  gap: 8px;
+}
+.explorerLine small {
+  width: 4em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.explorerLine span {
+  width: min(32%, 190px);
+  color: var(--secondary);
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.explorerLine code.grow {
+  padding: 0;
+  background: transparent;
+  white-space: pre;
+}

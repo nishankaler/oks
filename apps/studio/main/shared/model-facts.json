@@ -1,0 +1,196 @@
+{
+  "claude-sonnet-4": {
+    "context": 200000,
+    "maxOutput": 64000,
+    "url": "https://platform.claude.com/docs/en/models/overview"
+  },
+  "claude-sonnet-4-0": {
+    "context": 200000,
+    "maxOutput": 64000,
+    "url": "https://platform.claude.com/docs/en/models/overview"
+  },
+  "claude-sonnet-4-20250514": {
+    "context": 200000,
+    "maxOutput": 64000,
+    "url": "https://platform.claude.com/docs/en/models/overview"
+  },
+  "deepseek-r1": {
+    "parameters": 671000000000,
+    "activeParameters": 37000000000,
+    "context": 128000,
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-R1"
+  },
+  "deepseek-v3.2": {
+    "parameters": 671000000000,
+    "activeParameters": 37000000000,
+    "url": "https://fe-static.deepseek.com/chat/transparency/deepseek-v3.2-model-card-0414-EN.pdf#page=3",
+    "context": 128000
+  },
+  "deepseek-v4-flash": {
+    "parameters": 284000000000,
+    "activeParameters": 13000000000,
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash"
+  },
+  "deepseek-v4-flash-0731": {
+    "parameters": 284000000000,
+    "activeParameters": 13000000000,
+    "url": "https://api-docs.deepseek.com/updates/",
+    "context": 1048576
+  },
+  "deepseek-v4-pro": {
+    "parameters": 1600000000000,
+    "activeParameters": 49000000000,
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro"
+  },
+  "deepseek-v4-pro-0813": {
+    "context": 1048576,
+    "maxOutput": 393216,
+    "url": "https://api-docs.deepseek.com/quick_start/pricing/"
+  },
+  "deepseek-v4.1-flash": {
+    "activeParameters": 16000000000,
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash",
+    "note": "552B backbone. 8B active for prefill and 16B for decoding.",
+    "context": 1048576,
+    "maxOutput": 393216
+  },
+  "deepseek-v4.1-flash-1214": {
+    "context": 1048576,
+    "maxOutput": 393216,
+    "url": "https://api-docs.deepseek.com/quick_start/pricing/"
+  },
+  "glm-5": {
+    "parameters": 744000000000,
+    "activeParameters": 40000000000,
+    "url": "https://huggingface.co/zai-org/GLM-5"
+  },
+  "glm-5.3-flash": {
+    "parameters": 320000000000,
+    "activeParameters": 18000000000,
+    "url": "https://docs.z.ai/guides/vlm/glm-5.3-flash"
+  },
+  "gpt-5.2-2025-12-11": {
+    "context": 400000,
+    "maxOutput": 128000,
+    "url": "https://developers.openai.com/api/docs/models/gpt-5.2"
+  },
+  "hy3": {
+    "parameters": 295000000000,
+    "activeParameters": 21000000000,
+    "url": "https://huggingface.co/tencent/Hy3"
+  },
+  "hy4": {
+    "parameters": 770000000000,
+    "activeParameters": 49000000000,
+    "url": "https://huggingface.co/tencent/Hy4"
+  },
+  "hy4-flash": {
+    "parameters": 220000000000,
+    "activeParameters": 12000000000,
+    "url": "https://huggingface.co/tencent/Hy4-flash"
+  },
+  "hy4.1-flash": {
+    "parameters": 220000000000,
+    "activeParameters": 12000000000,
+    "url": "https://huggingface.co/tencent/Hy4.1-flash"
+  },
+  "kimi-k2.6": {
+    "parameters": 1000000000000,
+    "activeParameters": 32000000000,
+    "url": "https://huggingface.co/moonshotai/Kimi-K2.6"
+  },
+  "kimi-k2.7-code": {
+    "parameters": 1000000000000,
+    "activeParameters": 32000000000,
+    "url": "https://huggingface.co/moonshotai/Kimi-K2.7-Code"
+  },
+  "kimi-k3": {
+    "parameters": 2800000000000,
+    "activeParameters": 104000000000,
+    "url": "https://huggingface.co/moonshotai/Kimi-K3"
+  },
+  "kimi-k3.1-pro": {
+    "parameters": 2800000000000,
+    "activeParameters": 104000000000,
+    "url": "https://huggingface.co/moonshotai/Kimi-K3.1-Pro"
+  },
+  "kimi-k3.2-flash": {
+    "url": "https://www.kimi.com/code/docs/en/kimi-code/whats-new.html",
+    "context": 1048576
+  },
+  "longcat-2.0": {
+    "parameters": 1600000000000,
+    "activeParameters": 48000000000,
+    "url": "https://huggingface.co/meituan-longcat/LongCat-2.0"
+  },
+  "mimo-v2.6-flash": {
+    "parameters": 309000000000,
+    "activeParameters": 15000000000,
+    "url": "https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Flash-MOPD"
+  },
+  "mimo-v2.6-pro": {
+    "parameters": 1020000000000,
+    "activeParameters": 42000000000,
+    "url": "https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Pro-MOPD"
+  },
+  "minimax-m2.5": {
+    "parameters": 229000000000,
+    "url": "https://huggingface.co/MiniMaxAI/MiniMax-M2.5"
+  },
+  "minimax-m2.7": {
+    "parameters": 229000000000,
+    "url": "https://huggingface.co/MiniMaxAI/MiniMax-M2.7"
+  },
+  "minimax-m3": {
+    "parameters": 428000000000,
+    "activeParameters": 23000000000,
+    "url": "https://huggingface.co/MiniMaxAI/MiniMax-M3"
+  },
+  "minimax-m3.1-flash": {
+    "parameters": 428000000000,
+    "activeParameters": 23000000000,
+    "url": "https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash"
+  },
+  "minimax-m4": {
+    "parameters": 2740000000000,
+    "activeParameters": 66000000000,
+    "url": "https://arxiv.org/abs/2612.11484"
+  },
+  "muse-glimmer-1.5-30b": {
+    "parameters": 29600000000,
+    "url": "https://dev.meta.ai/docs/muse-glimmer"
+  },
+  "ollama/llama3.2": {
+    "parameters": 3000000000,
+    "context": 131072,
+    "note": "Default 3B model. The configured window can be smaller on this machine.",
+    "url": "https://ollama.com/library/llama3.2"
+  },
+  "qwen3.6-27b": {
+    "parameters": 27000000000,
+    "url": "https://www.alibabacloud.com/help/en/model-studio/qwen3-6-27b"
+  },
+  "qwen3.8-27b": {
+    "parameters": 27000000000,
+    "url": "https://www.alibabacloud.com/help/en/model-studio/qwen3-8-27b"
+  },
+  "qwen4-35b-a3b": {
+    "parameters": 35000000000,
+    "activeParameters": 3000000000,
+    "url": "https://www.alibabacloud.com/help/en/model-studio/qwen4-35b-a3b"
+  },
+  "qwen4-max-preview": {
+    "context": 1000000,
+    "maxOutput": 131072,
+    "note": "Routes to Qwen4 Max. Thinking mode allows up to 262,144 output tokens, including reasoning.",
+    "url": "https://help.aliyun.com/en/model-studio/qwen4-max"
+  },
+  "text-embedding-3-large": {
+    "maxInput": 8192,
+    "url": "https://developers.openai.com/api/docs/guides/embeddings"
+  },
+  "text-embedding-3-small": {
+    "maxInput": 8192,
+    "url": "https://developers.openai.com/api/docs/guides/embeddings"
+  }
+}

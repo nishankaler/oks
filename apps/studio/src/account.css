@@ -1,0 +1,17 @@
+.accountProfile .entry {
+  flex-wrap: wrap;
+}
+.accountProfile .grow {
+  min-width: 125px;
+}
+.accountProfile .planLabel,
+.marketHeader .planLabel {
+  font-size: 13px;
+  font-weight: 550;
+  gap: 5px;
+}
+.accountProfile .accountBalance {
+  font-size: 18px;
+  letter-spacing: -0.4px;
+  font-variant-numeric: tabular-nums;
+}

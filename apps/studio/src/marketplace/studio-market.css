@@ -1,0 +1,227 @@
+.studioMarket {
+  --ink: var(--fg);
+  --canvas: var(--bg);
+  --parchment: var(--soft);
+  --primary: var(--fg);
+  --on-primary: var(--bg);
+  --focus: #4285df;
+  --muted: var(--secondary);
+  --muted-strong: var(--fg);
+  --divider: var(--border);
+  --hairline: var(--border);
+  --success: var(--green);
+  --danger: var(--red);
+  --pill: 100px;
+  --r-lg: 16px;
+  --r-md: 10px;
+  --caption: 13px;
+  --gutter: clamp(18px, 3vw, 40px);
+  width: 100%;
+}
+.marketContent {
+  max-width: 1480px;
+  margin: auto;
+  padding: 26px var(--gutter) 0;
+  container: market / inline-size;
+}
+.marketHeader {
+  flex-wrap: wrap;
+}
+.marketHeader h1 {
+  font-size: 25px;
+  font-weight: 600;
+  letter-spacing: -0.7px;
+  min-width: 158px;
+}
+.marketHelp {
+  color: var(--secondary);
+  margin-top: 6px;
+}
+.studioMarket .mk-categories {
+  padding: 0;
+}
+.studioMarket .mk-categories button {
+  padding: 0;
+  width: auto;
+}
+.studioMarket .mk-name {
+  white-space: normal;
+}
+.studioMarket .mk-catalog {
+  scroll-margin-top: 20px;
+}
+.studioMarket .mk-table {
+  user-select: text;
+}
+.studioMarket .mk-browser svg,
+.model-details svg {
+  width: attr(width px, 16px);
+  height: attr(height px, 16px);
+}
+.studioMarket .mk-action:hover:not(:disabled) {
+  background: var(--primary);
+}
+.studioMarket .mk-trending .mk-explore:hover {
+  background: #e7ecf8;
+}
+.model-details {
+  margin: auto;
+  border-radius: 20px;
+  max-width: calc(100vw - 44px);
+  max-height: calc(100vh - 60px);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--fg);
+  box-shadow: 0 16px 60px #0003;
+  container: market / inline-size;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.model-details::backdrop {
+  background: #0005;
+}
+.model-details .between {
+  justify-content: space-between;
+}
+.model-details .wrap {
+  flex-wrap: wrap;
+}
+.model-details .icon-button {
+  width: 32px;
+  height: 32px;
+}
+.model-details .eyebrow,
+.model-details .fineprint,
+.model-details .small {
+  color: var(--secondary);
+  font-size: 13px;
+}
+.model-details .fineprint {
+  margin-top: 10px;
+}
+.model-details .badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 20px;
+  background: var(--soft);
+  color: var(--secondary);
+  font-size: 12px;
+}
+.model-details .success {
+  color: var(--green);
+}
+.model-details .calc-fields :is(input, select) {
+  border: 1px solid var(--line);
+  padding: 10px;
+  border-radius: 9px;
+  color: var(--fg);
+}
+.model-details .calc-fields input:focus {
+  outline: 2px solid var(--focus);
+}
+.model-details .history-graph svg {
+  width: 100%;
+  height: 170px;
+}
+.model-details .detail-actions {
+  position: sticky;
+  bottom: -24px;
+  padding: 12px 0;
+  margin-bottom: -12px;
+  display: flex;
+  flex-wrap: wrap;
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+}
+.walletPurchase {
+  margin: auto;
+  width: min(414px, calc(100vw - 44px));
+  max-height: calc(100vh - 60px);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--bg);
+  color: var(--fg);
+  padding: 24px;
+  box-shadow: 0 18px 65px #0003;
+  font-variant-numeric: tabular-nums;
+}
+.walletPurchase::backdrop {
+  background: #0005;
+  backdrop-filter: blur(3px);
+}
+.walletPurchase[open],
+.walletPurchase section {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.walletPurchase h2.grow {
+  font-size: 19px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.walletPurchase .mk-logo {
+  width: 26px;
+  height: 26px;
+  padding: 2px;
+}
+.walletPurchase .icon-button {
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+.walletPurchase p {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.walletPurchase p:not(.error) {
+  color: var(--secondary);
+}
+.walletPurchase > p:first-of-type {
+  margin-top: -11px;
+}
+.walletPurchase .button.primary {
+  width: 100%;
+  height: 40px;
+  font-size: 14px;
+}
+.walletPurchase h3 svg {
+  color: var(--green);
+}
+.walletSummary {
+  padding: 13px;
+  border-radius: 10px;
+  background: var(--soft);
+}
+.walletAmount {
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  padding: 5px 12px;
+  margin-top: -8px;
+  gap: 4px;
+}
+.walletAmount:focus-within {
+  border-color: var(--focus);
+}
+.walletAmount span,
+.walletAmount input:not([type='checkbox']) {
+  padding: 0;
+  border: 0;
+  font-size: 22px;
+  font-weight: 500;
+}
+.walletAmount button {
+  flex: none;
+}
+.walletPresets {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-top: -7px;
+}
+.walletPresets .button[aria-pressed='true'] {
+  border-color: var(--fg);
+  background: var(--soft);
+}

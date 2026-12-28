@@ -1,0 +1,143 @@
+.modal:has(.projectDebug) {
+  width: min(780px, calc(100vw - 24px));
+  max-height: 92vh;
+}
+.projectDebug {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.projectDebug select {
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.projectDebug > .row {
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.projectDebug > .row select {
+  min-width: min(100%, 175px);
+}
+.debugActions strong {
+  color: var(--secondary);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.debugActions strong::first-letter {
+  text-transform: uppercase;
+}
+.debugActions .button {
+  padding: 5px 9px;
+}
+.debugInfo small,
+.debugDetails .grow,
+.debugDetails small {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.debugInfo small {
+  font-variant-numeric: tabular-nums;
+}
+.debugLines,
+.debugOutput {
+  border-radius: 9px;
+  background: var(--side);
+  border: 1px solid var(--border);
+  overscroll-behavior: contain;
+}
+.debugLines {
+  height: clamp(115px, 27vh, 400px);
+}
+.debugLine {
+  display: flex;
+  width: max-content;
+  min-width: 100%;
+  height: 23px;
+  align-items: center;
+}
+.debugLine.focused {
+  background: color-mix(in srgb, #e5af36 21%, var(--side));
+}
+.debugLine code {
+  padding: 0 10px;
+  white-space: pre;
+  user-select: text;
+  tab-size: 2;
+}
+.debugLine button {
+  position: sticky;
+  left: 0;
+  width: 66px;
+  height: 23px;
+  flex: none;
+  border-radius: 0;
+  padding: 0 9px;
+  color: var(--secondary);
+  background: var(--soft);
+  border-right: 1px solid var(--border);
+  justify-content: space-between;
+  font-family: 'SF Mono', Menlo, monospace;
+  font-size: 12px;
+  opacity: 1;
+}
+.debugLine button:hover:not(:disabled) {
+  background: var(--bg);
+}
+.debugLine button span {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.debugLine button:hover:not(:disabled) span {
+  border: 1px solid var(--red);
+}
+.debugLine button[aria-pressed='true'] span {
+  background: var(--red);
+}
+.debugDetails {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+  font-size: 13px;
+}
+.debugDetails .scroll {
+  max-height: 15vh;
+  margin-top: 5px;
+}
+.debugDetails button {
+  width: 100%;
+  text-align: left;
+  padding: 4px 6px;
+}
+.debugDetails button[aria-pressed='true'] {
+  background: var(--selected);
+}
+.debugDetails .row {
+  padding: 3px 0;
+  border-bottom: 1px solid var(--border);
+  user-select: text;
+}
+.debugDetails code + code {
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+}
+.debugOutput {
+  padding: 10px;
+  max-height: 15vh;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+@media (max-width: 510px) {
+  .debugDetails {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .modal:has(.projectDebug) {
+    padding: 15px;
+  }
+}

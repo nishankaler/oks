@@ -1,0 +1,123 @@
+// Exercise the real renderer against a disposable workspace. No credentials or inference.
+const { app, dialog } = require('electron')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { randomUUID } = require('node:crypto')
+const { once } = require('node:events')
+const { setTimeout: delay } = require('node:timers/promises')
+const source = process.env.STUDIO_TEST_ASAR || path.resolve(__dirname, '..')
+const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'studio-reopen-')))
+process.env.STUDIO_DATA_DIR = dir
+process.env.HOME = dir
+app.commandLine.appendSwitch('disable-gpu-shader-disk-cache')
+const { Library } = require(path.join(source, 'main/library.cjs'))
+const library = new Library(dir)
+function folder(name) {
+  const root = path.join(dir, name)
+  fs.mkdirSync(root)
+  return library.open(root)
+}
+const last = folder('Last project')
+folder('Other project')
+library.data.current = last.id
+const chats = ['Earlier chat', 'Last conversation'].map((title) => ({
+  id: 'local-' + randomUUID(),
+  title,
+  project: last.id,
+  updated: Date.now(),
+}))
+library.data.chats = chats
+library.save()
+const ready = Promise.withResolvers()
+let win
+const errors = []
+app.on('browser-window-created', (_, w) => {
+  w.show = () => {}
+  if (win) return
+  win = w
+  w.webContents.on('console-message', (e) => {
+    if (e.level === 'error') errors.push(e.message)
+  })
+  w.webContents.once('did-finish-load', ready.resolve)
+})
+dialog.showErrorBox = (title, message) => {
+  console.error(title, message)
+  app.exit(1)
+}
+const run = (code) => win.webContents.executeJavaScript(code)
+async function wait(code) {
+  for (let i = 0; i < 150; i++) {
+    if (await run('Boolean(' + code + ')')) return
+    await delay(40)
+  }
+  throw Error('Timed out on ' + code + '\n' + errors.join('\n'))
+}
+const workspace = "JSON.parse(localStorage.getItem('studio.workspace'))"
+const home = "document.querySelector('.home .welcome h1')?.textContent"
+const row = 'document.querySelector(\'.chatRow button[title="Last conversation"]\')'
+async function selectThread() {
+  await wait(row)
+  await run(row + '.click()')
+  await wait(workspace + '?.id === ' + JSON.stringify(chats[1].id))
+  assert.equal(await run("!!document.querySelector('.chat.conversation')"), true)
+}
+async function checkHome() {
+  await wait(home)
+  await wait(workspace + '?.id === null')
+  const data = await run("window.studio.call('library')")
+  assert.equal(data.current, last.id)
+  assert.equal(data.chats.length, 2)
+  assert.equal(await run("document.querySelectorAll('.welcome .brandMark circle').length"), 72)
+  assert.equal(await run("document.querySelector('textarea[aria-label=Message]').value"), '')
+  return run(home)
+}
+async function test() {
+  await ready.promise
+  const greeting = await checkHome()
+  await selectThread()
+  await run(
+    'localStorage.setItem("studio.workspace", JSON.stringify({...' +
+      workspace +
+      ', recent:' +
+      JSON.stringify(chats.map((c) => c.id)) +
+      '}))'
+  )
+  const loaded = once(win.webContents, 'did-finish-load')
+  win.webContents.reload()
+  await loaded
+  assert.notEqual(await checkHome(), greeting)
+  assert.equal(await run("document.querySelectorAll('.chatTabs .terminalTab').length"), 2)
+  await selectThread()
+  win.emit('focus')
+  await delay(100)
+  assert.equal(await run(workspace + '.id'), chats[1].id)
+  await run("window.studio.call('hostState','keep',true)")
+  win.close()
+  await delay(100)
+  assert.ok(!win.isDestroyed())
+  win.emit('show')
+  await checkHome()
+  await selectThread()
+  win.emit('show')
+  await delay(100)
+  assert.equal(await run(workspace + '.id'), chats[1].id)
+  assert.deepEqual(errors, [])
+  console.log(
+    'Passed fresh chat, last project, greeting rotation, tab recovery, focus and background reopen.'
+  )
+}
+const timeout = setTimeout(() => app.exit(1), 30000)
+app.once('quit', () => {
+  clearTimeout(timeout)
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
+})
+require(path.join(source, 'main/index.cjs'))
+test().then(
+  () => app.quit(),
+  (e) => {
+    console.error(e)
+    app.exit(1)
+  }
+)

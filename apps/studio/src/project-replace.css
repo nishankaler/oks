@@ -1,0 +1,88 @@
+.modal:has(.projectReplace) {
+  width: min(650px, calc(100vw - 24px));
+}
+.projectReplace,
+.projectReplace fieldset {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.projectReplace fieldset,
+.projectReplace ul {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.projectReplace .row {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.modal .projectReplace label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  margin: 0;
+  gap: 7px;
+  cursor: pointer;
+}
+.projectReplace strong,
+.projectReplace .grow[title] {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.projectReplace input[type='checkbox'] {
+  flex: none;
+}
+.projectReplace ul {
+  list-style: none;
+  max-height: 33vh;
+  overscroll-behavior: contain;
+}
+.projectReplace li {
+  padding: 7px 5px;
+  border-top: 1px solid var(--border);
+}
+.replaceSelection {
+  padding-inline: 5px;
+}
+.projectReplace summary {
+  cursor: pointer;
+  color: var(--secondary);
+  font-size: 12px;
+  margin: 3px 0 3px 20px;
+}
+.projectReplace .replaceSample {
+  display: flex;
+  width: 100%;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 4px;
+  text-align: left;
+  white-space: pre-wrap;
+}
+.replaceSample code {
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+}
+.replaceSample small {
+  flex: none;
+  width: 48px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.replaceSample del,
+.replaceSample ins {
+  padding: 1px 2px;
+  border-radius: 3px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.replaceSample del {
+  color: var(--red);
+}
+.replaceSample ins {
+  color: var(--green);
+  text-decoration: none;
+}

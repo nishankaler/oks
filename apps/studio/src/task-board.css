@@ -1,0 +1,179 @@
+.modal:has(.taskBoard) {
+  width: min(1020px, calc(100vw - 32px));
+  max-height: min(90vh, 900px);
+}
+.modal:has(.taskDetail) {
+  width: min(660px, calc(100vw - 32px));
+}
+.taskBoard {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.taskBoard h3 {
+  font-size: 15px;
+}
+.taskBoard .taskBar {
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+.taskBoard .taskBar:last-child {
+  margin-bottom: 0;
+}
+.taskBoard .taskBar .filter {
+  flex: 1 1 150px;
+}
+.taskBoard .taskBar small.grow {
+  flex: 1 1 230px;
+  white-space: normal;
+}
+.taskBoard select {
+  max-width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  height: 32px;
+  padding: 0 8px;
+  text-overflow: ellipsis;
+}
+.taskFields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.taskFields label {
+  margin: 0;
+  min-width: 0;
+}
+.taskBoard .taskEdit textarea {
+  font-size: 13px;
+  field-sizing: fixed;
+}
+.taskBoard textarea:focus {
+  border-color: var(--secondary);
+}
+.taskBoard pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  font: inherit;
+  line-height: 1.55;
+  margin: 12px 0;
+}
+.taskBoard .taskAnswer {
+  background: var(--side);
+  border-radius: 10px;
+  padding: 14px;
+  max-height: 32vh;
+  overflow-y: auto;
+}
+.taskRuns,
+.taskReview article {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  margin-top: 15px;
+}
+.taskRuns select {
+  width: 100%;
+  margin-top: 10px;
+}
+.taskEmpty {
+  max-width: 330px;
+  text-align: center;
+  margin: 52px auto;
+}
+.taskEmpty svg {
+  width: 30px;
+  height: 30px;
+  color: var(--secondary);
+  margin-bottom: 12px;
+}
+.taskEmpty p,
+.taskReview > p {
+  color: var(--secondary);
+  line-height: 1.5;
+}
+.taskLanes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.taskLanes > section {
+  background: var(--side);
+  border-radius: 13px;
+  padding: 10px;
+  min-height: 235px;
+}
+.taskLanes > section > .row {
+  padding: 4px 3px;
+}
+.taskLanes article {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  box-shadow: var(--shade);
+  border-radius: 10px;
+  padding: 11px;
+  margin-top: 10px;
+}
+.taskLanes .picked {
+  border-color: var(--secondary);
+}
+.taskLanes .taskPriority-high {
+  color: var(--red);
+}
+.taskLanes input[type='checkbox'] {
+  cursor: pointer;
+  accent-color: var(--fg);
+  width: 15px;
+  height: 15px;
+}
+.taskLanes .taskTitle {
+  display: block;
+  text-align: left;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  width: calc(100% + 10px);
+  margin: 6px -5px;
+  padding: 5px;
+  line-height: 1.4;
+}
+.taskLanes .taskCardBar {
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin-top: 10px;
+}
+.taskCardBar select {
+  height: 25px;
+  padding: 0 4px;
+  font-size: 12px;
+}
+.taskCardBar .link {
+  font-size: 12px;
+  gap: 3px;
+}
+.taskCardBar .link svg {
+  width: 13px;
+}
+@media (max-width: 920px) {
+  .taskLanes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .taskLanes > section {
+    min-height: 80px;
+  }
+}
+@media (max-width: 540px) {
+  .modal:has(.taskBoard) {
+    padding: 15px;
+  }
+  .taskLanes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .taskLanes > section {
+    min-height: 0;
+  }
+}

@@ -1,0 +1,98 @@
+.previewTools {
+  border-top: 1px solid var(--border);
+  margin: 0 9px;
+  padding: 6px 2px 1px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: min(42%, 235px);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.previewTools .row {
+  gap: 4px;
+  flex: none;
+}
+.previewTools .button,
+.previewTools button[aria-pressed] {
+  padding: 4px 8px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+.previewTools button[aria-pressed='true'] {
+  color: var(--red);
+  background: var(--selected);
+}
+.previewTools p {
+  color: var(--secondary);
+  font-size: 11px;
+}
+.previewElement,
+.previewLogs {
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.previewElement code {
+  display: block;
+  font-weight: 550;
+}
+.previewElement dl {
+  color: var(--secondary);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  margin: 6px 0 0;
+  font-size: 11px;
+  gap: 2px 12px;
+}
+.previewElement dl > div {
+  display: flex;
+  gap: 5px;
+}
+.previewElement dd {
+  color: var(--fg);
+  margin: 0;
+}
+.previewLogs label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: center;
+  border-top: 1px solid var(--border);
+  padding: 5px 6px;
+  cursor: pointer;
+}
+.previewLogs label:hover {
+  background: var(--hover);
+}
+.previewLogs label:has(:checked) {
+  background: var(--selected);
+}
+.previewLogs input {
+  grid-row: span 2;
+}
+.previewLogs small {
+  font-size: 11px;
+}
+.previewLogs [data-level='error'] small {
+  color: var(--red);
+}
+.previewLogs [data-level='warning'] small {
+  color: light-dark(#965506, #fcc582);
+}
+@container (max-width: 380px) {
+  .liveBar .icon {
+    width: 24px;
+  }
+  .previewTools button[aria-pressed] {
+    padding-inline: 4px;
+  }
+}
+@container (max-width: 295px) {
+  .livePane .liveBar,
+  .previewTools .row {
+    flex-wrap: wrap;
+  }
+  .liveBar .liveAddress {
+    min-width: 50px;
+  }
+}

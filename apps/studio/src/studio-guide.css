@@ -1,0 +1,52 @@
+.studioGuide {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.modal:has(.studioGuide) {
+  width: min(810px, 95vw);
+}
+.studioGuide select {
+  min-width: 0;
+}
+.studioGuide article {
+  overflow: auto;
+  max-height: 55vh;
+  user-select: text;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  padding: 0 8px 0 2px;
+}
+.studioGuide li + li,
+.studioGuide li p {
+  margin-top: 8px;
+}
+.studioGuide article code {
+  font-size: 0.95em;
+  background: var(--hover);
+  border-radius: 4px;
+  padding: 1px 3px;
+}
+.studioGuide pre {
+  white-space: pre-wrap;
+}
+.studioGuide article table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  table-layout: fixed;
+}
+.studioGuide article th,
+.studioGuide article td {
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+  padding: 7px;
+}
+.studioGuide article th:first-child {
+  width: 26%;
+}
+.studioGuide article button.link {
+  white-space: normal;
+  text-align: left;
+  display: inline;
+}

@@ -1,0 +1,366 @@
+// Exercise real renderer navigation without accessing personal accounts or macOS permissions.
+const { app, dialog, nativeTheme, shell } = require('electron')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const os = require('node:os')
+const { setTimeout: delay } = require('node:timers/promises')
+const root = process.env.STUDIO_TEST_ASAR || path.resolve(__dirname, '..')
+const data = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-settings-'))
+process.env.STUDIO_DATA_DIR = data
+process.env.HOME = data
+const project = path.join(data, 'Design')
+fs.mkdirSync(project)
+process.argv.push('--project=' + project)
+app.commandLine.appendSwitch('disable-gpu-shader-disk-cache')
+app.once('quit', () => fs.rmSync(data, { recursive: true, force: true, maxRetries: 3 }))
+const { SessionStore } = require(root + '/main/account-sync.cjs')
+SessionStore.prototype.exists = () => true
+let blocked = false
+let signIns = 0
+SessionStore.prototype.read = () => {
+  if (blocked) throw Error('Keychain item belongs to an older build')
+  return 'oks1.' + 'x'.repeat(144)
+}
+SessionStore.prototype.save = (_token, replace) => {
+  assert.equal(replace, true)
+  blocked = false
+}
+shell.openExternal = async (url) => {
+  const link = new URL(url)
+  assert.equal(link.origin + link.pathname, 'https://openkey.site/studio-login')
+  const params = new URLSearchParams(link.hash.slice(1))
+  assert.equal(params.get('switch'), '1')
+  assert.equal(params.has('wallet'), false)
+  signIns++
+  app.emit(
+    'open-url',
+    { preventDefault() {} },
+    'openkey-studio://signin#state=' + params.get('state') + '&grant=' + 'g'.repeat(130)
+  )
+}
+const { Vault } = require(root + '/main/openkey.cjs')
+Vault.prototype.list = () => [
+  ...['gpt-6.3-astra', 'claude-sonnet-4'].map((model, i) => ({ id: 'key-' + i, model, label: 'Prepaid' })),
+  { id: 'provider-test', label: 'Local provider', model: 'example', base: 'http://localhost:8080/v1' },
+]
+global.fetch = async (url) => {
+  assert.equal(url, 'https://openkey.site/api/openkey/studio/models')
+  return Response.json({
+    walletCents: 3425,
+    autoReload: {
+      activePlan: {
+        id: 'lite',
+        status: 'active',
+        billingInterval: 'month',
+        monthlyCreditCents: 1500,
+        renewalAt: new Date(Date.now() + 86400000 * 30).toISOString(),
+      },
+    },
+    payments: [],
+    proxyKeys: [],
+    hasMaxAccess: false,
+  })
+}
+require(root + '/main/library.cjs').gh = async () => 'fixture'
+require(root + '/main/control.cjs').computer = async ({ action }) => {
+  assert.equal(action, 'status')
+  return { trusted: true, screen: false }
+}
+const errors = []
+dialog.showErrorBox = (title, message) => {
+  throw Error(title + ' ' + message)
+}
+const ready = Promise.withResolvers()
+app.once('browser-window-created', (_e, win) => {
+  win.show = win.showInactive = () => {}
+  win.webContents.setBackgroundThrottling(false)
+  win.webContents.on('console-message', (e) => {
+    if (e.level === 'error') errors.push(e.message)
+  })
+  win.webContents.once('did-finish-load', () => ready.resolve(win))
+})
+async function run() {
+  const win = await ready.promise
+  const evaluate = (code) => win.webContents.executeJavaScript(code)
+  const wait = async (code) => {
+    for (let i = 0; i < 100; i++) {
+      if (await evaluate(code)) return
+      await delay(50)
+    }
+    throw Error(code + '\n' + (await evaluate('document.body.innerText')) + '\n' + errors.join('\n'))
+  }
+  const find = (selector) => 'document.querySelector(' + JSON.stringify(selector) + ')'
+  const click = async (selector) => {
+    await wait(find(selector) + '?.getClientRects().length')
+    await evaluate(find(selector) + '.click()')
+  }
+  const input = async (selector, value) => {
+    await evaluate(`(() => {
+      const element = ${find(selector)}
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element),'value').set.call(element,${JSON.stringify(value)})
+      element.dispatchEvent(new Event(element.matches('select')?'change':'input',{bubbles:true}))
+    })()`)
+  }
+  const key = (key, metaKey = false, code = '') =>
+    evaluate(
+      'document.activeElement.dispatchEvent(new KeyboardEvent("keydown",' +
+        JSON.stringify({ key, metaKey, code, bubbles: true, cancelable: true }) +
+        '))'
+    )
+  const shot = async (name) => {
+    if (!process.env.STUDIO_SHOTS) return
+    await delay(250)
+    const image = await win.webContents.capturePage()
+    fs.writeFileSync(
+      path.join(process.env.STUDIO_SHOTS, name + '.png'),
+      image.resize({ width: win.getSize()[0] }).toPNG()
+    )
+  }
+  const section = async (id) => {
+    await click('[data-section="' + id + '"]')
+    await wait(find('[aria-current="page"]') + '.dataset.section===' + JSON.stringify(id))
+  }
+  const search = '[aria-label="Search settings"]'
+  const draft = 'textarea[aria-label="Message"]'
+  const drawer = '#settings-sidebar'
+  const detail = find('.settingsDetail')
+  const selected = () => evaluate(find('[aria-current="page"]') + '.dataset.section')
+  nativeTheme.themeSource = 'dark'
+  win.setSize(1120, 850)
+  await wait('!!' + find(draft))
+  const background = (selector) => 'getComputedStyle(' + find(selector) + ').backgroundColor'
+  const charcoal = '"rgb(41, 36, 31)"'
+  const white = '"rgb(255, 255, 255)"'
+  // A previous version saved the old default even after a reset. Simulate that
+  // profile on disk, keeping the light-mode preset across the migration.
+  await evaluate(
+    'localStorage.removeItem("studio.blackDefault");localStorage.setItem("background-dark","#212121");localStorage.setItem("background-light","#edf5ff")'
+  )
+  const readyAgain = new Promise((resolve) => win.webContents.once('did-finish-load', resolve))
+  win.webContents.reload()
+  await readyAgain
+  await wait('!!' + find(draft))
+  await wait(
+    background('html') + '===' + charcoal + ' && document.documentElement.dataset.theme==="system"'
+  )
+  assert.equal(await evaluate(background('.side')), 'rgb(39, 34, 30)')
+  assert.equal(await evaluate(background('.composer')), 'rgb(41, 36, 31)')
+  assert.equal(await evaluate('localStorage.getItem("background-dark")'), null)
+  nativeTheme.themeSource = 'light'
+  await wait(background('html') + '==="rgb(237, 245, 255)"')
+  nativeTheme.themeSource = 'dark'
+  await wait(background('html') + '===' + charcoal)
+  await shot('Charcoal-chat')
+  await input(draft, 'Keep this draft')
+  await click('.bottomnav button')
+  await wait('document.body.innerText.includes("$34.25")')
+  assert.equal(await selected(), 'account')
+  assert.equal(await evaluate('!!document.querySelector(".side")'), false)
+  assert.equal(await evaluate(find(drawer) + '.getBoundingClientRect().left'), 0)
+  assert.equal(
+    await evaluate('document.querySelector("#settings-sidebar .studioWordmark")?.innerText'),
+    'OpenKey'
+  )
+  await shot('Account')
+  blocked = true
+  await evaluate("window.studio.call('refreshAccount').catch(() => {})")
+  await wait('document.querySelector(".syncRow button")?.innerText.includes("Reconnect OpenKey")')
+  assert.equal(signIns, 0)
+  await click('.syncRow button')
+  await wait('document.querySelector(".modal")?.innerText.includes("No available models")')
+  assert.equal(signIns, 1)
+  assert.equal(blocked, false)
+  await click('.modal .footer button:last-child')
+  await wait('document.querySelector(".syncRow button")?.innerText.includes("Sync models")')
+  await wait('document.body.innerText.includes("$34.25")')
+  await key('b', true, 'KeyB')
+  await wait(find(drawer) + '.hidden')
+  await wait('document.querySelector(".settingsBar .studioWordmark")?.innerText === "OpenKey"')
+  await key('f', true, 'KeyF')
+  await wait('document.activeElement===' + find(search))
+  await input(search, 'screen recording')
+  await wait('document.querySelectorAll("[data-section]").length===1')
+  await wait('document.querySelector("[data-section] small")?.innerText==="Screen Recording"')
+  await shot('Search')
+  await key('Enter')
+  await wait('document.body.innerText.includes("Accessibility")')
+  assert.equal(await selected(), 'computer')
+  await shot('Computer')
+  await key('f', true, 'KeyF')
+  await wait('document.activeElement===' + find(search))
+  await input(search, 'unknownsetting')
+  await wait('document.body.innerText.includes("No matching settings")')
+  await key('Escape')
+  await wait(find(search) + '.value===""')
+  await input(search, 'notifications')
+  await key('ArrowDown')
+  assert.equal(await evaluate('document.activeElement.dataset.section'), 'notifications')
+  await section('notifications')
+  assert.ok(await evaluate(find('[aria-label="Replies"]') + '.disabled'))
+  await click('[aria-label="Mac notifications"]')
+  await click('[aria-label="Replies"]')
+  await wait('JSON.parse(localStorage.getItem("studio.prefs")).alerts.replies === false')
+  await click('[aria-label="Mac notifications"]')
+  await section('chat')
+  await input('.dictationModel', 'local-transcription')
+  await wait(
+    'JSON.parse(localStorage["studio.mediaModels"])["provider-testdictation"]==="local-transcription"'
+  )
+  await input('[aria-label="Speaking rate"]', '225')
+  await input('[aria-label="Tool activity"]', 'detailed')
+  await click('[aria-label="Group inspections"]')
+  await click('[aria-label="Model summaries"]')
+  await wait(
+    'JSON.parse(localStorage.getItem("studio.prefs")).speechRate===225 && localStorage.showSummaries==="false" && localStorage["studio.grouped"]==="true" && JSON.parse(localStorage["studio.verbosity"])==="detailed"'
+  )
+  await shot('Chat')
+  await section('projects')
+  await click('[title="Project settings · Design"]')
+  await wait('document.querySelector(".modal")?.innerText.includes("Default Model")')
+  await key('Escape')
+  await wait('!document.querySelector(".modal")')
+  assert.equal(await selected(), 'projects')
+  await section('general')
+  await click('[aria-label="Collapse long pastes"]')
+  await input('[aria-label="Shell for new terminals"]', '/bin/bash')
+  await wait(
+    'JSON.parse(localStorage.getItem("studio.prefs")).collapsePaste === true && localStorage.terminalShell==="/bin/bash"'
+  )
+  await shot('General')
+  await section('appearance')
+  assert.equal(await evaluate(background('.settingsView')), 'rgb(39, 34, 30)')
+  assert.equal(await evaluate(background('#settings-sidebar')), 'rgb(41, 36, 31)')
+  assert.equal(await evaluate(find('[aria-label="Custom background"]') + '.value'), '#29241f')
+  await shot('Appearance')
+  await click('.appearance [aria-label="Light"]')
+  await wait('document.documentElement.dataset.theme==="light"')
+  await wait(background('html') + '==="rgb(237, 245, 255)"')
+  await click('[title="Reset background"]')
+  await wait(background('html') + '===' + white)
+  await input('[aria-label="Chat text"]', 'serif')
+  await shot('Light')
+  await click('.swatches [title="Iris"]')
+  await wait('document.documentElement.dataset.custom==="true"')
+  await shot('Iris')
+  await click('[title="Reset background"]')
+  await click('.appearance [aria-label="Dark"]')
+  nativeTheme.themeSource = 'light'
+  await wait(background('html') + '===' + charcoal)
+  await wait('document.documentElement.dataset.theme==="dark"')
+  await click('.swatches [title="Sky"]')
+  await wait(background('html') + '==="rgb(25, 36, 53)"')
+  await input('[aria-label="Custom background"]', '#212121')
+  await wait(background('html') + '==="rgb(33, 33, 33)"')
+  await click('[title="True black"]')
+  await wait(background('html') + '==="rgb(0, 0, 0)"')
+  await click('[title="Studio charcoal"]')
+  await wait(background('html') + '===' + charcoal + ' && !document.documentElement.dataset.custom')
+  assert.equal(await evaluate('localStorage.getItem("background-dark")'), null)
+  await shot('Charcoal-settings')
+  nativeTheme.themeSource = 'dark'
+  console.log('Passed charcoal chat, sidebar and settings, legacy reset, System, Light, custom and Dark.')
+  await section('general')
+  await wait(
+    'document.body.innerText.includes("OpenCode ' + require('../package.json').openCodeVersion + '")'
+  )
+  if (process.env.STUDIO_TEST_ASAR) await wait('document.body.innerText.includes("Bundled")')
+  for (const [label, name, value] of [
+    ['New chat permissions', 'permissions', 'read'],
+    ['Follow-up messages', 'followUp', 'steer'],
+    ['Send messages with', 'sendKey', 'command'],
+  ]) {
+    await input('select[aria-label="' + label + '"]', value)
+    await wait('JSON.parse(localStorage.getItem("studio.prefs")).' + name + '===' + JSON.stringify(value))
+  }
+  await section('instructions')
+  const personal = 'textarea[aria-label="Personal instructions"]'
+  await wait('!' + find(personal) + '?.disabled')
+  await input(personal, 'Explain the tests you ran.')
+  await click('.studioInstructions + .row .primary')
+  await wait(
+    'window.studio.call("personalInstructions").then(value => value === "Explain the tests you ran.")'
+  )
+  await section('browser')
+  await input('textarea[aria-label="Blocked browser sites"]', 'Example.ORG example.org')
+  await click('.studioInstructions + .row .primary')
+  await wait('JSON.parse(localStorage.getItem("studio.prefs")).blockedSites === "example.org"')
+  console.log(
+    'Passed engine status, permission defaults, follow-ups, send keys, instructions and browser preferences.'
+  )
+  await section('shortcuts')
+  await evaluate(find('.shortcut') + '.focus()')
+  await click('.shortcut')
+  await wait('document.querySelector(".shortcut kbd").innerText.includes("Press ⌘")')
+  await key('Escape')
+  await wait('!document.body.innerText.includes("Press ⌘")')
+  await click('.shortcut')
+  await key('r', true, 'KeyR')
+  await wait('JSON.parse(localStorage.getItem("studio.prefs")).keys?.shortcuts==="Meta+KeyR"')
+  await click('.settingsContent .footer .button')
+  await wait('!JSON.parse(localStorage.getItem("studio.prefs")).keys.shortcuts')
+  await section('data')
+  await click('.settingsContent .entry')
+  await wait('!!document.querySelector(".modal")')
+  await key('Escape')
+  await wait('!document.querySelector(".modal")')
+  assert.equal(await selected(), 'data')
+  await section('connections')
+  await click('.settingsContent .entry:nth-of-type(3)')
+  await wait('document.body.innerText.includes("Add server")')
+  await click('[title="Back"]')
+  await wait('!!document.querySelector(".settingsView")')
+  assert.equal(await selected(), 'connections')
+  await click('.settingsBack')
+  await wait(find(draft) + '?.value==="Keep this draft"')
+  assert.ok(await evaluate('!!document.querySelector(".side")'))
+  await key(',', true, 'Comma')
+  await wait('!!document.querySelector(".settingsView")')
+  await section('general')
+  assert.equal(
+    await evaluate(find('[aria-label="Collapse long pastes"]') + '.getAttribute("aria-checked")'),
+    'true'
+  )
+  win.setSize(720, 850)
+  await wait('innerWidth===720')
+  const ids = await evaluate(
+    'Array.from(document.querySelectorAll("[data-section]"),el=>el.dataset.section)'
+  )
+  for (const id of ids) {
+    await section(id)
+    await wait('!!' + detail + '.querySelector(".entry, .usageScope")')
+    assert.ok(
+      await evaluate(detail + '.scrollWidth <= ' + detail + '.clientWidth'),
+      id + ' horizontal overflow'
+    )
+    if (['account', 'appearance', 'usage', 'shortcuts'].includes(id)) await shot('Compact-' + id)
+  }
+  win.setSize(520, 680)
+  await wait(find(drawer) + '.hidden')
+  await click('[aria-label="Toggle settings sidebar"]')
+  await shot('Drawer')
+  await section('appearance')
+  await wait(find(drawer) + '.hidden')
+  await shot('Narrow')
+  assert.equal(await evaluate(find('[aria-label="Chat text"]') + '.value'), 'serif')
+  await key('Escape')
+  await wait(find(draft) + '?.value==="Keep this draft"')
+  assert.deepEqual(errors, [])
+  console.log(
+    'Passed ' +
+      ids.length +
+      ' settings sections, search, shortcuts, desktop and drawer navigation, preferences and draft restoration.'
+  )
+}
+const timer = setTimeout(() => app.exit(1), 45000)
+require(root + '/main/index.cjs')
+run().then(
+  () => {
+    clearTimeout(timer)
+    app.exit(0)
+  },
+  (e) => {
+    console.error(e)
+    app.exit(1)
+  }
+)

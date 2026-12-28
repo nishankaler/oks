@@ -1,0 +1,33 @@
+.appLink {
+  padding: 14px 16px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  margin-bottom: 10px;
+}
+.appLink small {
+  margin-top: 3px;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.appLink .row:last-child {
+  margin-top: 12px;
+  justify-content: flex-end;
+}
+.modal .appLink {
+  margin: 0;
+  border: 0;
+  padding: 4px 0;
+}
+.button.primary.appConnect {
+  background: #fff;
+  border: 1px solid #0002;
+  color: #171717;
+  font-weight: 600;
+  box-shadow: 0 1px 3px #0002;
+}
+.button.primary.appConnect:hover:not(:disabled) {
+  background: #f0f0f0;
+  opacity: 1;
+}

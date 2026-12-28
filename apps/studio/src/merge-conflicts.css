@@ -1,0 +1,72 @@
+.fileEdit .mergeConflicts {
+  flex: none;
+  min-width: 0;
+  margin-bottom: 7px;
+  padding: 5px;
+  background: var(--soft);
+  border-radius: 10px;
+  font-size: 12px;
+}
+.mergeConflicts .row {
+  gap: 3px;
+  flex-wrap: wrap;
+}
+.mergeConflicts button {
+  min-height: 26px;
+  padding: 4px 7px;
+  gap: 4px;
+}
+.mergeConflicts button:focus-visible,
+.mergeConflicts pre:focus-visible {
+  outline: 2px solid var(--secondary);
+  outline-offset: -2px;
+}
+.mergeConflicts svg {
+  width: 14px;
+  height: 14px;
+}
+.mergeConflicts button[aria-expanded='false'] svg {
+  transform: rotate(-90deg);
+}
+.mergeConflicts .mergeSides {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(168px, 1fr);
+  gap: 5px;
+  margin-top: 4px;
+}
+.mergeSides > div {
+  min-width: 0;
+  border-radius: 7px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.mergeSides .row {
+  padding: 3px 6px 3px 3px;
+  border-bottom: 1px solid var(--border);
+}
+.mergeSides button {
+  font-weight: 500;
+}
+.mergeSides pre.scroll {
+  margin: 0;
+  padding: 6px 8px;
+  max-height: clamp(60px, 13vh, 140px);
+  font:
+    12px/1.5 ui-monospace,
+    Menlo,
+    monospace;
+  user-select: text;
+  white-space: pre;
+}
+.mergeSides em {
+  color: var(--secondary);
+}
+.mergeConflicts .mergeStatus {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

@@ -1,0 +1,884 @@
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const os = require('node:os')
+const { execFileSync } = require('node:child_process')
+const { Library, files, preview, branch, diff, changes, repoName } = require('../main/library.cjs')
+const { Toolkit } = require('../main/toolkit.cjs')
+const { Computer } = require('../main/control.cjs')
+const { validateServer } = require('../main/integrations.cjs')
+const { Vault, request } = require('../main/openkey.cjs')
+const { Agent, edit } = require('../main/agent.cjs')
+const fakeStorage = {
+  isEncryptionAvailable: () => true,
+  encryptString: (s) => Buffer.from('test-only:' + s),
+  decryptString: (b) => b.toString().slice(10),
+}
+const keyA = 'openkey_p1.' + 'a'.repeat(80)
+const keyB = 'openkey_p1.' + 'b'.repeat(80)
+const response = (body, status = 200) => Response.json(body, { status })
+const completion = (content) => response({ choices: [{ message: { content } }] })
+function temp(t) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'studio-unit-')))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+test('a verified key is bound to its exact model, including across launches', async (t) => {
+  const dir = temp(t)
+  const vault = new Vault(dir, fakeStorage)
+  const check = t.mock.method(global, 'fetch', async (url, { headers, redirect, method }) => {
+    assert.equal(url, 'https://openkey.site/v1/models')
+    assert.equal(redirect, 'error')
+    assert.equal(method, 'GET')
+    return response({
+      data:
+        headers.Authorization === 'Bearer ' + keyA
+          ? [{ id: 'model-a' }, { id: 'model-a' }]
+          : ['model-b', 'model-c'],
+    })
+  })
+  assert.deepEqual((await vault.add(keyB, 'Work')).choices, ['model-b', 'model-c'])
+  assert.equal(vault.list().length, 0)
+  await assert.rejects(vault.add(keyB, 'Work', 'model-a'), /returned/)
+  await vault.add(keyA, 'One')
+  const { keys } = await vault.add(keyB, 'Work', 'model-b')
+  assert.deepEqual(
+    keys.map((k) => k.model),
+    ['model-a', 'model-b']
+  )
+  assert.ok(!JSON.stringify(keys).includes('secret'))
+  assert.ok(!fs.readFileSync(vault.file, 'utf8').includes(keyA))
+  assert.equal(fs.statSync(vault.file).mode & 0o777, 0o600)
+  const reopened = new Vault(dir, fakeStorage)
+  assert.deepEqual(await reopened.verify(keys[1].id), { key: keyB, model: 'model-b' })
+  check.mock.mockImplementation(async () => response({ data: [{ id: 'model-a' }] }))
+  await assert.rejects(reopened.verify(keys[1].id), /no longer/)
+  reopened.remove(keys[1].id)
+  assert.throws(() => reopened.read(keys[1].id), /saved model/)
+})
+test('failed verification and unavailable storage never persist a key', async (t) => {
+  const dir = temp(t)
+  const vault = new Vault(dir, { isEncryptionAvailable: () => false })
+  const mock = t.mock.method(global, 'fetch', async () => response({ error: { message: keyA } }, 401))
+  await assert.rejects(request('bad'), /complete prepaid/)
+  assert.equal(mock.mock.callCount(), 0)
+  await assert.rejects(vault.add(keyA, ''), /Key rejected/)
+  mock.mock.mockImplementation(async () => response({ data: [], error: { message: keyA } }))
+  await assert.rejects(vault.add(keyA, ''), /rejected/)
+  mock.mock.mockImplementation(async () => response({ data: ['model-a'] }))
+  await assert.rejects(vault.add(keyA, ''), /storage/)
+  assert.equal(fs.existsSync(vault.file), false)
+})
+async function harness(t, answers, allow = true, native = false) {
+  const dir = temp(t),
+    root = path.join(dir, 'project')
+  fs.mkdirSync(root)
+  fs.writeFileSync(path.join(root, 'main.js'), 'const x = 1')
+  const vault = new Vault(dir, fakeStorage),
+    library = new Library(dir)
+  const project = library.open(root).id
+  const actions = [],
+    events = []
+  const mock = t.mock.method(global, 'fetch', async (url, opts) => {
+    const auth = opts.headers.Authorization
+    if (url.endsWith('models')) {
+      const id = auth === 'Bearer ' + keyA ? 'a' : 'b'
+      return response({ data: [native ? { id, supported_parameters: ['tools'] } : id] })
+    }
+    assert.equal(url, 'https://openkey.site/v1/chat/completions')
+    assert.equal(opts.redirect, 'error')
+    const body = JSON.parse(opts.body)
+    actions.push({ auth, ...body })
+    const next = answers.shift()
+    if (native || typeof next === 'object') return nativeCompletion(next)
+    return completion(typeof next === 'string' ? next : JSON.stringify(next))
+  })
+  const a = (await vault.add(keyA, 'One')).keys[0]
+  const b = (await vault.add(keyB, 'Two')).keys[1]
+  let resolve
+  const agent = new Agent(
+    dir,
+    library,
+    vault,
+    (msg) => {
+      events.push(msg)
+      if (msg.method === 'approval') agent.respond(msg.id, allow)
+      if (msg.method === 'turn/completed') resolve(msg.params.turn)
+    },
+    {}
+  )
+  t.after(() => agent.engine.close())
+  async function send(options = {}) {
+    const done = new Promise((r) => {
+      resolve = r
+    })
+    const chat = await agent.send({ text: 'Check my code', model: b.id, mode: 'edit', project, ...options })
+    const turn = await done
+    await new Promise((r) => setImmediate(r))
+    return { chat, turn }
+  }
+  return { a, b, send, actions, events, mock, root, dir, agent }
+}
+test('a full local agent turn reads, edits and runs only with approvals, then switches keys', async (t) => {
+  const ctx = await harness(t, [
+    { studio: 'read', path: 'main.js' },
+    { studio: 'replace', path: 'main.js', before: 'x = 1', after: 'x = 2' },
+    { studio: 'run', argv: [process.execPath, '--check', 'main.js'] },
+    'Fixed and verified.',
+    'Follow-up',
+  ])
+  const { chat, turn } = await ctx.send()
+  assert.equal(turn.status, 'completed')
+  assert.equal(ctx.actions.length, 4)
+  assert.equal(ctx.events.filter((e) => e.method === 'approval').length, 2)
+  assert.equal(turn.items.find(item => item.operation === 'shell').status, 'completed')
+  assert.equal(fs.readFileSync(path.join(ctx.root, 'main.js'), 'utf8'), 'const x = 2')
+  assert.ok(ctx.actions.every((a) => a.model === 'b' && a.auth === 'Bearer ' + keyB))
+  await ctx.send({ id: chat.id, model: ctx.a.id, text: 'What next?' })
+  assert.equal(ctx.actions.at(-1).model, 'a')
+  assert.equal(ctx.actions.at(-1).auth, 'Bearer ' + keyA)
+  assert.ok(ctx.actions.at(-1).messages.some((m) => m.content === 'Fixed and verified.'))
+  assert.equal(ctx.agent.history(chat.id).length, 2)
+  assert.equal(new Library(ctx.dir).chat(chat.id).model, ctx.a.id)
+  assert.ok(!JSON.stringify(ctx.agent.history(chat.id)).includes(keyB))
+})
+test('read-only mode blocks edits and command execution', async (t) => {
+  const ctx = await harness(t, [
+    { studio: 'run', argv: ['touch', 'blocked'] },
+    { studio: 'create', path: 'blocked', content: 'no' },
+    'Blocked.',
+  ])
+  await ctx.send({ mode: 'read' })
+  assert.equal(ctx.events.filter((e) => e.method === 'approval').length, 0)
+  assert.equal(fs.existsSync(path.join(ctx.root, 'blocked')), false)
+})
+test('declining an action ends the turn without applying it', async (t) => {
+  const ctx = await harness(t, [{ studio: 'create', path: 'should-not-exist', content: 'no' }], false)
+  const { turn } = await ctx.send()
+  assert.match(turn.error.message, /declined/)
+  assert.equal(ctx.actions.length, 1)
+  assert.equal(fs.existsSync(path.join(ctx.root, 'should-not-exist')), false)
+})
+test('a rejected selected key cannot fall back to another saved key', async (t) => {
+  const ctx = await harness(t, [])
+  ctx.mock.mock.mockImplementation(async () => response({}, 401))
+  const { turn } = await ctx.send()
+  assert.equal(turn.status, 'failed')
+  assert.match(turn.error.message, /rejected/)
+  assert.equal(ctx.mock.mock.callCount(), 3)
+  assert.equal(ctx.actions.length, 0)
+})
+test('paths cannot escape or read protected files, including through symlinks', async (t) => {
+  const dir = temp(t),
+    root = path.join(dir, 'proj')
+  fs.mkdirSync(root)
+  fs.writeFileSync(path.join(root, '.env.local'), 'hidden')
+  fs.symlinkSync(dir, path.join(root, 'out'))
+  fs.symlinkSync(path.join(root, '.env.local'), path.join(root, 'indirect'))
+  for (const p of [
+    '../outside',
+    '/etc/hosts',
+    '.env.local',
+    'indirect',
+    'out/proj/../outside',
+    '.git/config',
+  ]) {
+    await assert.rejects(preview(root, p))
+  }
+  assert.deepEqual(await files(root), [])
+  for (const target of ['out/changed', '.env.production', '../changed']) {
+    await assert.rejects(
+      edit(
+        root,
+        { studio: 'create', path: target, content: 'x' },
+        async () => {},
+        new AbortController().signal
+      )
+    )
+  }
+  assert.ok(!fs.existsSync(path.join(dir, 'changed')))
+})
+test('edits stop if file contents changed during review', async (t) => {
+  const dir = temp(t),
+    file = path.join(dir, 'file')
+  fs.writeFileSync(file, 'before')
+  await assert.rejects(
+    edit(
+      dir,
+      { studio: 'replace', path: 'file', before: 'before', after: 'after' },
+      async () => fs.writeFileSync(file, 'updated'),
+      new AbortController().signal
+    ),
+    /changed/
+  )
+  assert.equal(fs.readFileSync(file, 'utf8'), 'updated')
+})
+test('repository status, preview and diff work against a real working tree', async (t) => {
+  const root = temp(t)
+  const git = (...args) =>
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'core.hooksPath=/dev/null',
+        '-c',
+        'commit.gpgsign=false',
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=test@example.invalid',
+        ...args,
+      ],
+      { cwd: root }
+    )
+  git('init', '-q', '-b', 'main')
+  fs.writeFileSync(path.join(root, 'example file'), 'original\n')
+  git('add', '.')
+  git('commit', '-qm', 'fixture')
+  fs.writeFileSync(path.join(root, 'example file'), 'updated\n')
+  assert.equal(await branch(root), 'main')
+  assert.deepEqual(await changes(root), [{ status: 'M', path: 'example file' }])
+  assert.match(await diff(root, 'example file'), /\+updated/)
+  assert.equal(repoName('https://github.com/owner/repo.git'), 'owner/repo')
+  for (const value of ['--config', 'bad/..', 'x/y/z', 'https://other.site/owner/repo'])
+    assert.throws(() => repoName(value))
+})
+test('MCP accepts explicit arguments and rejects unsafe server definitions', () => {
+  const s = validateServer({
+    name: 'demo',
+    type: 'stdio',
+    command: '/bin/example',
+    args: '["one value","two"]',
+  })
+  assert.deepEqual(s.args, ['one value', 'two'])
+  assert.throws(() => validateServer({ type: 'http', name: 'bad', url: 'http://external.test' }))
+  assert.throws(() =>
+    validateServer({ type: 'http', name: 'bad', url: 'https://example.com/?token=secret' })
+  )
+  assert.throws(() => validateServer({ type: 'stdio', name: 'bad.name', command: 'a' }))
+})
+test('timeline merges streaming deltas, avoids duplication and keeps concurrent chats separate', async () => {
+  const { timeline } = await import('../src/timeline.mjs')
+  let state = {}
+  const apply = (method, params) => {
+    state = timeline(state, { method, params: { threadId: 'chat', ...params } })
+  }
+  apply('turn/started', {})
+  apply('item/started', { item: { id: 'item', type: 'agentMessage', text: '' } })
+  apply('item/agentMessage/delta', { itemId: 'item', delta: 'Hi' })
+  assert.equal(state.chat.items[0].text, 'Hi')
+  apply('item/completed', { item: { id: 'item', type: 'agentMessage', text: 'Hi!' } })
+  apply('turn/started', { threadId: 'other' })
+  apply('turn/completed', { turn: { status: 'completed' } })
+  assert.equal(state.chat.items.length, 1)
+  assert.equal(state.chat.items[0].text, 'Hi!')
+  assert.ok(state.other.busy && !state.chat.busy)
+})
+
+test('an interrupted turn never runs an action while approval is pending', async (t) => {
+  const dir = temp(t),
+    library = new Library(dir),
+    project = library.open(dir).id
+  const vault = new Vault(dir, fakeStorage)
+  t.mock.method(global, 'fetch', async (url) =>
+    url.endsWith('models')
+      ? response({ data: ['a'] })
+      : nativeCompletion({studio:'create',path:'blocked',content:'x'})
+  )
+  const model = (await vault.add(keyA, 'Test')).keys[0].id
+  const { promise, resolve } = Promise.withResolvers()
+  const agent = new Agent(
+    dir,
+    library,
+    vault,
+    (event) => {
+      if (event.method === 'approval') agent.stop(event.params.threadId)
+      if (event.method === 'turn/completed') resolve(event.params.turn)
+    },
+    {}
+  )
+  t.after(() => agent.engine.close())
+  await agent.send({ project, text: 'Create file', model, mode: 'edit' })
+  assert.equal((await promise).status, 'interrupted')
+  assert.equal(agent.requests.size, 0)
+  assert.equal(fs.existsSync(path.join(dir, 'blocked')), false)
+})
+
+test('computer use is selected per turn and approved once per operation', async (t) => {
+  const inspect = { studio: 'computer', action: 'inspect', app: 'test.app' }
+  const press = { ...inspect, action: 'press', path: '0.1', label: 'OK', pid: 999, lineage: ['wrong'] }
+  const ctx = await harness(t, [
+    inspect,
+    press,
+    press,
+    'Done',
+    inspect,
+    'Unavailable',
+    inspect,
+    'Read only',
+  ])
+  const calls = []
+  const kit = new Toolkit(ctx.dir)
+  kit.computer = new Computer(async (op) => {
+    calls.push(op)
+    return op.action === 'inspect'
+      ? {
+          pid: 123,
+          controls: [
+            { path: '0', label: 'Window' },
+            { path: '0.1', label: 'OK' },
+          ],
+        }
+      : { completed: true }
+  })
+  ctx.agent.tools = kit
+  const tags = [{ kind: 'builtin', id: 'computer' }]
+  const { chat, turn } = await ctx.send({ tags })
+  assert.equal(turn.status, 'completed')
+  assert.match(ctx.actions[0].messages.at(-1).content, /Accessibility/)
+  assert.deepEqual(calls[1], {
+    app: 'test.app',
+    action: 'press',
+    path: '0.1',
+    label: 'OK',
+    pid: 123,
+    lineage: ['Window', 'OK'],
+  })
+  assert.match(ctx.actions[3].messages.at(-1).content, /Inspect the app first/)
+  await ctx.send({ id: chat.id })
+  await ctx.send({ id: chat.id, mode: 'read', tags })
+  assert.equal(calls.length, 2)
+  const approvals = ctx.events.filter((e) => e.method === 'approval')
+  assert.equal(approvals.length, 2)
+  assert.equal(JSON.parse(approvals[1].params.command).window, 'Window')
+})
+
+test('a declined action cannot invoke computer control', async (t) => {
+  const ctx = await harness(t, [{ studio: 'computer', action: 'apps' }], false)
+  ctx.agent.tools = new Toolkit(ctx.dir)
+  const invoke = t.mock.fn()
+  ctx.agent.tools.computer = new Computer(invoke)
+  const { turn } = await ctx.send({ tags: [{ kind: 'builtin', id: 'computer' }] })
+  assert.match(turn.error.message, /declined/)
+  assert.equal(invoke.mock.callCount(), 0)
+})
+
+test('browser and MCP have no fallback when not selected, even after another turn', async (t) => {
+  const browser = { studio: 'browser', action: 'inspect' }
+  const mcp = { studio: 'mcp', server: 'example', tool: 'get' }
+  const ctx = await harness(t, [browser, mcp, 'OK', browser, mcp, 'OK', browser, mcp, 'OK'])
+  const calls = []
+  const kit = new Toolkit(ctx.dir, {
+    list: () => [{ id: 'example', name: 'Example', tools: ['get'], connected: true }],
+    target: () => '/example',
+    call: async (id) => calls.push(id),
+  })
+  kit.browsers.run = async (id) => calls.push(id)
+  ctx.agent.tools = kit
+  const tags = [
+    { kind: 'builtin', id: 'browser' },
+    { kind: 'connection', id: 'example' },
+  ]
+  const { chat } = await ctx.send({ tags })
+  await ctx.send({ id: chat.id })
+  await ctx.send({ id: chat.id, plan: true, tags })
+  assert.deepEqual(calls, [chat.id, 'example'])
+  assert.equal(ctx.events.filter((e) => e.method === 'approval').length, 2)
+})
+
+test('Full access is bound to one chat, model and writable agent and stays out of saved data', async (t) => {
+  const ctx = await harness(
+    t,
+    [
+      { studio: 'create', path: 'test.txt', content: 'first' },
+      { studio: 'computer', action: 'apps' },
+      { studio: 'browser', action: 'open', url: 'https://example.test/docs' },
+      'Done',
+      { studio: 'question', question: 'Continue?' },
+      'Finished',
+      { studio: 'replace', path: 'test.txt', before: 'first', after: 'second' },
+    ],
+    false
+  )
+  const { agent, dir, root, a, b } = ctx
+  const scope = { project: agent.library.data.current, model: b.id, profile: 'build' }
+  const kit = new Toolkit(dir)
+  agent.tools = kit
+  const apps = t.mock.fn(async () => [])
+  kit.computer = new Computer(apps)
+  const browser = t.mock.method(kit.browsers, 'run', async () => 'Page')
+  await assert.rejects(agent.enableFullAccess({ ...scope, profile: 'plan' }, assert.fail), /can edit/)
+  await agent.enableFullAccess(scope, async () => false)
+  assert.equal(agent.grants.size, 0)
+  await assert.rejects(ctx.send({ accessToken: true }), /unavailable/)
+  await assert.rejects(ctx.send({ mode: 'full' }), /permissions/)
+  await agent.enableFullAccess(scope, async () => true)
+  const { token } = agent.grants.get(scope.project)
+  const access = { accessToken: token }
+  for (const invalid of [{ mode: 'read' }, { profile: 'plan' }, { model: a.id }])
+    await assert.rejects(ctx.send({ ...access, ...invalid }), /unavailable/)
+  await assert.rejects(
+    agent.send({ ...scope, ...access, mode: 'edit', text: 'Task' }, 'Scheduled'),
+    /unavailable/
+  )
+  const { chat, turn } = await ctx.send(access)
+  assert.equal(turn.status, 'completed')
+  assert.equal(apps.mock.callCount(), 1)
+  assert.equal(browser.mock.calls[0].arguments[4], true)
+  assert.match(ctx.actions[0].messages[0].content, /Permission mode: full/)
+  assert.match(ctx.actions[0].messages.at(-1).content, /public internet/)
+  assert.equal(ctx.events.filter((e) => e.method === 'approval').length, 0)
+  assert.equal(agent.grants.has(scope.project), false)
+  assert.equal(new Library(dir).chat(chat.id).mode, 'edit')
+  assert.ok(!JSON.stringify([agent.library.data, ctx.actions, agent.history(chat.id)]).includes(token))
+  await assert.rejects(ctx.send(access), /unavailable/)
+  await ctx.send({ id: chat.id, ...access })
+  assert.deepEqual(
+    ctx.events.filter((e) => e.method === 'approval').map((e) => e.kind),
+    ['studio/question']
+  )
+  agent.disableFullAccess(chat.id)
+  await assert.rejects(ctx.send({ id: chat.id, ...access }), /unavailable/)
+  const normal = await ctx.send({ id: chat.id })
+  assert.match(normal.turn.error.message, /declined/)
+  assert.equal(fs.readFileSync(path.join(root, 'test.txt'), 'utf8'), 'first')
+})
+
+test('turning off Full access stops the active reply and removes grants from queued messages', async (t) => {
+  const { agent, dir, send, b } = await harness(t, ['Ready', 'Next'])
+  agent.tools = new Toolkit(dir)
+  const { chat } = await send()
+  const { Queue } = require('../main/queue.cjs')
+  const queue = new Queue(agent, () => {})
+  const scope = { id: chat.id, project: chat.project, model: b.id, profile: 'build' }
+  await agent.enableFullAccess(scope, async () => true)
+  const accessToken = agent.grants.get(chat.id).token
+  const options = { ...scope, mode: 'edit', text: 'Next', accessToken }
+  const pending = send(options)
+  await queue.send({ ...options })
+  assert.equal(queue.rows.get(chat.id).items.length, 1)
+  queue.disableFullAccess(chat.id)
+  assert.equal((await pending).turn.status, 'interrupted')
+  assert.equal(agent.grants.size, 0)
+  assert.equal(queue.rows.get(chat.id).items[0].options.accessToken, undefined)
+  await agent.enableFullAccess(scope, async () => true)
+  await assert.rejects(send(options), /unavailable/)
+})
+
+test('printed operations after a native call stop the turn without a paid retry or an edit', async (t) => {
+  const bad = '{"studio":"list","path":"."}{"studio":"create","path":"blocked","content":"x"}Opening preview.'
+  const ctx = await harness(t, [{ studio: 'list', path: '.' }, bad])
+  const { chat, turn } = await ctx.send()
+  assert.equal(turn.status, 'failed')
+  assert.match(turn.error.message, /plain text/)
+  assert.equal(ctx.actions.length, 2)
+  assert.deepEqual(turn.items.filter((i) => i.operation).map((i) => i.operation), ['read'])
+  assert.ok(!JSON.stringify(ctx.events).includes('blocked'))
+  assert.ok(!JSON.stringify(ctx.agent.history(chat.id)).includes('blocked'))
+  assert.ok(!fs.existsSync(path.join(ctx.root, 'blocked')))
+})
+
+test('live summaries upsert in place, collapse on completion and stay out of later prompts', async (t) => {
+  const ctx = await harness(t, [])
+  const { timeline } = await import('../src/timeline.mjs')
+  const calls = []
+  ctx.mock.mock.mockImplementation(async (url, opts) => {
+    if (url.endsWith('models')) return response({ data: ['b'] })
+    calls.push(JSON.parse(opts.body))
+    if (calls.length > 1) return completion('OK')
+    const event = (delta) => Buffer.from('data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\n')
+    return new Response(
+      new ReadableStream({
+        start(c) {
+          c.enqueue(event({ reasoning_summary: 'Reviewing ', reasoning: 'private' }))
+          c.enqueue(event({ reasoning_summary: 'the entry point.', reasoning_content: 'private' }))
+          c.enqueue(event({ content: 'Here it is.' }))
+          c.enqueue(Buffer.from('data: [DONE]\n\n'))
+          c.close()
+        },
+      }),
+      { headers: { 'Content-Type': 'text/event-stream' } }
+    )
+  })
+  const { chat, turn } = await ctx.send()
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].reasoning_effort, undefined)
+  const previews = ctx.events.filter((e) => e.method === 'studio/summary')
+  assert.equal(previews.length, 2)
+  const live = ctx.events.slice(0, ctx.events.indexOf(previews[1]) + 1).reduce(timeline, {})[chat.id]
+  assert.equal(live.items.length, 2)
+  assert.equal(live.items.at(-1).live, true)
+  assert.equal(live.items.at(-1).text, 'Reviewing the entry point.')
+  const aborted = timeline(
+    { [chat.id]: live },
+    {
+      method: 'turn/completed',
+      params: { threadId: chat.id, turn: { status: 'interrupted' } },
+    }
+  )[chat.id]
+  assert.equal(aborted.items.length, 1)
+  const state = ctx.events.reduce(timeline, {})[chat.id]
+  assert.equal(state.items[1].live, false)
+  const types = ['userMessage', 'summary', 'agentMessage']
+  assert.deepEqual(
+    state.items.map((i) => i.type),
+    types
+  )
+  assert.deepEqual(
+    turn.items.map((i) => i.type),
+    types
+  )
+  assert.ok(!JSON.stringify(ctx.events).includes('private'))
+  await ctx.send({ id: chat.id, text: 'Continue' })
+  assert.ok(!JSON.stringify(calls).includes('Reviewing the entry point.'))
+})
+
+test('a streamed action after prose cannot leak to the timeline or summaries', async (t) => {
+  const ctx = await harness(t, [])
+  const { timeline } = await import('../src/timeline.mjs')
+  let n = 0
+  ctx.mock.mock.mockImplementation(async (url) => {
+    if (url.endsWith('models')) return response({ data: ['b'] })
+    if (n++) return completion('Recovered.')
+    const chunks = ['Checking… ', '{', '"studio"', ':"run"}']
+    return new Response(chunks.map((content) => 'data: ' + JSON.stringify({ choices: [{delta: {content, reasoning_summary: '{"studio":"run"}'}}] }) + '\n\n').join('') + 'data: [DONE]\n\n', {headers: {'Content-Type':'text/event-stream'}})
+  })
+  const { chat } = await ctx.send()
+  const state = ctx.events.reduce(timeline, {})[chat.id]
+  assert.equal(n, 1)
+  assert.deepEqual(state.items.map((i) => i.text), ['Check my code'])
+  // OpenCode may abort before flushing the benign prefix.
+  const visible = ctx.events.filter((e) => e.method.endsWith('/delta')).map((e) => e.params.delta).join('')
+  assert.ok('Checking… '.startsWith(visible))
+  assert.ok(!JSON.stringify(ctx.events).includes('studio\\"'))
+})
+
+test('a chat can request a catalog app, get approval and continue with the linked tools for that reply only', async (t) => {
+  const op = { studio: 'app', server: 'verified', tool: 'list_projects' }
+  const ctx = await harness(t, [{ studio: 'connect', app: 'Vercel' }, op, 'Done', op, 'No app selected'])
+  const row = { id: 'verified', name: 'Hosting', app: 'Vercel', tools: ['list_projects'] }
+  const link = t.mock.fn(async () => row),
+    call = t.mock.fn(async () => '[]')
+  ctx.agent.tools = new Toolkit(ctx.dir, {
+    link,
+    list: () => [row],
+    target: () => 'https://vercel.com/',
+    call,
+  })
+  const { chat, turn } = await ctx.send({ text: 'Connect Vercel and list my projects' })
+  assert.equal(turn.status, 'completed')
+  const approvals = ctx.events.filter((e) => e.method === 'approval')
+  assert.equal(approvals[0].params.connectApp, 'Vercel')
+  assert.equal(approvals.length, 2)
+  assert.match(ctx.actions[1].messages.at(-1).content, /Vercel connected.*verified/)
+  await ctx.send({ id: chat.id })
+  assert.equal(link.mock.callCount(), 1)
+  assert.equal(call.mock.callCount(), 1)
+})
+
+test('even full access requires fresh approval before linking an account', async (t) => {
+  const ctx = await harness(t, [{ studio: 'connect', app: 'Vercel' }], false)
+  const link = t.mock.fn()
+  ctx.agent.tools = new Toolkit(ctx.dir, { link })
+  const project = ctx.agent.library.data.current
+  await ctx.agent.enableFullAccess({ project, model: ctx.b.id, profile: 'build' }, async () => true)
+  const { turn } = await ctx.send({ accessToken: ctx.agent.grants.get(project).token })
+  assert.match(turn.error.message, /declined/)
+  assert.equal(link.mock.callCount(), 0)
+})
+
+test('only an explicit screenshot sends pixels once and never stores them in a turn', async (t) => {
+  const ctx = await harness(t, [
+    { studio: 'computer', action: 'screenshot', region: { x: 1, y: 2, width: 80, height: 50 } },
+    { studio: 'browser', action: 'open', url: 'https://example.test/page' },
+    { studio: 'browser', action: 'screenshot' },
+    { studio: 'computer', action: 'displays' },
+    'Done',
+  ])
+  const kit = new Toolkit(ctx.dir)
+  const pixels = Buffer.from('fixture desktop').toString('base64')
+  const web = Buffer.from('fixture website').toString('base64')
+  kit.computer = new Computer(async (op) => op.action === 'screenshot'
+    ? { jpeg: pixels, imageWidth: 80, imageHeight: 50 } : [])
+  kit.browsers.run = async (id, op, signal, preview, internet) => {
+    assert.equal(internet, true)
+    kit.browsers.windows.set(id, { internet, origin: 'https://example.test' })
+    preview(op.action === 'screenshot' ? 'data:image/jpeg;base64,' + web : 'data:image/png;base64,LOCAL')
+    return 'Page'
+  }
+  ctx.agent.tools = kit
+  const { chat, turn } = await ctx.send({ tags: [{ kind: 'builtin', id: 'computer' }] })
+  assert.equal(turn.status, 'completed')
+  assert.match(ctx.actions[0].messages.at(-1).content, /public internet/)
+  const previews = ctx.events.filter((e) => e.method === 'studio/preview')
+  assert.equal(previews.length, 3)
+  for (const [step, data] of [[1, pixels], [3, web]]) {
+    const result = ctx.actions[step].messages.at(-1).content
+    assert.match(result[0].text, /untrusted data/)
+    assert.equal(result[1].image_url.url, 'data:image/jpeg;base64,' + data)
+    assert.equal(ctx.actions.filter((request) => JSON.stringify(request).includes(data)).length, 1)
+    assert.ok(!JSON.stringify([turn, ctx.agent.history(chat.id)]).includes(data))
+  }
+  assert.ok(!JSON.stringify(ctx.actions).includes('base64,LOCAL'))
+  const reviews = ctx.events.filter((e) => e.method === 'approval').map((e) => JSON.parse(e.params.command))
+  assert.equal(reviews.length, 4)
+  assert.match(reviews[0].share, /selected region/)
+  assert.match(reviews[1].access, /Internet/)
+  assert.match(reviews[2].share, /browser viewport/)
+})
+
+const { toolCall, completion: nativeCompletion } = require('./chat-fixture.cjs')
+function nativeHarness(t, answers, allow) {
+  return harness(t, answers, allow, true)
+}
+test('prose and several native calls share one request and return matched results without a formatting retry', async (t) => {
+  const calls = [toolCall({ studio: 'list', path: '.' }), toolCall({ studio: 'read', path: 'main.js' })]
+  const ctx = await nativeHarness(t, [
+    { content: 'Checking the project.', tool_calls: calls },
+    'Here is your data. {"status":"ok"}',
+  ])
+  const { chat, turn } = await ctx.send()
+  assert.equal(turn.status, 'completed')
+  assert.equal(ctx.actions.length, 2)
+  const [first, next] = ctx.actions
+  assert.equal(first.stream, true)
+  assert.ok(first.tools.some((tool) => tool.function.name === 'read'))
+  assert.ok(!first.tools.some((tool) => tool.function.name === 'computer'))
+  assert.doesNotMatch(first.messages[0].content, /"studio"|ONLY.*JSON/)
+  const [assistant, list, read] = next.messages.slice(-3)
+  assert.equal(assistant.content, 'Checking the project.')
+  assert.deepEqual(
+    assistant.tool_calls.map((c) => c.id),
+    calls.map((c) => c.id)
+  )
+  assert.deepEqual(
+    [list, read].map((m) => [m.role, m.tool_call_id]),
+    calls.map((c) => ['tool', c.id])
+  )
+  assert.match(read.content, /const x = 1/)
+  assert.deepEqual(
+    turn.items.filter((i) => i.operation).map((i) => i.operation),
+    ['read', 'read']
+  )
+  assert.equal(turn.items.at(-1).text, 'Here is your data. {"status":"ok"}')
+  assert.ok(!JSON.stringify(ctx.agent.history(chat.id)).includes('tool_calls'))
+})
+
+test('printed commands are inert even alone, mixed, or truncated and never trigger paid retries', async (t) => {
+  const command = '{"studio":"create","path":"blocked","content":"x"}'
+  const ctx = await nativeHarness(t, [
+    command,
+    '[' + command + ']',
+    '{"studio":"read",',
+    command + command + 'Done!',
+  ])
+  for (let n = 1; n <= 4; n++) {
+    const { turn } = await ctx.send()
+    assert.equal(ctx.actions.length, n)
+    assert.equal(turn.status, 'failed')
+    assert.match(turn.error.message, /plain text/)
+    assert.deepEqual(
+      turn.items.map((i) => i.type),
+      ['userMessage']
+    )
+  }
+  assert.ok(!fs.existsSync(path.join(ctx.root, 'blocked')))
+  assert.ok(!JSON.stringify(ctx.events).includes('blocked'))
+})
+
+test('native screenshot pixels are sent once and stay out of saved turns', async (t) => {
+  const ctx = await nativeHarness(t, [
+    { studio: 'computer', action: 'screenshot', region: { x: 1, y: 2, width: 80, height: 50 } },
+    { studio: 'browser', action: 'open', url: 'https://example.test/page' },
+    { studio: 'browser', action: 'screenshot' },
+    { studio: 'computer', action: 'displays' },
+    'Done',
+  ])
+  const kit = new Toolkit(ctx.dir)
+  const pixels = Buffer.from('fixture desktop').toString('base64')
+  const web = Buffer.from('fixture website').toString('base64')
+  kit.computer = new Computer(async (op) =>
+    op.action === 'screenshot' ? { jpeg: pixels, imageWidth: 80, imageHeight: 50 } : []
+  )
+  kit.browsers.run = async (id, op, signal, preview, internet) => {
+    assert.equal(internet, true)
+    kit.browsers.windows.set(id, { internet, origin: 'https://example.test' })
+    preview(op.action === 'screenshot' ? 'data:image/jpeg;base64,' + web : 'data:image/png;base64,LOCAL')
+    return 'Page'
+  }
+  ctx.agent.tools = kit
+  const { chat, turn } = await ctx.send({ tags: [{ kind: 'builtin', id: 'computer' }] })
+  assert.equal(turn.status, 'completed')
+  assert.match(ctx.actions[0].messages.at(-1).content, /public internet/)
+  const previews = ctx.events.filter((e) => e.method === 'studio/preview')
+  assert.equal(previews.length, 3)
+  for (const [step, data] of [
+    [1, pixels],
+    [3, web],
+  ]) {
+    const result = ctx.actions[step].messages.at(-1).content
+    assert.match(result[0].text, /untrusted data/)
+    assert.equal(result[1].image_url.url, 'data:image/jpeg;base64,' + data)
+    assert.equal(ctx.actions.filter((request) => JSON.stringify(request).includes(data)).length, 1)
+    assert.ok(!JSON.stringify([turn, ctx.agent.history(chat.id)]).includes(data))
+  }
+  assert.ok(!JSON.stringify(ctx.actions).includes('base64,LOCAL'))
+  const reviews = ctx.events.filter((e) => e.method === 'approval').map((e) => JSON.parse(e.params.command))
+  assert.equal(reviews.length, 4)
+  assert.match(reviews[0].share, /selected region/)
+  assert.match(reviews[1].access, /Internet/)
+  assert.match(reviews[2].share, /browser viewport/)
+})
+
+function chatStream(packets, done = true) {
+  const frames = packets.map((packet) => 'data: ' + JSON.stringify(packet) + '\n\n')
+  if (done) frames.push('data: [DONE]\n\n')
+  const bytes = Buffer.from(frames.join(''))
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        for (let i = 0; i < bytes.length; i += 5) controller.enqueue(bytes.subarray(i, i + 5))
+        controller.close()
+      },
+    }),
+    { headers: { 'content-type': 'text/event-stream' } }
+  )
+}
+
+test('fragmented native calls are assembled once and stay separate from streamed Markdown and reasoning', async (t) => {
+  const ctx = await nativeHarness(t, [])
+  const requests = []
+  ctx.mock.mock.mockImplementation(async (url, options) => {
+    assert.equal(url, 'https://openkey.site/v1/chat/completions')
+    requests.push(JSON.parse(options.body))
+    if (requests.length > 1) return nativeCompletion('Finished.')
+    return chatStream([
+      { choices: [{ delta: { reasoning_summary: 'Inspecting files.' } }] },
+      { choices: [{ delta: { content: 'Reading 📄', reasoning_content: 'never-send-this-reasoning' } }] },
+      {
+        choices: [
+          {
+            delta: {
+              tool_calls: [
+                { index: 0, id: 'call_1', type: 'function', function: { name: 'read', arguments: '{"pa' } },
+                { index: 1, id: 'call_2', type: 'function', function: { name: 'read', arguments: '{"path":"."' } },
+              ],
+            },
+          },
+        ],
+      },
+      {
+        choices: [
+          {
+            delta: {
+              tool_calls: [
+                { index: 1, function: { arguments: '}' } },
+                { index: 0, function: { arguments: 'th":"main.js"}' } },
+              ],
+            },
+          },
+        ],
+      },
+      { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+      { choices: [], usage: { prompt_tokens: 120, completion_tokens: 30, total_tokens: 150 } },
+    ])
+  })
+  const { turn } = await ctx.send({ mode: 'read' })
+  assert.equal(turn.status, 'completed', turn.error?.message)
+  assert.equal(turn.tokens, 150)
+  assert.ok(ctx.events.some((e) => e.method === 'studio/summary' && e.params.item.text === 'Inspecting files.'))
+  assert.equal(turn.items.find((i) => i.type === 'summary').text, 'Inspecting files.')
+  assert.equal(requests.length, 2)
+  assert.ok(!requests[0].tools.some((t) => t.function.name === 'shell'))
+  const [assistant, read, list] = requests[1].messages.slice(-3)
+  assert.equal(assistant.content, 'Reading 📄')
+  assert.equal(read.tool_call_id, 'call_1')
+  assert.match(read.content, /const x = 1/)
+  assert.equal(list.tool_call_id, 'call_2')
+  assert.deepEqual(
+    turn.items.filter((i) => i.operation).map((i) => i.operation),
+    ['read', 'read']
+  )
+  assert.ok(!JSON.stringify([requests, ctx.events]).includes('never-send-this-reasoning'))
+  const output = ctx.events
+    .filter((e) => e.method === 'item/agentMessage/delta')
+    .map((e) => e.params.delta)
+    .join('')
+  assert.equal(output, 'Reading 📄Finished.')
+})
+
+test('truncated, malformed, and duplicate native calls never reach approvals or apply edits', async (t) => {
+  const ctx = await nativeHarness(t, [])
+  const call = { index: 0, ...toolCall({ studio: 'create', path: 'blocked', content: 'never' }) }
+  const packet = { choices: [{ delta: { tool_calls: [call] } }] }
+  const broken = { ...call, function: { ...call.function, arguments: '{"path":"unfinished' } }
+  const replies = [
+    chatStream([packet], false),
+    chatStream([packet, { choices: [{ delta: {}, finish_reason: 'length' }] }]),
+    chatStream([{ choices: [{ delta: { tool_calls: [broken] }, finish_reason: 'tool_calls' }] }]),
+    nativeCompletion({ content: null, tool_calls: [call, call] }),
+  ]
+  let requests = 0
+  ctx.mock.mock.mockImplementation(async () => replies[requests++])
+  for (let i = 1; i <= replies.length; i++) {
+    const { turn } = await ctx.send()
+    assert.equal(turn.status, 'failed')
+    assert.equal(requests, i)
+  }
+  assert.ok(!ctx.events.some((e) => e.method === 'approval'))
+  assert.ok(!fs.existsSync(path.join(ctx.root, 'blocked')))
+})
+
+test('an approval denial halts the entire native batch before any later call', async (t) => {
+  const ctx = await nativeHarness(
+    t,
+    [
+      {
+        content: null,
+        tool_calls: [
+          toolCall({ studio: 'create', path: 'first', content: 'x' }),
+          toolCall({ studio: 'create', path: 'later', content: 'y' }),
+        ],
+      },
+    ],
+    false
+  )
+  const { turn } = await ctx.send()
+  assert.match(turn.error.message, /declined/)
+  assert.equal(ctx.actions.length, 1)
+  assert.equal(ctx.events.filter((e) => e.method === 'approval').length, 1)
+  for (const file of ['first', 'later']) assert.ok(!fs.existsSync(path.join(ctx.root, file)))
+})
+
+test('invalid schema or conflicting operation names cannot redirect a native tool', async (t) => {
+  const call = toolCall({ studio: 'list' })
+  call.function.arguments = JSON.stringify({ studio: 'create', path: 'bad', content: 'x' })
+  const ctx = await nativeHarness(t, [
+    { content: null, tool_calls: [call, toolCall({ studio: 'run', argv: 13 })] },
+    'OK',
+  ])
+  const { turn } = await ctx.send()
+  assert.equal(turn.status, 'completed')
+  assert.equal(turn.items.filter((i) => i.status === 'failed').length, 2)
+  assert.ok(!ctx.events.some((e) => e.method === 'approval'))
+  assert.ok(!fs.existsSync(path.join(ctx.root, 'bad')))
+})
+
+test('saved-model replies have no model-list round trip or implicit provider retries', async (t) => {
+  const ctx = await nativeHarness(t, ['OK', 'Next'])
+  const reads = t.mock.method(ctx.agent.vault, 'read')
+  t.mock.method(ctx.agent.vault, 'verify', assert.fail)
+  const { chat } = await ctx.send()
+  await ctx.send({ id: chat.id })
+  ctx.mock.mock.mockImplementation(async () => response({ error: { message: keyB } }, 429))
+  const { turn } = await ctx.send({ id: chat.id })
+  assert.match(turn.error.message, /Rate limit/)
+  assert.equal(reads.mock.callCount(), 3)
+  assert.equal(ctx.events.some((e) => e.params?.message === 'Checking model access'), false)
+  assert.deepEqual(
+    ctx.mock.mock.calls.slice(2).map((c) => c.arguments[0]),
+    Array(3).fill('https://openkey.site/v1/chat/completions')
+  )
+  assert.ok(!JSON.stringify(ctx.events).includes(keyB))
+})

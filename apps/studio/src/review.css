@@ -1,0 +1,130 @@
+.gitBar,
+.gitBar form {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  font-size: 13px;
+  margin: 4px 0;
+}
+.gitBar select,
+.gitBar textarea,
+.reviewSource select {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+}
+.gitBar small {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.gitBar .row > svg {
+  width: 15px;
+  color: var(--secondary);
+}
+.tablePreview,
+.documentView {
+  margin: 12px 0;
+  font-size: 12.5px;
+  user-select: text;
+}
+.tablePreview td {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 6em;
+  max-width: 32em;
+  padding: 6px;
+  border: 1px solid var(--border);
+  vertical-align: top;
+}
+.tablePreview tr:first-child {
+  background: var(--soft);
+  font-weight: 600;
+}
+.tablePreview table {
+  border-collapse: collapse;
+}
+.documentView section {
+  border-top: 1px solid var(--border);
+  padding: 8px;
+}
+.documentView pre,
+pre.documentView {
+  white-space: pre;
+  overflow: auto;
+}
+.agentMsg pre,
+.agentMsg code,
+.userMsg code {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+.agentMsg .replyControls {
+  display: inline-flex;
+  vertical-align: middle;
+}
+.agentMsg .icon:focus-visible,
+.agentMsg .icon.active {
+  opacity: 1;
+}
+.workflowRow {
+  margin: 14px 0;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.workflowRow details {
+  font-size: 13px;
+  padding: 4px 0;
+}
+.workflowRow details p {
+  white-space: pre-wrap;
+  user-select: text;
+}
+.modal[aria-label='Workflows'] .row > b {
+  flex: none;
+}
+.modal:is([aria-label='External agent'], [aria-label='Workflows']) label.row {
+  flex-direction: row;
+  align-items: center;
+}
+.modal:is([aria-label='External agent'], [aria-label='Workflows']) textarea,
+.gitBar textarea {
+  border: 1px solid var(--line);
+  padding: 9px;
+  border-radius: 9px;
+  font-size: 13px;
+  margin: 6px 0 10px;
+  min-height: 60px;
+}
+.modal[aria-label='External agent'] label > .row {
+  width: 100%;
+}
+.scChecks p {
+  white-space: pre-wrap;
+  max-height: 240px;
+  overflow: auto;
+  user-select: text;
+}
+.reviewSource select {
+  flex: 1 1 0;
+  width: 0;
+}
+.modal:has(.fileEdit) {
+  width: min(940px, 92vw);
+  max-width: 92vw;
+}
+.fileEdit textarea {
+  height: 58vh;
+  width: 100%;
+  font:
+    13px/1.55 ui-monospace,
+    Menlo,
+    monospace;
+  white-space: pre;
+  tab-size: 2;
+  resize: none;
+  overflow: auto;
+}
+.fileEdit .footer {
+  margin-top: 8px;
+}

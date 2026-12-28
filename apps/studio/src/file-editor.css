@@ -1,0 +1,303 @@
+.modal:has(form.fileEdit) {
+  display: flex;
+  flex-direction: column;
+  width: min(1080px, 94vw);
+  max-width: 94vw;
+  max-height: 92vh;
+}
+.modal:has(form.fileEdit) > .row {
+  flex: none;
+  margin-bottom: 10px;
+}
+.modal form.fileEdit {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: min(76vh, 880px);
+}
+.fileEdit .editBar,
+.fileEdit .editStatus,
+.fileEdit .editSearch .row {
+  gap: 4px;
+  flex: none;
+}
+.fileEdit .editBar {
+  padding: 0 0 8px;
+  overflow-x: auto;
+}
+.fileEdit .editBar .editRule {
+  border-left: 1px solid var(--border);
+  height: 17px;
+  margin: 0 5px;
+}
+.fileEdit .editBar select {
+  flex: none;
+  width: auto;
+  height: 28px;
+  font-size: 12px;
+  padding: 0 6px;
+  color: var(--secondary);
+  border-color: transparent;
+}
+.fileEdit .editBar select:hover {
+  background: var(--soft);
+}
+.fileEdit .editBody {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  min-height: 110px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.fileEdit .editBody:focus-within {
+  border-color: var(--faint);
+}
+.fileEdit .editBody textarea,
+.fileEdit .editRuns,
+.fileEdit .editGutter {
+  font:
+    13px/var(--edit-row) ui-monospace,
+    Menlo,
+    monospace;
+  font-variant-ligatures: none;
+  font-variant-numeric: tabular-nums;
+}
+.fileEdit .editBody textarea {
+  flex: 1 1 0;
+  field-sizing: fixed;
+  width: 0;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-height: none;
+  padding: var(--edit-pad) 12px;
+  overflow: auto;
+  white-space: pre;
+  resize: none;
+}
+.fileEdit .editGutter {
+  flex: none;
+  box-sizing: content-box;
+  overflow: hidden;
+  padding: 0 10px;
+  text-align: right;
+  color: var(--secondary);
+  background: var(--soft);
+  border-right: 1px solid var(--border);
+  pointer-events: none;
+}
+.fileEdit .editGutter .current {
+  font-weight: 600;
+  color: var(--fg);
+}
+.fileEdit .editPicker {
+  position: absolute;
+  right: 9px;
+  top: 9px;
+  display: flex;
+  flex-direction: column;
+  width: min(490px, 100% - 18px);
+  max-height: calc(100% - 18px);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow:
+    var(--shade),
+    0 6px 22px #0001;
+  padding: 9px;
+}
+.fileEdit .editChoices {
+  margin-top: 7px;
+  max-height: 250px;
+}
+.fileEdit .editChoices > button {
+  font-size: 13px;
+  text-align: left;
+  width: 100%;
+  padding: 6px 8px;
+}
+.fileEdit .editChoices > small {
+  padding: 5px;
+}
+.fileEdit .editChoices > button[aria-current='true'],
+.fileEdit .editSearch button[aria-pressed='true'] {
+  color: var(--fg);
+  background: var(--selected);
+}
+.fileEdit .editChoices button small {
+  max-width: 45%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.fileEdit .editSearch {
+  display: grid;
+  gap: 6px;
+  flex: none;
+  padding: 0 0 9px;
+}
+.fileEdit .editSearch input:not([type='checkbox']) {
+  flex: 1 1 80px;
+  height: 30px;
+}
+.fileEdit .editSearch small {
+  min-width: 65px;
+  text-align: center;
+}
+.fileEdit .editSearch button[aria-label='Whole words'] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.fileEdit .editStatus,
+.fileEdit .editSearch button:not(.icon) {
+  font-size: 12px;
+}
+.fileEdit .editSearch button:not(.icon),
+.fileEdit .editStatus button {
+  min-height: 28px;
+  padding: 4px 7px;
+}
+.fileEdit .editStatus {
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border);
+}
+.fileEdit .editStatus button:first-child {
+  font-variant-numeric: tabular-nums;
+  color: var(--secondary);
+}
+.fileEdit .footer {
+  flex: none;
+  flex-wrap: wrap;
+}
+.modal .fileEdit p {
+  font-size: 13px;
+  margin: 6px 0;
+}
+@media (max-width: 600px) {
+  .modal:has(form.fileEdit) {
+    padding: 12px;
+  }
+  .fileEdit .editBar {
+    flex-wrap: wrap;
+  }
+  .fileEdit .editRule {
+    display: none;
+  }
+  .fileEdit .editGutter {
+    padding: 0 5px;
+  }
+  .fileEdit .editBody textarea {
+    padding-inline: 7px;
+  }
+  .fileEdit .editSearch .row,
+  .fileEdit .editStatus {
+    flex-wrap: wrap;
+  }
+  .fileEdit .editSearch input:not([type='checkbox']) {
+    min-width: 96px;
+  }
+  .fileEdit .editStatus .grow {
+    order: 2;
+    flex-basis: 100%;
+    padding: 0 7px;
+  }
+  .fileEdit .footer .grow {
+    flex-basis: 100%;
+  }
+}
+
+.fileEdit .syntaxToggle {
+  font-size: 12px;
+  padding: 5px 8px;
+  color: var(--secondary);
+}
+.fileEdit .syntaxToggle[aria-pressed='true'] {
+  color: var(--fg);
+  background: var(--soft);
+}
+.fileEdit .syntaxToggle svg {
+  width: 14px;
+  height: 14px;
+}
+.fileEdit .editSurface {
+  background: var(--bg);
+  flex: 1 1 0;
+  min-width: 0;
+  position: relative;
+  isolation: isolate;
+  --edit-inline: 12px;
+}
+.fileEdit .editSurface > textarea,
+.fileEdit .editSurface .editRuns {
+  font-kerning: none;
+  letter-spacing: normal;
+  word-spacing: normal;
+  white-space: pre;
+  overflow-wrap: normal;
+  padding: var(--edit-pad) var(--edit-inline);
+}
+.fileEdit .editBody .editSurface > textarea {
+  width: 100%;
+  position: relative;
+  z-index: 1;
+}
+.fileEdit .editHighlight {
+  visibility: hidden;
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  pointer-events: none;
+  user-select: none;
+  overflow: hidden;
+  color: var(--fg);
+}
+.fileEdit .editRuns {
+  width: max-content;
+}
+.fileEdit .syntax-keyword {
+  color: light-dark(#6930a5, #d5a9ff);
+}
+.fileEdit .syntax-name {
+  color: light-dark(#235e9d, #91cbff);
+}
+.fileEdit .syntax-string {
+  color: light-dark(#066343, #8ddcb7);
+}
+.fileEdit .syntax-number {
+  color: light-dark(#854304, #f6bf84);
+}
+.fileEdit .syntax-comment {
+  color: light-dark(#62666e, #adbac9);
+}
+.fileEdit .syntax-pair {
+  color: light-dark(#3b62bb, #a9c1ff);
+  background-color: light-dark(#4e84f018, #a9c1ff15);
+  box-shadow: inset 0 0 0 1px currentColor;
+  border-radius: 2px;
+}
+/* Native text is the default. Both paint layers switch together when colors change. */
+@media screen and (forced-colors: none) and (prefers-contrast: no-preference) {
+  :root:not([data-custom], [data-editor-palette]) .fileEdit .editSurface[data-painted] > textarea {
+    color: transparent;
+    caret-color: var(--fg);
+    background-color: transparent;
+  }
+  :root:not([data-custom], [data-editor-palette])
+    .fileEdit
+    .editSurface[data-painted]
+    > textarea::selection {
+    color: var(--bg);
+    background-color: var(--fg);
+  }
+  :root:not([data-custom], [data-editor-palette]) .fileEdit .editSurface[data-painted] > .editHighlight {
+    visibility: visible;
+  }
+}
+@media (max-width: 600px) {
+  .fileEdit .editSurface {
+    --edit-inline: 7px;
+  }
+}

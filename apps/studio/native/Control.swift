@@ -1,0 +1,583 @@
+import AppKit
+import ApplicationServices
+import Carbon.HIToolbox
+import ScreenCaptureKit
+
+// The helper accepts one operation on stdin, never a script or shell command.
+// Window targeting and background actions adapt T3 Code and Agent Device.
+// See licenses/T3-Code.txt and licenses/Agent-Device.txt.
+func finish(_ value: Any) -> Never {
+  FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject: value))
+  exit(0)
+}
+func fail(_ message: String) -> Never { finish(["error": message]) }
+
+let input =
+  (try? JSONSerialization.jsonObject(
+    with: FileHandle.standardInput.readDataToEndOfFile()) as? [String: Any]) ?? [:]
+guard let action = input["action"] as? String else { fail("Missing action.") }
+if ["status", "authorize", "authorizeScreen"].contains(action) {
+  if action == "authorize" {
+    let options =
+      [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+    _ = AXIsProcessTrustedWithOptions(options)
+  }
+  if action == "authorizeScreen" { _ = CGRequestScreenCaptureAccess() }
+  finish(["trusted": AXIsProcessTrusted(), "screen": CGPreflightScreenCaptureAccess()])
+}
+
+// Display-local macOS points, from the top left, even for Retina and displays
+// to the left of or above the main one. Never silently switch a missing screen.
+struct Display {
+  let id: CGDirectDisplayID
+  let bounds: CGRect
+  init(_ id: CGDirectDisplayID) {
+    self.id = id
+    bounds = CGDisplayBounds(id)
+    guard CGDisplayIsActive(id) != 0, !bounds.isEmpty else {
+      fail("Display changed. List displays again.")
+    }
+  }
+  var info: [String: Any] {
+    [
+      "display": id, "main": id == CGMainDisplayID(), "left": Int(bounds.minX),
+      "top": Int(bounds.minY), "width": Int(bounds.width), "height": Int(bounds.height),
+    ]
+  }
+  func point(_ x: String, _ y: String) -> CGPoint {
+    guard let dx = input[x] as? Int, let dy = input[y] as? Int else { fail("Provide x and y.") }
+    let p = CGPoint(x: bounds.minX + CGFloat(dx), y: bounds.minY + CGFloat(dy))
+    guard bounds.contains(p) else { fail("Point outside display. List displays again.") }
+    return p
+  }
+}
+if action == "displays" {
+  var ids = [CGDirectDisplayID](repeating: 0, count: 64)
+  var count: UInt32 = 0
+  guard CGGetActiveDisplayList(UInt32(ids.count), &ids, &count) == .success else {
+    fail("Cannot list displays.")
+  }
+  let cursor = CGEvent(source: nil)?.location
+  finish(
+    ids.prefix(Int(count)).map { id -> [String: Any] in
+      let d = Display(id)
+      var row = d.info
+      if let p = cursor, d.bounds.contains(p) {
+        row["cursor"] = ["x": Int(p.x - d.bounds.minX), "y": Int(p.y - d.bounds.minY)]
+      }
+      return row
+    })
+}
+
+// Both window and display captures stay in memory. An app capture never
+// falls back to display capture, even if the window closes during review.
+@available(macOS 14.0, *)
+func sendImage(_ filter: SCContentFilter, _ rect: CGRect, _ info: [String: Any], window: Bool) {
+  let config = SCStreamConfiguration()
+  let scale = min(1, 2048 / max(rect.width, rect.height))
+  if !window { config.sourceRect = rect }
+  config.width = max(1, Int((rect.width * scale).rounded()))
+  config.height = max(1, Int((rect.height * scale).rounded()))
+  config.showsCursor = !window
+  config.ignoreShadowsSingleWindow = true
+  SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) { image, _ in
+    guard let image,
+      let data = NSBitmapImageRep(cgImage: image).representation(
+        using: .jpeg, properties: [.compressionFactor: 0.85])
+    else { fail("Screen capture failed.") }
+    var response = info
+    response["imageWidth"] = image.width
+    response["imageHeight"] = image.height
+    response["jpeg"] = data.base64EncodedString()
+    finish(response)
+  }
+}
+
+@available(macOS 14.0, *)
+func capture(_ display: Display) -> Never {
+  let size = display.bounds.size
+  var rect = CGRect(origin: .zero, size: size)
+  if let crop = input["region"] as? [String: Int], let x = crop["x"], let y = crop["y"],
+    let width = crop["width"], let height = crop["height"]
+  {
+    let region = CGRect(x: x, y: y, width: width, height: height)
+    guard width > 0, height > 0, rect.contains(region) else { fail("Region outside display.") }
+    rect = region
+  } else if input["region"] != nil {
+    fail("Invalid screen region.")
+  }
+  let source = rect
+  let foreground = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+  SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { content, _ in
+    guard let screen = content?.displays.first(where: { $0.displayID == display.id }) else {
+      fail("Cannot access this display. Check Screen Recording and list displays again.")
+    }
+    var response = display.info
+    response["frontmostApp"] = foreground
+    response["region"] = [
+      "x": Int(source.minX), "y": Int(source.minY), "width": Int(source.width),
+      "height": Int(source.height),
+    ]
+    sendImage(
+      SCContentFilter(display: screen, excludingWindows: []), source, response, window: false)
+  }
+  dispatchMain()
+}
+
+func isStudio(_ bundle: String?) -> Bool {
+  bundle == "site.openkey.studio" || bundle == "site.openkey.studio.desktop"
+}
+
+let apps = NSWorkspace.shared.runningApplications.filter {
+  ($0.activationPolicy == .regular
+    || ($0.activationPolicy == .accessory
+      && ($0.isActive || $0.bundleIdentifier == input["app"] as? String)))
+    && !isStudio($0.bundleIdentifier)
+    && $0.processIdentifier != getppid() && $0.bundleIdentifier != nil
+}
+if action == "apps" {
+  finish(apps.map { ["app": $0.bundleIdentifier!, "name": $0.localizedName ?? "App"] })
+}
+// T3's window-specific capture and Agent Device's app-bound target model.
+// Resolve an actual on-screen window, never the first match by title.
+@available(macOS 14.0, *)
+func windowOperation(_ app: NSRunningApplication) -> Never {
+  // Establish the WindowServer connection on the main thread before the callback.
+  _ = CGMainDisplayID()
+  let pid = app.processIdentifier
+  SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { content, _ in
+    guard let content else { fail("Cannot read windows. Check Screen Recording access.") }
+    let matches = content.windows.filter {
+      $0.owningApplication?.processID == pid && $0.windowLayer == 0 && $0.isOnScreen
+        && $0.frame.width > 1 && $0.frame.height > 1
+    }
+    func describe(_ w: SCWindow) -> [String: Any] {
+      let r = w.frame
+      return [
+        "window": w.windowID, "title": w.title ?? "",
+        "bounds": [
+          "x": Int(r.minX.rounded()), "y": Int(r.minY.rounded()), "width": Int(r.width.rounded()),
+          "height": Int(r.height.rounded()),
+        ],
+      ]
+    }
+    if action == "windows" { finish(["pid": pid, "windows": matches.map(describe)]) }
+    guard input["pid"] as? Int32 == pid, let id = input["window"] as? UInt32,
+      let w = matches.first(where: { $0.windowID == id }),
+      let title = input["title"] as? String, title == (w.title ?? ""),
+      let bounds = input["bounds"] as? [String: Int],
+      bounds == describe(w)["bounds"] as? [String: Int]
+    else { fail("Window changed. List windows again.") }
+    if action == "windowClick" {
+      guard AXIsProcessTrusted() else { fail("Allow Accessibility for Studio in System Settings.") }
+      backgroundPress(pid, bounds)
+    }
+    sendImage(SCContentFilter(desktopIndependentWindow: w), w.frame, describe(w), window: true)
+  }
+  dispatchMain()
+}
+if ["windows", "windowClick", "screenshot"].contains(action) {
+  guard CGPreflightScreenCaptureAccess() else {
+    fail("Allow Screen Recording for Studio in System Settings, then reopen Studio.")
+  }
+  guard #available(macOS 14.0, *) else { fail("Screen capture requires macOS 14 or newer.") }
+  if action == "screenshot" && input["app"] == nil && input["window"] == nil {
+    capture(Display(input["display"] as? UInt32 ?? CGMainDisplayID()))
+  }
+  guard let id = input["app"] as? String, let app = apps.first(where: { $0.bundleIdentifier == id })
+  else { fail("Choose an open app from apps.") }
+  windowOperation(app)
+}
+
+guard AXIsProcessTrusted() else {
+  fail("Allow Accessibility for Studio in System Settings, then try again.")
+}
+@Sendable func attr(_ el: AXUIElement, _ key: String) -> AnyObject? {
+  var value: CFTypeRef?
+  AXUIElementCopyAttributeValue(el, key as CFString, &value)
+  return value
+}
+// Accessibility coordinates are global. Include the bounds for apps that
+// expose geometry even when an element has no supported AXPress action.
+@Sendable func frame(_ el: AXUIElement) -> [String: Int]? {
+  guard let origin = attr(el, "AXPosition"), CFGetTypeID(origin) == AXValueGetTypeID(),
+    let size = attr(el, "AXSize"), CFGetTypeID(size) == AXValueGetTypeID()
+  else { return nil }
+  var point = CGPoint.zero
+  var extent = CGSize.zero
+  guard AXValueGetValue(origin as! AXValue, .cgPoint, &point),
+    AXValueGetValue(size as! AXValue, .cgSize, &extent),
+    extent.width > 0, extent.height > 0,
+    let x = Int(exactly: point.x.rounded()), let y = Int(exactly: point.y.rounded()),
+    let width = Int(exactly: extent.width.rounded()),
+    let height = Int(exactly: extent.height.rounded())
+  else { return nil }
+  return ["x": x, "y": y, "width": width, "height": height]
+}
+func label(_ el: AXUIElement) -> String {
+  let parts = ["AXRole", "AXTitle", "AXDescription", "AXIdentifier"].compactMap {
+    attr(el, $0) as? String
+  }
+  return String(parts.filter { !$0.isEmpty }.joined(separator: " • ").prefix(160))
+}
+@Sendable func secure(_ el: AXUIElement) -> Bool {
+  (attr(el, "AXSubrole") as? String) == "AXSecureTextField"
+    || (attr(el, "AXRole") as? String) == "AXSecureTextField"
+    || (attr(el, "AXProtectedContent") as? Bool) == true
+}
+@Sendable func axElement(_ element: AXUIElement, _ key: String) -> AXUIElement? {
+  guard let value = attr(element, key), CFGetTypeID(value) == AXUIElementGetTypeID() else {
+    return nil
+  }
+  return (value as! AXUIElement)
+}
+
+@Sendable func supportedActions(_ element: AXUIElement) -> [String] {
+  var names: CFArray?
+  AXUIElementCopyActionNames(element, &names)
+  return (names as? [String]) ?? []
+}
+
+// An app-local press walks up from the hit element to a pressable parent.
+// A covered window can be manipulated without sending any physical click.
+func backgroundPress(_ pid: pid_t, _ bounds: [String: Int]) -> Never {
+  guard let x = input["x"] as? Int, let y = input["y"] as? Int,
+    let left = bounds["x"], let top = bounds["y"], x >= 0, y >= 0,
+    x < bounds["width"] ?? 0, y < bounds["height"] ?? 0
+  else { fail("Point outside window.") }
+  let root = AXUIElementCreateApplication(pid)
+  AXUIElementSetMessagingTimeout(root, 1)
+  var hit: AXUIElement?
+  guard AXUIElementCopyElementAtPosition(root, Float(left + x), Float(top + y), &hit) == .success,
+    let node = hit, let owner = axElement(node, "AXWindow"), frame(owner) == bounds,
+    let candidates = attr(root, "AXWindows") as? [AXUIElement],
+    candidates.filter({ frame($0) == bounds }).count == 1
+  else { fail("Cannot identify the window at this point. Inspect the app instead.") }
+  var current: AXUIElement? = node
+  for _ in 0..<12 {
+    guard let element = current, !CFEqual(element, owner) else { break }
+    guard !secure(element), (attr(element, "AXEnabled") as? Bool) != false else {
+      fail("Protected or disabled control.")
+    }
+    if supportedActions(element).contains("AXPress") {
+      guard AXUIElementPerformAction(element, "AXPress" as CFString) == .success else {
+        fail("The app refused the background press.")
+      }
+      finish(["completed": true, "method": "AXPress"])
+    }
+    current = axElement(element, "AXParent")
+  }
+  fail("No pressable control here. Inspect the app instead.")
+}
+
+if action == "launch" {
+  guard let id = input["app"] as? String, !isStudio(id),
+    let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
+  else { fail("Choose an installed app by bundle ID.") }
+  NSWorkspace.shared.openApplication(at: url, configuration: .init()) { opened, _ in
+    guard opened != nil else { fail("Could not launch the app.") }
+    finish(["launched": id])
+  }
+  dispatchMain()
+}
+
+func flags() -> CGEventFlags {
+  var result: CGEventFlags = []
+  for modifier in input["modifiers"] as? [String] ?? [] {
+    switch modifier {
+    case "command": result.insert(.maskCommand)
+    case "option": result.insert(.maskAlternate)
+    case "shift": result.insert(.maskShift)
+    case "control": result.insert(.maskControl)
+    default: fail("Unknown modifier.")
+    }
+  }
+  return result
+}
+
+// Cancellation can arrive between down and up. Never strand a held button.
+var cancelled: sig_atomic_t = 0
+func handleCancellation() {
+  signal(SIGTERM) { _ in cancelled = 1 }
+}
+func checkPointerTarget(_ p: CGPoint) {
+  let system = AXUIElementCreateSystemWide()
+  AXUIElementSetMessagingTimeout(system, 0.5)
+  var hit: AXUIElement?
+  var pid: pid_t = 0
+  if AXUIElementCopyElementAtPosition(system, Float(p.x), Float(p.y), &hit) == .success,
+    let element = hit, AXUIElementGetPid(element, &pid) == .success
+  {
+    if pid == getppid()
+      || isStudio(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier)
+    {
+      fail("Cannot direct input at Studio.")
+    }
+    if secure(element) { fail("Protected fields are unavailable.") }
+  }
+  if let id = input["app"] as? String,
+    !apps.contains(where: { $0.bundleIdentifier == id && $0.processIdentifier == pid })
+  {
+    fail("Pointer target changed. Check the display and app again.")
+  }
+}
+
+if ["move", "click", "drag", "scroll"].contains(action) {
+  let display = Display(input["display"] as? UInt32 ?? CGMainDisplayID())
+  let start = display.point("x", "y")
+  let button: CGMouseButton
+  let events: (down: CGEventType, drag: CGEventType, up: CGEventType)
+  switch input["button"] as? String ?? "left" {
+  case "left":
+    button = .left
+    events = (.leftMouseDown, .leftMouseDragged, .leftMouseUp)
+  case "right":
+    button = .right
+    events = (.rightMouseDown, .rightMouseDragged, .rightMouseUp)
+  case "middle":
+    button = .center
+    events = (.otherMouseDown, .otherMouseDragged, .otherMouseUp)
+  default: fail("Choose left, right or middle.")
+  }
+  let modifiers = flags()
+  func mouse(_ event: CGEventType, _ point: CGPoint, _ count: Int64 = 0) {
+    guard
+      let e = CGEvent(
+        mouseEventSource: nil, mouseType: event, mouseCursorPosition: point,
+        mouseButton: button)
+    else { fail("Cannot create pointer event.") }
+    e.flags = modifiers
+    e.setIntegerValueField(.mouseEventClickState, value: count)
+    e.post(tap: .cghidEventTap)
+  }
+  var end = start
+  if action == "drag" {
+    let target = Display(input["toDisplay"] as? UInt32 ?? display.id)
+    end = target.point("toX", "toY")
+  }
+  checkPointerTarget(start)
+  handleCancellation()
+  mouse(.mouseMoved, start)
+  usleep(45000)
+  if action != "move" { checkPointerTarget(start) }
+  if cancelled != 0 { exit(1) }
+  if action == "scroll" {
+    let dx = input["deltaX"] as? Int32 ?? 0
+    let dy = input["deltaY"] as? Int32 ?? 0
+    guard (-5000...5000).contains(dx), (-5000...5000).contains(dy), dx != 0 || dy != 0,
+      let e = CGEvent(
+        scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+        wheel1: -dy, wheel2: -dx, wheel3: 0)
+    else { fail("Invalid scroll delta.") }
+    e.flags = modifiers
+    e.location = start
+    e.post(tap: .cghidEventTap)
+  } else if action == "click" {
+    let count = input["count"] as? Int64 ?? 1
+    guard (1...3).contains(count) else { fail("Choose one to three clicks.") }
+    for i in 1...count {
+      if cancelled != 0 { break }
+      mouse(events.down, start, i)
+      usleep(30000)
+      mouse(events.up, start, i)
+      usleep(40000)
+    }
+  } else if action == "drag" {
+    var p = start
+    mouse(events.down, p, 1)
+    usleep(100000)
+    for step in 1...30 {
+      if cancelled != 0 { break }
+      let t = CGFloat(step) / 30
+      p = CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
+      mouse(events.drag, p, 1)
+      usleep(12000)
+    }
+    mouse(events.up, p, 1)
+  }
+  usleep(70000)
+  finish(["completed": true])
+}
+
+guard let id = input["app"] as? String,
+  let app = apps.first(where: { $0.bundleIdentifier == id })
+else { fail("Choose the bundle ID of an open app from apps.") }
+
+if action == "focus" {
+  guard app.activate(options: []) else { fail("Could not activate that app.") }
+  finish(["activated": true])
+}
+let root = AXUIElementCreateApplication(app.processIdentifier)
+AXUIElementSetMessagingTimeout(root, 1.0)
+if action == "type" || action == "key" {
+  let pid = app.processIdentifier
+  func checkFocus() {
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+      fail("App lost focus. Focus it and try again.")
+    }
+    if IsSecureEventInputEnabled() { fail("Secure keyboard input is active.") }
+    if let focused = attr(root, "AXFocusedUIElement"),
+      CFGetTypeID(focused) == AXUIElementGetTypeID(),
+      secure(focused as! AXUIElement)
+    {
+      fail("Protected fields are unavailable.")
+    }
+  }
+  if !app.isActive {
+    guard app.activate(options: []) else { fail("Could not focus the selected app.") }
+    for _ in 0..<30 {
+      if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { break }
+      RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.03))
+    }
+  }
+  let modifiers = flags()
+  handleCancellation()
+  func stroke(_ code: CGKeyCode, _ chars: [UniChar] = []) {
+    checkFocus()
+    guard let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
+      let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)
+    else { fail("Cannot create keyboard event.") }
+    for event in [down, up] {
+      event.flags = modifiers
+      if !chars.isEmpty {
+        event.keyboardSetUnicodeString(stringLength: chars.count, unicodeString: chars)
+      }
+    }
+    if cancelled != 0 { exit(1) }
+    // Pin both halves of the keystroke to the reviewed application.
+    down.postToPid(pid)
+    up.postToPid(pid)
+    usleep(12000)
+  }
+  if action == "type" {
+    guard let text = input["text"] as? String, !text.isEmpty, text.utf16.count <= 4096 else {
+      fail("Enter 1–4096 characters.")
+    }
+    // Keep UTF-16 surrogate pairs intact without replacing the clipboard.
+    var chunk = [UInt16]()
+    for scalar in text.unicodeScalars {
+      if chunk.count + scalar.utf16.count > 20 {
+        stroke(0, chunk)
+        chunk.removeAll()
+      }
+      chunk.append(contentsOf: scalar.utf16)
+    }
+    if !chunk.isEmpty { stroke(0, chunk) }
+  } else {
+    let codes: [String: CGKeyCode] = [
+      "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11,
+      "q": 12, "w": 13,
+      "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23,
+      "=": 24, "9": 25,
+      "7": 26, "-": 27, "8": 28, "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35,
+      "return": 36,
+      "enter": 36, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44, "n": 45,
+      "m": 46,
+      ".": 47, "tab": 48, "space": 49, "`": 50, "delete": 51, "backspace": 51, "escape": 53,
+      "f5": 96, "f6": 97, "f7": 98, "f3": 99, "f8": 100, "f9": 101, "f11": 103, "f10": 109,
+      "f12": 111,
+      "home": 115, "pageup": 116, "forwarddelete": 117, "f4": 118, "end": 119, "f2": 120,
+      "pagedown": 121,
+      "f1": 122, "left": 123, "right": 124, "down": 125, "up": 126,
+    ]
+    guard let key = input["key"] as? String, let code = codes[key.lowercased()] else {
+      fail("Unknown key.")
+    }
+    stroke(code)
+  }
+  usleep(60000)
+  finish(["completed": true])
+}
+let windows: [AXUIElement]
+if action == "menus" || input["menu"] != nil {
+  guard let bar = axElement(root, "AXMenuBar"),
+    let items = attr(bar, "AXChildren") as? [AXUIElement]
+  else { fail("No accessible menu bar for this app.") }
+  guard let title = input["menu"] as? String else {
+    finish(items.compactMap { attr($0, "AXTitle") as? String }.filter { !$0.isEmpty })
+  }
+  windows = items.filter { attr($0, "AXTitle") as? String == title }
+  guard windows.count == 1 else { fail("List menus and choose a unique menu title.") }
+} else {
+  windows = attr(root, "AXWindows") as? [AXUIElement] ?? []
+  guard !windows.isEmpty else { fail("No accessible windows. Open a window in the app first.") }
+}
+if action == "inspect" || action == "menus" {
+  var rows = [[String: Any]]()
+  func visit(_ el: AXUIElement, _ path: String, _ depth: Int) {
+    if depth > 14 || rows.count >= 140 || secure(el) { return }
+    var row: [String: Any] = ["path": path, "label": label(el)]
+    row["frame"] = frame(el)
+    var operations = supportedActions(el).compactMap {
+      ["AXPress": "press", "AXRaise": "raise", "AXShowMenu": "showMenu"][$0]
+    }
+    let role = attr(el, "AXRole") as? String ?? ""
+    for (key, op) in [("AXValue", "setText"), ("AXSelectedText", "insertText")] {
+      var writable: DarwinBoolean = false
+      if ["AXTextField", "AXTextArea", "AXComboBox"].contains(role),
+        AXUIElementIsAttributeSettable(el, key as CFString, &writable) == .success,
+        writable.boolValue
+      {
+        operations.append(op)
+      }
+    }
+    if role == "AXScrollArea" { operations.append("scrollTo") }
+    if !operations.isEmpty { row["actions"] = operations }
+    if let value = attr(el, "AXValue") as? String, !value.isEmpty {
+      row["value"] = String(value.prefix(250))
+    }
+    rows.append(row)
+    if let children = attr(el, "AXChildren") as? [AXUIElement] {
+      for (i, child) in children.enumerated() {
+        if rows.count >= 140 { break }
+        visit(child, path + "." + String(i), depth + 1)
+      }
+    }
+  }
+  for (i, window) in windows.enumerated() { visit(window, String(i), 0) }
+  finish(["pid": app.processIdentifier, "controls": rows])
+}
+
+// Recheck the process and entire path after the user reviews the request.
+// A new window or a reordered group can otherwise redirect a generic button.
+let stale = "Control changed. Inspect the app again."
+guard input["pid"] as? Int32 == app.processIdentifier,
+  let path = input["path"] as? String,
+  let expected = input["lineage"] as? [String],
+  let target = input["label"] as? String, !target.isEmpty, expected.last == target
+else { fail(stale) }
+let indices = path.components(separatedBy: ".")
+guard indices.count == expected.count, indices.count <= 15 else { fail(stale) }
+var children = windows
+var element = root
+for (index, name) in zip(indices, expected) {
+  guard let i = Int(index), children.indices.contains(i) else { fail(stale) }
+  element = children[i]
+  guard !secure(element) else { fail("Protected fields are unavailable.") }
+  guard label(element) == name else { fail(stale) }
+  children = attr(element, "AXChildren") as? [AXUIElement] ?? []
+}
+guard (attr(element, "AXEnabled") as? Bool) != false else { fail("That control is disabled.") }
+let result: AXError
+switch action {
+case "press": result = AXUIElementPerformAction(element, "AXPress" as CFString)
+case "showMenu": result = AXUIElementPerformAction(element, "AXShowMenu" as CFString)
+case "scrollTo":
+  let key =
+    input["axis"] as? String == "horizontal" ? "AXHorizontalScrollBar" : "AXVerticalScrollBar"
+  guard let percent = input["percent"] as? Int, (0...100).contains(percent),
+    let bar = axElement(element, key), !secure(bar)
+  else { fail("No accessible scroll bar on this axis.") }
+  result = AXUIElementSetAttributeValue(
+    bar, "AXValue" as CFString, NSNumber(value: Double(percent) / 100))
+case "setText", "insertText":
+  guard let text = input["text"] as? String,
+    ["AXTextField", "AXTextArea", "AXComboBox"].contains(attr(element, "AXRole") as? String ?? "")
+  else { fail("Choose an editable field.") }
+  let key = action == "insertText" ? "AXSelectedText" : "AXValue"
+  result = AXUIElementSetAttributeValue(element, key as CFString, text as CFString)
+case "raise": result = AXUIElementPerformAction(element, "AXRaise" as CFString)
+default: fail("Unsupported computer action.")
+}
+guard result == .success else { fail("The app refused this action. Inspect its controls again.") }
+finish(["completed": true])

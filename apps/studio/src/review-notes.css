@@ -1,0 +1,203 @@
+.modal[aria-label='Review notes'] {
+  width: min(1120px, 95vw);
+  max-width: 95vw;
+  max-height: 94vh;
+}
+.rnBar,
+.rnFooter,
+.rnHeader,
+.rnThreads .row {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.rnBar select,
+.rnHeader select {
+  min-width: 0;
+  max-width: 42%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 5px;
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+.rnBar small {
+  text-align: right;
+}
+.rnWorkspace {
+  display: grid;
+  grid-template-columns: minmax(170px, 24%) minmax(0, 1fr);
+  height: max(340px, 61vh);
+  margin: 12px 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.rnFiles {
+  padding: 6px;
+  background: var(--side);
+  border-right: 1px solid var(--border);
+}
+.rnFiles .entry {
+  width: 100%;
+  font-size: 13px;
+  padding: 8px;
+  margin: 0;
+  text-align: left;
+}
+.rnFiles .entry[aria-current] {
+  background: var(--selected);
+}
+.rnFiles .entry svg,
+.rnHeader [aria-pressed='true'] {
+  color: var(--green);
+}
+.rnFiles code,
+.rnFiles svg {
+  width: 18px;
+  color: var(--secondary);
+  text-align: center;
+}
+.rnFiles .grow {
+  direction: rtl;
+  unicode-bidi: plaintext;
+}
+.rnFiles small {
+  border-radius: 6px;
+  padding: 0 5px;
+  background: var(--bg);
+}
+.rnBody {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  font-size: 13px;
+}
+.rnHeader {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.rnHeader select {
+  display: none;
+}
+.rnPatch {
+  flex: 1;
+  padding: 7px 0;
+  font:
+    12px/1.7 'SF Mono',
+    Menlo,
+    monospace;
+  tab-size: 2;
+}
+.rnPatch > :is(.error, .empty, .waiting, .button, small) {
+  margin: 8px 14px;
+}
+.rnMeta {
+  color: var(--secondary);
+  padding-inline: 10px;
+  user-select: text;
+  white-space: pre;
+  width: max-content;
+  min-width: 100%;
+}
+.rnLine {
+  display: grid;
+  grid-template-columns: 22px 5ch 5ch 1fr;
+  text-align: left;
+  align-items: baseline;
+  width: max-content;
+  min-width: 100%;
+  gap: 6px;
+  border-radius: 0;
+  padding-right: 8px;
+  white-space: pre;
+}
+.rnLine span {
+  color: var(--secondary);
+  text-align: right;
+}
+.rnLine svg {
+  height: 12px;
+}
+.rnLine code {
+  padding-left: 6px;
+  user-select: text;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+.rnLine:disabled {
+  opacity: 1;
+}
+.rnLine:is(:focus-visible, [aria-pressed='true']) {
+  outline: 2px solid #4285df;
+  outline-offset: -2px;
+}
+.rnLine:hover:not(:disabled) {
+  background: var(--selected);
+}
+.rnThreads,
+.rnComposer {
+  border-top: 1px solid var(--border);
+  padding: 10px 14px;
+}
+.rnThreads {
+  max-height: 39%;
+}
+.rnThreads article + article {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.rnThreads p {
+  margin: 6px 0 9px 20px;
+  white-space: pre-wrap;
+}
+.rnThreads article p + p {
+  border-left: 2px solid var(--line);
+  padding-left: 10px;
+}
+.rnComposer textarea {
+  width: 100%;
+  margin: 6px 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  resize: vertical;
+  min-height: 52px;
+  max-height: 18vh;
+}
+.rnComposer textarea:focus {
+  border-color: #4285df;
+}
+.rnFooter .link,
+.rnThreads .link {
+  font-size: 12px;
+}
+@media (max-width: 740px) {
+  .modal[aria-label='Review notes'] {
+    padding: 14px;
+  }
+  .rnWorkspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rnFiles,
+  .rnHeader > b {
+    display: none;
+  }
+  .rnHeader select {
+    display: block;
+    max-width: 100%;
+    min-width: 85px;
+  }
+  .rnBar select {
+    flex: 1;
+    max-width: 100%;
+    width: 100px;
+  }
+  .rnBar small {
+    display: none;
+  }
+  .rnFooter small {
+    flex-basis: 100%;
+  }
+}

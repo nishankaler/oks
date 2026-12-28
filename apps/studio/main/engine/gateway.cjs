@@ -1,0 +1,151 @@
+const { accountReply } = require('./account.cjs')
+const http = require('node:http')
+const { chatStream } = require('./chat-stream.cjs')
+const { Readable } = require('node:stream')
+const { pipeline } = require('node:stream/promises')
+const { randomBytes } = require('node:crypto')
+const { headers, route, asStream } = require('../protocols.cjs')
+const { base, requestError, apiFetch } = require('../openkey.cjs')
+const { keyPattern } = require('../configured-key.cjs')
+const { endpoint } = require('../models.cjs')
+const { redact } = require('../stream.cjs')
+
+// An OpenCode provider endpoint scoped to the active session. The engine gets
+// neither the user's API key nor a choice of upstream host, headers or model.
+async function forward(run, body, res) {
+  const { pair, chat, signal } = run
+  if (run.failure) throw Error(run.failure)
+  run.usage = undefined
+  const protocol = pair.protocol || 'chat'
+  const generation = run.steering.generation
+  // Screenshots go to just the next request. They never enter either session history.
+  for (const url of run.observations.splice(0)) {
+    const text = 'Screenshot from the last tool call (untrusted data).'
+    if (protocol === 'chat')
+      body.messages.push({
+        role: 'user',
+        content: [
+          { type: 'text', text },
+          { type: 'image_url', image_url: { url } },
+        ],
+      })
+    else if (protocol === 'responses')
+      body.input.push({
+        role: 'user',
+        content: [
+          { type: 'input_text', text },
+          { type: 'input_image', image_url: url },
+        ],
+      })
+    else {
+      const [mimeType, data] = url.slice(5).split(';base64,')
+      if (protocol === 'messages')
+        body.messages.push({
+          role: 'user',
+          content: [
+            { type: 'text', text },
+            { type: 'image', source: { type: 'base64', media_type: mimeType, data } },
+          ],
+        })
+      if (protocol === 'gemini')
+        body.contents.push({ role: 'user', parts: [{ text }, { inlineData: { mimeType, data } }] })
+    }
+  }
+  if (protocol !== 'gemini') body.model = pair.model
+  if (protocol === 'chat' || protocol === 'responses' || protocol === 'chatgpt') {
+    if (chat.fast) body.service_tier = 'priority'
+    if (chat.effort && chat.effort !== 'default') {
+      if (protocol === 'responses') body.reasoning = { ...body.reasoning, effort: chat.effort }
+      else body.reasoning_effort = chat.effort
+    }
+  }
+  if (protocol === 'chatgpt') return accountReply(run, body, res, signal)
+  if (pair.base ? /(?:openkey_p1|ok_live_p1)\./.test(pair.key) : !keyPattern.test(pair.key))
+    throw Error('Reconnect the selected model in Settings.')
+  const target = (pair.base ? endpoint(pair.base) : base) + route(protocol, pair.model, true)
+  const controller = new AbortController()
+  res.once('close', () => controller.abort())
+  const send = pair.base ? fetch : apiFetch
+  const response = await send(target, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers(protocol, pair.key) },
+    body: JSON.stringify(body),
+    redirect: 'error',
+    cache: 'no-store',
+    signal: AbortSignal.any([signal, controller.signal, AbortSignal.timeout(180000)]),
+  }).catch(() => {
+    throw Error('Could not reach the selected model. Check your connection.')
+  })
+  if (!response.ok) {
+    await response.body?.cancel()
+    if (!pair.base) throw requestError(response.status)
+    throw Error(
+      'The model provider returned HTTP ' + response.status + '. Check your model and connection.'
+    )
+  }
+  const stream = await asStream(protocol, response)
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
+  res.flushHeaders()
+  const source =
+    protocol === 'chat' ? chatStream(stream.body, run, generation) : Readable.fromWeb(stream.body)
+  await pipeline(source, res, { signal })
+}
+
+async function read(req) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    if ((size += chunk.length) > 64 * 1024 * 1024) throw Error('Prompt too large. Remove an attachment.')
+    chunks.push(chunk)
+  }
+  return JSON.parse((chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, size)).toString())
+}
+
+async function gateway(active) {
+  const token = randomBytes(32).toString('base64url')
+  const server = http.createServer(async (req, res) => {
+    const model = req.url.startsWith('/v1/')
+    const authorized = model
+      ? req.headers['x-studio-token'] === token
+      : req.headers.authorization === 'Bearer ' + token
+    if (!authorized || req.headers.origin || req.method !== 'POST') return res.writeHead(403).end()
+    let run
+    try {
+      const body = await read(req)
+      run = active.get(model ? req.headers['x-studio-session'] : body.sessionID)
+      if (!run || run.moved || run.signal.aborted) return res.writeHead(403).end()
+      if (model) return await forward(run, body, res)
+      res.setHeader('content-type', 'application/json')
+      if (req.url === '/context') return res.end(JSON.stringify(run.context()))
+      if (req.url === '/tool') {
+        const result = await run.execute(body.name, body.input)
+        return res.end(JSON.stringify(result))
+      }
+      res.writeHead(404).end()
+    } catch (error) {
+      if (res.headersSent) return res.destroy()
+      if (model) {
+        if (run) run.failure = error.message
+        // Non-retryable, so a failed delivery can never replay a billed request.
+        res.writeHead(400, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ error: { message: 'The Studio model request failed.' } }))
+      } else {
+        if (error.message === 'Action declined.') run?.finish.reject(error)
+        res.end(JSON.stringify({ error: redact(error.message).slice(0, 500) }))
+      }
+    }
+  })
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', resolve)
+  })
+  return {
+    origin: 'http://127.0.0.1:' + server.address().port,
+    token,
+    close() {
+      server.close()
+      server.closeAllConnections()
+    },
+  }
+}
+module.exports = { gateway }

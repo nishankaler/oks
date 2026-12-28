@@ -1,0 +1,111 @@
+const fs = require('node:fs')
+const path = require('node:path')
+const { execFileSync } = require('node:child_process')
+const { Resvg } = require('@resvg/resvg-js')
+const pkg = require('../package.json')
+async function main() {
+  if (process.platform !== 'darwin') throw Error('Package this build on macOS.')
+  const { packager } = await import('@electron/packager')
+  const { compiled } = require('../main/engine/runtime.cjs')
+  if (!fs.existsSync(compiled)) throw Error('Build OpenCode first with npm run build:engine.')
+  // Bundle and sign outside cloud-synced folders that inject Finder metadata.
+  const stage = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'studio-package-'))
+  try {
+    const output = path.resolve(process.env.STUDIO_PACKAGE_DIR || 'out')
+    fs.mkdirSync(output, { recursive: true })
+    const icons = path.join(stage, 'AppIcon.iconset')
+    fs.mkdirSync(icons, { recursive: true })
+    for (const size of [16, 32, 128, 256, 512]) {
+      for (const scale of [1, 2]) {
+        const renderer = new Resvg(fs.readFileSync('assets/icon.svg'), {
+          fitTo: { mode: 'width', value: size * scale },
+        })
+        fs.writeFileSync(
+          icons + '/icon_' + size + 'x' + size + (scale === 2 ? '@2x' : '') + '.png',
+          renderer.render().asPng()
+        )
+      }
+    }
+    execFileSync('iconutil', ['-c', 'icns', icons])
+    const [dir] = await packager({
+      name: pkg.productName,
+      appBundleId: pkg.studioBundleId,
+      dir: '.',
+      out: stage,
+      icon: path.join(stage, 'AppIcon.icns'),
+      platform: 'darwin',
+      arch: process.arch,
+      overwrite: true,
+      extendInfo: {
+        CFBundleURLTypes: [
+          {
+            CFBundleURLName: pkg.studioBundleId + '.prompt',
+            CFBundleURLSchemes: ['openkey-studio'],
+            CFBundleTypeRole: 'Viewer',
+          },
+        ],
+        NSMicrophoneUsageDescription: 'Record a voice draft for transcription with your chosen provider.',
+      },
+      asar: {
+        unpack: '**/{StudioControl,worker.cjs,pattern.cjs,t3-reader.cjs,debug-bootstrap.mjs,keychain.node}',
+        unpackDir: 'build/runtime',
+      },
+      prune: false,
+      electronVersion: pkg.devDependencies.electron,
+      ignore: (rel) => rel !== '' && !/^\/(main|build|package\.json)(\/|$)/.test(rel),
+    })
+    const app = path.join(dir, pkg.productName + '.app')
+    const resources = path.join(app, 'Contents/Resources')
+    const engine = path.join(resources, 'opencode-cli')
+    fs.copyFileSync(compiled, engine)
+    fs.chmodSync(engine, 0o755)
+    fs.cpSync('bridge', path.join(resources, 'studio-bridge'), { recursive: true })
+    fs.copyFileSync('../../LICENSE', path.join(resources, 'OpenCode-LICENSE.txt'))
+    const vercel = path.join(resources, 'vercel')
+    fs.copyFileSync(require.resolve('@vercel/vc-native-darwin-' + process.arch + '/bin/vercel'), vercel)
+    fs.chmodSync(vercel, 0o755)
+    execFileSync('codesign', ['--deep', '--force', '--sign', '-', app])
+    execFileSync('codesign', ['--verify', '--deep', '--strict', app])
+    execFileSync(vercel, ['--version'], {
+      env: { HOME: stage, CI: '1', VERCEL_TELEMETRY_DISABLED: '1' },
+    })
+    fs.accessSync(path.join(app, 'Contents/Resources/app.asar.unpacked/main/debug-bootstrap.mjs'))
+    const runtime = path.join(app, 'Contents/Resources/app.asar.unpacked/build/runtime')
+    const engineVersion = execFileSync(engine, ['--version'], { encoding: 'utf8' }).trim()
+    if (engineVersion !== 'opencode v' + pkg.openCodeVersion)
+      throw Error('Rebuild OpenCode before packaging Studio. Found ' + engineVersion)
+    fs.accessSync(
+      path.join(runtime, 'prebuilds', 'darwin-' + process.arch, 'spawn-helper'),
+      fs.constants.X_OK
+    )
+    if (process.env.STUDIO_CHECK_PACKAGE === '1') {
+      for (const suite of ['reopen', 'settings', 'workspace', 'no-folder', 'chatgpt', 'development', 'workbench', 'browser-controls', 'openkey-transport']) {
+        execFileSync(require('electron'), [path.resolve('test', suite + '.cjs')], {
+          stdio: 'inherit',
+          env: { ...process.env, STUDIO_TEST_ASAR: path.join(app, 'Contents/Resources/app.asar') },
+        })
+      }
+    }
+    if (process.argv.includes('--app')) {
+      const destination = path.join(output, pkg.productName + '.app')
+      if (fs.existsSync(destination)) {
+        const previous = fs.mkdtempSync(path.join(stage, 'previous-'))
+        fs.renameSync(destination, path.join(previous, pkg.productName + '.app'))
+      }
+      fs.renameSync(app, destination)
+      console.log(destination)
+      return
+    }
+    const zip = path.resolve(output, pkg.productName + ' ' + pkg.version + ' - Mac ' + process.arch + '.zip')
+    const archive = path.join(stage, 'Studio.zip')
+    execFileSync('ditto', ['-c', '-k', '--norsrc', '--keepParent', app, archive])
+    fs.renameSync(archive, zip)
+    console.log(zip)
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true })
+  }
+}
+main().catch((e) => {
+  console.error(e)
+  process.exitCode = 1
+})

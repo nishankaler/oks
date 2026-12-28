@@ -1,0 +1,558 @@
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+[hidden] {
+  display: none !important;
+}
+main {
+  position: relative;
+}
+main header b {
+  min-width: 0;
+}
+.terminalTab {
+  background: var(--soft);
+  border-radius: 7px;
+  padding: 3px 7px;
+  font-size: 12px;
+}
+.chatActions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+.chatActions button {
+  justify-content: flex-start;
+  padding: 8px 10px;
+  font-size: 13px;
+}
+.chatActions svg,
+.queue svg {
+  color: var(--secondary);
+  width: 15px;
+  height: 15px;
+}
+.userBlock {
+  display: flow-root;
+  position: relative;
+  margin-bottom: 12px;
+}
+.userBlock .userMsg {
+  margin-bottom: 3px;
+}
+.messageControls {
+  opacity: 0;
+  justify-content: flex-end;
+  gap: 0;
+}
+.userBlock:hover .messageControls,
+.messageControls:focus-within {
+  opacity: 1;
+}
+.messageControls .icon {
+  height: 23px;
+}
+.messageControls svg {
+  width: 14px;
+  height: 14px;
+}
+.agentMsg.live > :last-of-type:after {
+  display: none;
+}
+.agentMsg.live > p:last-of-type:after {
+  display: inline-block;
+}
+.codeBlock {
+  position: relative;
+}
+.codeBlock pre {
+  padding-right: 42px;
+}
+.codeBlock .icon {
+  position: absolute;
+  top: 3px;
+  right: 7px;
+  background: var(--soft);
+}
+.codeBlock .icon:focus {
+  opacity: 1;
+}
+.imageStrip {
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 4px 4px 9px;
+}
+.imageStrip img {
+  max-width: 108px;
+  max-height: 74px;
+  border-radius: 9px;
+  object-fit: contain;
+}
+.imageStrip button {
+  position: relative;
+}
+.imageStrip svg {
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  border-radius: 50%;
+  background: var(--bg);
+  padding: 2px;
+}
+.userMsg .imageStrip img {
+  max-width: min(200px, 42cqw);
+  max-height: 150px;
+}
+.queue,
+.tasks {
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  margin: 8px 0;
+  font-size: 13px;
+}
+.queue {
+  max-height: 115px;
+  overflow: auto;
+}
+.queue .icon {
+  width: 22px;
+  height: 24px;
+}
+.tasks summary {
+  font-weight: 500;
+  color: var(--fg);
+}
+.task {
+  gap: 8px;
+  padding-top: 7px;
+  overflow-wrap: anywhere;
+}
+.task svg {
+  width: 14px;
+}
+.task.completed svg {
+  color: var(--green);
+}
+.task.in_progress {
+  color: var(--fg);
+  font-weight: 550;
+}
+.approval select[multiple] {
+  height: 100px;
+}
+.approval .row {
+  margin-top: 10px;
+}
+.location .usageButton {
+  margin-left: auto;
+}
+.location button span {
+  white-space: nowrap;
+  overflow: hidden;
+}
+.location > button,
+.selectionBar button,
+.dockBar > button:not(.icon) {
+  padding: 3px 5px;
+  gap: 5px;
+}
+.location {
+  gap: 6px;
+  padding-left: 6px;
+}
+.bottom {
+  max-height: 75%;
+  overflow: visible;
+}
+.chat.conversation:has(.approval) .bottom {
+  max-height: 85%;
+  overflow: auto;
+}
+.chat.conversation:has(.approval) .palette {
+  position: static;
+}
+.home {
+  overflow-y: auto;
+}
+.home .composer {
+  margin-bottom: 1px;
+}
+.home .palette {
+  bottom: auto;
+  top: calc(100% + 5px);
+}
+.home .paletteRows {
+  max-height: clamp(85px, calc(43vh - 173px), 216px);
+}
+.chat.home:has(.palette) {
+  overflow: visible;
+}
+.inspector {
+  width: 310px;
+}
+.inspectorHead,
+.selectionBar,
+.previewHead {
+  gap: 3px;
+  flex: none;
+}
+.previewHead,
+.selectionBar {
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+  padding: 5px 0;
+  z-index: 1;
+}
+.selectionBar {
+  color: var(--secondary);
+  font-size: 12px;
+  top: 38px;
+  border-bottom: 1px solid var(--border);
+  min-height: 39px;
+}
+.selectionBar button {
+  flex: none;
+}
+.selectionBar button:disabled {
+  display: none;
+}
+.source {
+  overflow: visible;
+}
+.source .lineNumber {
+  width: 42px;
+  padding-right: 10px;
+  justify-content: end;
+  color: var(--faint);
+  user-select: none;
+  position: sticky;
+  left: 0;
+  background: var(--bg);
+}
+.source .highlight,
+.source .highlight .lineNumber {
+  background: light-dark(#e5f0fd, #253d59);
+  color: var(--fg);
+}
+.match {
+  flex-direction: column;
+  align-items: stretch;
+  text-align: left;
+  width: 100%;
+  padding: 7px;
+  gap: 4px;
+}
+.match small,
+.match code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.searchCount {
+  padding: 13px 7px 7px;
+}
+.fileTabs {
+  flex: none;
+  padding-bottom: 7px;
+  gap: 4px;
+}
+.terminalTab {
+  flex: none;
+  padding: 0 3px 0 7px;
+  gap: 1px;
+  color: var(--secondary);
+  background: transparent;
+}
+.terminalTab.chosen {
+  background: var(--selected);
+  color: var(--fg);
+}
+.terminalTab .icon {
+  width: 21px;
+  height: 21px;
+}
+.terminalTab button:first-child {
+  padding: 5px 7px 5px 0;
+  max-width: 185px;
+  overflow: hidden;
+  justify-content: flex-start;
+}
+.terminalTab svg,
+.dock svg {
+  width: 15px;
+  height: 15px;
+}
+.terminalTab .icon svg {
+  width: 12px;
+  height: 12px;
+}
+.splitDiff {
+  display: table;
+  width: 100%;
+  table-layout: fixed;
+  user-select: text;
+}
+.diffRow {
+  display: table-row;
+}
+.diffRow code {
+  display: table-cell;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+  padding: 0 5px;
+  border-right: 1px solid var(--border);
+}
+.dock {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 clamp(190px, 34vh, 370px);
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+  min-width: 0;
+  padding: 0 14px 10px;
+}
+.dock.maximized {
+  position: absolute;
+  inset: 52px 0 0;
+  z-index: 4;
+}
+.dockBar {
+  font-size: 12px;
+  gap: 4px;
+  min-height: 40px;
+  color: var(--secondary);
+}
+.dockBar .scroll {
+  gap: 5px;
+}
+.terminalHost {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.terminalHost .xterm {
+  height: 100%;
+}
+.terminalHost .xterm-helpers textarea {
+  min-height: 0;
+  max-height: none;
+  field-sizing: fixed;
+}
+@container chat (max-width:540px) {
+  .toolbar .picker:first-of-type .modelName {
+    font-size: 12px;
+  }
+  .location {
+    gap: 3px;
+  }
+  .location > button {
+    padding: 3px;
+  }
+  .toolbar .picker {
+    padding-inline: 4px;
+  }
+}
+@media (max-width: 1110px) {
+  .inspector {
+    width: min(450px, 68%);
+  }
+}
+@media (max-height: 720px) {
+  .home .welcome {
+    margin-bottom: 14px;
+  }
+  .home .welcome h1,
+  .home .welcome > .picker {
+    font-size: 24px;
+  }
+}
+
+.home:has(.menu) {
+  overflow: visible;
+}
+.chat .menu {
+  max-height: min(38vh, 280px);
+  overflow: auto;
+}
+main:has(.dock:not([hidden])) .chat.home .palette {
+  top: auto;
+  bottom: calc(100% + 5px);
+}
+main:has(.dock:not([hidden])) .chat.home .paletteRows {
+  max-height: max(72px, calc(27vh - 110px));
+}
+main:has(.dock:not([hidden])) .chat.home .menu {
+  max-height: 24vh;
+}
+main:has(.dock:not([hidden])) .home .brandMark {
+  width: clamp(96px, calc(55vh - 300px), 180px);
+}
+main:has(.dock:not([hidden])) .conversation .paletteRows {
+  max-height: 24vh;
+}
+@media (max-height: 720px) {
+  main:has(.dock:not([hidden])) .home .welcome {
+    display: none;
+  }
+}
+
+.chatTabs {
+  flex: none;
+  max-width: 100%;
+  padding: 3px 12px 7px;
+  gap: 4px;
+  overflow-x: auto;
+}
+.chatTabs .terminalTab button span,
+.agentChoice,
+.jumpList small {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.jumpList {
+  max-height: 48vh;
+  margin-top: 8px;
+}
+.jumpList .chosen {
+  background: var(--selected);
+}
+.location .agentChoice {
+  max-width: 150px;
+}
+.location .agentChoice svg {
+  width: 13px;
+}
+@container chat (max-width:560px) {
+  .permissionName {
+    display: none;
+  }
+  .location .agentChoice {
+    max-width: 90px;
+  }
+  .location {
+    flex-wrap: wrap;
+  }
+  .toolbar .modelName {
+    max-width: 130px;
+  }
+  .location > span:not(.grow) {
+    display: none;
+  }
+}
+
+.location .branchName {
+  min-width: 0;
+  max-width: 32%;
+}
+.location .branchName span {
+  display: block;
+  text-overflow: ellipsis;
+}
+.patchPreview {
+  padding: 8px 0;
+}
+.patchPreview div {
+  padding: 2px 10px;
+}
+.patchPreview .fileRow {
+  font-weight: 600;
+  padding-block: 6px;
+}
+.inspector.fullPanel {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  z-index: 4;
+}
+.source.wrap,
+.source.wrap div {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.reviewNote .row {
+  justify-content: flex-end;
+  margin: 8px 0;
+}
+.reviewNote textarea {
+  width: 100%;
+  min-height: 66px;
+}
+.diffTools {
+  padding: 4px 0;
+  gap: 4px;
+}
+.diffTools button {
+  font-size: 12px;
+  padding: 4px;
+  gap: 4px;
+}
+.diffTools .chosen {
+  background: var(--selected);
+}
+.approval .row {
+  flex-wrap: wrap;
+}
+.inspectorHead > button:not(.icon) {
+  padding: 5px 6px;
+}
+.inspectorHead .icon {
+  width: 24px;
+  height: 24px;
+}
+.modal label input:not([type='checkbox']),
+.modal label textarea,
+.modal label select {
+  width: 100%;
+  min-width: 0;
+}
+.toast {
+  bottom: 8px;
+}
+
+.shortcut {
+  padding: 7px 2px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.modal label.agentOption {
+  flex-direction: row;
+  align-items: center;
+}
+.modal label.agentOption input {
+  width: auto;
+}
+.terminalPanes {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  gap: 8px;
+}
+.terminalPanes .terminalHost {
+  min-width: 0;
+}
+.dockBar select {
+  font-size: 12px;
+  padding: 3px 5px;
+  min-width: 62px;
+  max-width: 80px;
+}
+.dockBar {
+  overflow-x: auto;
+}
+.codeBlock:has(.staticPreview) pre {
+  padding-right: 78px;
+}
+.codeBlock .staticPreview {
+  position: absolute;
+  top: 3px;
+  right: 40px;
+}

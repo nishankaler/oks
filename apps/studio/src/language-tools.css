@@ -1,0 +1,60 @@
+.languageTools label {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  min-width: 0;
+}
+.languageTools input,
+.languageTools textarea,
+.languageText {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--soft);
+  color: inherit;
+  font: inherit;
+  min-width: 0;
+}
+.languageTools input[type='number'] {
+  width: 86px;
+}
+.languageTools textarea {
+  resize: vertical;
+}
+.languageTools .ptJob small {
+  overflow-wrap: anywhere;
+}
+.languageText {
+  max-height: 38vh;
+  font:
+    13px/1.5 ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.languageRename {
+  max-height: 30vh;
+  overflow-wrap: anywhere;
+  user-select: text;
+  font-size: 13px;
+}
+.languageRename section {
+  border-top: 1px solid var(--border);
+  padding: 10px 2px;
+}
+.languageRename section > div {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 6px;
+}
+.languageRename code {
+  white-space: pre-wrap;
+}
+.languageRename del {
+  color: var(--red);
+}
+.languageRename ins {
+  color: var(--green);
+}

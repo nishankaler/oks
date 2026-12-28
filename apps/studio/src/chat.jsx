@@ -1,0 +1,2333 @@
+import { ChatModelDetails, ContextLabel, SpecLine } from './model-specs'
+import { PluginIcon } from './plugin-icon'
+import { Markup } from './markup'
+import { ChatGPTPanel } from './chatgpt-account'
+import { ReviewTextFiles } from './text-files.jsx'
+import { readTextFiles } from './text-files.mjs'
+import { promptFromURL } from '../main/prompt-link.cjs'
+import { ReplyControls } from './reply-controls'
+import { markdownEdit, quoteMessage } from './writing.mjs'
+import { markdownProseDirection } from '../main/shared/textDirection.mjs'
+import { cool, warm } from './cold.mjs'
+import { effortNames, Presets, useChatDisplay, useStored } from './studio'
+import { WelcomeMark } from './logo/WelcomeMark'
+import { nextGreeting, timeOfDay } from './greetings.mjs'
+import { Agents, Jump, WebSearch, Help } from './workflows'
+import { useState, useRef, useEffect, memo } from 'react'
+import Markdown from 'react-markdown'
+import gfm from 'remark-gfm'
+import {
+  Star,
+  Store,
+  GitBranch,
+  Monitor,
+  ImagePlus,
+  ScanLine,
+  ListPlus,
+  Blocks,
+  CornerUpRight,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  Clipboard,
+  Eye,
+  FileCode2,
+  FilePenLine,
+  FolderOpen,
+  Globe,
+  Paperclip,
+  Plug,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  TriangleAlert,
+  Square,
+  Terminal,
+  X,
+} from 'lucide-react'
+import { call, useLoad, Icon, GitHubIcon, Spinner, Link, Modal } from './ui'
+import { Palette } from './palette'
+import { AppIcon } from './app-icon'
+import { AppLink } from './app-link'
+import { requestedApp } from '../main/shared/apps.cjs'
+import { ModelIcon } from './model-icon'
+import { trigger, builtins, commands, projectName } from './palette.mjs'
+import {
+  CodeBlock,
+  Pending,
+  Question,
+  Tasks,
+  UserMessage,
+  TemplateDialog,
+  readImages,
+  imageUrl,
+} from './chat-tools'
+const effortLevels = Object.keys(effortNames)
+const effortOptions = effortLevels.map((level) => [level, effortNames[level] + ' Effort'])
+const permissionNames = { read: 'Read Only', edit: 'Default Permissions', full: 'Full Access' }
+const markdown = {
+  pre: CodeBlock,
+  a: ({ href, children }) =>
+    href?.startsWith('https://') ? <Link url={href}>{children}</Link> : <code>{children}</code>,
+  img: ({ alt }) => <span>{alt}</span>,
+}
+function TagIcon({ tag }) {
+  if (tag.kind === 'plugin' || tag.kind === 'skill') return <PluginIcon plugin={tag} />
+  if (tag.kind === 'connection' || tag.provider) return <AppIcon app={tag} />
+  if (tag.kind === 'builtin') return tag.id === 'browser' ? <Globe /> : <Monitor />
+  return tag.kind === 'web' ? <Globe /> : <Blocks />
+}
+function Activity({ session }) {
+  const [now, tick] = useState(Date.now)
+  useEffect(() => {
+    let timer
+    const update = () => {
+      clearTimeout(timer)
+      if (document.hidden) return
+      tick(Date.now())
+      timer = setTimeout(update, document.hasFocus() ? 1000 : 5000)
+    }
+    update()
+    for (const event of ['visibilitychange', 'focus', 'blur']) window.addEventListener(event, update)
+    return () => {
+      clearTimeout(timer)
+      for (const event of ['visibilitychange', 'focus', 'blur']) window.removeEventListener(event, update)
+    }
+  }, [])
+  return (
+    <span className="row activity" role="status">
+      <Spinner />
+      <span>{session.progress || 'Starting'}</span>
+      {session.controlStop && (
+        <small title="Stop all active computer and browser turns">⌃⌥Esc to stop</small>
+      )}
+      {session.step && <small>Step {session.step}</small>}
+      {session.started && <small>{Math.max(0, Math.floor((now - session.started) / 1000))}s</small>}
+    </span>
+  )
+}
+function Status({ session, active, selected, mode, close }) {
+  const otherModel = session.context?.model && session.context.model !== selected?.id
+  return (
+    <Modal title="Chat status" close={close}>
+      <p>
+        {selected?.label || 'No model selected'} · {permissionNames[mode]}
+      </p>
+      <ChatModelDetails model={selected} context={session.context} />
+      <small>{otherModel ? 'Last turn · Previous model' : active?.id || 'New chat'}</small>
+      <p>
+        {session.tokens ? session.tokens.toLocaleString() + ' tokens reported' : 'No usage reported yet'}
+      </p>
+      {!!(session.input || session.output) && (
+        <p>
+          {session.input?.toLocaleString() || 0} input · {session.output?.toLocaleString() || 0} output
+        </p>
+      )}
+      {selected?.protocol === 'chatgpt' ? (
+        <ChatGPTPanel usageOnly />
+      ) : (
+        selected?.base && <p>{selected.base}</p>
+      )}
+      {!!session.total && <small>{session.total.toLocaleString()} tokens across completed turns</small>}
+      {selected?.keyLabel && !selected.base && <Link url="https://openkey.site/">OpenKey usage ↗</Link>}
+    </Modal>
+  )
+}
+function groupItems(items, enabled) {
+  if (!enabled) return items
+  const rows = []
+  for (const row of items) {
+    if (
+      row.status === 'completed' &&
+      row.type === 'command' &&
+      /^(read|list|find|grep|symbols|glob|diff)( |$)/.test(row.title)
+    ) {
+      if (rows.at(-1)?.type === 'exploration') rows.at(-1).steps.push(row)
+      else rows.push({ type: 'exploration', id: row.id, steps: [row] })
+    } else rows.push(row)
+  }
+  return rows
+}
+const Message = memo(function Message({ item, image, command, detailed, thinking }) {
+  const [copied, set] = useState(false)
+  if (item.type === 'tasks') return <Tasks entries={item.entries} />
+  if (item.type === 'agentMessage' || item.type === 'plan')
+    return (
+      item.text && (
+        <div
+          data-message={item.id}
+          dir={markdownProseDirection(item.text)}
+          className={item.live ? 'agentMsg live' : 'agentMsg'}
+        >
+          {item.live ? (
+            <span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.text}</span>
+          ) : (
+            <Markdown remarkPlugins={[gfm]} components={markdown}>
+              {item.text}
+            </Markdown>
+          )}
+          <Icon
+            title="Copy message"
+            onClick={async () => {
+              await navigator.clipboard.writeText(item.text)
+              set(true)
+              setTimeout(() => set(false), 1600)
+            }}
+          >
+            {copied ? <Check /> : <Clipboard />}
+          </Icon>
+          {!item.live && <ReplyControls command={command} text={item.text} />}
+        </div>
+      )
+    )
+  if (item.type === 'summary')
+    return (
+      <details className="action modelSummary" open={!!thinking}>
+        <summary>
+          {thinking ? <Activity session={thinking} /> : 'Model summary'}
+          <ChevronDown />
+        </summary>
+        <p className="summaryText" dir="auto">
+          {item.text}
+        </p>
+      </details>
+    )
+  const Glyph = { command: Terminal, file: FilePenLine, tool: Plug, browser: Globe, computer: Monitor }[
+    item.type
+  ]
+  return (
+    <>
+      <details className="action" open={detailed || undefined}>
+        <summary>
+          {item.provider ? <AppIcon app={item} /> : <Glyph />}
+          <span className="grow">{item.title}</span>
+          {item.status === 'inProgress' ? <Spinner /> : <small>{item.status}</small>}
+          {item.detail && <ChevronDown />}
+        </summary>
+        {item.progress && <p className="summaryText">{item.progress}</p>}
+        {item.detail && <pre>{item.detail}</pre>}
+      </details>
+      {item.skipped && <small>No file snapshot for this command.</small>}
+      {item.view && (
+        <button className="button" onClick={() => command('open-app', item)}>
+          Open interactive app
+        </button>
+      )}
+      {item.media && (
+        <button className="button" onClick={() => command('gallery', item.media)}>
+          View generated media
+        </button>
+      )}
+      {item.artifact && (
+        <button className="button" onClick={() => command('artifacts', item.id)}>
+          <FileCode2 />
+          {item.artifact.title} · {item.artifact.files.length} files
+        </button>
+      )}
+      {item.child && (
+        <button className="button" onClick={() => command('child', item.child)}>
+          Open research chat
+        </button>
+      )}
+      {!!item.images?.length && (
+        <div className="row imageStrip">
+          {item.images.map((img, i) => (
+            <img key={i} alt={'Answer attachment ' + (i + 1)} src={imageUrl(img)} />
+          ))}
+        </div>
+      )}
+      {image && (
+        <img
+          className="previewImage"
+          alt={item.type === 'computer' ? 'Mac screenshot' : 'Browser preview'}
+          src={image}
+        />
+      )}
+    </>
+  )
+})
+function Approval({ request, resolve }) {
+  const [full, expand] = useState(false)
+  const { p } = request
+  if (p.form) return <Question {...{ request, resolve }} />
+  if (p.connectApp)
+    return (
+      <div className="appLink">
+        <div className="row">
+          <AppIcon app={{ provider: p.connectApp }} tile />
+          <div className="grow">
+            <strong>Use {p.connectApp} for this reply?</strong>
+            <small>{p.reason}</small>
+          </div>
+        </div>
+        <div className="row">
+          <button className="button" onClick={() => resolve(false)}>
+            Decline
+          </button>
+          <button className="button primary appConnect" onClick={() => resolve(true)}>
+            Connect
+          </button>
+        </div>
+      </div>
+    )
+  return (
+    <div className={'approval' + (full ? ' expandedApproval' : '')}>
+      <div className="row">
+        <strong className="grow">Allow this action?</strong>
+        <button className="link" onClick={() => expand(!full)}>
+          {full ? 'Restore' : 'Expand'}
+        </button>
+      </div>
+      {p.cwd && <small>{p.cwd}</small>}
+      <p>{p.reason}</p>
+      {p.patch ? (
+        <pre className="patchPreview">
+          {p.command.split('\n').map((line, i) => (
+            <div
+              key={i}
+              className={
+                line.startsWith('--- ')
+                  ? 'fileRow'
+                  : line.startsWith('+')
+                    ? 'add'
+                    : line.startsWith('-')
+                      ? 'del'
+                      : ''
+              }
+            >
+              {line || ' '}
+            </div>
+          ))}
+        </pre>
+      ) : (
+        <pre>{p.command}</pre>
+      )}
+      <div className="row">
+        <button className="button" onClick={() => resolve(false)}>
+          Decline
+        </button>
+        {p.patch && (
+          <button className="button" onClick={() => resolve('edits')}>
+            Allow edits this reply
+          </button>
+        )}
+        <button className="button primary" onClick={() => resolve(true)}>
+          Allow once
+        </button>
+      </div>
+    </div>
+  )
+}
+function Picker({ label, value, change, children, options, disabled }) {
+  return (
+    <select
+      className="picker"
+      disabled={disabled}
+      aria-label={label}
+      onChange={(e) => change(e.target.value)}
+      value={value}
+    >
+      <button type="button">
+        {children}
+        <ChevronDown />
+      </button>
+      {options.map(([id, name, icon, detail, model]) => (
+        <option key={id} value={id}>
+          {icon}
+          <span>
+            {name}
+            {detail && <small> · {detail}</small>}
+            {model && (
+              <>
+                {' '}
+                <SpecLine model={model} />
+              </>
+            )}
+          </span>
+        </option>
+      ))}
+    </select>
+  )
+}
+function readGreeting() {
+  const period = timeOfDay(new Date().getHours())
+  const key = 'studio.greeting.' + period
+  return { key, text: nextGreeting(period, localStorage.getItem(key)) }
+}
+function Greeting({ idle }) {
+  const [line, show] = useState(readGreeting)
+  useEffect(() => {
+    localStorage.setItem(line.key, line.text)
+  }, [line])
+  useEffect(() => {
+    if (!idle) return
+    const timer = setInterval(() => {
+      if (!document.hidden) show(readGreeting())
+    }, 60000)
+    return () => clearInterval(timer)
+  }, [idle])
+  return line.text
+}
+export function Chat({
+  greetingKey,
+  composerChoices,
+  project,
+  projects,
+  chats,
+  switchTo,
+  open,
+  go,
+  active,
+  session,
+  historyLoading,
+  send,
+  pending,
+  dispatch,
+  models,
+  stashed,
+  stash,
+  notice,
+  draft,
+  setDraft,
+  tags,
+  setTags,
+  command,
+  images,
+  addImages,
+  shareFile,
+  share,
+  inspected,
+  refs,
+  addRefs,
+  focus,
+  addKey,
+  browse,
+  preferred,
+  defaults,
+  branch,
+  chooseModel,
+  prefs,
+}) {
+  const { grouped, group, level, verbosity, summaries, showSummaries, concise, hideTools } =
+    useChatDisplay()
+  const threadId = active?.id || project?.id
+  const previous = composerChoices.current.get(threadId)
+  const choices = previous?.project === project?.id && !session.grant ? previous : null
+  const [modelId, pickModel] = useState(
+    session.grant?.model ||
+      choices?.model ||
+      active?.model ||
+      (!active && models.find((m) => m.id === defaults?.model)?.id) ||
+      preferred ||
+      ''
+  )
+  const [fast, setFast] = useState(choices?.fast ?? !!active?.fast),
+    [autoEdit, allow] = useState(false)
+  const [presets, savePresets] = useStored('presets', {})
+  const [recentModels, setRecent] = useStored('recentModels', [])
+  function model(id, track = true) {
+    if (id !== modelId) {
+      setFast(false)
+      allow(false)
+    }
+    pickModel(id)
+    if (track) setRecent((v) => [id, ...v.filter((k) => k !== id)].slice(0, 20))
+  }
+  function apply(i) {
+    const row = presets[i]
+    if (!row || !models.some((m) => m.id === row.model)) return modal('presets')
+    model(row.model)
+    chooseModel(row.model)
+    setEffort(row.effort)
+    modal('')
+    notice('Preset ' + (i + 1) + ' applied.')
+  }
+  const [mode, permission] = useState(
+    !session.grant && (choices?.mode ?? active?.mode ?? prefs.permissions) === 'read' ? 'read' : 'edit'
+  )
+  const [menu, toggle] = useState(false)
+  const textarea = useRef(),
+    scroll = useRef(),
+    stick = useRef(true)
+  const [favorites, favorite] = useState(() => JSON.parse(localStorage.getItem('modelFavorites') || '[]'))
+  const options = models.toSorted(
+    (a, b) => Number(favorites.includes(b.id)) - Number(favorites.includes(a.id))
+  )
+  const toggleFavorite = (id) => {
+    const list = favorites.includes(id) ? favorites.filter((k) => k !== id) : [...favorites, id]
+    favorite(list)
+    localStorage.setItem('modelFavorites', JSON.stringify(list))
+  }
+  const selected = modelId ? models.find((m) => m.id === modelId) : models.find((m) => !m.base)
+  const accountModel = selected?.protocol === 'chatgpt'
+  const allowedEfforts = accountModel
+    ? effortLevels.filter((level) => level === 'default' || selected.efforts?.includes(level))
+    : effortLevels
+  const [changing, change] = useState(false)
+  const list = useLoad(() => (project ? call('profiles', project.id) : []), [project?.id])
+  const agents = list.data || []
+  const [agent, setAgent] = useState(
+    session.grant?.profile ||
+      choices?.agent ||
+      active?.profile ||
+      (!active && defaults?.agent) ||
+      (active?.plan ? 'plan' : 'build')
+  )
+  const [effort, setEffort] = useState(
+    choices?.effort || active?.effort || (!active && defaults?.effort) || 'default'
+  )
+  const previousDefaults = useRef(defaults)
+  useEffect(() => {
+    const prior = previousDefaults.current
+    previousDefaults.current = defaults
+    if (active || session.grant || draft || images.length || refs.length || tags.length) return
+    if (prior?.model !== defaults?.model)
+      model(models.find((m) => m.id === defaults?.model)?.id || preferred || '', false)
+    if (prior?.agent !== defaults?.agent) setAgent(defaults?.agent || 'build')
+    if (prior?.effort !== defaults?.effort) setEffort(defaults?.effort || 'default')
+  }, [defaults])
+  useEffect(() => {
+    if (accountModel && !allowedEfforts.includes(effort)) setEffort('default')
+  }, [selected?.id, effort, selected?.efforts])
+  const currentAgent = agents.find((a) => a.id === agent)
+  const plan = agent === 'plan'
+  const [shell, setShell] = useState(false)
+  const prepared = useRef(null)
+  function prepareOpenKey(value) {
+    if (shell || !project || !selected || selected.base || accountModel || !/^[^/!\s]/.test(value)) return
+    const now = performance.now()
+    const last = prepared.current
+    if (last?.project === project.id && last.model === selected.id && now - last.time < 30000) return
+    prepared.current = { project: project.id, model: selected.id, time: now }
+    call('prepareOpenKey', project.id, selected.id).catch(() => {})
+  }
+  useEffect(() => {
+    const select = (e) => model(e.detail)
+    window.addEventListener('chooseModel', select)
+    return () => window.removeEventListener('chooseModel', select)
+  }, [])
+  const running = session.busy || !!pending
+  const last = session.items.at(-1)
+  const thinking = summaries && session.busy && last?.type === 'summary' && last.live
+  const [dialog, modal] = useState('')
+  const [depth, unpack] = useState(70)
+  const [foldPaste, collapse] = useState(false)
+  const first = Math.max(0, session.items.length - depth)
+  const loadingPage = useRef(false)
+  useEffect(() => {
+    if (!active || running || first < 1 || dialog) return
+    let mounted = true
+    const handle = requestIdleCallback(async () => {
+      try {
+        const items = await cool(session.items, first)
+        if (items && mounted && !loadingPage.current)
+          dispatch({ method: 'page', params: { threadId: active.id, source: session.items, items } })
+      } catch {}
+    })
+    return () => {
+      mounted = false
+      cancelIdleCallback(handle)
+    }
+  }, [first, active?.id, running, dialog, session.items])
+  async function restoreRows(start) {
+    const items = await warm(session.items, start)
+    if (items !== session.items)
+      dispatch({ method: 'page', params: { threadId: active.id, source: session.items, items } })
+  }
+  async function earlier() {
+    const el = scroll.current
+    if (!el || !first || loadingPage.current) return
+    loadingPage.current = true
+    try {
+      await restoreRows(Math.max(0, first - 70))
+    } catch (e) {
+      notice(e.message)
+      return
+    } finally {
+      loadingPage.current = false
+    }
+    const before = el.scrollHeight
+    stick.current = false
+    unpack(depth + 70)
+    requestAnimationFrame(() => {
+      el.scrollTop += el.scrollHeight - before
+    })
+  }
+  const jump = async (id) => {
+    const index = session.items.findIndex((i) => i.id === id)
+    if (index >= 0 && index < first) {
+      await restoreRows(Math.max(0, index - 20))
+      unpack(session.items.length - index + 20)
+      requestAnimationFrame(() =>
+        scroll.current
+          ?.querySelector('[data-message="' + CSS.escape(id) + '"]')
+          ?.scrollIntoView({ block: 'center' })
+      )
+      stick.current = false
+      return
+    }
+    const node = scroll.current?.querySelector('[data-message="' + CSS.escape(id) + '"]')
+    if (!node) return
+    stick.current = false
+    node.scrollIntoView({ block: 'center' })
+    node.animate([{ opacity: 0.42 }, { opacity: 1 }], { duration: 450 })
+  }
+  useEffect(() => {
+    if (dialog === 'jump' && session.items.some((i) => i.cold))
+      restoreRows(0).catch((e) => notice(e.message))
+  }, [dialog, session.items])
+  useEffect(() => {
+    function show() {
+      if (active) modal('jump')
+    }
+    window.addEventListener('jump', show)
+    return () => window.removeEventListener('jump', show)
+  }, [active?.id])
+  const lastJump = useRef(null)
+  function stepMessage(name) {
+    if (first && name.startsWith('previous') && session.items[first]?.id === lastJump.current) earlier()
+    const nodes = [
+      ...(scroll.current?.querySelectorAll(
+        name.endsWith('User') ? '.userBlock[data-message]' : '[data-message]'
+      ) || []),
+    ]
+    if (!nodes.length) return
+    const step = name.startsWith('previous') ? -1 : 1
+    const index = nodes.findIndex((n) => n.dataset.message === lastJump.current)
+    const next =
+      nodes[
+        index < 0
+          ? step === 1
+            ? 0
+            : nodes.length - 1
+          : Math.max(0, Math.min(nodes.length - 1, index + step))
+      ]
+    lastJump.current = next.dataset.message
+    jump(lastJump.current)
+  }
+  useEffect(() => {
+    const choose = (e) => {
+      if (e.metaKey && e.altKey && /^Digit[1-9]$/.test(e.code) && !document.querySelector('.veil')) {
+        e.preventDefault()
+        apply(Number(e.code.slice(-1)) - 1)
+      }
+    }
+    const action = (e) => (e.detail === 'presets' ? modal('presets') : stepMessage(e.detail))
+    window.addEventListener('keydown', choose)
+    window.addEventListener('chatShortcut', action)
+    window.addEventListener('refreshProfiles', list.refresh)
+    return () => {
+      window.removeEventListener('keydown', choose)
+      window.removeEventListener('chatShortcut', action)
+      window.removeEventListener('refreshProfiles', list.refresh)
+    }
+  })
+  async function steer() {
+    change(true)
+    try {
+      await call('steer', active.id, draft)
+      setDraft('')
+    } catch (e) {
+      notice(e.message)
+    } finally {
+      change(false)
+    }
+  }
+  const input = useRef(),
+    historyIndex = useRef(-1),
+    original = useRef('')
+  const textPicker = useRef(null)
+  const [filesToReview, reviewFiles] = useState(null)
+  const textRequest = useRef(0)
+  async function attachText(files) {
+    if (!files.length) return
+    if (shell) return notice('Switch to Write message before adding text files.')
+    const request = ++textRequest.current
+    try {
+      const selected = await readTextFiles(files)
+      if (textPicker.current && request === textRequest.current) reviewFiles(selected)
+    } catch (e) {
+      if (textPicker.current && request === textRequest.current) notice(e.message)
+    }
+  }
+  const [editImage, editPhoto] = useState(null)
+  async function screenClip() {
+    toggle(false)
+    if (images.length >= 4) return notice('Remove an image before adding another.')
+    try {
+      const image = await call('selectClip')
+      if (image) editPhoto({ image, index: -1 })
+    } catch (e) {
+      notice(e.message)
+    }
+  }
+  function saveImage(image) {
+    const { index } = editImage
+    if (index >= 0 && images[index] !== editImage.image)
+      throw Error('This attachment changed. Reopen it and try again.')
+    const next = index < 0 ? [...images, image] : images.map((v, i) => (i === index ? image : v))
+    if (next.length > 4 || next.reduce((count, v) => count + v.data.length, 0) > 8 * 1024 * 1024)
+      throw Error('Choose up to four images, 6 MB combined. Try cropping the selection.')
+    addImages(next)
+    editPhoto(null)
+    textarea.current?.focus()
+  }
+  const attachImages = (files) =>
+    readImages(files, images)
+      .then(addImages)
+      .catch((e) => notice(e.message))
+  const [custom, template] = useState(null)
+  useEffect(() => {
+    function show() {
+      if (!textarea.current) return
+      const el = textarea.current
+      el.focus()
+      popup({ char: '/', start: el.selectionStart, end: el.selectionStart, query: '', global: true })
+    }
+    window.addEventListener('commands', show)
+    return () => window.removeEventListener('commands', show)
+  }, [])
+  const duplicate = selected?.keyLabel && options.filter((m) => m.label === selected.label).length > 1
+  const grant = session.grant
+  const fullAccess =
+    !!grant && grant.model === selected?.id && grant.profile === agent && !currentAgent?.readOnly
+  const accessMode = fullAccess ? 'full' : currentAgent?.readOnly ? 'read' : mode
+  const accessUnavailable = !selected
+    ? 'Choose a model first'
+    : !currentAgent || currentAgent.readOnly
+      ? 'Choose Build or an agent that can edit'
+      : running || session.queue?.length
+        ? 'Finish pending replies first'
+        : ''
+  const [warning, showWarning] = useState(false)
+  useEffect(() => {
+    if (!fullAccess) {
+      showWarning(false)
+      if (grant) call('disableFullAccess', threadId).catch((e) => notice(e.message))
+    }
+  }, [grant, fullAccess, threadId])
+  async function choosePermission(nextMode) {
+    if (changing || !project || nextMode === accessMode) return
+    if (project.noFolder && nextMode === 'full') return notice('Attach a folder for full access.')
+    if (nextMode !== 'full' && !grant) {
+      if (nextMode === 'read') allow(false)
+      return permission(nextMode)
+    }
+    if (nextMode === 'full' && accessUnavailable) return notice(accessUnavailable)
+    change(true)
+    try {
+      if (nextMode !== 'full') {
+        await call('disableFullAccess', threadId)
+        permission(nextMode)
+      } else if (
+        await call('enableFullAccess', {
+          project: project.id,
+          id: active?.id,
+          model: selected.id,
+          profile: agent,
+        })
+      ) {
+        permission('edit')
+        allow(false)
+        showWarning(true)
+      }
+    } catch (e) {
+      notice(e.message)
+    } finally {
+      change(false)
+      textarea.current?.focus()
+    }
+  }
+  const home = !active && !pending
+  useEffect(() => {
+    textarea.current?.focus()
+  }, [focus])
+  useEffect(() => {
+    const el = scroll.current
+    if (el && stick.current) el.scrollTop = el.scrollHeight
+  }, [session.items, session.busy, session.error, pending])
+  const [locked, setLocked] = useState(null)
+  const terminalMatches = models.filter((m) => m.cli && m.model === selected?.model)
+  const terminalModel = terminalMatches.length === 1 ? terminalMatches[0] : null
+  const [unlocking, setUnlocking] = useState(false)
+  const [appLink, linkApp] = useState(null)
+  const directApp = !shell && !running && requestedApp(draft)
+  useEffect(() => linkApp(null), [greetingKey])
+  async function unlockModel() {
+    if (!locked || unlocking) return
+    setUnlocking(true)
+    try {
+      await call('unlockModel', locked)
+      setLocked(null)
+      textarea.current?.focus()
+      notice('Model unlocked. Send when you’re ready.')
+    } catch (e) {
+      notice(e.message)
+    } finally {
+      setUnlocking(false)
+    }
+  }
+  async function submit(event) {
+    if (appLink) return
+    if (directApp && !changing && !historyLoading) {
+      popup(null)
+      linkApp({ name: directApp, request: draft })
+      return
+    }
+    if (!draft.trim() || !!pending || (!selected && !shell) || historyLoading || changing) return
+    if (
+      shell &&
+      (mode === 'read' ||
+        currentAgent?.readOnly ||
+        refs.length ||
+        images.length ||
+        tags.length ||
+        shareFile ||
+        goal)
+    )
+      return notice('Use Build with default permissions and remove attachments before running a command.')
+    if (
+      running &&
+      prefs.followUp === 'steer' &&
+      !shell &&
+      !tags.length &&
+      !refs.length &&
+      !images.length &&
+      !shareFile &&
+      !goal &&
+      !session.queue?.length
+    )
+      return steer()
+    historyIndex.current = -1
+    popup(null)
+    if (!project) return open()
+    stick.current = true
+    const paths = shareFile && inspected ? [...new Set([...refs, inspected])] : refs
+    const sent = await send(
+      {
+        id: active?.id,
+        project: project.id,
+        text: draft.trim(),
+        refs: paths,
+        images,
+        model: selected?.id,
+        profile: agent,
+        effort,
+        fast,
+        accessToken: fullAccess ? grant.token : undefined,
+        autoEdit: !fullAccess && autoEdit && !shell && mode === 'edit' && !currentAgent?.readOnly,
+        shell,
+        mode,
+        tags,
+        plan,
+        goal,
+      },
+      setLocked,
+      !running && !!(event?.metaKey || event?.ctrlKey)
+    )
+    if (!sent) return
+    setLocked(null)
+    collapse(false)
+    showWarning(false)
+    setGoal(false)
+    allow(false)
+    setShell(false)
+  }
+  const [match, popup] = useState(null),
+    [goal, setGoal] = useState(!!choices?.goal)
+  useEffect(() => {
+    if (!threadId || !project) return
+    const saved = composerChoices.current
+    saved.delete(threadId)
+    if (grant) return
+    if (saved.size >= 128) saved.delete(saved.keys().next().value)
+    saved.set(threadId, {
+      project: project.id,
+      model: selected?.id || modelId,
+      agent,
+      effort,
+      fast,
+      goal,
+      mode: mode === 'read' ? 'read' : 'edit',
+    })
+  }, [threadId, project?.id, selected?.id, modelId, agent, effort, fast, goal, mode, grant])
+  const available = commands({ active, plan, noFolder: project?.noFolder })
+  function restore(options) {
+    setDraft(options.text)
+    setTags(options.tags || [])
+    addImages(options.images || [])
+    addRefs(project?.noFolder ? [] : options.refs || [])
+    if (options.profile) {
+      setAgent(options.profile)
+      setEffort(options.effort || 'default')
+      setShell(!project?.noFolder && !!options.shell)
+    }
+    if (options.model) {
+      model(options.model)
+      permission(options.mode)
+      setGoal(options.goal)
+    }
+    textarea.current.focus()
+  }
+  function reuse(item) {
+    if (draft || refs.length || images.length || tags.length)
+      return notice('Clear your draft before reusing a prompt.')
+    restore(item)
+  }
+  function cycle(step = 1) {
+    if (agents.length)
+      setAgent(agents[(agents.findIndex((a) => a.id === agent) + step + agents.length) % agents.length].id)
+  }
+  function addTag(tag) {
+    if (!tags.some((t) => t.id === tag.id && t.kind === tag.kind)) setTags([...tags, tag])
+  }
+  function attach() {
+    call('attach', project.id)
+      .then((paths) => addRefs([...new Set([...refs, ...paths])]))
+      .catch((e) => notice(e.message))
+  }
+  function choose(row) {
+    const before = draft.slice(0, match.start),
+      after = draft.slice(match.end)
+    popup(null)
+    function replace(value = '') {
+      setDraft(before + value + after)
+      requestAnimationFrame(() => {
+        const el = textarea.current
+        // A command can open a dialog or picker before the next frame.
+        // Let that control keep keyboard focus.
+        if (
+          el &&
+          !document.querySelector('.modal, select:open') &&
+          (document.activeElement === el || document.activeElement === document.body)
+        ) {
+          el.focus()
+          el.setSelectionRange(before.length + value.length, before.length + value.length)
+        }
+      })
+    }
+    if (row.kind === 'chat') {
+      return call('chatExcerpt', project.id, row.id)
+        .then((text) => {
+          if (textarea.current?.value !== draft) return notice('The draft changed. Choose the chat again.')
+          replace((before ? '\n' : '') + quoteMessage(row.name + '\n' + text))
+        })
+        .catch((e) => notice(e.message))
+    }
+    if (row.kind === 'github') return replace(row.name + ' ' + row.url + ' ')
+    if (!match.global) replace()
+    if (row.kind === 'app') return linkApp({ name: row.provider })
+    if (row.kind === 'model') {
+      model(row.id)
+      chooseModel(row.id)
+      return
+    }
+    if (row.kind === 'agent') return setAgent(row.id)
+    if (row.kind === 'template')
+      return template({
+        row,
+        insert: (value, useAgent) => {
+          replace(value)
+          if (useAgent && agents.some((a) => a.id === row.agent)) setAgent(row.agent)
+          else if (useAgent) notice('This command’s agent is unavailable. Check the agent before sending.')
+        },
+      })
+    if (['file', 'folder'].includes(row.kind)) return addRefs([...new Set([...refs, row.id])])
+    if (row.kind === 'prompt')
+      return call('prompt', row.id)
+        .then(replace)
+        .catch((e) => notice(e.message))
+    if (row.kind !== 'command') return addTag(row)
+    switch (row.id) {
+      case 'screenshot':
+        return screenClip()
+      case 'text-files':
+        if (shell) return notice('Switch to Write message before adding text files.')
+        return textPicker.current.click()
+      case 'copy-prompt-link':
+        return command('copy-prompt-link', match.global ? draft : before + after)
+      case 'compose':
+        return modal('compose')
+      case 'last-user': {
+        const last = session.items.findLast((i) => i.type === 'userMessage')
+        if (last) jump(last.id)
+        else notice('No messages yet.')
+        return
+      }
+      case 'auto-accept':
+        return choosePermission(fullAccess ? 'edit' : 'full')
+      case 'speed':
+        if (fast) {
+          setFast(false)
+          return notice('Default model speed.')
+        }
+        return modal('speed')
+      case 'fast':
+        if (fast) return notice('Priority speed is already on.')
+        return modal('speed')
+      case 'connect':
+        return command('provider')
+      case 'open':
+        return command('quick')
+      case 'stop':
+        return call('stop', active.id).catch((e) => notice(e.message))
+      case 'agent-back':
+        return cycle(-1)
+      case 'next-message':
+        return stepMessage('nextMessage')
+      case 'previous-message':
+        return stepMessage('previousMessage')
+      case 'clear-context':
+        addRefs([])
+        return share(false)
+      case 'normal':
+        return setShell(false)
+      case 'auto':
+        if (fullAccess) return notice('Full access already allows direct edits.')
+        return modal('auto')
+      case 'presets':
+      case 'stashes':
+        return modal(row.id)
+      case 'recent-model-back':
+      case 'recent-model': {
+        const ids = [...new Set([...recentModels, selected?.id])].filter((id) =>
+          models.some((m) => m.id === id)
+        )
+        if (ids.length < 2) return notice('Select a second model first.')
+        const other =
+          ids[(ids.indexOf(selected?.id) + ids.length + (row.id === 'recent-model' ? 1 : -1)) % ids.length]
+        setRecent(ids)
+        model(other, false)
+        return chooseModel(other)
+      }
+      case 'group':
+        group(!grouped)
+        return notice(grouped ? 'Inspection steps shown separately.' : 'Inspection steps grouped.')
+      case 'verbosity': {
+        const next = { normal: 'detailed', detailed: 'compact', compact: 'normal' }[level] || 'normal'
+        verbosity(next)
+        return notice('Activity · ' + next)
+      }
+      case 'external-draft':
+        return command(row.id, match.global ? draft : before + after)
+      case 'details':
+        hideTools(!concise)
+        return
+      case 'web':
+      case 'help':
+      case 'agent':
+      case 'jump':
+      case 'effort':
+        return modal(row.id)
+      case 'shell':
+        return setShell(!shell)
+      case 'build':
+      case 'explore':
+        return setAgent(row.id)
+      case 'stash': {
+        const text = before + after
+        if (!text.trim() && !refs.length && !tags.length && !images.length)
+          return notice('Type a draft first.')
+        stash([...stashed.slice(-4), { text, refs, images, tags }])
+        setDraft('')
+        addRefs([])
+        addImages([])
+        setTags([])
+        return notice('Draft set aside for this chat.')
+      }
+      case 'pop': {
+        if (!stashed.length) return notice('No drafts set aside.')
+        if ((before + after).trim() || refs.length || tags.length || images.length)
+          return notice('Clear your draft first.')
+        restore(stashed.at(-1))
+        stash(stashed.slice(0, -1))
+        return
+      }
+      case 'browser':
+      case 'computer':
+        return addTag(builtins.find((b) => b.id === row.id))
+      case 'files':
+        return attach()
+      case 'plugins':
+        return go('Plugins')
+      case 'settings':
+        return go('Settings')
+      case 'mcp':
+        return go('MCP servers')
+      case 'project':
+      case 'local':
+        return modal('project')
+      case 'status':
+        return modal('status')
+      case 'feedback':
+        return modal('feedback')
+      case 'title':
+      case 'compact':
+      case 'btw':
+        return selected ? modal(row.id) : addKey()
+      case 'plan':
+        return setAgent(plan ? 'build' : 'plan')
+      case 'reasoning':
+        showSummaries(!summaries)
+        return notice(
+          summaries ? 'Model summaries hidden.' : 'Showing public summaries when the model provides them.'
+        )
+      case 'ide-context':
+        return share(!shareFile)
+      case 'persistent':
+      case 'goal':
+        return setGoal(!goal)
+      case 'permissions':
+        return choosePermission(accessMode === 'edit' ? 'read' : 'edit')
+      case 'model':
+        return modal('model')
+      case 'review':
+        setAgent('review')
+        return replace(
+          'Review my uncommitted changes for bugs and regressions. Report findings with file and line references. '
+        )
+      case 'init':
+        return replace(
+          'Inspect this project and draft a concise AGENTS.md with its build, test and contribution instructions. '
+        )
+      default:
+        command(row.id)
+    }
+  }
+  useEffect(() => {
+    const el = scroll.current
+    if (!el) return
+    const obs = new ResizeObserver(() => {
+      if (stick.current) el.scrollTop = el.scrollHeight
+    })
+    obs.observe(el.firstElementChild)
+    return () => obs.disconnect()
+  }, [home])
+  const request = session.requests[0]
+  async function resolve(allow) {
+    try {
+      await call('respond', request.id, allow)
+      dispatch({ method: 'approval/resolved', params: { threadId: active.id, requestId: request.id } })
+    } catch (e) {
+      notice(e.message)
+    }
+  }
+  return (
+    <div className={'chat ' + (home ? 'home' : 'conversation')}>
+      {home ? (
+        <div className="welcome">
+          <WelcomeMark
+            idle={prefs.motion !== false && !draft}
+            warning={warning}
+            onWarningEnd={showWarning}
+          />
+          {greetingKey !== null && (
+            <h1>
+              <Greeting key={greetingKey} idle={!draft} />
+            </h1>
+          )}
+        </div>
+      ) : (
+        <div
+          className="scroll messages"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (
+              e.target !== e.currentTarget ||
+              !['d', 'u'].includes(e.key) ||
+              e.metaKey ||
+              e.ctrlKey ||
+              e.altKey
+            )
+              return
+            e.preventDefault()
+            e.currentTarget.scrollBy(0, e.currentTarget.clientHeight * (e.key === 'd' ? 0.5 : -0.5))
+          }}
+          onClick={(e) => {
+            if (e.target.matches('.imageStrip img,.previewImage')) command('media', e.target.src)
+          }}
+          ref={scroll}
+          onScroll={(e) => {
+            const el = e.currentTarget
+            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 90
+            if (el.scrollTop < 60 && !stick.current && first) earlier()
+          }}
+        >
+          <div className="measure">
+            {concise && (
+              <button
+                className="link"
+                onClick={() => {
+                  hideTools(false)
+                }}
+              >
+                Show completed tools
+              </button>
+            )}
+            {historyLoading && (
+              <div className="waiting">
+                <Spinner />
+                Opening chat…
+              </div>
+            )}
+            {first > 0 && (
+              <button className="link" onClick={earlier}>
+                Show earlier activity · {first}
+              </button>
+            )}
+            {groupItems(
+              session.items
+                .slice(first)
+                .filter((item) => !item.cold)
+                .filter((item) => summaries || item.type !== 'summary')
+                .filter(
+                  (item) =>
+                    !concise ||
+                    !['command', 'tool', 'browser', 'computer'].includes(item.type) ||
+                    item.child ||
+                    item.status !== 'completed'
+                ),
+              grouped
+            ).map((item) =>
+              item.type === 'exploration' ? (
+                <details className="action" key={item.id} open={level === 'detailed' || undefined}>
+                  <summary>
+                    <ChevronDown />
+                    Inspected project · {item.steps.length} steps
+                  </summary>
+                  {item.steps.map((row) => (
+                    <Message key={row.id} item={row} command={command} />
+                  ))}
+                </details>
+              ) : item.type === 'userMessage' ? (
+                <UserMessage
+                  key={item.id}
+                  {...{ item, command, reuse }}
+                  allowFork={!running}
+                  allowUndo={!running && !project.noFolder}
+                />
+              ) : (
+                <Message
+                  key={item.id}
+                  item={item}
+                  detailed={level === 'detailed'}
+                  thinking={thinking && item === last ? session : null}
+                  command={command}
+                  image={session.preview?.itemId === item.id ? session.preview.image : null}
+                />
+              )
+            )}
+            {pending && !session.busy && <div className="userMsg">{pending}</div>}
+            {session.error && <div className="error">{session.error}</div>}
+            {session.interrupted && <small>Stopped</small>}
+            {running && !request && !thinking && <Activity session={session} />}
+          </div>
+        </div>
+      )}
+      {project ? (
+        <div className="measure bottom">
+          <Pending
+            session={session}
+            id={active?.id}
+            hasDraft={!!(draft || refs.length || images.length || tags.length)}
+            restore={restore}
+            notice={notice}
+          />
+          {selected && (selected.needsSync || locked === selected.id) && !shell && !running && (
+            <div className="row activity" role="status">
+              <span className="grow">
+                {terminalModel && !grant
+                  ? 'This model is also available from your terminal.'
+                  : selected.needsSync
+                    ? 'Reconnect to use this Studio session.'
+                    : 'This saved key is locked.'}
+              </span>
+              {terminalModel && !grant && (
+                <button
+                  className="button"
+                  type="button"
+                  onClick={() => {
+                    model(terminalModel.id)
+                    chooseModel(terminalModel.id)
+                    setLocked(null)
+                    textarea.current?.focus()
+                  }}
+                >
+                  Use OpenKey CLI
+                </button>
+              )}
+              {selected.needsSync ? (
+                <button className="button" type="button" onClick={() => modal('key')}>
+                  Reconnect
+                </button>
+              ) : (
+                <button className="button" type="button" onClick={unlockModel} disabled={unlocking}>
+                  {unlocking ? 'Unlocking…' : 'Unlock model'}
+                </button>
+              )}
+            </div>
+          )}
+          {appLink && (
+            <AppLink
+              key={appLink.name}
+              name={appLink.name}
+              close={() => linkApp(null)}
+              done={(row) => {
+                if (draft === appLink.request) setDraft('')
+                addTag({ kind: 'connection', id: row.id, provider: row.provider, name: row.name })
+                linkApp(null)
+                notice(
+                  row.name +
+                    ' connected' +
+                    (row.account ? ' as @' + row.account : '') +
+                    ' · Ready for your next message'
+                )
+                textarea.current?.focus()
+              }}
+            />
+          )}
+          {request && <Approval key={request.id} request={request} resolve={resolve} />}
+          {active?.goal && (
+            <div className="row activity">
+              <span className="grow">
+                {active?.goal.status} · {active?.goal.objective}
+              </span>
+              <button onClick={() => command(active?.goal.status === 'paused' ? 'resume' : 'pause')}>
+                {active?.goal.status === 'paused' ? 'Resume' : 'Pause'}
+              </button>
+              <button onClick={() => command('clear')}>Clear</button>
+            </div>
+          )}
+          <div
+            className="composer"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              if (e.dataTransfer.files.length) {
+                e.preventDefault()
+                const items = Array.from(e.dataTransfer.files)
+                if (items.every((file) => file.type.startsWith('image/'))) attachImages(items)
+                else attachText(items)
+              }
+            }}
+          >
+            {!home && warning && (
+              <WelcomeMark idle={false} warning={warning} onWarningEnd={showWarning} transient />
+            )}
+            <input
+              hidden
+              type="file"
+              multiple
+              aria-label="Choose text files"
+              ref={textPicker}
+              onChange={(e) => {
+                attachText(Array.from(e.target.files))
+                e.target.value = ''
+              }}
+            />
+            <input
+              hidden
+              ref={input}
+              type="file"
+              multiple
+              accept="image/png,image/jpeg,image/webp"
+              onChange={(e) => {
+                attachImages(e.target.files)
+                e.target.value = ''
+              }}
+            />
+            {!!images.length && (
+              <div className="row imageStrip">
+                {images.map((img, i) => (
+                  <div key={i} className="editablePhoto">
+                    <button title="Edit image" onClick={() => editPhoto({ image: img, index: i })}>
+                      <img alt={'Attachment ' + (i + 1)} src={imageUrl(img)} />
+                    </button>
+                    <button
+                      className="removePhoto"
+                      title="Remove image"
+                      aria-label="Remove image"
+                      onClick={() => addImages(images.filter((_, j) => i !== j))}
+                    >
+                      <X />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            {match && (
+              <Palette
+                match={match}
+                choose={choose}
+                project={project.id}
+                noFolder={project.noFolder}
+                commands={available}
+                agents={agents}
+                models={shell ? [] : options}
+                chats={
+                  shell
+                    ? []
+                    : chats.filter((c) => c.project === project.id && !c.archived && c.id !== active?.id)
+                }
+                textarea={textarea}
+                onClose={() => popup(null)}
+              />
+            )}
+            {(autoEdit ||
+              fast ||
+              shareFile ||
+              shell ||
+              plan ||
+              goal ||
+              tags.length > 0 ||
+              refs.length > 0) && (
+              <div className="row chips">
+                {autoEdit && (
+                  <button className="modeChip" onClick={() => allow(false)}>
+                    Edits allowed · Next reply <X />
+                  </button>
+                )}
+                {fast && (
+                  <button className="modeChip" onClick={() => setFast(false)}>
+                    Priority speed <X />
+                  </button>
+                )}
+                {shareFile && (
+                  <button className="modeChip" onClick={() => share(false)}>
+                    <FileCode2 />
+                    {inspected || 'Open a file in the inspector'}
+                    <X />
+                  </button>
+                )}
+                {shell && (
+                  <button className="modeChip" onClick={() => setShell(false)}>
+                    <Terminal />
+                    Shell command · runs locally <X />
+                  </button>
+                )}
+                {plan && (
+                  <button className="modeChip" onClick={() => setAgent('build')}>
+                    Plan only <X />
+                  </button>
+                )}
+                {goal && (
+                  <button className="modeChip" onClick={() => setGoal(false)}>
+                    Goal <X />
+                  </button>
+                )}
+                {tags.map((t) => (
+                  <button key={t.kind + t.id} onClick={() => setTags(tags.filter((tag) => tag !== t))}>
+                    <TagIcon tag={t} />
+                    {t.name}
+                    <X />
+                  </button>
+                ))}
+                {refs.map((f) => (
+                  <button key={f} onClick={() => addRefs(refs.filter((v) => v !== f))}>
+                    <FileCode2 />
+                    {f}
+                    <X />
+                  </button>
+                ))}
+              </div>
+            )}
+            {foldPaste && draft && (
+              <div className="row pastePreview">
+                <FileCode2 />
+                <span className="grow">
+                  {draft.split('\n').length} lines · {draft.length.toLocaleString()} characters
+                </span>
+                <button
+                  onClick={() => {
+                    collapse(false)
+                    textarea.current?.focus()
+                  }}
+                >
+                  Expand
+                </button>
+              </div>
+            )}
+            <textarea
+              style={
+                foldPaste && draft
+                  ? { maxHeight: 36, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }
+                  : undefined
+              }
+              rows={2}
+              autoFocus
+              ref={textarea}
+              placeholder={
+                shell
+                  ? fullAccess
+                    ? 'Enter a command to run immediately…'
+                    : 'Enter a command to review and run…'
+                  : home
+                    ? 'Ask anything, @ for context, / for commands'
+                    : running
+                      ? 'Queue a follow-up…'
+                      : 'Ask a follow-up…'
+              }
+              onPaste={(e) => {
+                if (e.clipboardData.files.length) {
+                  e.preventDefault()
+                  attachImages(e.clipboardData.files)
+                } else {
+                  const text = e.clipboardData.getData('text/plain')
+                  const linked = promptFromURL(text.trim())
+                  if (linked && !shell) {
+                    e.preventDefault()
+                    command('prompt-preview', linked)
+                    return
+                  }
+                  collapse(
+                    prefs.collapsePaste && !shell && (text.length > 500 || text.split('\n').length > 8)
+                  )
+                }
+              }}
+              aria-label="Message"
+              dir={shell ? 'ltr' : markdownProseDirection(draft)}
+              aria-expanded={!!match}
+              aria-controls={match ? 'choices' : undefined}
+              aria-autocomplete="list"
+              value={draft}
+              readOnly={changing}
+              onChange={(e) => {
+                historyIndex.current = -1
+                if (e.nativeEvent.inputType !== 'insertFromPaste') collapse(false)
+                setDraft(e.target.value)
+                prepareOpenKey(e.target.value)
+                popup(trigger(e.target.value, e.target.selectionStart, shell, project.noFolder))
+              }}
+              onClick={(e) =>
+                popup(trigger(e.target.value, e.target.selectionStart, shell, project.noFolder))
+              }
+              onBlur={() => popup(null)}
+              onKeyDown={(e) => {
+                if (e.defaultPrevented || e.nativeEvent.isComposing) return
+                if (!match && !shell && !changing) {
+                  const el = e.currentTarget
+                  const replacement = markdownEdit(draft, el.selectionStart, el.selectionEnd, e)
+                  if (replacement) {
+                    e.preventDefault()
+                    const { from, to, text, anchor, focus } = replacement
+                    el.setSelectionRange(from, to)
+                    if (!document.execCommand(text ? 'insertText' : 'delete', false, text))
+                      setDraft(draft.slice(0, from) + text + draft.slice(to))
+                    el.setSelectionRange(anchor, focus)
+                    return
+                  }
+                }
+                if (e.metaKey && e.shiftKey && e.code === 'KeyK') {
+                  e.preventDefault()
+                  const t = e.currentTarget
+                  const start = draft.slice(0, t.selectionStart).lastIndexOf('\n') + 1
+                  const end = draft.indexOf('\n', t.selectionEnd)
+                  setDraft(draft.slice(0, start) + draft.slice(end < 0 ? draft.length : end + 1))
+                  requestAnimationFrame(() => t.setSelectionRange(start, start))
+                  return
+                }
+                if (!match && e.key === 'F2' && options.length) {
+                  e.preventDefault()
+                  const picks = options.some((o) => favorites.includes(o.id))
+                    ? options.filter((o) => favorites.includes(o.id))
+                    : options
+                  const i = picks.findIndex((o) => o.id === selected?.id)
+                  const next = picks[i < 0 ? 0 : (i + (e.shiftKey ? -1 : 1) + picks.length) % picks.length]
+                  model(next.id)
+                  chooseModel(next.id)
+                  return
+                }
+                if (!match && e.ctrlKey && e.key === 't') {
+                  e.preventDefault()
+                  setEffort(allowedEfforts[(allowedEfforts.indexOf(effort) + 1) % allowedEfforts.length])
+                  return
+                }
+                if (!match && e.key === 'Tab' && e.shiftKey) {
+                  e.preventDefault()
+                  cycle()
+                  return
+                }
+                if (
+                  !match &&
+                  !e.metaKey &&
+                  !e.shiftKey &&
+                  ['ArrowUp', 'ArrowDown'].includes(e.key) &&
+                  ((e.key === 'ArrowUp' && e.currentTarget.selectionStart === 0) ||
+                    (e.key === 'ArrowDown' &&
+                      historyIndex.current >= 0 &&
+                      e.currentTarget.selectionEnd === draft.length))
+                ) {
+                  const messages = session.items.filter((i) => i.type === 'userMessage').reverse()
+                  if (messages.length) {
+                    if (historyIndex.current < 0) original.current = draft
+                    historyIndex.current = Math.min(
+                      messages.length - 1,
+                      Math.max(-1, historyIndex.current + (e.key === 'ArrowUp' ? 1 : -1))
+                    )
+                    setDraft(messages[historyIndex.current]?.text ?? original.current)
+                    e.preventDefault()
+                    requestAnimationFrame(() => {
+                      const el = textarea.current
+                      if (el) {
+                        const pos = e.key === 'ArrowUp' ? 0 : el.value.length
+                        el.setSelectionRange(pos, pos)
+                      }
+                    })
+                    return
+                  }
+                }
+                if (
+                  match?.global &&
+                  !e.metaKey &&
+                  !e.ctrlKey &&
+                  (e.key.length === 1 || e.key === 'Backspace')
+                ) {
+                  e.preventDefault()
+                  popup({
+                    ...match,
+                    query: e.key === 'Backspace' ? match.query.slice(0, -1) : match.query + e.key,
+                  })
+                  return
+                }
+                if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) popup(null)
+                if (match && match.char !== '#' && e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault()
+                  return
+                }
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  if (
+                    !(e.metaKey || e.ctrlKey) &&
+                    (prefs.sendKey === 'command' || (prefs.sendKey === 'multiline' && draft.includes('\n')))
+                  )
+                    return
+                  e.preventDefault()
+                  submit(
+                    prefs.sendKey === 'command' || (prefs.sendKey === 'multiline' && draft.includes('\n'))
+                      ? undefined
+                      : e
+                  )
+                }
+              }}
+            />
+            <div className="row toolbar">
+              <div className="relative">
+                <Icon title="Add context" onClick={() => toggle(!menu)}>
+                  <Plus />
+                </Icon>
+                {menu && (
+                  <>
+                    <div className="dismiss" onClick={() => toggle(false)} />
+                    <div className="menu">
+                      {!project.noFolder && (
+                        <button
+                          onClick={() => {
+                            toggle(false)
+                            attach()
+                          }}
+                        >
+                          <Paperclip />
+                          Reference files
+                        </button>
+                      )}
+                      {!shell && (
+                        <button
+                          onClick={() => {
+                            toggle(false)
+                            textPicker.current.click()
+                          }}
+                        >
+                          <FileCode2 />
+                          Add text files
+                        </button>
+                      )}
+                      <button
+                        onClick={() => {
+                          toggle(false)
+                          input.current.click()
+                        }}
+                      >
+                        <ImagePlus />
+                        Attach images
+                      </button>
+                      <button onClick={screenClip}>
+                        <ScanLine />
+                        Screenshot
+                      </button>
+                      <button
+                        onClick={() => {
+                          toggle(false)
+                          modal('agent')
+                        }}
+                      >
+                        <Blocks />
+                        Choose agent
+                      </button>
+                      {!project.noFolder && (
+                        <button
+                          onClick={() => {
+                            toggle(false)
+                            command('acp')
+                          }}
+                        >
+                          <Terminal />
+                          External Agents
+                        </button>
+                      )}
+                      <button
+                        onClick={() => {
+                          toggle(false)
+                          command('compare')
+                        }}
+                      >
+                        <GitBranch />
+                        Compare Models
+                      </button>
+                      {!project.noFolder && (
+                        <button
+                          onClick={() => {
+                            toggle(false)
+                            command('automations')
+                          }}
+                        >
+                          <ListPlus />
+                          Automations
+                        </button>
+                      )}
+                      <button
+                        onClick={() => {
+                          toggle(false)
+                          command('provider')
+                        }}
+                      >
+                        <Plug />
+                        Connect model
+                      </button>
+                      {!project.noFolder && (
+                        <button
+                          onClick={() => {
+                            toggle(false)
+                            setShell(!shell)
+                          }}
+                        >
+                          <Terminal />
+                          {shell ? 'Write message' : 'Run shell command'}
+                        </button>
+                      )}
+                      {builtins.map((b) => (
+                        <button
+                          key={b.id}
+                          onClick={() => {
+                            toggle(false)
+                            addTag(b)
+                            textarea.current.focus()
+                          }}
+                        >
+                          {b.id === 'browser' ? <Globe /> : <Monitor />}
+                          {b.name}
+                        </button>
+                      ))}
+                      <button
+                        onClick={() => {
+                          toggle(false)
+                          go('Plugins')
+                        }}
+                      >
+                        <Plug />
+                        Use a plugin
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+              <Picker
+                label="File permissions"
+                value={accessMode}
+                disabled={!!currentAgent?.readOnly || changing}
+                change={choosePermission}
+                options={[
+                  ['read', permissionNames.read, <Eye />],
+                  ['edit', permissionNames.edit, <ShieldCheck />],
+                  ...(project.noFolder ? [] : [['full', permissionNames.full, <TriangleAlert />]]),
+                ]}
+              >
+                {fullAccess ? <TriangleAlert /> : accessMode === 'edit' ? <ShieldCheck /> : <Eye />}
+                <span className="permissionName">{permissionNames[accessMode]}</span>
+              </Picker>
+              <span className="grow" />
+              {options.length ? (
+                <Picker
+                  label="Model"
+                  value={selected?.id || ''}
+                  change={(v) => {
+                    if (v === 'add') return addKey()
+                    if (v === 'market') return browse()
+                    if (v === 'chatgpt') return modal('chatgpt')
+                    if (v === 'provider') return command('provider')
+                    model(v)
+                    chooseModel(v)
+                  }}
+                  options={[
+                    ...(!selected ? [['', 'Choose model']] : []),
+                    ...options.map((m) => [m.id, m.label, <ModelIcon model={m.model} />, m.keyLabel, m]),
+                    ['market', 'Get more models', <Store />],
+                    [
+                      'chatgpt',
+                      models.some((m) => m.protocol === 'chatgpt')
+                        ? 'ChatGPT account…'
+                        : 'Sign in with ChatGPT…',
+                      <ModelIcon model="gpt" />,
+                    ],
+                    ['add', 'Sync OpenKey models…', <RefreshCw />],
+                    ['provider', 'Connect model…', <Plus />],
+                  ]}
+                >
+                  {selected && <ModelIcon model={selected.model} />}
+                  <span className="modelName">
+                    {selected?.label || 'Choose model'}
+                    {duplicate || selected?.base ? ' · ' + selected.keyLabel : ''}
+                  </span>
+                </Picker>
+              ) : (
+                <>
+                  <Icon title="Get more models" onClick={browse}>
+                    <Store />
+                  </Icon>
+                  <button
+                    className="modelAdd gptOpen"
+                    aria-label="Sign in with ChatGPT"
+                    title="Sign in with ChatGPT"
+                    onClick={() => modal('chatgpt')}
+                  >
+                    <ModelIcon model="gpt" /> <span>ChatGPT</span>
+                  </button>
+                  <button className="modelAdd" onClick={addKey}>
+                    Sign in to OpenKey
+                    <ChevronDown />
+                  </button>
+                </>
+              )}
+              {running &&
+                draft.trim() &&
+                !shell &&
+                !tags.length &&
+                !refs.length &&
+                !images.length &&
+                !shareFile && (
+                  <Icon title="Steer current reply" disabled={!!pending || changing} onClick={steer}>
+                    <CornerUpRight />
+                  </Icon>
+                )}
+              {running && draft.trim() && (
+                <Icon
+                  title="Queue message"
+                  disabled={!!pending || (!shell && !selected) || changing}
+                  onClick={submit}
+                >
+                  <ListPlus />
+                </Icon>
+              )}
+              {running ? (
+                <button
+                  className="send"
+                  title="Stop"
+                  disabled={!active || !!pending}
+                  onClick={() => call('stop', active.id).catch((e) => notice(e.message))}
+                >
+                  <Square fill="currentColor" />
+                </button>
+              ) : (
+                <button
+                  className="send"
+                  aria-label="Send message"
+                  title="Send message"
+                  disabled={
+                    !!appLink ||
+                    !draft.trim() ||
+                    (!shell && !selected && !directApp) ||
+                    historyLoading ||
+                    changing
+                  }
+                  onClick={submit}
+                >
+                  <ArrowUp />
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="row location">
+            {project.noFolder ? (
+              <button
+                title={active ? 'Attach a folder to this chat' : 'Open a project folder'}
+                onClick={() => (active ? command('cd', null) : open())}
+              >
+                <FolderOpen />
+                <span>{active ? 'Attach folder' : 'No folder · Open folder'}</span>
+              </button>
+            ) : home ? (
+              <Picker
+                label="Project"
+                value={project.id}
+                change={(value) => (value === 'no-folder' ? command('chat') : switchTo(value))}
+                options={[
+                  ...projects
+                    .filter((p) => !p.noFolder)
+                    .map((p) => [p.id, projectName(p.name), <FolderOpen />]),
+                  ['no-folder', 'No folder'],
+                ]}
+              >
+                <FolderOpen />
+                <span>{projectName(project.name)}</span>
+              </Picker>
+            ) : (
+              <button title="Chat working folder" onClick={() => command('cd')}>
+                <Monitor />
+                <span>{active?.cwd || 'Local'}</span>
+              </button>
+            )}
+            <button
+              title="Choose agent (⇧Tab to cycle)"
+              className="agentChoice"
+              onClick={() => modal('agent')}
+            >
+              {currentAgent?.name || agent}
+              <ChevronDown />
+            </button>
+            <Picker
+              label="Effort"
+              value={effort}
+              change={setEffort}
+              options={effortOptions.filter(([key]) => allowedEfforts.includes(key))}
+            >
+              {effortNames[effort]} Effort
+            </Picker>
+            {branch && (
+              <button title="Choose branch" className="branchName" onClick={() => command('branch')}>
+                <GitBranch />
+                <span>{branch}</span>
+              </button>
+            )}
+            {(active || selected) && (
+              <button className="usageButton" title="Chat status" onClick={() => modal('status')}>
+                <ContextLabel model={selected} session={session} />
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="connectProject">
+          {!models.length && (
+            <div className="row" style={{ marginBottom: 12 }}>
+              <button className="button" onClick={() => modal('chatgpt')}>
+                Sign in with ChatGPT
+              </button>
+              <button className="button" onClick={addKey}>
+                Sign in to OpenKey
+              </button>
+              <button className="button" onClick={browse}>
+                <Store />
+                Get more models
+              </button>
+            </div>
+          )}
+          <div className="row">
+            <button className="button primary" onClick={open}>
+              <FolderOpen />
+              Open folder
+            </button>
+            <button className="button" onClick={() => go('GitHub')}>
+              <GitHubIcon />
+              Clone repository
+            </button>
+          </div>
+        </div>
+      )}
+      {dialog === 'help' && <Help close={() => modal('')} />}
+      {dialog === 'web' && (
+        <WebSearch
+          close={() => modal('')}
+          go={go}
+          choose={(row) => setTags([...tags.filter((t) => t.kind !== 'web'), row])}
+        />
+      )}
+      {dialog === 'agent' && (
+        <Agents
+          agents={agents}
+          current={agent}
+          select={setAgent}
+          refresh={list.refresh}
+          close={() => modal('')}
+        />
+      )}
+      {dialog === 'jump' && (
+        <Jump items={session.items.filter((i) => !i.cold)} jump={jump} close={() => modal('')} />
+      )}
+      {filesToReview && !shell && (
+        <ReviewTextFiles
+          files={filesToReview}
+          draft={draft}
+          setDraft={setDraft}
+          close={() => {
+            reviewFiles(null)
+            textarea.current?.focus()
+          }}
+        />
+      )}
+      {editImage && (
+        <Markup
+          image={editImage.image}
+          adding={editImage.index < 0}
+          close={() => editPhoto(null)}
+          save={saveImage}
+        />
+      )}
+      {dialog === 'compose' && (
+        <Modal title="Edit prompt" close={() => modal('')}>
+          <textarea
+            className="promptEditor"
+            autoFocus
+            value={draft}
+            onChange={(e) => {
+              setDraft(e.target.value)
+              prepareOpenKey(e.target.value)
+            }}
+            placeholder="Write a message"
+          />
+          <div className="row footer">
+            <small className="grow">{draft.length.toLocaleString()} characters</small>
+            <button
+              className="button primary"
+              onClick={() => {
+                modal('')
+                textarea.current?.focus()
+              }}
+            >
+              Done
+            </button>
+          </div>
+        </Modal>
+      )}
+      {dialog === 'presets' && (
+        <Presets
+          {...{ models, presets, selected, effort, apply }}
+          save={savePresets}
+          close={() => modal('')}
+        />
+      )}
+      {dialog === 'auto' && (
+        <Modal title="Allow direct edits" close={() => modal('')}>
+          <p>
+            Studio can apply direct file edits without another prompt for the next reply in this project.
+            Commands, external tools and other actions still need approval. Read-only agents cannot edit.
+          </p>
+          <div className="row footer">
+            <button
+              className="button"
+              onClick={() => {
+                allow(false)
+                modal('')
+              }}
+            >
+              Ask each time
+            </button>
+            <button
+              className="button primary"
+              disabled={!!currentAgent?.readOnly || mode === 'read' || shell}
+              onClick={() => {
+                allow(true)
+                modal('')
+              }}
+            >
+              Allow next reply
+            </button>
+          </div>
+        </Modal>
+      )}
+      {dialog === 'speed' && (
+        <Modal title="Model speed" close={() => modal('')}>
+          <p>
+            Priority service may cost more or use more credits. OpenKey and compatible direct providers
+            receive a priority request. The selected endpoint may decline or ignore it. Switching models
+            resets speed.
+          </p>
+          <div className="row footer">
+            <button
+              className="button"
+              onClick={() => {
+                setFast(false)
+                modal('')
+              }}
+            >
+              Default
+            </button>
+            <button
+              className="button primary"
+              disabled={!selected || !['chat', 'responses'].includes(selected.protocol || 'chat')}
+              onClick={() => {
+                setFast(true)
+                modal('')
+              }}
+            >
+              Use priority
+            </button>
+          </div>
+        </Modal>
+      )}
+      {dialog === 'stashes' && (
+        <Modal title="Saved drafts" close={() => modal('')}>
+          {!stashed.length && <div className="empty">Use /stash to set a draft aside in this chat.</div>}
+          {stashed.map((row, i) => (
+            <div key={i} className="row entry">
+              <button
+                className="grow left"
+                onClick={() => {
+                  if (draft.trim() || images.length || tags.length || refs.length)
+                    return notice('Clear your draft first.')
+                  restore(row)
+                  stash(stashed.filter((_, j) => j !== i))
+                  modal('')
+                }}
+              >
+                {row.text || 'Attachments'}
+                <small>
+                  {row.refs.length} files · {row.images.length} images
+                </small>
+              </button>
+              <Icon title="Delete draft" onClick={() => stash(stashed.filter((_, j) => j !== i))}>
+                <X />
+              </Icon>
+            </div>
+          ))}
+        </Modal>
+      )}
+      {dialog === 'chatgpt' && (
+        <Modal title="ChatGPT account" close={() => modal('')}>
+          <ChatGPTPanel
+            onChoose={(id) => {
+              model(id)
+              chooseModel(id)
+              modal('')
+            }}
+          />
+        </Modal>
+      )}
+      {dialog === 'effort' && (
+        <Modal title="Reasoning Effort" close={() => modal('')}>
+          <p>
+            Default uses the model’s normal behavior. Choose an effort level only if the model supports it.
+            Higher levels can use more tokens.
+          </p>
+          {allowedEfforts.map((v) => (
+            <button
+              key={v}
+              className="entry row full"
+              onClick={() => {
+                setEffort(v)
+                modal('')
+              }}
+            >
+              {effortNames[v]}
+              {v === effort && <Check />}
+            </button>
+          ))}
+        </Modal>
+      )}
+      {['compact', 'btw', 'title'].includes(dialog) && (
+        <Consult command={command} id={active.id} model={selected} kind={dialog} close={() => modal('')} />
+      )}
+      {custom && <TemplateDialog {...custom} project={project.id} close={() => template(null)} />}
+      {dialog === 'status' && (
+        <Status {...{ session, active, selected, mode: accessMode }} close={() => modal('')} />
+      )}
+      {dialog === 'feedback' && (
+        <Modal title="Feedback" close={() => modal('')}>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault()
+              if (await call('feedback', e.target.elements.body.value)) modal('')
+            }}
+          >
+            <textarea name="body" required autoFocus placeholder="What could OpenKey Studio improve?" />
+            <div className="row footer">
+              <button className="button">Save to file</button>
+              <button
+                type="button"
+                className="button primary"
+                onClick={async (e) => {
+                  const text = e.currentTarget.form.elements.body.value
+                  try {
+                    if (text.trim()) await navigator.clipboard.writeText(text)
+                    await call('external', 'https://github.com/nishankaler/openkey-studio/issues/new')
+                    notice('Review and submit your feedback in the browser.')
+                  } catch (e) {
+                    notice(e.message)
+                  }
+                }}
+              >
+                Copy and open GitHub
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+      {['model', 'project'].includes(dialog) && (
+        <Modal title={'Choose ' + dialog} close={() => modal('')}>
+          {(dialog === 'model' ? options : projects).map((o) => (
+            <div className="row" key={o.id}>
+              <button
+                className="row entry grow left"
+                onClick={() => {
+                  modal('')
+                  if (dialog === 'model') {
+                    model(o.id)
+                    chooseModel(o.id)
+                  } else switchTo(o.id)
+                }}
+              >
+                {dialog === 'model' && <ModelIcon model={o.model} />}
+                <span className="grow">
+                  {o.label || projectName(o.name)}
+                  <small>
+                    {o.keyLabel} {o.base}
+                  </small>
+                  {dialog === 'model' && <SpecLine model={o} />}
+                </span>
+                {selected?.id === o.id && <Check />}
+              </button>
+              {dialog === 'model' && (
+                <Icon
+                  title={favorites.includes(o.id) ? 'Remove favorite' : 'Favorite model'}
+                  onClick={() => toggleFavorite(o.id)}
+                >
+                  <Star fill={favorites.includes(o.id) ? 'currentColor' : 'none'} />
+                </Icon>
+              )}
+            </div>
+          ))}
+          {dialog === 'model' && (
+            <>
+              <small>Press F2 to cycle favorites or all connected models.</small>
+              <div className="row footer" style={{ flexWrap: 'wrap' }}>
+                <button className="button" onClick={browse}>
+                  <Store />
+                  Get more models
+                </button>
+                <button className="button" onClick={() => modal('presets')}>
+                  Presets
+                </button>
+                <button
+                  className="button"
+                  onClick={() => {
+                    modal('')
+                    command('provider')
+                  }}
+                >
+                  Connect model
+                </button>
+                <button
+                  className="button primary"
+                  onClick={() => {
+                    modal('')
+                    addKey()
+                  }}
+                >
+                  Sync OpenKey models
+                </button>
+              </div>
+            </>
+          )}
+          {dialog === 'project' && (
+            <button
+              className="button"
+              onClick={() => {
+                modal('')
+                open()
+              }}
+            >
+              Open folder
+            </button>
+          )}
+        </Modal>
+      )}
+    </div>
+  )
+}
+
+function Consult({ id, model, kind, close, command }) {
+  const compact = kind === 'compact',
+    title = kind === 'title'
+  const [answer, show] = useState(''),
+    [busy, set] = useState(false),
+    [error, fail] = useState('')
+  return (
+    <Modal
+      title={title ? 'Generate a chat title' : compact ? 'Compact conversation' : 'Side question'}
+      close={() => {
+        if (busy) call('cancelConsult', id)
+        close()
+      }}
+    >
+      {answer ? (
+        <>
+          <small>
+            {compact
+              ? 'Summary saved · The last two turns stay in context.'
+              : 'This answer stays outside the transcript.'}
+          </small>
+          <div className="agentMsg">
+            <Markdown remarkPlugins={[gfm]} components={markdown}>
+              {answer}
+            </Markdown>
+          </div>
+          <button className="button" onClick={() => navigator.clipboard.writeText(answer)}>
+            <Clipboard />
+            Copy
+          </button>
+        </>
+      ) : (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault()
+            set(true)
+            fail('')
+            try {
+              const value = await call('consult', id, model.id, kind, e.target.elements.question?.value)
+              if (title) {
+                await command('title', value)
+                close()
+              } else show(value)
+            } catch (e) {
+              fail(e.message)
+            } finally {
+              set(false)
+            }
+          }}
+        >
+          <p>
+            {title
+              ? 'Use the conversation to replace the current title.'
+              : compact
+                ? 'Save a summary of earlier messages for future requests. Your full transcript stays on this Mac.'
+                : 'Ask about this chat without adding a turn or using tools.'}
+          </p>
+          {!compact && !title && (
+            <textarea
+              name="question"
+              autoFocus
+              required
+              placeholder="Ask a quick question…"
+              maxLength={10000}
+            />
+          )}
+          <small>
+            Uses one request on {model.label} · {model.keyLabel}
+          </small>
+          {error && <p className="error">{error}</p>}
+          <div className="row footer">
+            <button disabled={busy} className="button primary">
+              {busy ? <Spinner /> : title ? 'Generate' : compact ? 'Summarize' : 'Ask'}
+            </button>
+          </div>
+        </form>
+      )}
+    </Modal>
+  )
+}

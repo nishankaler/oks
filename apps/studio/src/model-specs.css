@@ -1,0 +1,82 @@
+.modelSpecLine,
+.picker option .modelSpecLine,
+.modelSuggestions [role='option'] .modelSpecLine {
+  display: block;
+  color: var(--secondary);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.4;
+  margin-top: 2px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.modelInfo,
+.chatModelFacts {
+  white-space: normal;
+  text-align: left;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+.modelInfo summary {
+  color: var(--secondary);
+  cursor: pointer;
+  font-size: 12px;
+  margin-top: 3px;
+}
+.modelInfo summary:hover,
+.modelInfo[open] summary {
+  color: var(--fg);
+}
+.chatModelFacts {
+  padding: 14px;
+  margin: 10px 0;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+}
+.modelFacts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr));
+  gap: 10px 16px;
+  margin: 12px 0 2px;
+}
+.modelFacts .wide {
+  grid-column: 1 / -1;
+}
+.modelFacts dt,
+.contextReport small {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--secondary);
+  white-space: normal;
+}
+.modelFacts dd {
+  margin: 1px 0 0;
+  color: var(--fg);
+  font-size: 12.5px;
+}
+.modelInfo .modelFacts {
+  margin-bottom: 12px;
+}
+.contextReport {
+  margin-top: 12px;
+}
+.contextReport progress {
+  appearance: none;
+  display: block;
+  height: 6px;
+  width: 100%;
+  margin: 7px 0;
+}
+.contextReport progress::-webkit-progress-bar {
+  background: var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.contextReport progress::-webkit-progress-value {
+  background: light-dark(#087c61, #57d7ae);
+  border-radius: 6px;
+}

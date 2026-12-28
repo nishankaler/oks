@@ -1,0 +1,320 @@
+const { randomUUID } = require('node:crypto')
+
+// Use only the hosted connector registration on the dedicated, signed-in app server.
+// A directory listing, runtime installation and Studio selection are separate decisions.
+const hosted = 'codex_apps'
+const unavailable = 'ChatGPT app unavailable. Refresh your apps in Plugins.'
+const identifier = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,191}$/
+const install = /^https:\/\/chatgpt\.com\/apps\/(?:[A-Za-z0-9_-]+\/)?[A-Za-z0-9_-]+\/?$/
+function clean(value, limit) {
+  if (typeof value !== 'string') return ''
+  return value
+    .slice(0, limit)
+    .replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+// Keep protocol metadata, tokens and binary attachments out of chat and history.
+function publicData(key, value) {
+  if (
+    /^(_meta|authorization|cookie|set-cookie|token|password|secret|(?:access|refresh|id)_?token|api_?key|client_?secret)$/i.test(
+      key
+    )
+  )
+    return undefined
+  if (key === 'blob' || (key === 'data' && typeof value === 'string' && value.length > 8192))
+    return '[binary omitted]'
+  if (typeof value === 'string')
+    return value
+      .replace(/\b(?:Bearer\s+|sk-|ok_live_p1\.|openkey_p1\.)[\w./+=-]+/gi, '[hidden]')
+      .replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]+/g, '[hidden]')
+  return value
+}
+async function request({ rpc, threadId, signal }, method, params) {
+  signal.throwIfAborted()
+  const invoke = method === 'mcpServer/tool/call'
+  try {
+    const result = await rpc.request(
+      method,
+      { threadId, ...params },
+      {
+        signal,
+        timeout: invoke ? 90000 : 30000,
+      }
+    )
+    signal.throwIfAborted()
+    return result
+  } catch {
+    signal.throwIfAborted()
+    // RPC error data can include provider diagnostics and sign-in details.
+    throw Error(invoke ? 'ChatGPT app call failed. Check the app before retrying.' : unavailable)
+  }
+}
+async function pages(context, method, params = {}) {
+  const rows = []
+  const seen = new Set()
+  let cursor = null
+  do {
+    if (seen.has(cursor) || seen.size >= 50) throw Error(unavailable)
+    seen.add(cursor)
+    const page = await request(context, method, {
+      ...params,
+      cursor,
+      limit: 100,
+      ...(method === 'app/list' && !cursor ? { forceRefetch: true } : {}),
+    })
+    if (!Array.isArray(page?.data) || rows.length + page.data.length > 5000) throw Error(unavailable)
+    rows.push(...page.data)
+    cursor = page.nextCursor
+    if (cursor != null && (typeof cursor !== 'string' || !cursor || cursor.length > 4096))
+      throw Error(unavailable)
+  } while (cursor)
+  return rows
+}
+async function installed(context) {
+  const result = await request(context, 'app/installed', { forceRefresh: true })
+  if (!Array.isArray(result?.apps) || result.apps.length > 5000) throw Error(unavailable)
+  const callable = new Set()
+  const seen = new Set()
+  for (const app of result.apps) {
+    if (typeof app?.id !== 'string' || seen.has(app.id)) throw Error(unavailable)
+    seen.add(app.id)
+    if (app.enabled === true && app.callable === true) callable.add(app.id)
+  }
+  return callable
+}
+async function toolsFor(context, connectorId) {
+  if (!(await installed(context)).has(connectorId)) throw Error(unavailable)
+  const servers = await pages(context, 'mcpServerStatus/list', {
+    serverName: hosted,
+    connectorId,
+    detail: 'toolsAndAuthOnly',
+  })
+  const [server] = servers
+  if (
+    servers.length !== 1 ||
+    server?.name !== hosted ||
+    server.environmentId != null ||
+    server.pluginId != null ||
+    server.toolsError != null ||
+    server.runtimeStatus !== 'connected' ||
+    (server.httpOrigin != null && server.httpOrigin !== 'https://chatgpt.com')
+  )
+    throw Error(unavailable)
+  const tools = []
+  for (const [name, tool] of Object.entries(server.tools || {})) {
+    const meta = tool?._meta
+    const visibility = meta?.ui?.visibility
+    // Repeat the server's filter locally. Reject missing or contradictory connector IDs,
+    // and never dispatch a different wire name from the one the user reviewed.
+    if (
+      tool?.name !== name ||
+      !/^[A-Za-z0-9_./:-]{1,256}$/.test(name) ||
+      publicData('', name) !== name ||
+      (meta?.connector_id ?? meta?.connectorId) !== connectorId ||
+      (meta.connector_id !== undefined && meta.connector_id !== connectorId) ||
+      (meta.connectorId !== undefined && meta.connectorId !== connectorId) ||
+      (visibility != null && (!Array.isArray(visibility) || !visibility.includes('model'))) ||
+      !tool.inputSchema ||
+      typeof tool.inputSchema !== 'object' ||
+      Array.isArray(tool.inputSchema)
+    )
+      continue
+    tools.push({
+      name,
+      description: clean(publicData('', tool.description), 1000),
+      inputSchema: JSON.parse(JSON.stringify(tool.inputSchema, publicData)),
+    })
+  }
+  if (!tools.length || tools.length > 2500) throw Error(unavailable)
+  return tools
+}
+class ChatGPTApps {
+  constructor({ server, openExternal }) {
+    this.server = server
+    this.openExternal = openExternal
+    this.clear()
+  }
+  clear() {
+    this.session?.abort()
+    this.session = new AbortController()
+    this.rpc = null
+    this.directory = new Map()
+    this.links = new Map()
+    this.loading = null
+  }
+  async context(signal, refresh = false) {
+    signal.throwIfAborted()
+    let rpc, threadId
+    try {
+      rpc = await this.server()
+      signal.throwIfAborted()
+      threadId = await rpc.openThread()
+      if (typeof threadId !== 'string' || !threadId) throw Error(unavailable)
+    } catch {
+      signal.throwIfAborted()
+      this.clear()
+      throw Error('Reconnect ChatGPT in Plugins.')
+    }
+    signal.throwIfAborted()
+    if (this.rpc && rpc !== this.rpc) {
+      this.clear()
+      if (!refresh) throw Error(unavailable)
+      signal = this.session.signal
+    }
+    this.rpc = rpc
+    return { rpc, threadId, signal }
+  }
+  list() {
+    return Array.from(this.directory.values(), ({ url, connectionId, ...app }) => ({
+      ...app,
+      canInstall: !!url,
+      connected: !!connectionId,
+      ...(connectionId ? { connectionId } : {}),
+    }))
+  }
+  async refresh() {
+    const loading = (this.loading ??= this.load())
+    try {
+      return await loading
+    } finally {
+      if (loading === this.loading) this.loading = null
+    }
+  }
+  async load() {
+    const context = await this.context(this.session.signal, true)
+    const rows = await pages(context, 'app/list')
+    const callable = await installed(context)
+    context.signal.throwIfAborted()
+    const directory = new Map()
+    for (const row of rows) {
+      const id = row?.id
+      if (typeof id !== 'string' || !identifier.test(id) || publicData('', id) !== id) continue
+      if (directory.has(id)) throw Error(unavailable)
+      const url = row.installUrl
+      directory.set(id, {
+        id,
+        name: clean(publicData('', row.name), 68) || id.slice(0, 68),
+        description: clean(publicData('', row.description), 600),
+        available: row.isAccessible === true && row.isEnabled === true && callable.has(id),
+        url: typeof url === 'string' && url.length <= 512 && install.test(url) ? url : null,
+      })
+    }
+    for (const { id, connectorId } of this.links.values()) {
+      const app = directory.get(connectorId)
+      if (app?.available) app.connectionId = id
+      else this.remove(id)
+    }
+    this.directory = directory
+    return this.list()
+  }
+  async open(id) {
+    const url = this.directory.get(id)?.url
+    if (!url) throw Error('Choose an app with a ChatGPT install link.')
+    try {
+      await this.openExternal(url)
+    } catch {
+      throw Error('Could not open the ChatGPT app directory.')
+    }
+  }
+  has(id) {
+    return this.links.has(id)
+  }
+  rows() {
+    return Array.from(this.links.values(), ({ id, connectorId, name, disabled, tools }) => ({
+      id,
+      connectorId,
+      name,
+      chatgpt: true,
+      connected: !disabled,
+      disabled,
+      tools: tools.map((tool) => tool.name),
+      apps: [],
+      watch: false,
+      events: [],
+    }))
+  }
+  target(id) {
+    const app = this.directory.get(this.links.get(id)?.connectorId)
+    if (!app) throw Error(unavailable)
+    return 'ChatGPT · ' + app.name + ' (' + app.id + ')'
+  }
+  async link(connectorId) {
+    const app = this.directory.get(connectorId)
+    if (!app?.available) throw Error(unavailable)
+    if (!app.connectionId) {
+      const context = await this.context(this.session.signal)
+      const tools = await toolsFor(context, connectorId)
+      context.signal.throwIfAborted()
+      if (app !== this.directory.get(connectorId) || !app.available) throw Error(unavailable)
+      if (!app.connectionId) {
+        const id = 'chatgpt-' + randomUUID()
+        this.links.set(id, {
+          id,
+          connectorId,
+          name: app.name + ' (ChatGPT)',
+          disabled: false,
+          controller: new AbortController(),
+          tools,
+        })
+        app.connectionId = id
+      }
+    }
+    return this.rows().find((row) => row.id === app.connectionId)
+  }
+  remove(id) {
+    const link = this.links.get(id)
+    if (!link) return
+    link.controller.abort()
+    this.links.delete(id)
+    delete this.directory.get(link.connectorId).connectionId
+  }
+  rename(id, name) {
+    this.links.get(id).name = name
+  }
+  toggle(id) {
+    const link = this.links.get(id)
+    link.controller.abort()
+    link.controller = new AbortController()
+    link.disabled = !link.disabled
+  }
+  async inspect(link, signal) {
+    const combined = AbortSignal.any([this.session.signal, link.controller.signal, signal].filter(Boolean))
+    const context = await this.context(combined)
+    try {
+      const tools = await toolsFor(context, link.connectorId)
+      combined.throwIfAborted()
+      link.tools = tools
+      return context
+    } catch (error) {
+      combined.throwIfAborted()
+      this.directory.get(link.connectorId).available = false
+      this.remove(link.id)
+      throw error
+    }
+  }
+  async get(id, refresh = false) {
+    const link = this.links.get(id)
+    if (!link || link.disabled) throw Error(unavailable)
+    if (refresh) await this.inspect(link)
+    return { tools: link.tools }
+  }
+  async call(id, tool, args, signal) {
+    const link = this.links.get(id)
+    if (!link || link.disabled || !link.tools.some((t) => t.name === tool))
+      throw Error('Choose a listed ChatGPT app tool.')
+    if (args != null && (typeof args !== 'object' || Array.isArray(args)))
+      throw Error('Invalid tool input.')
+    const context = await this.inspect(link, signal)
+    if (!link.tools.some((t) => t.name === tool)) throw Error(unavailable)
+    const result = await request(context, 'mcpServer/tool/call', {
+      server: hosted,
+      tool,
+      arguments: args ?? {},
+    })
+    if (result?.isError || !Array.isArray(result?.content))
+      throw Error('ChatGPT app call failed. Check the app before retrying.')
+    return JSON.stringify(result.structuredContent ?? result.content, publicData)
+  }
+}
+module.exports = { ChatGPTApps }

@@ -1,0 +1,124 @@
+.gptPanel {
+  display: grid;
+  gap: 12px;
+  margin: 10px 0 20px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  padding: 16px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  color: var(--fg);
+}
+.gptPanel .gptTop,
+.gptPanel .gptActions,
+.gptPanel .gptPick,
+.gptPanel .gptBusy {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.gptPanel .gptTop .grow,
+.gptPanel .gptActions .grow {
+  flex: 1 1 164px;
+  min-width: 0;
+}
+.gptPanel .gptTop strong {
+  font-size: 15px;
+}
+.gptPanel small {
+  display: block;
+  line-height: 1.45;
+  font-size: 12px;
+  color: var(--secondary);
+}
+.gptPanel .gptNote {
+  margin-top: -3px;
+}
+.gptPanel .gptBusy {
+  color: var(--secondary);
+  font-size: 12px;
+}
+.gptPanel .gptAlert {
+  margin: 0;
+  font-size: 13px;
+  color: light-dark(#ad380d, #ffae8b);
+}
+.gptPanel .gptSummary {
+  display: flex;
+  gap: 8px 20px;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+.gptPanel .gptPick select {
+  min-width: 0;
+  width: 6em;
+  flex: 1 1 150px;
+}
+.gptPanel .gptActions {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.gptPanel .planLimits {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.gptPanel .planWindows {
+  display: grid;
+  gap: 14px 26px;
+  margin-top: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+  font-variant-numeric: tabular-nums;
+}
+.gptPanel .planWindows .row {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.gptPanel progress {
+  display: block;
+  width: 100%;
+  height: 5px;
+  margin: 8px 0;
+  appearance: none;
+}
+.gptPanel progress::-webkit-progress-bar {
+  background-color: var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.gptPanel progress::-webkit-progress-value {
+  background: light-dark(#087c61, #57d7ae);
+  border-radius: 6px;
+}
+.gptPanel details summary {
+  cursor: pointer;
+  color: var(--secondary);
+}
+.gptPanel details .planLimits {
+  margin-top: 12px;
+}
+
+.settingsContent .gptPanel .button.primary.gptChoose {
+  background: var(--fg);
+  color: var(--bg);
+  border-color: var(--fg);
+}
+.settingsContent .gptPanel .button.primary.gptChoose:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--fg) 90%, var(--bg));
+}
+.gptPanel .gptActions .grow,
+.gptPanel .gptTop .grow,
+.gptPanel .gptTop small {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+.settingsContent .gptPanel .gptPick select:not(.picker, [multiple]) {
+  flex: 1 1 175px;
+  min-width: 0;
+  max-width: 100%;
+}
+.gptPanel .gptPick + .modelInfo {
+  margin-top: 6px;
+}

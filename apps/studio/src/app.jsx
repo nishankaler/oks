@@ -1,0 +1,2235 @@
+import { useWorkspaceStyle } from './studio-settings'
+import { useEditorPalette } from './plugin-packs'
+import { ProjectHub, isProjectTool } from './project-hub'
+import { PanelsTopLeft } from 'lucide-react'
+import { Recap } from './recap'
+import { T3Import } from './t3-import'
+import { Repositories } from './repo-group'
+import { Pairing } from './pairing'
+import { Smartphone } from 'lucide-react'
+import { Triage } from './triage'
+import { promptLink } from '../main/prompt-link.cjs'
+import { GuestsDialog } from './guests'
+import { Users } from 'lucide-react'
+import { useOrganizer, OrganizeDialog, Folders, ResizeSide } from './organizer'
+import { SlidersHorizontal, Layers } from 'lucide-react'
+import { Compare, Companion } from './comparison'
+import { Columns2 } from 'lucide-react'
+import { SourceControl } from './source-control'
+import { GitPullRequest, AppWindow } from 'lucide-react'
+import { Workflows } from './sequences'
+import { Launchers, LocalPreview } from './launchers'
+import { PreviewPane, usePreview } from './preview-pane'
+import { quoteMessage } from './writing.mjs'
+import { ExternalAgent } from './external-agent'
+import { Pairs } from './pairs'
+import {
+  stored,
+  usePreferences,
+  Preferences,
+  HistoryList,
+  Worktrees,
+  FolderDialog,
+  Share,
+  Gallery,
+  Outputs,
+  Diagnostics,
+  Usage,
+  MonitorStats,
+  shortcuts,
+  chord,
+} from './studio'
+import { Provider, QuickOpen, Automations, Branches } from './workflows'
+import { createRoot } from 'react-dom/client'
+import { useRef, useEffect, useReducer, useState } from 'react'
+import {
+  ArrowRight,
+  Inbox,
+  ChevronLeft,
+  ChevronRight,
+  Ellipsis,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  PanelLeft,
+  PanelRight,
+  Pencil,
+  Plus,
+  Puzzle,
+  Store,
+  Play,
+  Globe,
+  Search,
+  Settings as Gear,
+  SquarePen,
+  MessageSquare,
+  TriangleAlert,
+  SquareTerminal,
+  Command,
+  Download,
+  GitFork,
+  Pin,
+  Archive,
+  Undo2,
+  Redo2,
+  Trash2,
+  X,
+} from 'lucide-react'
+import { call, Filter, GitHubIcon, Icon, Modal, Spinner, Wordmark, matches, useLoad } from './ui'
+import { GitHub, Plugins, Servers } from './catalog'
+import { KeyDialog } from './keys'
+import { Chat } from './chat'
+import { Inspector } from './inspector'
+import { blank, timeline } from './timeline.mjs'
+import { folderCommands, projectName } from './palette.mjs'
+import { modelLabel } from '../main/model-label.cjs'
+import { Dock } from './terminal'
+import './app.css'
+import './workspace.css'
+import './appearance.css'
+import './dropdown.css'
+import { Appearance, ThemeSwitch, useAppearance } from './appearance'
+import { ModelMarketplace } from './marketplace'
+import { Settings } from './settings'
+
+import { countThreadSearchOccurrences } from '../main/shared/threadSearch.mjs'
+function SearchChats({ library, rows, close, select }) {
+  const [query, filter] = useState('')
+  const [term, setTerm] = useState('')
+  useEffect(() => {
+    const t = setTimeout(() => setTerm(query), 180)
+    return () => clearTimeout(t)
+  }, [query])
+  const results = useLoad(() => (term.trim() ? call('searchChats', term) : []), [term])
+  const snippets = new Map((term === query ? results.data || [] : []).map((s) => [s.id, s.snippet]))
+  const items = library.chats.filter(
+    (c) =>
+      !query.trim() ||
+      countThreadSearchOccurrences(c.title, query.trim().slice(0, 256)) ||
+      matches(rows?.[c.id]?.group, query) ||
+      snippets.has(c.id)
+  )
+  return (
+    <Modal title="Search chats" close={close}>
+      <Filter value={query} set={filter} focus placeholder="Search titles, groups and messages" />
+      {items.length ? (
+        items.map((c) => (
+          <button key={c.id} className="row entry full left" onClick={() => select(c)}>
+            <span className="grow">
+              {c.archived ? 'Archived · ' : ''}
+              {c.title}
+              {snippets.has(c.id) && <small>{snippets.get(c.id)}</small>}
+            </span>
+            <small>{projectName(library.projects.find((p) => p.id === c.project)?.name)}</small>
+          </button>
+        ))
+      ) : (
+        <div className="empty">
+          {term !== query || results.loading ? 'Searching…' : 'No matching chats'}
+        </div>
+      )}
+    </Modal>
+  )
+}
+function ChatRow({ chat, select, active, session, manage, unread }) {
+  const d = new Date(chat.updated)
+  return (
+    <div className={'row chatRow ' + (active ? 'chosen' : '')}>
+      <button className="grow" title={chat.title} onClick={() => select(chat)}>
+        {chat.pinned ? '◆ ' : ''}
+        {chat.title}
+      </button>
+      {session?.grant && <TriangleAlert className="accessMark" aria-label="Full access enabled" />}
+      {unread || session?.requests.length ? (
+        <span className="dot" />
+      ) : session?.busy ? (
+        <Spinner />
+      ) : (
+        <small>
+          {d.toDateString() === new Date().toDateString()
+            ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+            : d.toLocaleDateString([], { month: 'short', day: 'numeric' })}
+        </small>
+      )}
+      <Icon title="Chat options" onClick={() => manage(chat)}>
+        <Ellipsis />
+      </Icon>
+    </div>
+  )
+}
+import { Extra, extraDialogs } from './extra'
+const viewId = new URLSearchParams(location.search).get('view')
+const workspaceKey = viewId ? 'workspace.' + viewId : 'workspace'
+function App() {
+  useEditorPalette()
+  const [library, setLibrary] = useState({ projects: [], chats: [], servers: [] })
+  const [pages, setPages] = useState(['Chat']),
+    [id, select] = useState(null),
+    [sidebar, show] = useState(true),
+    [panel, toggle] = useState(false)
+  const page = pages.at(-1)
+  const inSettings = page === 'Settings'
+  const [section, setSection] = useState('account')
+  // Settings can open a catalog and can itself be entered from one. Avoid loops on Back.
+  function go(next) {
+    setPages((path) => (path.includes(next) ? path.slice(0, path.indexOf(next) + 1) : [...path, next]))
+  }
+  const back = () => setPages((path) => (path.length > 1 ? path.slice(0, -1) : path))
+  const browse = () => go('Marketplace')
+  const [toast, notice] = useState(''),
+    [dialog, modal] = useState(''),
+    [collapsed, fold] = useState([]),
+    [adding, menu] = useState(false)
+  const [dock, showDock] = useState(false),
+    launch = useRef()
+  const terminalPicker = useRef()
+  const [shell, setShell] = useState(() => localStorage.getItem('terminalShell') || '')
+  function chooseShell(value) {
+    localStorage.setItem('terminalShell', value)
+    setShell(value)
+  }
+  const [serverUrl, server] = useState('')
+  const [editorId, editing] = useState('')
+  const [slots, assign] = useState(() => stored('slots', {}))
+  function slot(number, save = false) {
+    if (save && active) {
+      const next = { ...slots, [number]: active.id }
+      localStorage.setItem('studio.slots', JSON.stringify(next))
+      assign(next)
+      notice('Chat assigned to ⌘J ' + number)
+    } else {
+      const chat = library.chats.find((c) => c.id === slots[number] && !c.archived)
+      if (chat) selectChat(chat)
+      else notice('Choose /slots to assign this shortcut.')
+    }
+    modal('')
+  }
+  const [besideId, setBeside] = useState(null)
+  const [panelMode, setPanelMode] = useState('Files')
+  const appearance = useAppearance()
+  const [targetFile, openFile] = useState(null)
+  const [languageTarget, setLanguageTarget] = useState(null)
+  useEffect(() => {
+    if (dialog !== 'language') setLanguageTarget(null)
+  }, [dialog])
+  const [prefs, setPrefs] = usePreferences()
+  useWorkspaceStyle(prefs)
+  useEffect(() => {
+    call('behavior', {
+      awake: prefs.awake,
+      browsing: prefs.browsing,
+      blockedSites: prefs.blockedSites,
+      memoryOff: prefs.memoryOff,
+    }).catch((e) => notice(e.message))
+  }, [prefs.awake, prefs.browsing, prefs.blockedSites, prefs.memoryOff])
+  const [small, narrow] = useState(() => innerWidth < 768)
+  const [drawer, pull] = useState(false)
+  const [card, previewTab] = useState(null)
+  const hover = useRef({ last: 0 })
+  function leaveTab() {
+    clearTimeout(hover.current.timer)
+    if (card) hover.current.last = Date.now()
+    previewTab(null)
+  }
+  function peekTab(e, chat) {
+    leaveTab()
+    const { left, bottom } = e.currentTarget.getBoundingClientRect()
+    hover.current.timer = setTimeout(
+      () => previewTab({ chat, left: Math.min(left, innerWidth - 320), top: bottom + 6 }),
+      Date.now() - hover.current.last < 500 ? 0 : 750
+    )
+  }
+  useEffect(() => {
+    const media = matchMedia('(max-width:767px)')
+    const resize = () => {
+      narrow(media.matches)
+      pull(false)
+      leaveTab()
+    }
+    media.addEventListener('change', resize)
+    return () => {
+      media.removeEventListener('change', resize)
+      clearTimeout(hover.current.timer)
+    }
+  }, [])
+  const [tip, suggest] = useState(null)
+  useEffect(() => {
+    const first = stored('firstRun', Date.now())
+    localStorage.setItem('studio.firstRun', String(first))
+    const check = () => {
+      if (
+        !document.hasFocus() ||
+        Date.now() - first < 3600000 ||
+        Date.now() - stored('tipTime', 0) < 86400000 ||
+        document.querySelector('.veil')
+      )
+        return
+      const tips = [
+        ['Press ⌘J to browse keyboard commands.', 'shortcuts'],
+        ['Assign up to nine chat shortcuts.', 'slots'],
+        ['Run a local command extension.', 'extensions'],
+      ]
+      const i = stored('tipIndex', 0)
+      if (tips[i]) {
+        suggest(tips[i])
+        localStorage.setItem('studio.tipIndex', String(i + 1))
+        localStorage.setItem('studio.tipTime', String(Date.now()))
+      }
+    }
+    const timer = setInterval(check, 60000)
+    return () => clearInterval(timer)
+  }, [])
+  useEffect(() => {
+    if (!prefs.updateChecks) return
+    const check = async () => {
+      if (document.hidden || Date.now() - stored('releaseCheck', 0) < 86400000) return
+      localStorage.setItem('studio.releaseCheck', String(Date.now()))
+      try {
+        const data = await call('checkUpdates')
+        if (data.newer) notice(data.message + ' Open /updates to install.')
+      } catch {}
+    }
+    check()
+    const timer = setInterval(check, 3600000)
+    return () => clearInterval(timer)
+  }, [prefs.updateChecks])
+  const [ready, loaded] = useState(false)
+  const [greetingKey, advanceGreeting] = useReducer((n) => n + 1, 0)
+  const [trail, navigate] = useState({ list: [], index: -1 })
+  const [media, view] = useState(null)
+  const [recent, tabs] = useState([])
+  const [closed, remember] = useState([])
+  const [unread, mark] = useState([])
+  useEffect(() => {
+    call('localCommands', !!prefs.cli).catch((e) => {
+      notice(e.message)
+      setPrefs((old) => ({ ...old, cli: false }))
+    })
+  }, [prefs.cli])
+  useEffect(() => {
+    call('notifications', !!prefs.notifications, prefs.alerts).catch((e) => notice(e.message))
+  }, [prefs.notifications, prefs.alerts])
+  useEffect(() => {
+    if (!ready) return
+    localStorage.setItem(
+      'studio.' + workspaceKey,
+      JSON.stringify({ recent, closed, unread, id, project: library.current, sidebar, collapsed })
+    )
+  }, [ready, recent, closed, unread, id, library.current, sidebar, collapsed])
+  useEffect(() => {
+    if (!ready || page !== 'Chat' || !library.current) return
+    const entry = { id, project: library.current }
+    navigate((t) => {
+      const last = t.list[t.index]
+      if (last?.id === id && last?.project === entry.project) return t
+      const list = [...t.list.slice(0, t.index + 1), entry].slice(-100)
+      return { list, index: list.length - 1 }
+    })
+  }, [id, library.current, ready, page])
+  async function travel(step) {
+    for (let index = trail.index + step; index >= 0 && index < trail.list.length; index += step) {
+      const row = trail.list[index],
+        chat = library.chats.find((c) => c.id === row.id)
+      if (!library.projects.some((p) => p.id === row.project) || (row.id && chat?.project !== row.project))
+        continue
+      navigate({ ...trail, index })
+      await switchTo(row.project, chat)
+      return
+    }
+  }
+  const [savedDrafts, setSavedDrafts] = useState({})
+  const [pictures, setPictures] = useState({})
+
+  const [inspected, inspect] = useState('')
+  const [shareFile, share] = useState(false)
+  useEffect(() => {
+    share(false)
+    showDock(false)
+    inspect('')
+    openFile(null)
+  }, [library.current])
+  const [sessions, dispatch] = useReducer(timeline, {})
+  const [lifecycle, suggestActions] = useState(null)
+  const org = useOrganizer(library, sessions, unread, (project) =>
+    suggestActions({ project, kind: 'cleanup' })
+  )
+  useEffect(() => {
+    if (!lifecycle || lifecycle.project !== library.current) return
+    let alive = true
+    call('launchers', lifecycle.project)
+      .then(({ rows }) => {
+        if (!alive) return
+        const actions = rows.filter((row) => row[lifecycle.kind])
+        const running = lifecycle.kind === 'cleanup' ? terminalPicker.current?.cleanup || [] : []
+        if (actions.length || running.length)
+          modal((current) => current || { type: 'projectEvent', ...lifecycle, actions, running })
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive) suggestActions(null)
+      })
+    return () => {
+      alive = false
+    }
+  }, [lifecycle, library.current])
+  const [linked, previewLink] = useState('')
+  const [remote, setRemote] = useState({ running: false })
+  useEffect(() => {
+    call('companion', 'status')
+      .then(setRemote)
+      .catch((e) => notice(e.message))
+  }, [])
+  const [rooms, guests] = useState([])
+  const guest = rooms.find((r) => r.id === id)
+  useEffect(() => {
+    call('guestRooms')
+      .then(guests)
+      .catch((e) => notice(e.message))
+  }, [])
+  const [loading, load] = useState(false),
+    [pending, sendPending] = useState(null),
+    [focus, bump] = useState(0)
+  const [drafts, write] = useState({}),
+    [mentions, tag] = useState({}),
+    [refs, attach] = useState({})
+  const [keys, updateKeys] = useState([]),
+    [preferred, chooseModel] = useState(() => {
+      const id = localStorage.getItem('preferredModel')
+      return /^(key|provider|chatgpt|cli)-/.test(id) ? id : ''
+    })
+  useEffect(() => {
+    localStorage.setItem('preferredModel', preferred)
+  }, [preferred])
+  const [marketChoice, setMarketChoice] = useState('')
+  useEffect(() => {
+    if (!marketChoice) return
+    window.dispatchEvent(new CustomEvent('chooseModel', { detail: marketChoice }))
+    setMarketChoice('')
+  }, [marketChoice])
+  const project = library.projects.find((p) => p.id === library.current)
+  const folder = project?.noFolder ? null : project
+  const live = usePreview(folder?.id, launch, terminalPicker, notice)
+  const active = library.chats.find((c) => c.id === id)
+  const parentChat = active?.parent && library.chats.find((c) => c.id === active.parent)
+  const current = id || project?.id || 'new'
+  const persisted = useRef(new Map())
+  // Keep unsent choices across navigation. Never copy grants or one-turn approvals.
+  const composerChoices = useRef(new Map())
+  useEffect(() => {
+    if (!prefs.restoreDrafts || !ready || !project || Object.hasOwn(drafts, current)) return
+    const key = current
+    call('loadDraft', key)
+      .then((value) => {
+        persisted.current.set(key, value)
+        write((prev) => (Object.hasOwn(prev, key) ? prev : { ...prev, [key]: value }))
+      })
+      .catch((e) => notice(e.message))
+  }, [ready, current, prefs.restoreDrafts])
+  useEffect(() => {
+    if (!prefs.restoreDrafts || !ready) return
+    const save = () => {
+      for (const [key, value] of Object.entries(drafts)) {
+        if (key === 'new' || persisted.current.get(key) === value) continue
+        if (!library.projects.some((p) => p.id === key) && !library.chats.some((c) => c.id === key))
+          continue
+        persisted.current.set(key, value)
+        call('saveDraft', key, value).catch((e) => notice(e.message))
+      }
+    }
+    const timer = setTimeout(save, 250)
+    window.addEventListener('beforeunload', save)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('beforeunload', save)
+    }
+  }, [ready, drafts, prefs.restoreDrafts, library])
+  const activeView = useRef(current)
+  activeView.current = current
+  const destinations = useLoad(
+    () => (dialog === 'move' && folder ? call('trees', folder.id).catch(() => []) : []),
+    [dialog === 'move', project?.id]
+  )
+  const branch = useLoad(() => (folder ? call('branch', folder.id) : null), [folder?.id, page])
+  const session = sessions[current] || blank
+  // Discard an unsent grant when leaving the new-chat composer.
+  useEffect(() => {
+    if (id || !project || page !== 'Chat' || !session.grant) return
+    return () => {
+      call('disableFullAccess', current).catch((e) => notice(e.message))
+    }
+  }, [current, page, session.grant])
+  useEffect(() => {
+    const park = () => dispatch({ method: 'park', params: { threadId: current } })
+    const timer = setTimeout(park, 30000)
+    const hide = () => {
+      if (document.hidden) park()
+    }
+    document.addEventListener('visibilitychange', hide)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', hide)
+    }
+  }, [current])
+  const inbox = library.chats
+    .filter((c) => unread.includes(c.id) || sessions[c.id]?.requests.length || sessions[c.id]?.busy)
+    .sort((a, b) => Number(!!sessions[b.id]?.requests.length) - Number(!!sessions[a.id]?.requests.length))
+  const opened = recent.map((key) => library.chats.find((c) => c.id === key && !c.archived)).filter(Boolean)
+  useEffect(() => {
+    if (!id || page !== 'Chat') return
+    tabs((list) => (list.includes(id) ? list : [...list.slice(-9), id]))
+    remember((list) => list.filter((k) => k !== id))
+    mark((list) => list.filter((c) => c !== id))
+  }, [id, page])
+  function closeTab(chat) {
+    const next = opened.filter((c) => c.id !== chat.id)
+    tabs(next.map((c) => c.id))
+    remember((list) => [...list.filter((k) => k !== chat.id).slice(-39), chat.id])
+    if (id === chat.id) {
+      if (next.length) selectChat(next.at(-1))
+      else fresh()
+    }
+  }
+  function stepTab(direction) {
+    if (!opened.length) return
+    const i = opened.findIndex((c) => c.id === id)
+    selectChat(opened[(i + direction + opened.length) % opened.length])
+  }
+  const models = keys.map((k) => ({
+    id: k.id,
+    model: k.model,
+    label: modelLabel(k.model),
+    keyLabel: k.label,
+    cli: k.cli,
+    needsSync: k.needsSync,
+    base: k.base,
+    protocol: k.protocol,
+    specs: k.specs,
+    efforts: k.efforts,
+  }))
+  const setDraft = (value) => write((prev) => ({ ...prev, [current]: value }))
+  const setMention = (value) => tag((prev) => ({ ...prev, [current]: value }))
+  const addRefs = (value) => attach((prev) => ({ ...prev, [current]: value }))
+  const addImages = (value) => setPictures((prev) => ({ ...prev, [current]: value }))
+  function insertText(text, close = true) {
+    if (typeof text !== 'string' || !text.trim()) return
+    const next = [drafts[current], text].filter(Boolean).join('\n\n')
+    if (next.length > 100000) return notice('Shorten the draft before adding this selection.')
+    setDraft(next)
+    if (close) modal('')
+    go('Chat')
+    if (close || !document.querySelector('.fileEdit')) bump((n) => n + 1)
+    else notice('Selection added to the chat draft.')
+  }
+  useEffect(() => {
+    const add = (event) => insertText(event.detail, false)
+    window.addEventListener('studio:insert', add)
+    return () => window.removeEventListener('studio:insert', add)
+  })
+  function navigateToFile(path, line, column) {
+    modal('')
+    go('Chat')
+    setBeside(null)
+    setPanelMode('Files')
+    openFile({ path, line, column })
+    toggle(true)
+  }
+  function showComposer() {
+    go('Chat')
+    select(null)
+    advanceGreeting()
+    bump((n) => n + 1)
+    modal('')
+    menu(false)
+    pull(false)
+  }
+  function fresh() {
+    showComposer()
+    if (!id) {
+      if (session.grant) call('disableFullAccess', current).catch((e) => notice(e.message))
+      addImages([])
+      setDraft('')
+      setMention([])
+      addRefs([])
+    }
+  }
+  function openLibrary(next) {
+    if (!next) return
+    setLibrary(next)
+    select(null)
+    go('Chat')
+    modal('')
+    bump((n) => n + 1)
+  }
+  async function open() {
+    menu(false)
+    try {
+      const next = await call('open')
+      if (next?.current) openLibrary(next)
+    } catch (e) {
+      notice(e.message)
+    }
+  }
+  async function switchTo(pid, chat = null) {
+    try {
+      setLibrary(await call('select', pid))
+      select(chat?.id || null)
+      if (!chat) advanceGreeting()
+      go('Chat')
+      modal('')
+      bump((n) => n + 1)
+    } catch (e) {
+      notice(e.message)
+    }
+  }
+  function forget(pid) {
+    call('forget', pid)
+      .then((next) => {
+        setLibrary(next)
+        if (!next.chats.some((c) => c.id === id)) select(null)
+      })
+      .catch((e) => notice(e.message))
+  }
+  function saveKeys(next) {
+    updateKeys(next)
+    if (!next.some((k) => k.id === preferred)) chooseModel('')
+    bump((n) => n + 1)
+  }
+  useEffect(() => {
+    call('library')
+      .then((data) => {
+        const saved = stored(workspaceKey, {})
+        const valid = (ids) =>
+          Array.isArray(ids) ? ids.filter((k) => data.chats.some((c) => c.id === k)) : []
+        remember(valid(saved.closed))
+        mark(valid(saved.unread))
+        if (prefs.restore) {
+          tabs(valid(saved.recent))
+          // The main window always starts on the last project's welcome
+          // screen. Only a reopened secondary window resumes its selection.
+          if (
+            viewId &&
+            saved.project === data.current &&
+            data.chats.some((c) => c.id === saved.id && c.project === data.current && !c.archived)
+          )
+            select(saved.id)
+          if (Array.isArray(saved.collapsed)) fold(saved.collapsed)
+          show(saved.sidebar !== false)
+        }
+        const popped = new URLSearchParams(location.search).get('chat')
+        if (
+          popped &&
+          data.chats.some((c) => c.id === popped && c.project === data.current && !c.archived)
+        ) {
+          select(popped)
+          show(false)
+        }
+        setLibrary(data)
+        loaded(true)
+      })
+      .catch((e) => notice(e.message))
+    call('keys')
+      .then(updateKeys)
+      .catch((e) => notice(e.message))
+    const onNotice = (e) => notice(e.detail)
+    window.addEventListener('notice', onNotice)
+    const receiveLink = () =>
+      call('takeLinkedDraft')
+        .then((text) => {
+          if (text) previewLink(text)
+        })
+        .catch((e) => notice(e.message))
+    if (!viewId) receiveLink()
+    const stop = window.studio.listen((event) => {
+      if (event.method === 'chat/new') return showComposer()
+      if (event.method === 'settings/open') return go('Settings')
+      if (event.method === 'pr/changed') return event.params.message && notice(event.params.message)
+      if (['project/changed', 'preview/status', 'tasks/changed'].includes(event.method)) return
+      if (event.method === 'draft/link') return receiveLink()
+      if (event.method === 'companion/state') return setRemote(event.params)
+      if (event.method === 'guest/changed') return guests(event.params.rooms)
+      if (event.method === 'connection/event') return notice(event.params.message)
+      if (event.method === 'service/state')
+        return setPrefs({ ...stored('prefs', {}), cli: event.params.enabled })
+      if (event.method === 'model/select') {
+        chooseModel(event.params.id)
+        window.dispatchEvent(new CustomEvent('chooseModel', { detail: event.params.id }))
+        return
+      }
+      if (event.method === 'keys/updated') return void call('keys').then(updateKeys)
+      if (event.method === 'library/changed')
+        return void call('library').then((data) => {
+          setLibrary(data)
+          select((id) => (data.chats.some((c) => c.id === id && c.project === data.current) ? id : null))
+        })
+      if (event.method === 'chat/deleted') {
+        const key = event.params.threadId
+        select((prev) => (prev === key ? null : prev))
+        for (const set of [write, attach, tag, setPictures, setSavedDrafts])
+          set((old) => {
+            const next = { ...old }
+            delete next[key]
+            return next
+          })
+        for (const set of [mark, tabs, remember]) set((ids) => ids.filter((id) => id !== key))
+        setLibrary((data) => ({ ...data, chats: data.chats.filter((c) => c.id !== key) }))
+        dispatch(event)
+        return
+      }
+      if (event.method === 'navigate') {
+        call('library').then((data) => {
+          const chat = data.chats.find((c) => c.id === event.params.threadId)
+          if (chat) selectChat(chat)
+        })
+        return
+      }
+      if (event.method === 'chat/updated') {
+        const { chat } = event.params
+        setLibrary((prev) => ({ ...prev, chats: [chat, ...prev.chats.filter((c) => c.id !== chat.id)] }))
+        return
+      }
+      if (event.method === 'turn/completed' && event.params.threadId !== activeView.current)
+        mark((list) => [...new Set([...list, event.params.threadId])])
+      dispatch(event)
+    })
+    return () => {
+      stop()
+      window.removeEventListener('notice', onNotice)
+    }
+  }, [])
+  useEffect(() => {
+    if (!toast) return
+    const timer = setTimeout(() => notice(''), 6500)
+    return () => clearTimeout(timer)
+  }, [toast])
+  useEffect(() => {
+    let live = true
+    if (!id || session.loaded) {
+      load(false)
+      return
+    }
+    load(true)
+    call('history', id)
+      .then((turns) => {
+        if (live) dispatch({ method: 'history', params: { threadId: id, turns } })
+      })
+      .catch((e) => {
+        if (live) notice(e.message)
+      })
+      .finally(() => {
+        if (live) load(false)
+      })
+    return () => {
+      live = false
+    }
+  }, [id, session.loaded])
+  useEffect(() => {
+    const key = (e) => {
+      if (e.defaultPrevented || e.target.closest?.('select:open')) return
+      if (inSettings && (e.key === 'Escape' || (e.metaKey && ['b', ','].includes(e.key)))) return
+      if (e.key === 'Escape') {
+        menu(false)
+        if (!org.dialog) org.check([])
+        return
+      }
+      if (dialog || org.dialog || document.querySelector('.veil, dialog[open]')) return
+      if (isChat && e.metaKey && e.altKey && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+        e.preventDefault()
+        if (e.key === 'ArrowRight') {
+          toggle(true)
+          requestAnimationFrame(() => document.querySelector('.inspector .tree')?.focus())
+        } else document.querySelector('textarea[aria-label=Message]')?.focus()
+        return
+      }
+      if (isChat && !e.defaultPrevented && !e.isComposing && !e.target.closest?.('.xterm')) {
+        const binding = Object.entries({ ...shortcuts, ...prefs.keys }).find(
+          ([, code]) => code === chord(e)
+        )?.[0]
+        if (binding && project && (binding !== 'close' || active)) {
+          e.preventDefault()
+          if (['previousMessage', 'nextMessage', 'previousUser', 'nextUser', 'presets'].includes(binding))
+            window.dispatchEvent(new CustomEvent('chatShortcut', { detail: binding }))
+          else runCommand(binding)
+          return
+        }
+      }
+      if (isChat && folder && e.key === '~' && e.ctrlKey) {
+        e.preventDefault()
+        launch.current()
+        return
+      }
+      if (isChat && folder && e.code === 'Backquote' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault()
+        launch.current()
+        return
+      }
+      if (isChat && e.ctrlKey && e.key === 'Tab') {
+        e.preventDefault()
+        stepTab(e.shiftKey ? -1 : 1)
+        return
+      }
+      if (
+        isChat &&
+        e.metaKey &&
+        !e.altKey &&
+        /^Digit[0-9]$/.test(e.code) &&
+        opened[(Number(e.code.at(-1)) || 10) - 1]
+      ) {
+        e.preventDefault()
+        selectChat(opened[(Number(e.code.at(-1)) || 10) - 1])
+        return
+      }
+      if (!e.metaKey) return
+      if (isChat && folder && e.code === 'KeyP' && !e.shiftKey) {
+        e.preventDefault()
+        modal('quick')
+        return
+      }
+      if (isChat && active && e.code === 'KeyF' && !e.shiftKey) {
+        e.preventDefault()
+        window.dispatchEvent(new Event('jump'))
+        return
+      }
+      if (isChat && e.shiftKey && e.code === 'KeyT') {
+        e.preventDefault()
+        runCommand('reopen')
+        return
+      }
+      if (isChat && project && e.shiftKey && e.code === 'KeyP') {
+        e.preventDefault()
+        window.dispatchEvent(new Event('commands'))
+        return
+      }
+      if (isChat && project && e.shiftKey && e.code === 'KeyF') {
+        e.preventDefault()
+        runCommand('find')
+        return
+      }
+      switch (e.key) {
+        case 'n':
+          fresh()
+          break
+        case 'k':
+          modal('search')
+          break
+        case 'o':
+          open()
+          break
+        case 'b':
+          toggleSide()
+          break
+        case ',':
+          go('Settings')
+          break
+        default:
+          return
+      }
+      e.preventDefault()
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  })
+  async function send(options, onLocked, advance = false) {
+    if (pending) return
+    sendPending({ current, text: options.text })
+    try {
+      const chat = await call('send', { ...options, autoCompact: !!prefs.autoCompact })
+      composerChoices.current.delete(current)
+      addImages([])
+      setDraft('')
+      setMention([])
+      addRefs([])
+      setLibrary((prev) => ({ ...prev, chats: [chat, ...prev.chats.filter((c) => c.id !== chat.id)] }))
+      if (activeView.current === current) {
+        if (!advance) select(chat.id)
+        else {
+          const list = library.chats.filter((c) => !c.archived)
+          const next = id && list[list.findIndex((c) => c.id === id) + 1]
+          if (next) await switchTo(next.project, next)
+          else {
+            select(null)
+            bump((n) => n + 1)
+          }
+        }
+      }
+      fold((v) => v.filter((p) => p !== chat.project))
+      return true
+    } catch (e) {
+      if (e.message.startsWith('Sync models to refresh access')) modal('key')
+      else if (e.message.startsWith('Saved model locked.') && onLocked) onLocked(options.model)
+      else notice(e.message)
+      return false
+    } finally {
+      sendPending(null)
+    }
+  }
+  async function runCommand(name, messageId, target = active) {
+    try {
+      if (name === 'chat') {
+        if (project?.noFolder) return id ? fresh() : go('Chat')
+        const result = await call('command', 'chat', null, project.id)
+        openLibrary(result.library)
+        return
+      }
+      if (project?.noFolder && folderCommands.has(name))
+        return notice('Open a project folder to use this command.')
+      if (name === 'cd' && project?.noFolder) messageId = null
+      if (isProjectTool(name)) return folder ? modal(name) : notice('Open a project first.')
+      if (name === 'workflows') return project ? modal(name) : notice('Open a project first.')
+      if (['acp', 'claude'].includes(name)) return project ? modal(name) : notice('Open a project first.')
+      if (name === 'actions') return project ? modal('actions') : notice('Open a project first.')
+      if (name === 'preview') {
+        toggle(false)
+        setBeside(null)
+        server(messageId || terminalPicker.current?.server || '')
+        return modal('preview')
+      }
+      if (name === 'quote') {
+        const next = [drafts[current], quoteMessage(messageId)].filter(Boolean).join('\n\n')
+        if (next.length > 100000) return notice('Select a shorter passage to quote.')
+        setDraft(next)
+        bump((n) => n + 1)
+        return
+      }
+      if (name === 'external-draft') {
+        editing(await call('draftEditor', 'start', messageId ?? drafts[current] ?? ''))
+        return modal('external-draft')
+      }
+      if (name === 'open-app')
+        return await call('openApp', messageId.view.server, messageId.view.tool, target.id, messageId.id)
+      if (extraDialogs.includes(name)) {
+        if (name === 'gallery') view(messageId)
+        return modal(name)
+      }
+      if (['scrollbar', 'paste-summary', 'terminal-title'].includes(name)) {
+        const key = {
+          scrollbar: 'hideScroll',
+          'paste-summary': 'collapsePaste',
+          'terminal-title': 'terminalTitle',
+        }[name]
+        const value = !prefs[key]
+        setPrefs({ ...prefs, [key]: value })
+        return notice(name + ' · ' + ((name === 'scrollbar' ? !value : value) ? 'On' : 'Off'))
+      }
+      if (name === 'suspend') {
+        if (!dock) return notice('Open a terminal first.')
+        return window.dispatchEvent(new Event('terminalSuspend'))
+      }
+      if (name === 'restart-service') return notice((await call('restartService')) || 'Restart cancelled.')
+      if (name === 'logs') {
+        if (await call('saveLogs')) notice('Log saved.')
+        return
+      }
+      if (name === 'clear-log') {
+        await call('logs', 'clear')
+        return notice('Console cleared.')
+      }
+      if (name === 'window' || name === 'reopen-window')
+        return await call('newWindow', name === 'reopen-window')
+      if (name === 'delete') {
+        const next = await call('deleteChat', target.id)
+        if (next) setLibrary(next)
+        return
+      }
+      if (name === 'back' || name === 'forward') return travel(name === 'back' ? -1 : 1)
+      if (name === 'focus') return bump((n) => n + 1)
+      if (name === 'reload') {
+        const data = await call('reload')
+        setLibrary(data)
+        updateKeys(await call('keys'))
+        branch.refresh()
+        window.dispatchEvent(new Event('refreshProfiles'))
+        if (active && !session.busy)
+          dispatch({
+            method: 'history',
+            params: { threadId: id, turns: await call('history', id), replace: true },
+          })
+        return notice('Workspace refreshed.')
+      }
+      if (name === 'play') return modal('play')
+      if (name === 'settings-window') return await call('preferencesWindow')
+      if (name === 'performance') return setPrefs({ ...prefs, performance: !prefs.performance })
+      if (name === 'text') {
+        const modes = ['auto', 'precision', 'legibility', 'speed']
+        const render = modes[(modes.indexOf(prefs.render || 'auto') + 1) % modes.length]
+        setPrefs({ ...prefs, render })
+        return notice('Text rendering · ' + render)
+      }
+      if (name === 'editor') {
+        if (!inspected || !panelOpen) return notice('Open a project file first with ⌘P.')
+        return await call('editor', project.id, inspected)
+      }
+      if (name === 'unshare') {
+        await call('share', id, 'stop')
+        return notice('Sharing stopped.')
+      }
+      if (name === 'copy-id') {
+        await navigator.clipboard.writeText(id)
+        return notice('Chat ID copied.')
+      }
+      if (name === 'parent' || name === 'next-child' || name === 'previous-child') {
+        const root = active.parent || id
+        const rows = library.chats.filter((c) => c.parent === root && !c.archived)
+        const i = rows.findIndex((c) => c.id === id)
+        const next =
+          name === 'parent'
+            ? library.chats.find((c) => c.id === active.parent)
+            : rows[i === -1 ? 0 : (i + (name === 'next-child' ? 1 : -1) + rows.length) % rows.length]
+        return next ? selectChat(next) : notice('No related chat available.')
+      }
+      if (name === 'media' || name === 'artifacts') {
+        view(messageId)
+        return modal(name)
+      }
+      if (
+        (name === 'cd' && messageId === undefined) ||
+        [
+          'preferences',
+          'diagnostics',
+          'triage',
+          'inbox',
+          'closed',
+          'archived',
+          'children',
+          'worktrees',
+          'usage',
+          'wrapped',
+          'share',
+          'move',
+        ].includes(name)
+      )
+        return modal(name)
+      if (name === 'copy-prompt-link') {
+        await navigator.clipboard.writeText(promptLink(messageId))
+        return notice('Prompt link copied. Anyone with the link can read the text.')
+      }
+      if (name === 'prompt-preview') return previewLink(messageId)
+      if (name === 'import-t3') return project ? modal(name) : notice('Open a destination project first.')
+      if (name === 'repositories') return project ? modal(name) : notice('Open a project first.')
+      if (name === 'companion') return modal(name)
+      if (name === 'guests') return modal('guests')
+      if (name === 'views') return org.open({ filters: true })
+      if (name === 'project-defaults')
+        return project ? org.open({ project }) : notice('Open a project first.')
+      if (name === 'organize' && target) return org.open({ ids: [target.id] })
+      if (name === 'compare') return project ? modal('compare') : notice('Open a project first.')
+      if (name === 'beside') return alongside(!target || target.id === id ? besideChoices[0] : target)
+      if (name === 'pop-out' && target) return await call('popChat', target.id)
+      if (name === 'git') return project ? modal('git') : notice('Open a project first.')
+      if (name === 'new') return fresh()
+      if (name === 'search') return modal('search')
+      if (name === 'rename') return modal(active)
+      if (name === 'theme') return modal('theme')
+      if (name === 'terminal' || name === 'new-terminal') return launch.current(name === 'new-terminal')
+      if (name === 'login') return addKey()
+      if (['provider', 'quick', 'automations', 'branch'].includes(name)) return modal(name)
+      if (name === 'copy') {
+        await navigator.clipboard.writeText(await call('copyChat', target.id))
+        return notice('Conversation copied.')
+      }
+      if (name === 'path') {
+        await navigator.clipboard.writeText(project.root)
+        return notice('Project path copied.')
+      }
+      if (name === 'background') return fresh()
+      if (name === 'next' || name === 'previous') return stepTab(name === 'next' ? 1 : -1)
+      if (name === 'close') return closeTab(target)
+      if (name === 'child') {
+        const chat = library.chats.find((c) => c.id === messageId)
+        return chat ? selectChat(chat) : notice('Chat unavailable.')
+      }
+      if (name === 'unread' || name === 'previous-unread') {
+        const rows = library.chats.filter((c) => !c.archived),
+          i = rows.findIndex((c) => c.id === id)
+        const ordered = [...rows.slice(i + 1), ...rows.slice(0, i + 1)]
+        const chat = (name === 'unread' ? ordered : ordered.reverse()).find((c) => unread.includes(c.id))
+        return chat ? selectChat(chat) : notice('No unread replies.')
+      }
+      if (name === 'reopen') {
+        const list = closed
+        const chat = list
+          .slice()
+          .reverse()
+          .map((k) => library.chats.find((c) => c.id === k))
+          .find(Boolean)
+        if (!chat) return notice(name === 'unread' ? 'No unread replies.' : 'No recently closed chat.')
+        if (name === 'reopen') remember((list) => list.filter((k) => k !== chat.id))
+        return selectChat(chat)
+      }
+      if (name === 'import') {
+        const chat = await call('importChat', project.id)
+        if (chat) {
+          setLibrary(await call('library'))
+          select(chat.id)
+        }
+        return
+      }
+      if (name === 'title') {
+        const next = await call('rename', target.id, messageId)
+        setLibrary(next)
+        return
+      }
+      if (['diff', 'find'].includes(name)) {
+        setPanelMode(name === 'find' ? 'Search' : 'Changes')
+        return toggle(true)
+      }
+      if (name === 'export' || name === 'export-json') {
+        if (await call('exportChat', target.id, name === 'export-json')) notice('Conversation saved.')
+        return
+      }
+      const result = await call('command', name, target?.id, target?.project || project.id, messageId)
+      if (!result) return
+      setLibrary(result.library)
+      if (result.history) {
+        dispatch({
+          method: 'history',
+          params: { threadId: target.id, turns: result.history, replace: true },
+        })
+        if (result.restored) {
+          if (
+            (drafts[current]?.trim() && !['/undo', '/redo'].includes(drafts[current].trim())) ||
+            mentions[current]?.length ||
+            pictures[current]?.length ||
+            refs[current]?.length
+          ) {
+            const draft = {
+              text: drafts[current] || '',
+              tags: mentions[current] || [],
+              refs: refs[current] || [],
+              images: pictures[current] || [],
+            }
+            setSavedDrafts((rows) => ({ ...rows, [current]: [...(rows[current] || []).slice(-4), draft] }))
+            notice('Draft set aside. Use /pop to restore it.')
+          }
+          setMention([])
+          setDraft(result.restored.content[0].text)
+          addImages(result.restored.images || [])
+          addRefs(result.restored.refs || [])
+        } else if (result.redo) {
+          setDraft('')
+          addImages([])
+          addRefs([])
+        }
+        bump((n) => n + 1)
+      }
+      if (result.selected !== undefined) {
+        if (target?.id === id || name === 'fork' || name === 'side') select(result.selected)
+      } else openLibrary(result.library)
+      if (name === 'worktree') suggestActions({ project: result.library.current, kind: 'setup' })
+      if (result.message) notice(result.message)
+    } catch (e) {
+      notice(e.message)
+    }
+  }
+  const addKey = (changeAccount) => modal(changeAccount === true ? 'switch-account' : 'key')
+  const selectChat = (chat) => switchTo(chat.project, chat)
+  const isChat = page === 'Chat'
+  const panelOpen = folder && panel && isChat
+  const besideChoices = library.chats
+    .filter((c) => !c.archived && c.id !== id)
+    .sort(
+      (a, b) =>
+        Number(!!active?.comparison && b.comparison?.batch === active.comparison.batch) -
+        Number(!!active?.comparison && a.comparison?.batch === active.comparison.batch)
+    )
+  const beside = besideId && besideChoices.find((c) => c.id === besideId)
+  function alongside(chat) {
+    if (!chat) return notice('Open another chat first.')
+    toggle(false)
+    setBeside(chat.id)
+  }
+  const visibleSide = small ? drawer : sidebar
+  const toggleSide = () => (small ? pull(!drawer) : show(!sidebar))
+  useEffect(() => {
+    pull(false)
+    leaveTab()
+  }, [page, id, dialog, library.current])
+  const sideButton = (
+    <Icon title="Toggle sidebar (⌘B)" onClick={toggleSide}>
+      <PanelLeft />
+    </Icon>
+  )
+  return (
+    <div
+      className={'shell' + (prefs.motion ? '' : ' still')}
+      data-text={prefs.text}
+      data-render={prefs.render}
+      data-scroll={prefs.hideScroll ? 'hidden' : 'visible'}
+    >
+      {inSettings && (
+        <Settings
+          {...{ section, setSection, back, go, modal, browse, notice }}
+          {...{ library, project, org, forget, open, keys, addKey }}
+          {...{ appearance, prefs, setPrefs, shell, chooseShell }}
+          updateKeys={saveKeys}
+          useAccountModel={(key) => {
+            chooseModel(key)
+            setMarketChoice(key)
+            go('Chat')
+            bump((n) => n + 1)
+          }}
+          blocked={!!(dialog || org.dialog)}
+        />
+      )}
+      {!inSettings && drawer && small && (
+        <button className="drawerShade" aria-label="Close sidebar" onClick={() => pull(false)} />
+      )}
+      {!inSettings && visibleSide && (
+        <aside
+          className="side"
+          style={small ? undefined : { flexBasis: Math.min(org.width, innerWidth * 0.48) }}
+        >
+          {!small && <ResizeSide org={org} hide={() => show(false)} />}
+          <div className="traffic">
+            <Wordmark />
+            {sideButton}
+          </div>
+          <nav>
+            <button onClick={fresh}>
+              <SquarePen />
+              New chat<kbd>⌘N</kbd>
+            </button>
+            {folder && (
+              <button onClick={() => runCommand('chat')}>
+                <MessageSquare />
+                Chat without folder
+              </button>
+            )}
+            <button onClick={() => modal('search')}>
+              <Search />
+              Search<kbd>⌘K</kbd>
+            </button>
+            <button onClick={() => modal('inbox')}>
+              <Inbox />
+              Inbox{inbox.length ? <kbd>{inbox.length}</kbd> : null}
+            </button>
+            {remote.running && (
+              <button onClick={() => modal('companion')}>
+                <Smartphone />
+                Companion<kbd>{remote.clients.filter((c) => !c.approved).length || 'Live'}</kbd>
+              </button>
+            )}
+            {rooms.length > 0 && (
+              <button onClick={() => modal('guests')}>
+                <Users />
+                Guest Links<kbd>{rooms.reduce((sum, r) => sum + r.pending, 0) || rooms.length}</kbd>
+              </button>
+            )}
+            {folder && (
+              <button onClick={() => runCommand('project-tools')}>
+                <PanelsTopLeft />
+                Project tools
+              </button>
+            )}
+            <button className={page === 'Plugins' ? 'chosen' : ''} onClick={() => go('Plugins')}>
+              <Puzzle />
+              Plugins
+            </button>
+            <button
+              className={page === 'Marketplace' ? 'chosen' : ''}
+              aria-current={page === 'Marketplace' ? 'page' : undefined}
+              onClick={browse}
+            >
+              <Store />
+              Marketplace
+            </button>
+          </nav>
+          <div className="relative row sideTitle">
+            <span className="grow">Projects</span>
+            <Icon
+              title="Sidebar Views"
+              active={!!Object.values(org.view).some(Boolean)}
+              onClick={() => org.open({ filters: true })}
+            >
+              <SlidersHorizontal />
+            </Icon>
+            <Icon title="Add project" onClick={() => menu(!adding)}>
+              <FolderPlus />
+            </Icon>
+            {adding && (
+              <>
+                <div className="dismiss" onClick={() => menu(false)} />
+                <div className="menu projectsMenu">
+                  <button onClick={open}>
+                    <FolderOpen />
+                    Open folder
+                  </button>
+                  <button
+                    onClick={() => {
+                      menu(false)
+                      go('GitHub')
+                    }}
+                  >
+                    <GitHubIcon />
+                    Clone from GitHub
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+          <Folders
+            {...{ org, library, collapsed, fold, project, switchTo, open }}
+            active={isChat ? id : undefined}
+            renderChat={(chat) => (
+              <ChatRow
+                key={chat.id}
+                chat={chat}
+                session={sessions[chat.id]}
+                unread={unread.includes(chat.id)}
+                select={selectChat}
+                active={isChat && id === chat.id}
+                manage={modal}
+              />
+            )}
+          />
+          <nav className="bottomnav">
+            <button className={page === 'MCP servers' ? 'chosen' : ''} onClick={() => go('Settings')}>
+              <Gear />
+              Settings<kbd>⌘,</kbd>
+            </button>
+          </nav>
+        </aside>
+      )}
+      <main hidden={inSettings}>
+        <header className={'row ' + (visibleSide ? '' : 'noSide')}>
+          {!visibleSide && !inSettings && (
+            <>
+              <Wordmark />
+              {sideButton}
+            </>
+          )}
+          {!isChat && (
+            <Icon title="Back" onClick={back}>
+              <ChevronLeft />
+            </Icon>
+          )}
+          {isChat && (
+            <>
+              {trail.list.length > 1 && (
+                <div className="row historyButtons">
+                  <Icon title="Back in history" disabled={!trail.index} onClick={() => travel(-1)}>
+                    <ChevronLeft />
+                  </Icon>
+                  <Icon
+                    title="Forward in history"
+                    disabled={trail.index >= trail.list.length - 1}
+                    onClick={() => travel(1)}
+                  >
+                    <ChevronRight />
+                  </Icon>
+                </div>
+              )}
+              {parentChat && (
+                <button className="button" onClick={() => selectChat(parentChat)}>
+                  <ChevronLeft />
+                  Main chat
+                </button>
+              )}
+              {guest && (
+                <button title="Manage guest link" className="button" onClick={() => modal('guests')}>
+                  <Users />
+                  {guest.pending ? guest.pending + ' pending' : 'Sharing'}
+                </button>
+              )}
+              {active?.title && <b>{active.title}</b>}
+              {active && (
+                <Icon title="Chat options" onClick={() => modal(active)}>
+                  <Ellipsis />
+                </Icon>
+              )}
+            </>
+          )}
+          <span className="grow" />
+          {prefs.performance && <MonitorStats />}
+          {!small && <ThemeSwitch compact appearance={appearance} />}
+          {isChat && project && (
+            <Icon title="Commands (⇧⌘P)" onClick={() => window.dispatchEvent(new Event('commands'))}>
+              <Command />
+            </Icon>
+          )}
+          {isChat && folder && (
+            <>
+              <Icon title="Source Control" onClick={() => modal('git')}>
+                <GitPullRequest />
+              </Icon>
+              <Icon title="Build and run project" onClick={() => runCommand('actions')}>
+                <Play />
+              </Icon>
+              {!small && (
+                <Icon
+                  title="Website previews"
+                  active={!!live.page && !panelOpen && !beside}
+                  onClick={() => runCommand('preview')}
+                >
+                  <Globe />
+                </Icon>
+              )}
+              <Icon title="Terminal (⌃`)" active={dock} onClick={() => launch.current()}>
+                <SquareTerminal />
+              </Icon>
+              <button
+                className="openFinder"
+                onClick={() => call('reveal', project.id)}
+                title="Open in Finder"
+              >
+                <FolderOpen />
+                Open
+              </button>
+              <Icon title="Files and changes" active={panel} onClick={() => toggle(!panel)}>
+                <PanelRight />
+              </Icon>
+            </>
+          )}
+        </header>
+        {isChat && small && (
+          <div className="row slimTabs">
+            <button
+              className={!panelOpen ? 'chosen' : ''}
+              onClick={() => {
+                toggle(false)
+                showDock(false)
+              }}
+            >
+              Chat
+            </button>
+            {folder && (
+              <button
+                className={panel ? 'chosen' : ''}
+                onClick={() => {
+                  setPanelMode('Changes')
+                  toggle(true)
+                }}
+              >
+                Changes
+              </button>
+            )}
+            <button onClick={() => modal('tabs')}>Tabs · {opened.length}</button>
+            <button onClick={() => modal('shortcuts')}>More</button>
+          </div>
+        )}
+        {card && (
+          <div className="tabCard" style={{ top: card.top, left: card.left }}>
+            <strong>{card.chat.title}</strong>
+            <small>{library.projects.find((p) => p.id === card.chat.project)?.name}</small>
+            <small>
+              {library.projects.find((p) => !p.noFolder && p.id === card.chat.project)?.root}
+              {card.chat.cwd ? '/' + card.chat.cwd : ''}
+            </small>
+          </div>
+        )}
+        {isChat && !small && opened.length > 1 && (
+          <div className="row chatTabs scroll">
+            {opened.map((c) => (
+              <div className={'row terminalTab ' + (id === c.id ? 'chosen' : '')} key={c.id}>
+                <button
+                  aria-label={c.title}
+                  title={c.title}
+                  onMouseEnter={(e) => peekTab(e, c)}
+                  onMouseLeave={leaveTab}
+                  onMouseDown={leaveTab}
+                  onClick={() => selectChat(c)}
+                >
+                  {sessions[c.id]?.busy ? (
+                    <Spinner />
+                  ) : unread.includes(c.id) ? (
+                    <span className="dot" />
+                  ) : null}
+                  <span>{c.title}</span>
+                </button>
+                <Icon title={'Close tab · ' + c.title} onClick={() => closeTab(c)}>
+                  <X />
+                </Icon>
+              </div>
+            ))}
+            <Icon title="New chat" onClick={fresh}>
+              <Plus />
+            </Icon>
+          </div>
+        )}
+        <div className="mainRow">
+          {isChat && (
+            <Chat
+              key={current}
+              composerChoices={composerChoices}
+              greetingKey={ready ? greetingKey : null}
+              prefs={prefs}
+              stashed={savedDrafts[current] || []}
+              stash={(next) => setSavedDrafts((rows) => ({ ...rows, [current]: next }))}
+              project={project}
+              projects={library.projects}
+              chats={library.chats}
+              switchTo={switchTo}
+              open={open}
+              go={go}
+              active={active}
+              session={session}
+              historyLoading={loading}
+              send={send}
+              pending={pending?.current === current ? pending.text : null}
+              dispatch={dispatch}
+              models={models}
+              notice={notice}
+              draft={drafts[current] || ''}
+              setDraft={setDraft}
+              tags={mentions[current] || []}
+              setTags={setMention}
+              command={runCommand}
+              images={pictures[current] || []}
+              addImages={addImages}
+              shareFile={!!folder && shareFile}
+              inspected={panelOpen ? inspected : ''}
+              share={(value) => {
+                share(value)
+                if (value) toggle(true)
+              }}
+              refs={refs[current] || []}
+              addRefs={addRefs}
+              focus={focus}
+              addKey={addKey}
+              browse={browse}
+              defaults={org.data.projects?.[project?.id]}
+              preferred={preferred}
+              chooseModel={chooseModel}
+              branch={branch.data}
+            />
+          )}
+          {live.page && (
+            <PreviewPane
+              key={live.page.key}
+              page={live.page}
+              hidden={!isChat || !!panelOpen || !!beside || !!drawer}
+              options={() => runCommand('preview', live.page.url)}
+              close={live.close}
+              notice={notice}
+            />
+          )}
+          {isChat && beside && !panelOpen && (
+            <Companion
+              key={beside.id}
+              chat={beside}
+              choices={besideChoices}
+              session={sessions[beside.id]}
+              pick={setBeside}
+              close={() => setBeside(null)}
+              swap={() => {
+                setBeside(id)
+                selectChat(beside)
+              }}
+              notice={notice}
+              insert={(text) => {
+                setDraft(
+                  [
+                    drafts[current],
+                    text
+                      .split('\n')
+                      .map((line) => '> ' + line)
+                      .join('\n') + '\n\n',
+                  ]
+                    .filter(Boolean)
+                    .join('\n\n')
+                )
+                bump((n) => n + 1)
+                if (small) setBeside(null)
+              }}
+            />
+          )}
+          {panelOpen && (
+            <Inspector
+              key={project.id + panelMode}
+              thread={id}
+              project={project.id}
+              initialMode={panelMode}
+              targetFile={targetFile}
+              language={(location) => {
+                setLanguageTarget({ ...location, project: project.id })
+                modal('language')
+              }}
+              insert={(text) => {
+                setDraft([drafts[current], text].filter(Boolean).join('\n\n'))
+                bump((n) => n + 1)
+              }}
+              inspect={inspect}
+              close={() => toggle(false)}
+              attach={(f) => {
+                addRefs([...new Set([...(refs[current] || []), f])])
+                bump((n) => n + 1)
+              }}
+            />
+          )}
+          {page === 'GitHub' && <GitHub open={openLibrary} notice={notice} />}
+          {page === 'Plugins' && (
+            <Plugins
+              projectTools={() => runCommand('project-tools')}
+              insert={insertText}
+              extensions={() => modal('extensions')}
+              notice={notice}
+              usePlugin={(selection) => {
+                if (!project) {
+                  notice('Choose a chat before adding a tool.')
+                  return false
+                }
+                const list = [...(mentions[current] || [])]
+                for (const p of Array.isArray(selection) ? selection : [selection]) {
+                  const kind = p.kind || 'plugin'
+                  if (!list.some((t) => t.id === p.id && t.kind === kind))
+                    list.push({ name: p.name, id: p.id, kind, provider: p.provider })
+                }
+                setMention(list)
+                go('Chat')
+                bump((n) => n + 1)
+                return true
+              }}
+            />
+          )}
+          {page === 'Marketplace' && (
+            <ModelMarketplace
+              keys={keys}
+              addKey={addKey}
+              notice={notice}
+              useModel={(key) => {
+                chooseModel(key)
+                setMarketChoice(key)
+                go('Chat')
+                bump((n) => n + 1)
+              }}
+            />
+          )}
+          {page === 'MCP servers' && <Servers notice={notice} />}
+        </div>
+        <Dock
+          picker={terminalPicker}
+          onWeb={live.terminal}
+          command={runCommand}
+          titles={prefs.terminalTitle}
+          shell={shell}
+          chooseShell={chooseShell}
+          visible={!!folder && isChat && dock}
+          show={showDock}
+          project={folder?.id}
+          projects={library.projects}
+          launchRef={launch}
+          theme={appearance.mode + appearance.color}
+          notice={notice}
+        />
+      </main>
+      {extraDialogs.includes(dialog) && (
+        <Extra
+          slot={slot}
+          slots={slots}
+          library={library}
+          active={active}
+          sessions={sessions}
+          terminals={terminalPicker.current}
+          selectChat={selectChat}
+          key={dialog}
+          {...{ dialog, notice, prefs, setPrefs, modal, project, models, open, switchTo, runCommand }}
+          start={media}
+          projects={library.projects}
+          close={() => modal('')}
+          insert={(text) => {
+            write((prev) => ({
+              ...prev,
+              [current]: [prev[current]?.replace(/\/(dictate|scripts|scrap|machines)\s*$/, ''), text]
+                .filter(Boolean)
+                .join('\n'),
+            }))
+            modal('')
+            bump((n) => n + 1)
+          }}
+        />
+      )}
+      {dialog?.type === 'projectEvent' && dialog.project === project?.id && (
+        <Modal
+          title={dialog.kind === 'setup' ? 'Set Up Worktree' : 'Project Cleanup'}
+          close={() => modal('')}
+        >
+          <p>
+            {project.name} has project actions for this step. Review a command before it runs in Terminal.
+          </p>
+          {dialog.running.map((tab) => (
+            <button
+              className="row entry full left"
+              key={tab.id}
+              onClick={() => {
+                terminalPicker.current?.close(tab.id)
+                modal('')
+              }}
+            >
+              Stop {tab.name} and Close Terminal
+            </button>
+          ))}
+          {dialog.actions.map((row) => (
+            <button
+              key={row.id}
+              className="row entry full left"
+              onClick={() => {
+                modal('')
+                launch.current(true, row)
+              }}
+            >
+              <Play />
+              <span className="grow">
+                <b>{row.name}</b>
+                <small>
+                  {row.command} · {row.source}
+                </small>
+              </span>
+            </button>
+          ))}
+          <div className="row footer">
+            <button className="button" onClick={() => modal('')}>
+              Skip
+            </button>
+          </div>
+        </Modal>
+      )}
+      {folder && isProjectTool(dialog) && (
+        <ProjectHub
+          key={folder.id}
+          {...{ dialog, modal, models, preferred }}
+          project={folder}
+          open={selectChat}
+          openFile={navigateToFile}
+          languageTarget={languageTarget?.project === folder.id ? languageTarget : undefined}
+          insert={(text) => insertText(text)}
+          close={() => modal('')}
+        />
+      )}
+      {dialog === 'actions' && folder && (
+        <Launchers
+          project={project}
+          close={() => modal('')}
+          launch={(row) => (row.web ? live.start(row) : launch.current(true, row))}
+          preview={(url) => runCommand('preview', url)}
+        />
+      )}
+      {dialog === 'preview' && (
+        <LocalPreview
+          key={project?.id}
+          project={project}
+          initial={serverUrl}
+          live={live}
+          actions={() => modal('actions')}
+          close={() => modal('')}
+        />
+      )}
+      {dialog === 'workflows' && project && (
+        <Workflows
+          {...{ project, models, preferred }}
+          close={() => modal('')}
+          open={(chatId) => {
+            const chat = library.chats.find((c) => c.id === chatId)
+            if (chat) selectChat(chat)
+            else notice('Chat unavailable.')
+          }}
+        />
+      )}
+      {['acp', 'claude'].includes(dialog) && project && (
+        <ExternalAgent
+          initial={dialog}
+          {...{ project, active }}
+          draft={drafts[current] || ''}
+          close={() => modal('')}
+          done={({ library, chat }) => {
+            setLibrary(library)
+            select(chat.id)
+            modal('')
+            bump((n) => n + 1)
+          }}
+        />
+      )}
+      {dialog === 'external-draft' && (
+        <Modal
+          title="Edit draft"
+          close={() => {
+            call('draftEditor', 'cancel', editorId).catch(() => {})
+            modal('')
+          }}
+        >
+          <p>
+            Save your edits in the text editor, then bring the draft back here. Closing this dialog removes
+            the temporary file.
+          </p>
+          <div className="row footer">
+            <button
+              className="button primary"
+              onClick={async () => {
+                try {
+                  setDraft(await call('draftEditor', 'load', editorId))
+                  modal('')
+                  bump((n) => n + 1)
+                } catch (e) {
+                  notice(e.message)
+                }
+              }}
+            >
+              Load saved draft
+            </button>
+          </div>
+        </Modal>
+      )}
+      {dialog === 'play' && <Pairs close={() => modal('')} />}
+      {dialog === 'preferences' && (
+        <Preferences prefs={prefs} set={setPrefs} close={() => modal('')} notice={notice} />
+      )}
+      {dialog === 'wrapped' && <Recap close={() => modal('')} />}
+      {dialog === 'usage' && <Usage project={project} close={() => modal('')} />}
+      {dialog === 'diagnostics' && (
+        <Diagnostics triage={() => modal('triage')} close={() => modal('')} notice={notice} />
+      )}
+      {dialog === 'triage' && (
+        <Triage
+          close={() => modal('')}
+          notice={notice}
+          insert={(value) => {
+            const next = [drafts[current], value].filter(Boolean).join('\n\n')
+            if (next.length > 100000) return notice('Shorten the current draft first.')
+            setDraft(next)
+            go('Chat')
+            modal('')
+            bump((n) => n + 1)
+          }}
+        />
+      )}
+      {dialog === 'media' && (
+        <Gallery
+          generated={() => {
+            view(null)
+            modal('gallery')
+          }}
+          session={session}
+          images={pictures[current] || []}
+          start={media}
+          close={() => modal('')}
+        />
+      )}
+      {active && dialog === 'artifacts' && (
+        <Outputs
+          active={active}
+          session={session}
+          selected={media}
+          close={() => modal('')}
+          notice={notice}
+        />
+      )}
+      {linked && ready && !dialog && !org.dialog && (
+        <Modal title="Review Linked Prompt" close={() => previewLink('')}>
+          <p>Check this text before using it. Only the text will be added to your current draft.</p>
+          <textarea aria-label="Linked prompt" className="linkedPrompt" value={linked} rows={7} readOnly />
+          <div className="row footer">
+            <button className="button" onClick={() => previewLink('')}>
+              Cancel
+            </button>
+            <button
+              className="button primary"
+              onClick={() => {
+                go('Chat')
+                setDraft([drafts[current], linked].filter(Boolean).join('\n\n'))
+                previewLink('')
+                bump((n) => n + 1)
+              }}
+            >
+              Add to Draft
+            </button>
+          </div>
+        </Modal>
+      )}
+      {dialog === 'import-t3' && project && (
+        <T3Import
+          project={project}
+          close={() => modal('')}
+          done={(result) => {
+            setLibrary(result.library)
+            modal('')
+            const latest = result.chats.find((c) => !c.archived)
+            if (latest) {
+              select(latest.id)
+              go('Chat')
+            }
+            notice(
+              'Imported ' +
+                result.chats.length +
+                ' chats.' +
+                (result.skipped ? ' Skipped ' + result.skipped + ' empty or duplicate chats.' : '')
+            )
+          }}
+        />
+      )}
+      {dialog === 'companion' && (
+        <Pairing {...{ project, library, models, notice }} state={remote} close={() => modal('')} />
+      )}
+      {dialog === 'guests' && (
+        <GuestsDialog
+          {...{ active, rooms, library, notice }}
+          close={() => modal('')}
+          insert={(text) => {
+            setDraft([drafts[current], text].filter(Boolean).join('\n\n'))
+            bump((n) => n + 1)
+          }}
+          select={selectChat}
+        />
+      )}
+      {active && dialog === 'share' && <Share active={active} close={() => modal('')} notice={notice} />}
+      {active && dialog === 'cd' && (
+        <FolderDialog
+          project={project}
+          active={active}
+          close={() => modal('')}
+          done={(rel) => {
+            modal('')
+            runCommand('cd', rel)
+          }}
+        />
+      )}
+      {active && dialog === 'move' && (
+        <Modal title="Move chat to project" close={() => modal('')}>
+          {destinations.loading && <p>Checking worktrees…</p>}
+          {destinations.data?.some((row) => row.folder !== project.root) && (
+            <>
+              <p>
+                Move this chat and its history to a Git worktree. Existing checkpoints remain tied to the
+                original project.
+              </p>
+              {destinations.data
+                .filter((row) => row.folder !== project.root)
+                .map((row) => (
+                  <button
+                    className="row entry full left"
+                    title="Move with history"
+                    key={row.folder}
+                    onClick={async () => {
+                      try {
+                        const result = await call('moveToTree', active.id, row.folder)
+                        if (result) {
+                          setLibrary(result.library)
+                          setMention([])
+                          addRefs([])
+                          modal('')
+                        }
+                      } catch (e) {
+                        notice(e.message)
+                      }
+                    }}
+                  >
+                    <Folder />
+                    <span className="grow">
+                      {row.branch || 'Detached'}
+                      <small>{row.folder}</small>
+                    </span>
+                  </button>
+                ))}
+            </>
+          )}
+          {!destinations.loading && library.projects.some((p) => p.id !== project.id) && (
+            <p>Copy text to another project and archive the original with its undo history.</p>
+          )}
+          {library.projects
+            .filter((p) => !destinations.loading && p.id !== project.id)
+            .map((p) => (
+              <button
+                title="Copy text and archive original"
+                key={p.id}
+                className="entry row full left"
+                onClick={async () => {
+                  try {
+                    const chat = await call('transfer', active.id, p.id)
+                    if (chat) selectChat(chat)
+                  } catch (e) {
+                    notice(e.message)
+                  }
+                }}
+              >
+                <Folder />
+                <span className="grow">
+                  {p.name}
+                  <small>{p.noFolder ? 'Chat without a project' : p.root}</small>
+                </span>
+              </button>
+            ))}
+          <div className="row footer">
+            <button
+              className="button"
+              onClick={() => {
+                destinations.refresh()
+                call('library').then(setLibrary)
+              }}
+            >
+              Refresh
+            </button>
+            {folder && (
+              <button className="button" onClick={() => modal('worktrees')}>
+                Manage worktrees
+              </button>
+            )}
+            <button
+              className="button"
+              onClick={async () => {
+                const data = await call('destination')
+                if (data) setLibrary(data)
+              }}
+            >
+              Add folder…
+            </button>
+          </div>
+        </Modal>
+      )}
+      {dialog === 'compare' && project && (
+        <Compare
+          {...{ models, preferred, project, library, sessions }}
+          initial={drafts[current] || ''}
+          close={() => modal('')}
+          update={setLibrary}
+          open={(a, b) => {
+            if (b) alongside(b)
+            else setBeside(null)
+            selectChat(a)
+          }}
+        />
+      )}
+      {dialog === 'git' && folder && (
+        <SourceControl
+          key={project.id}
+          project={project}
+          close={() => modal('')}
+          repositories={() => modal('repositories')}
+          branches={() => modal('branch')}
+          changed={() => {
+            branch.refresh()
+            window.dispatchEvent(new Event('gitChanged'))
+          }}
+          insert={(text) => {
+            setDraft([drafts[current], text].filter(Boolean).join('\n\n'))
+            modal('')
+            bump((n) => n + 1)
+          }}
+        />
+      )}
+      {dialog === 'repositories' && folder && (
+        <Repositories key={project.id} project={project} close={() => modal('')} open={openLibrary} />
+      )}
+      {dialog === 'worktrees' && folder && (
+        <Worktrees
+          project={project}
+          close={() => modal('')}
+          open={openLibrary}
+          create={(name) => {
+            modal('')
+            runCommand('worktree', name)
+          }}
+        />
+      )}
+      {['closed', 'archived', 'inbox', 'children', 'tabs'].includes(dialog) && (
+        <HistoryList
+          kind={dialog}
+          rows={
+            dialog === 'tabs'
+              ? opened
+              : dialog === 'closed'
+                ? closed
+                    .toReversed()
+                    .map((k) => library.chats.find((c) => c.id === k))
+                    .filter(Boolean)
+                : dialog === 'archived'
+                  ? library.chats.filter((c) => c.archived)
+                  : dialog === 'children'
+                    ? library.chats.filter((c) => c.parent === (active?.parent || id) && c.parent)
+                    : inbox
+          }
+          sessions={sessions}
+          projects={library.projects}
+          mark={mark}
+          select={selectChat}
+          close={() => modal('')}
+        />
+      )}
+      {dialog === 'theme' && (
+        <Modal title="Appearance" close={() => modal('')}>
+          <Appearance appearance={appearance} />
+        </Modal>
+      )}
+      {dialog === 'search' && (
+        <SearchChats library={library} rows={org.data.rows} close={() => modal('')} select={selectChat} />
+      )}
+      {dialog === 'branch' && project && (
+        <Branches
+          project={project}
+          current={branch.data}
+          done={() => {
+            branch.refresh()
+            toggle(false)
+            openFile(null)
+            modal('')
+            notice('Branch updated.')
+          }}
+          close={() => modal('')}
+        />
+      )}
+      {dialog === 'automations' && project && (
+        <Automations
+          project={project.id}
+          models={models}
+          preferred={preferred}
+          close={() => modal('')}
+          open={(key) => runCommand('child', key)}
+        />
+      )}
+      {dialog === 'provider' && (
+        <Provider
+          keys={keys}
+          save={saveKeys}
+          choose={(key) => {
+            chooseModel(key)
+            window.dispatchEvent(new CustomEvent('chooseModel', { detail: key }))
+          }}
+          close={() => modal('')}
+        />
+      )}
+      {dialog === 'quick' && project && (
+        <QuickOpen project={project.id} close={() => modal('')} open={navigateToFile} />
+      )}
+      {(dialog === 'key' || dialog === 'switch-account') && (
+        <KeyDialog
+          switchAccount={dialog === 'switch-account'}
+          browse={page === 'Marketplace' ? undefined : browse}
+          close={() => modal('')}
+          done={(next) => {
+            saveKeys(next)
+            const key = next.some((k) => !k.base && k.id === preferred)
+              ? preferred
+              : next.find((k) => !k.base)?.id || ''
+            chooseModel(key)
+            window.dispatchEvent(new CustomEvent('chooseModel', { detail: key }))
+          }}
+        />
+      )}
+      {dialog?.id && (
+        <Modal title="Chat options" close={() => modal('')}>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault()
+              setLibrary(await call('rename', dialog.id, e.target.elements.title.value))
+              modal('')
+            }}
+          >
+            <label>
+              Title
+              <input required autoFocus name="title" defaultValue={dialog.title} />
+            </label>
+            <div className="chatActions">
+              {[
+                ['pin', dialog.pinned ? 'Unpin' : 'Pin', Pin],
+                ['organize', 'Organize Chat', Layers],
+                ['beside', 'Open Alongside', Columns2],
+                ['pop-out', 'Open in New Window', AppWindow],
+                ['delete', 'Delete permanently', Trash2],
+                ['archive', dialog.archived ? 'Restore' : 'Archive', Archive],
+                ['export', 'Export Markdown', Download],
+                ...(dialog.id === id
+                  ? [
+                      ['fork', 'Fork chat', GitFork],
+                      ['move', 'Move chat', Folder],
+                      ['guests', 'Guest Links', Users],
+                      ['share', 'Share locally', ArrowRight],
+                      ['artifacts', 'Artifacts', Download],
+                      ...(folder
+                        ? [
+                            ['undo', 'Undo turn', Undo2],
+                            ['redo', 'Redo turn', Redo2],
+                          ]
+                        : []),
+                    ]
+                  : []),
+              ].map(([name, label, Glyph]) => (
+                <button
+                  type="button"
+                  key={name}
+                  onClick={() => {
+                    modal('')
+                    runCommand(name, undefined, dialog)
+                  }}
+                >
+                  <Glyph />
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="row footer">
+              <button
+                className="button danger"
+                type="button"
+                onClick={async () => {
+                  try {
+                    const next = await call('hideChat', dialog.id)
+                    setLibrary(next)
+                    if (!next.chats.find((c) => c.id === id)) select(null)
+                    modal('')
+                  } catch (e) {
+                    notice(e.message)
+                  }
+                }}
+              >
+                <Trash2 />
+                Remove
+              </button>
+              <button className="button primary">
+                <Pencil />
+                Rename
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+      {org.dialog && <OrganizeDialog {...{ org, library, sessions, models }} />}
+      {org.undo && !toast && !dialog && !org.dialog && (
+        <div role="status" className="toast row">
+          {org.undo.description}
+          <button className="link" onClick={org.reset}>
+            Undo
+          </button>
+        </div>
+      )}
+      {!inSettings && tip && !toast && !dialog && !org.undo && !org.dialog && (
+        <div className="toast row">
+          <span>{tip[0]}</span>
+          <button
+            className="link"
+            onClick={() => {
+              modal(tip[1])
+              suggest(null)
+            }}
+          >
+            Open
+          </button>
+          <Icon title="Dismiss tip" onClick={() => suggest(null)}>
+            <X />
+          </Icon>
+        </div>
+      )}
+      {toast && (
+        <div className="toast row" role="alert">
+          {toast}
+          <Icon title="Dismiss" onClick={() => notice('')}>
+            <X />
+          </Icon>
+        </div>
+      )}
+    </div>
+  )
+}
+function PreferenceWindow() {
+  const [prefs, set] = usePreferences()
+  const [error, notice] = useState('')
+  useAppearance()
+  return (
+    <div className="shell detachedPreferences">
+      <Preferences {...{ prefs, set, notice }} close={() => window.close()} />
+      {error && (
+        <div className="toast" onClick={() => notice('')}>
+          {error}
+        </div>
+      )}
+    </div>
+  )
+}
+createRoot(document.getElementById('root')).render(
+  location.hash === '#workspace-preferences' ? <PreferenceWindow /> : <App />
+)

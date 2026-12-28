@@ -1,0 +1,84 @@
+.side {
+  position: relative;
+}
+.sideResize {
+  position: absolute;
+  right: -3px;
+  top: 52px;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 3;
+}
+.sideResize:hover,
+.sideResize:focus-visible {
+  background: var(--selected);
+}
+.viewChip {
+  background: var(--selected);
+  border-radius: 8px;
+  padding: 1px 5px 1px 9px;
+  margin: 0 12px 6px;
+  font-size: 12px;
+}
+.viewChip .grow {
+  justify-content: flex-start;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.bulkSelected .chatRow {
+  background: var(--selected);
+  box-shadow: inset 3px 0 var(--secondary);
+}
+.folder small {
+  font-size: 11px;
+  color: var(--faint);
+}
+.folder:hover small {
+  display: none;
+}
+.folder:focus-within .icon,
+.chatRow:focus-within .icon {
+  display: flex;
+}
+.groupPills {
+  flex-wrap: wrap;
+}
+.organizeGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 14px;
+}
+.organizeGrid label {
+  min-width: 0;
+}
+.organizeGrid select {
+  width: 100%;
+}
+.modal label.row:has(> input[type='checkbox']) {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.modal .organizeGrid > label {
+  margin: 12px 0 4px;
+}
+.modal :is(.linkedPrompt, textarea[aria-label='Comparison prompt'], .sc textarea) {
+  width: 100%;
+  padding: 10px 12px;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+}
+.answerField {
+  width: 100%;
+}
+.answerField button.row {
+  font-size: 12px;
+  margin-top: 6px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}

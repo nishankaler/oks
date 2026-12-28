@@ -1,0 +1,190 @@
+/* Let Chromium manage focus, type-ahead, form values and dismissal. Both
+   halves opt in so the menu renders in Studio's top layer on every platform. */
+select:not([multiple]),
+::picker(select) {
+  appearance: base-select;
+}
+select:not([multiple]) {
+  align-items: center;
+  cursor: pointer;
+  min-width: 0;
+}
+select:disabled {
+  cursor: default;
+  opacity: 0.52;
+}
+select:not(.picker, [multiple]) {
+  border: 1px solid var(--line);
+  background: var(--bg);
+  padding: 0 10px;
+  gap: 12px;
+  border-radius: 9px;
+  height: 36px;
+  font-size: 13px;
+}
+select:not(.picker, [multiple]):enabled:is(:hover, :open) {
+  border-color: var(--faint);
+}
+select::picker-icon {
+  content: '';
+  color: var(--secondary);
+  margin-left: auto;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translate(-2px, -2px) rotate(45deg);
+}
+.picker::picker-icon {
+  display: none;
+}
+.picker > button {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  overflow: hidden;
+}
+.picker > button:hover {
+  background: none;
+}
+
+::picker(select),
+.modelSuggestions {
+  box-sizing: border-box;
+  padding: 5px;
+  margin-block: 5px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--surface) 96%, var(--soft));
+  color: var(--fg);
+  box-shadow:
+    0 6px 24px light-dark(#00000017, #0004),
+    0 2px 5px #00000009;
+  min-width: max(176px, anchor-size(width));
+  max-width: min(440px, 90vw);
+  max-height: min(356px, 45vh);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  font:
+    400 13px/1.4 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  text-align: left;
+  text-transform: none;
+  white-space: normal;
+}
+.picker::picker(select) {
+  position-area: top span-right;
+  position-try-order: normal;
+  position-try-fallbacks:
+    flip-block,
+    flip-inline,
+    flip-block flip-inline;
+}
+.picker[aria-label='Model']::picker(select) {
+  min-width: max(244px, anchor-size(width));
+  position-area: top span-left;
+}
+.picker[aria-label='Model'] > button {
+  gap: 7px;
+}
+.picker[aria-label='Model'] > button .appIcon {
+  width: 18px;
+  height: 18px;
+}
+.picker[aria-label='Model'] option .appIcon {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
+.picker[aria-label='Model'] option > svg {
+  margin-inline: 3px;
+}
+select:not([multiple]) option,
+.modelSuggestions [role='option'] {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  min-height: 34px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  cursor: pointer;
+  outline: none;
+}
+select:not([multiple]) option:checked {
+  font-weight: 500;
+}
+select:not([multiple]) option:checked,
+select:not([multiple]) option:focus-visible,
+.modelSuggestions [aria-selected='true'] {
+  background: var(--hover);
+}
+select:not([multiple]) option:enabled:hover,
+select:not([multiple]) option:focus-visible,
+.modelSuggestions [role='option']:hover {
+  background: var(--selected);
+}
+select:not([multiple]) option:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+select:not([multiple]) option::checkmark {
+  content: '';
+  order: 1;
+  width: 12px;
+  height: 6px;
+  flex: none;
+  margin: -3px 1px 0 auto;
+  border: solid currentColor;
+  border-width: 0 0 1.75px 1.75px;
+  transform: rotate(-45deg);
+}
+.picker option svg {
+  width: 16px;
+  height: 16px;
+  color: var(--secondary);
+}
+.picker option small {
+  display: inline;
+  font-weight: 400;
+}
+.picker option[value='add'] {
+  margin-top: 11px;
+  position: relative;
+}
+.picker option[value='add']::before {
+  content: '';
+  position: absolute;
+  inset: -6px 6px auto;
+  border-top: 1px solid var(--border);
+}
+
+/* The editable Model ID field shares the picker surface with fixed choices. */
+input[aria-controls='providerModels'] {
+  anchor-name: --model-id;
+}
+.modelSuggestions {
+  position: fixed;
+  inset: auto;
+  position-anchor: --model-id;
+  position-area: bottom span-right;
+  position-try-fallbacks: flip-block;
+  position-try-order: most-height;
+  margin-inline: 0;
+  width: anchor-size(width);
+  max-height: min(236px, 36vh);
+}

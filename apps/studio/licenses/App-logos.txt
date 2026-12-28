@@ -1,0 +1,217 @@
+SVG Logos by Gil Barbara and contributors
+https://github.com/gilbarbara/logos
+CC0 1.0 · https://creativecommons.org/publicdomain/zero/1.0/
+
+Studio bundles the following icons from @iconify-json/logos 1.2.21
+
+airtable, asana-icon, atlassian, figma, github-icon, google-gmail-2020,
+google-calendar-2020, google-drive-2020, hubspot (symbol only), linear-icon,
+notion-icon, slack-icon, supabase-icon, vercel-icon, zoom-icon.
+
+The names and logos identify the respective services. Trademarks belong
+to their respective owners.
+
+Marketplace artwork
+
+The additional SVG Logos artwork is from the CC0 collection above, pinned to
+https://github.com/gilbarbara/logos/tree/875d71c5a8e4aa90a33f8b3ea15b8945de9cc183/logos
+Each line maps the bundled file to its original file.
+
+adobe.svg → adobe-icon.svg
+adobe-photoshop.svg → adobe-photoshop.svg
+amplitude.svg → amplitude-icon.svg
+android.svg → android-icon.svg
+angular.svg → angular-icon.svg
+anthropic.svg → anthropic-icon.svg
+apple.svg → apple.svg
+apple-app-store.svg → apple-app-store.svg
+appwrite.svg → appwrite-icon.svg
+auth0.svg → auth0-icon.svg
+aws.svg → aws.svg
+aws-amplify.svg → aws-amplify.svg
+box.svg → box.svg
+buildkite.svg → buildkite-icon.svg
+c-sharp.svg → c-sharp.svg
+chrome.svg → chrome.svg
+circleci.svg → circleci.svg
+claude.svg → claude-icon.svg
+claude-code.svg → claude-code.svg
+clickhouse.svg → clickhouse-icon.svg
+clickup.svg → clickup-icon.svg
+cloudflare.svg → cloudflare-icon.svg
+cloudflare-workers.svg → cloudflare-workers-icon.svg
+cloudinary.svg → cloudinary-icon.svg
+coderabbit.svg → coderabbit-icon.svg
+codex.svg → codex.svg
+cypress.svg → cypress-icon.svg
+databricks.svg → databricks-icon.svg
+datadog.svg → datadog-icon.svg
+discord.svg → discord-icon.svg
+django.svg → django-icon.svg
+docker.svg → docker-icon.svg
+dropbox.svg → dropbox.svg
+duckdb.svg → duckdb-icon.svg
+dynatrace.svg → dynatrace-icon.svg
+elasticsearch.svg → elasticsearch.svg
+exa.svg → exa-icon.svg
+expo.svg → expo-icon.svg
+facebook.svg → facebook.svg
+fastly.svg → fastly.svg
+firebase.svg → firebase-icon.svg
+firecrawl.svg → firecrawl-icon.svg
+git.svg → git-icon.svg
+gitkraken.svg → gitkraken.svg
+gitlab.svg → gitlab-icon.svg
+go.svg → go.svg
+google.svg → google-icon.svg
+google-ads.svg → google-ads.svg
+google-analytics.svg → google-analytics.svg
+google-cloud.svg → google-cloud.svg
+google-gemini.svg → google-gemini-icon.svg
+grafana.svg → grafana.svg
+harness.svg → harness-icon.svg
+higgsfield.svg → higgsfield-icon.svg
+hotjar.svg → hotjar-icon.svg
+hugging-face.svg → hugging-face-icon.svg
+instagram.svg → instagram-icon.svg
+intercom.svg → intercom-icon.svg
+java.svg → java.svg
+javascript.svg → javascript.svg
+jfrog.svg → jfrog.svg
+kotlin.svg → kotlin-icon.svg
+kubernetes.svg → kubernetes.svg
+langfuse.svg → langfuse-icon.svg
+laravel.svg → laravel.svg
+launchdarkly.svg → launchdarkly-icon.svg
+linkedin.svg → linkedin-icon.svg
+looker.svg → looker-icon.svg
+lovable.svg → lovable-icon.svg
+lua.svg → lua.svg
+mapbox.svg → mapbox-icon.svg
+mcp.svg → model-context-protocol-icon.svg
+mem0.svg → mem0-icon.svg
+microsoft.svg → microsoft-icon.svg
+microsoft-azure.svg → microsoft-azure.svg
+microsoft-onedrive.svg → microsoft-onedrive.svg
+microsoft-teams.svg → microsoft-teams.svg
+miro.svg → miro-icon.svg
+mixpanel.svg → mixpanel.svg
+monday.svg → monday-icon.svg
+mongodb.svg → mongodb-icon.svg
+mysql.svg → mysql-icon.svg
+neon.svg → neon-icon.svg
+netlify.svg → netlify-icon.svg
+new-relic.svg → new-relic-icon.svg
+nodejs.svg → nodejs-icon.svg
+nvidia.svg → nvidia.svg
+obsidian.svg → obsidian-icon.svg
+openai.svg → openai-icon.svg
+opensearch.svg → opensearch-icon.svg
+oracle.svg → oracle.svg
+pagerduty.svg → pagerduty-icon.svg
+paypal.svg → paypal.svg
+php.svg → php.svg
+pinecone.svg → pinecone-icon.svg
+planetscale.svg → planetscale.svg
+playwright.svg → playwright.svg
+postgresql.svg → postgresql.svg
+posthog.svg → posthog-icon.svg
+postman.svg → postman-icon.svg
+prisma.svg → prisma.svg
+python.svg → python.svg
+qdrant.svg → qdrant-icon.svg
+qodo.svg → qodo-icon.svg
+railway.svg → railway.svg
+redis.svg → redis.svg
+resend.svg → resend-icon.svg
+ruby.svg → ruby.svg
+rust.svg → rust.svg
+salesforce.svg → salesforce.svg
+sanity.svg → sanity.svg
+sentry.svg → sentry-icon.svg
+shopify.svg → shopify.svg
+signoz.svg → signoz.svg
+snowflake.svg → snowflake-icon.svg
+sonarqube.svg → sonarqube.svg
+sourcegraph.svg → sourcegraph.svg
+spotify.svg → spotify-icon.svg
+sqlite.svg → sqlite.svg
+stripe.svg → stripe.svg
+swift.svg → swift.svg
+tavily.svg → tavily.svg
+telegram.svg → telegram.svg
+temporal.svg → temporal-icon.svg
+terraform.svg → terraform-icon.svg
+tiktok.svg → tiktok-icon.svg
+twilio.svg → twilio-icon.svg
+typescript.svg → typescript-icon.svg
+unity.svg → unity.svg
+vue.svg → vue.svg
+webdriverio.svg → webdriverio-icon.svg
+wix.svg → wix.svg
+wordpress.svg → wordpress-icon.svg
+workos.svg → workos-icon.svg
+xcode.svg → xcode.svg
+youtube.svg → youtube-icon.svg
+zapier.svg → zapier.svg
+zendesk.svg → zendesk-icon.svg
+
+The following publisher icons are the display artwork for their respective
+plugin entries in the public OpenAI plugins repository. Their names, marks
+and artwork belong to the respective owners. They identify the plugins and
+do not imply endorsement. The CC0 notice above covers SVG Logos only.
+
+https://github.com/openai/plugins/tree/e9ae26d8afef9899c8e7cf6b3d50b1755d337cf3/plugins
+
+atlassian-rovo.png → plugins/atlassian-rovo/assets/logo.png
+boltz-api-cli.png → plugins/boltz-api-cli/assets/app-icon.png
+build-ios-apps.png → plugins/build-ios-apps/assets/app-icon.png
+build-ios-apps.png → plugins/build-macos-apps/assets/app-icon.png
+build-web-apps.png → plugins/build-web-apps/assets/app-icon.png
+build-web-data-visualization.svg → plugins/build-web-data-visualization/assets/app-icon.svg
+canva.png → plugins/canva/assets/logo.png
+chatcut.png → plugins/chatcut/.codex-plugin/assets/logo.png
+creative-production.svg → plugins/creative-production/assets/composerIcon.svg
+data-analytics.svg → plugins/data-analytics/assets/datascience-small.svg
+defense-factory.svg → plugins/defense-factory/assets/defense-factory.svg
+game-studio.png → plugins/game-studio/assets/app-icon.png
+granola.png → plugins/granola/assets/logo.png
+hyperframes.png → plugins/hyperframes/assets/logo.png
+life-science-research.png → plugins/life-science-research/assets/app-icon.png
+magicpath.png → plugins/magicpath/assets/magicpath.png
+mixpanel-headless.png → plugins/mixpanel-headless/assets/logo.png
+monday-com.png → plugins/monday-com/assets/logo.png
+ngs-analysis.png → plugins/ngs-analysis/assets/app-icon.png
+openai-ads-conversions.svg → plugins/openai-ads-conversions/assets/icon.svg
+openai-developers.png → plugins/openai-developers/assets/logo.png
+outlook-email.png → plugins/outlook-calendar/assets/logo.png
+outlook-email.png → plugins/outlook-email/assets/logo.png
+plugin-eval.svg → plugins/plugin-eval/assets/plugin-eval.svg
+product-design.svg → plugins/product-design/assets/composerIcon.svg
+public-equity-investing.svg → plugins/public-equity-investing/assets/composerIcon.svg
+remotion.png → plugins/remotion/.codex-plugin/assets/logo.png
+sharepoint.png → plugins/sharepoint/assets/logo.png
+sofa.png → plugins/sofa/assets/icon.png
+superpowers.png → plugins/superpowers/.codex-plugin/assets/logo.png
+teams.png → plugins/teams/assets/logo.png
+test-android-apps.png → plugins/test-android-apps/assets/app-icon.png
+twilio-developer-kit.svg → plugins/twilio-developer-kit/assets/logo.svg
+zotero.png → plugins/zotero/assets/icon.png
+
+Service icons from provider websites, used to identify their connections
+https://exa.ai/icon.svg
+https://www.firecrawl.dev/favicon.png (embedded in SVG)
+https://parallel.ai/icon.svg
+https://www.tavily.com/icon.svg
+https://www.tinyfish.ai/favicon-for-app/icon0.svg
+
+Plugin artwork from official project sites
+https://t3.codes/apple-touch-icon.png
+https://opencode.ai/favicon-96x96-v3.png
+https://nitro-ui.com/icon.svg
+https://bun.com/logo.svg
+https://effect.website/favicon.svg
+https://ai-sdk.dev/icon.svg
+https://opentui.com/favicon.svg
+https://git-scm.com/images/logos/downloads/Git-Icon-1788C.svg
+Git logo by Jason Long, CC BY 3.0 https://creativecommons.org/licenses/by/3.0/

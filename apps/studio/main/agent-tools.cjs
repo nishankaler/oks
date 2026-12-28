@@ -1,0 +1,266 @@
+const { providers } = require('./shared/apps.cjs')
+const { Ajv } = require(process.versions.electron ? '../build/ai-sdk.cjs' : './ai-sdk.mjs')
+const ajv = new Ajv({ ownProperties: true })
+const validators = new WeakMap()
+
+const str = { type: 'string' }
+const bool = { type: 'boolean' }
+const num = { type: 'integer' }
+const obj = { type: 'object' }
+const array = (items) => ({ type: 'array', items })
+const choice = (...values) => ({ type: 'string', enum: values })
+const fields = (properties, required = []) => ({ type: 'object', properties, required })
+const tool = (name, description, properties = {}, required) => ({
+  name,
+  description,
+  inputSchema: fields(properties, required),
+})
+const query = { query: str }
+const file = { path: str }
+const id = { id: str }
+const ask = { question: str, options: array(str), multiple: bool }
+const edit = { ...file, before: str, after: str }
+const point = { x: num, y: num, toX: num, toY: num, count: num }
+const connected = { server: str, tool: str, arguments: obj }
+
+const project = [
+  tool('list', 'List a project directory. Defaults to the root.', file),
+  tool('read', 'Read a text file at an optional character offset.', { ...file, offset: num }, ['path']),
+  tool('find', 'Find files by name.', query),
+  tool('glob', 'Match paths with a glob.', { pattern: str }, ['pattern']),
+  tool('grep', 'Search file contents.', { ...query, regex: bool }, ['query']),
+  tool('diff', 'Git diff for a path or status when omitted.', file),
+  tool('symbols', 'List symbols in a file.', file, ['path']),
+  tool('format', 'Check formatting. Set check to false to apply in edit mode.', { ...file, check: bool }, [
+    'path',
+  ]),
+  tool('compute', 'Run pure JavaScript with input. Return a value.', { source: str, input: {} }, [
+    'source',
+  ]),
+  tool(
+    'tasks',
+    'Replace the public task list for multistep work.',
+    {
+      entries: array(
+        fields({ content: str, status: choice('pending', 'in_progress', 'completed') }, [
+          'content',
+          'status',
+        ])
+      ),
+    },
+    ['entries']
+  ),
+]
+const interactive = [
+  tool('question', 'Ask only when needed. Use questions for a group. Never ask for secrets.', {
+    ...ask,
+    questions: array(fields(ask, ['question'])),
+  }),
+  tool(
+    'delegate',
+    'Request independent read-only research. Supply id to continue.',
+    {
+      agent: choice('explore', 'review', 'general'),
+      prompt: str,
+      id: str,
+      background: bool,
+    },
+    ['prompt']
+  ),
+  tool('research', 'Check a research chat.', { ...id, action: choice('status', 'wait', 'cancel') }, ['id']),
+  tool(
+    'orchestrate',
+    'JavaScript returning up to three {agent,prompt} assignments. Optional combine receives results as input.',
+    {
+      source: str,
+      input: {},
+      combine: str,
+    },
+    ['source']
+  ),
+  tool('sessions', 'Search previous project chats.', query, ['query']),
+  tool('session', 'Read recent messages from another project chat.', id, ['id']),
+  tool('skill', 'List skills or load by id.', id),
+  tool(
+    'cd',
+    'Change the working folder starting with the next user message. Null resets it.',
+    { path: { type: ['string', 'null'] } },
+    ['path']
+  ),
+  tool('models', 'List connected models.', { ...query, provider: str, offset: num, limit: num }),
+  tool('rename', 'Rename this chat or another project chat by id.', { ...id, title: str }, ['title']),
+  tool(
+    'artifact',
+    'Manage local text bundles. Provide a map of filenames to text or a directory. Delete only by request.',
+    {
+      action: choice('create', 'list', 'read', 'update', 'delete'),
+      ...id,
+      title: str,
+      files: obj,
+      directory: str,
+      entry: str,
+      ...file,
+      offset: num,
+    }
+  ),
+]
+const writable = [
+  tool('replace', 'Replace unique exact text in a file.', edit, ['path', 'before', 'after']),
+  tool('create', 'Write a new text file.', { ...file, content: str }, ['path', 'content']),
+  tool('patch', 'Apply up to ten file edits, a unified diff, or rename from one path to another.', {
+    edits: array(
+      fields({ studio: choice('replace', 'create'), ...edit, content: str }, ['studio', 'path'])
+    ),
+    unified: str,
+    from: str,
+    to: str,
+  }),
+  tool(
+    'run',
+    'Run an executable with its arguments. Background only on request, without checkpoints.',
+    {
+      argv: array(str),
+      background: bool,
+    },
+    ['argv']
+  ),
+  tool('job', 'Manage a background command.', { ...id, action: choice('status', 'wait', 'cancel') }, [
+    'id',
+    'action',
+  ]),
+  tool('message', 'Send a prompt to another project chat.', { ...id, text: str }, ['id', 'text']),
+  tool('interrupt', 'Stop another running project chat.', id, ['id']),
+  tool(
+    'move',
+    'Move a chat to an absolute worktree path. Moving this chat ends the turn.',
+    { ...id, folder: str },
+    ['folder']
+  ),
+  tool(
+    'worktrees',
+    'Manage Git worktrees.',
+    { action: choice('list', 'create', 'remove'), branch: str, folder: str },
+    ['action']
+  ),
+  tool(
+    'automation',
+    'Schedule read-only checks on request. Supply an ISO start time with timezone.',
+    {
+      action: choice('list', 'create', 'update', 'pause', 'resume', 'remove'),
+      ...id,
+      name: str,
+      prompt: str,
+      start: str,
+      frequency: choice('once', 'hourly', 'daily', 'weekly'),
+    },
+    ['action']
+  ),
+  tool('extension', 'List local commands or invoke one.', { ...id, command: str, input: {} }),
+  tool('machine', 'List paired Macs or use remote command, copy, move or forwarding arguments.', {
+    ...id,
+    args: array(str),
+  }),
+  tool('mediaModels', 'List direct media providers.'),
+  tool(
+    'generate',
+    'Generate media only on explicit request. Use a direct provider id.',
+    {
+      kind: choice('image', 'video'),
+      provider: str,
+      model: str,
+      prompt: str,
+    },
+    ['kind', 'provider', 'model', 'prompt']
+  ),
+  tool(
+    'connect',
+    'Request app access. Studio handles approval and sign-in.',
+    { app: choice(...Object.keys(providers)) },
+    ['app']
+  ),
+]
+const discover = tool(
+  'tools',
+  'Discover selected tools. Query by server or name for argument schemas.',
+  query
+)
+const connections = [
+  tool('app', 'Call a selected app. Discover its schema with tools first.', connected, ['server', 'tool']),
+  tool('mcp', 'Call a selected MCP tool. Discover its schema with tools first.', connected, [
+    'server',
+    'tool',
+  ]),
+  tool('events', 'List recent events for a selected connection.', { server: str }, ['server']),
+]
+const web = tool('websearch', 'Search the web. Cite sources.', query, ['query'])
+const browser = tool(
+  'browser',
+  'Use the selected browser. Inspect for current control refs.',
+  {
+    action: str,
+    tab: num,
+    url: str,
+    newTab: bool,
+    device: str,
+    ref: str,
+    selector: str,
+    text: str,
+    key: str,
+    direction: str,
+    ...point,
+  },
+  ['action']
+)
+const computer = tool(
+  'computer',
+  'Control the Mac using current refs, windows or display coordinates.',
+  {
+    action: str,
+    app: str,
+    menu: str,
+    ref: str,
+    path: str,
+    label: str,
+    text: str,
+    key: str,
+    modifiers: array(str),
+    window: num,
+    display: num,
+    region: fields({ x: num, y: num, width: num, height: num }),
+    button: str,
+    ...point,
+    toDisplay: num,
+    deltaX: num,
+    deltaY: num,
+    percent: num,
+    axis: str,
+  },
+  ['action']
+)
+
+// Filter the wire catalog as well as checking permissions at execution time.
+// Rebuild the selection after connect, which can add tools during this reply.
+function agentTools(mode, child, tags) {
+  if (child) return project
+  const tools = [...project, ...interactive]
+  if (tags.some((t) => t.kind === 'connection')) {
+    tools.push(discover)
+    if (mode !== 'read') tools.push(...connections)
+  }
+  if (mode === 'read') return tools
+  tools.push(...writable)
+  if (tags.some((t) => t.kind === 'web')) tools.push(web)
+  const enabled = tags.filter((t) => t.kind === 'builtin').map((t) => t.id)
+  if (enabled.includes('computer')) tools.push(computer)
+  if (enabled.includes('browser') || enabled.includes('computer')) tools.push(browser)
+  return tools
+}
+function validateCall(tools, { name, input }) {
+  const definition = tools.find((tool) => tool.name === name)
+  if (!definition) throw Error('This tool is unavailable in the current chat.')
+  if (!validators.has(definition)) validators.set(definition, ajv.compile(definition.inputSchema))
+  const validate = validators.get(definition)
+  if (!validate(input) || Object.hasOwn(input, 'studio'))
+    throw Error('Check the arguments for ' + name + '. ' + ajv.errorsText(validate.errors))
+}
+module.exports = { agentTools, validateCall }

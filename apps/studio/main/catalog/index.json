@@ -1,0 +1,218 @@
+[
+  {
+    "id": "t3-contribution-triage",
+    "name": "Contribution triage",
+    "summary": "Check pull requests against T3’s contribution policy.",
+    "source": "T3 Code",
+    "category": "Skill",
+    "requires": "T3 repository and GitHub CLI. Review proposed actions before closing a PR."
+  },
+  {
+    "id": "t3-launch-video",
+    "name": "Launch video",
+    "summary": "Plan, stage and render a short T3 feature demo.",
+    "source": "T3 Code",
+    "category": "Skill",
+    "requires": "T3 checkout with .agents/skills/launch-video scripts, assets and rendering dependencies."
+  },
+  {
+    "id": "t3-record-feature-clip",
+    "name": "Record a feature clip",
+    "summary": "Capture a short demo for a pull request or changelog.",
+    "source": "T3 Code",
+    "category": "Skill",
+    "requires": "T3 checkout and its recording tools."
+  },
+  {
+    "id": "t3-test-t3-app",
+    "name": "Test T3 desktop",
+    "summary": "Exercise T3 web and desktop builds with isolated fixtures.",
+    "source": "T3 Code",
+    "category": "Skill",
+    "requires": "T3 development checkout and Browser panel."
+  },
+  {
+    "id": "t3-test-t3-mobile",
+    "name": "Test T3 mobile",
+    "summary": "Test iOS and Android builds through the T3 Device panel.",
+    "source": "T3 Code",
+    "category": "Skill",
+    "requires": "T3 checkout with pairing script, Device panel and AgentDevice."
+  },
+  {
+    "id": "t3-nitro-ui",
+    "name": "Nitro UI",
+    "summary": "Locate SDK documentation and configure native builds.",
+    "source": "T3 Code",
+    "category": "Skill",
+    "requires": "Nitro UI project with the SDK installed."
+  },
+  {
+    "id": "t3-nitro-ui-native-code",
+    "name": "Nitro native modules",
+    "summary": "Build app-specific iOS and Android modules and views.",
+    "source": "T3 Code",
+    "category": "Skill",
+    "requires": "Nitro UI project with the SDK installed."
+  },
+  {
+    "id": "t3-nitro-ui-performance",
+    "name": "Nitro UI performance",
+    "summary": "Review rendering and interaction performance.",
+    "source": "T3 Code",
+    "category": "Skill",
+    "requires": "Nitro UI project with the SDK installed."
+  },
+  {
+    "id": "t3-nitro-ui-upgrade",
+    "name": "Upgrade Nitro UI",
+    "summary": "Check native migrations after an SDK upgrade.",
+    "source": "T3 Code",
+    "category": "Skill",
+    "requires": "Nitro UI project with the SDK installed."
+  },
+  {
+    "id": "t3-t3-workflows",
+    "name": "T3 workflows",
+    "summary": "Write, run and debug durable TypeScript workflows.",
+    "source": "T3 Code",
+    "category": "Skill",
+    "requires": "T3 Code with workflow support."
+  },
+  {
+    "id": "oc-ai-deps",
+    "name": "AI SDK updates",
+    "summary": "Report available minor and patch releases without changing dependencies.",
+    "source": "OpenCode",
+    "category": "Command",
+    "requires": "JavaScript project with AI SDK dependencies."
+  },
+  {
+    "id": "oc-commit",
+    "name": "Prepare a commit",
+    "summary": "Review staged and unstaged changes and draft a conventional commit.",
+    "source": "OpenCode",
+    "category": "Command",
+    "requires": "Git repository."
+  },
+  {
+    "id": "oc-issues",
+    "name": "Find related issues",
+    "summary": "Look for matching symptoms and existing GitHub reports.",
+    "source": "OpenCode",
+    "category": "Command",
+    "requires": "GitHub CLI."
+  },
+  {
+    "id": "oc-learn",
+    "name": "Capture project knowledge",
+    "summary": "Record non-obvious lessons in the nearest AGENTS.md.",
+    "source": "OpenCode",
+    "category": "Command",
+    "requires": "A project with local instructions."
+  },
+  {
+    "id": "oc-rmslop",
+    "name": "Clean up a diff",
+    "summary": "Remove redundant comments and inconsistent code from a branch.",
+    "source": "OpenCode",
+    "category": "Command",
+    "requires": "Git repository with a base branch."
+  },
+  {
+    "id": "oc-spellcheck",
+    "name": "Proofread Markdown",
+    "summary": "Check spelling and grammar in unstaged Markdown changes.",
+    "source": "OpenCode",
+    "category": "Command",
+    "requires": "Git repository."
+  },
+  {
+    "id": "oc-translate",
+    "name": "Translate changes",
+    "summary": "Localize changed UI strings and documentation while preserving code.",
+    "source": "OpenCode",
+    "category": "Command",
+    "requires": "Git project with multiple locales."
+  },
+  {
+    "id": "oc-effect",
+    "name": "Effect v4",
+    "summary": "Apply OpenCode’s TypeScript and Effect conventions.",
+    "source": "OpenCode",
+    "category": "Skill",
+    "requires": "Effect v4 project."
+  },
+  {
+    "id": "oc-focus-states",
+    "name": "Keyboard focus",
+    "summary": "Review focus indicators and movement in web interfaces.",
+    "source": "OpenCode",
+    "category": "Skill",
+    "requires": "Web UI project."
+  },
+  {
+    "id": "oc-opencode-dev",
+    "name": "Run OpenCode locally",
+    "summary": "Debug the OpenCode CLI, terminal interface and server.",
+    "source": "OpenCode",
+    "category": "Skill",
+    "requires": "OpenCode development checkout."
+  },
+  {
+    "id": "oc-pull-request",
+    "name": "Pull request",
+    "summary": "Prepare and review GitHub pull requests using OpenCode conventions.",
+    "source": "OpenCode",
+    "category": "Skill",
+    "requires": "GitHub CLI and an OpenCode checkout."
+  },
+  {
+    "id": "oc-rtl-aware-development",
+    "name": "Right-to-left layouts",
+    "summary": "Check layout direction, alignment and mirrored controls.",
+    "source": "OpenCode",
+    "category": "Skill",
+    "requires": "OpenCode desktop checkout for repository-specific checks."
+  },
+  {
+    "id": "oc-tui-tests",
+    "name": "Test terminal interfaces",
+    "summary": "Write and debug OpenTUI rendering tests.",
+    "source": "OpenCode",
+    "category": "Skill",
+    "requires": "OpenTUI test environment."
+  },
+  {
+    "id": "oc-unit-tests",
+    "name": "Bun unit tests",
+    "summary": "Design fast, deterministic TypeScript tests and diagnose flakes.",
+    "source": "OpenCode",
+    "category": "Skill",
+    "requires": "Bun test runner."
+  },
+  {
+    "id": "oc-rune-ui",
+    "name": "Rune UI",
+    "summary": "Write native UI outlines for the OpenCode desktop renderer.",
+    "source": "OpenCode",
+    "category": "Skill",
+    "requires": "OpenCode Desktop to render the output."
+  },
+  {
+    "id": "oc-guide",
+    "name": "OpenCode guide",
+    "summary": "Find the right documentation for OpenCode features and configuration.",
+    "source": "OpenCode",
+    "category": "Skill",
+    "requires": "Access to OpenCode documentation."
+  },
+  {
+    "id": "oc-report",
+    "name": "Report an OpenCode bug",
+    "summary": "Prepare reproduction steps and a redacted issue draft.",
+    "source": "OpenCode",
+    "category": "Skill",
+    "requires": "OpenCode installation. Review diagnostics before sharing."
+  }
+]

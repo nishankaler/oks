@@ -1,0 +1,321 @@
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { ChatGPTApps } = require('../main/chatgpt-apps.cjs')
+const { Connections } = require('../main/connections.cjs')
+const { Toolkit } = require('../main/toolkit.cjs')
+
+const connectorId = 'demo-app'
+const installUrl = 'https://chatgpt.com/apps/example/demo-app'
+const call = 'mcpServer/tool/call'
+function fixture(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-chatgpt-'))
+  const connections = new Connections(dir, null, assert.fail, {})
+  t.after(() => {
+    connections.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  const app = {
+    id: connectorId,
+    name: 'Demo\nApp',
+    description: 'Find notes',
+    isAccessible: true,
+    isEnabled: true,
+    installUrl,
+    appMetadata: { access_token: 'private-fixture' },
+  }
+  const tool = {
+    name: 'search',
+    description: 'Search notes',
+    inputSchema: { type: 'object', properties: { query: { type: 'string' } } },
+    _meta: { connector_id: connectorId, token: 'private-fixture' },
+  }
+  const status = {
+    name: 'codex_apps',
+    httpOrigin: 'https://chatgpt.com',
+    runtimeStatus: 'connected',
+    tools: {
+      search: tool,
+      send: { ...tool, name: 'send', _meta: { connectorId: 'other' } },
+      delete: { ...tool, name: 'delete', _meta: {} },
+      mismatch: { ...tool, name: 'unreviewed' },
+      hidden: { ...tool, name: 'hidden', _meta: { connectorId, ui: { visibility: ['app'] } } },
+      ambiguous: { ...tool, name: 'ambiguous', _meta: { connectorId, connector_id: 'other' } },
+    },
+  }
+  const installed = { id: connectorId, enabled: true, callable: true }
+  const handlers = {
+    'app/list': ({ cursor }) =>
+      cursor
+        ? { data: [{ ...app, id: 'other', isAccessible: false }], nextCursor: null }
+        : { data: [app], nextCursor: 'page-two' },
+    'app/installed': () => ({ apps: [installed] }),
+    'mcpServerStatus/list': () => ({ data: [status], nextCursor: null }),
+    [call]: () => ({
+      content: [],
+      structuredContent: { matches: 2, _meta: 'private-fixture', accessToken: 'private-fixture' },
+      _meta: { token: 'private-fixture' },
+    }),
+  }
+  const requests = []
+  const rpc = {
+    openThread: async () => 'apps-thread',
+    async request(method, params, { signal }) {
+      requests.push({ method, params })
+      signal.throwIfAborted()
+      return handlers[method](params)
+    },
+  }
+  const opened = []
+  const apps = new ChatGPTApps({ server: async () => rpc, openExternal: (url) => opened.push(url) })
+  connections.chatgptApps = apps
+  const toolkit = new Toolkit(dir, connections, {})
+  return { apps, connections, toolkit, app, installed, status, requests, handlers, rpc, opened }
+}
+
+test('directory is paginated, sanitized and separate from Studio selections', async (t) => {
+  const { apps, connections, requests, opened } = fixture(t)
+  await assert.rejects(apps.link(connectorId), /unavailable/)
+  const directory = await apps.refresh()
+  assert.deepEqual(directory[0], {
+    id: connectorId,
+    name: 'Demo App',
+    description: 'Find notes',
+    connected: false,
+    available: true,
+    canInstall: true,
+  })
+  assert.equal(directory[1].available, false)
+  assert.equal(requests[0].params.forceRefetch, true)
+  assert.equal(requests[1].params.cursor, 'page-two')
+  assert.equal(requests[2].params.forceRefresh, true)
+  assert.ok(requests.every(({ params }) => params.threadId === 'apps-thread'))
+  directory[1].available = true
+  await assert.rejects(apps.link('other'), /unavailable/)
+  await assert.rejects(apps.open('https://example.org'), /install link/)
+  await apps.open(connectorId)
+  assert.deepEqual(opened, [installUrl])
+  assert.deepEqual(connections.list(), [])
+  assert.deepEqual(
+    requests.map((r) => r.method),
+    ['app/list', 'app/list', 'app/installed']
+  )
+})
+
+test('rejects unsafe install targets and malformed directory pagination', async (t) => {
+  const { apps, handlers, app, opened } = fixture(t)
+  const invalid = [
+    'https://chatgpt.com.evil.org/apps/demo-app',
+    'https://someone@chatgpt.com/apps/demo-app',
+    'https://chatgpt.com/apps/../settings',
+    'https://chatgpt.com/apps/%2e%2e/settings',
+    'http://chatgpt.com/apps/demo-app',
+    installUrl + '?access_token=private-fixture',
+    installUrl + '#private-fixture',
+  ]
+  handlers['app/list'] = () => ({
+    data: invalid.map((installUrl, i) => ({ ...app, id: 'app-' + i, installUrl })),
+  })
+  for (const row of await apps.refresh()) {
+    assert.equal(row.canInstall, false)
+    await assert.rejects(apps.open(row.id), /install link/)
+  }
+  assert.deepEqual(opened, [])
+  handlers['app/list'] = () => ({ data: [app], nextCursor: 'loop' })
+  await assert.rejects(apps.refresh(), /unavailable/)
+  assert.ok(!apps.list().some((row) => row.id === connectorId))
+})
+
+test('selection, review and fresh connector scope precede each app invocation', async (t) => {
+  const { apps, connections, toolkit, requests, status } = fixture(t)
+  await apps.refresh()
+  const row = await apps.link(connectorId)
+  assert.equal(row.chatgpt, true)
+  assert.equal(row.app, undefined)
+  assert.deepEqual(row.tools, ['search'])
+  assert.equal(apps.list()[0].connectionId, row.id)
+  assert.deepEqual(await apps.link(connectorId), row)
+  const tags = [{ kind: 'connection', id: row.id }]
+  const args = { query: 'notes' }
+  const operation = { studio: 'mcp', server: row.id, tool: 'search', arguments: args }
+  const direct = (tags, approve) => toolkit.direct('chat', operation, tags, 'edit', t.signal, approve)
+  const tools = await toolkit.list(row.id, tags, 'edit', t.signal, assert.fail)
+  assert.deepEqual(JSON.parse(tools)[0].arguments, status.tools.search.inputSchema)
+  assert.doesNotMatch(tools, /private-fixture/)
+  await assert.rejects(direct([], assert.fail), /Select this connection/)
+  await assert.rejects(
+    direct(tags, () => {
+      throw Error('Declined')
+    }),
+    /Declined/
+  )
+  await assert.rejects(connections.call(row.id, 'send', {}, t.signal), /listed/)
+  assert.ok(!requests.some((r) => r.method === call))
+  let reviewed
+  const result = await direct(tags, (details) => {
+    reviewed = JSON.parse(details)
+  })
+  assert.equal(reviewed.tool, operation.tool)
+  assert.deepEqual(reviewed.arguments, args)
+  assert.match(reviewed.target, /ChatGPT.*demo-app/)
+  assert.deepEqual(JSON.parse(result), { matches: 2 })
+  const last = requests.slice(-3)
+  assert.deepEqual(
+    last.map((r) => r.method),
+    ['app/installed', 'mcpServerStatus/list', call]
+  )
+  assert.equal(last[0].params.forceRefresh, true)
+  assert.equal(last[1].params.connectorId, connectorId)
+  assert.equal(last[1].params.serverName, 'codex_apps')
+  assert.deepEqual(last[2].params, {
+    threadId: 'apps-thread',
+    server: 'codex_apps',
+    tool: 'search',
+    arguments: args,
+  })
+})
+
+test('full access still requires review for ChatGPT MCP and web search', async (t) => {
+  const { apps, requests, toolkit } = fixture(t)
+  await apps.refresh()
+  const { id } = await apps.link(connectorId)
+  const reviews = []
+  const approve = (details, local, patch, always) => {
+    reviews.push({ local, patch, always })
+    throw Error('Declined')
+  }
+  const mcp = { studio: 'mcp', server: id, tool: 'search' }
+  const search = { studio: 'websearch', query: 'notes' }
+  const web = { kind: 'web', id: JSON.stringify([id, 'search']) }
+  await assert.rejects(
+    toolkit.direct('chat', mcp, [{ kind: 'connection', id }], 'full', t.signal, approve),
+    /Declined/
+  )
+  await assert.rejects(toolkit.direct('chat', search, [web], 'full', t.signal, approve), /Declined/)
+  assert.deepEqual(reviews, [
+    { local: false, patch: false, always: true },
+    { local: false, patch: false, always: true },
+  ])
+  assert.ok(!requests.some((r) => r.method === call))
+})
+
+test('lost access, scope changes and unexpected MCP registrations fail closed', async (t) => {
+  for (const change of [
+    ({ installed }) => {
+      installed.callable = false
+    },
+    ({ installed }) => {
+      installed.enabled = false
+    },
+    ({ status }) => {
+      status.name = 'different_server'
+    },
+    ({ status }) => {
+      status.environmentId = 'other'
+    },
+    ({ status }) => {
+      status.pluginId = 'other'
+    },
+    ({ status }) => {
+      status.httpOrigin = 'https://example.org'
+    },
+    ({ status }) => {
+      status.runtimeStatus = 'failed'
+    },
+    ({ status }) => {
+      status.runtimeStatus = null
+    },
+    ({ status }) => {
+      status.toolsError = 'private-fixture'
+    },
+    ({ status }) => {
+      status.tools.search._meta = { connectorId: 'other' }
+    },
+    ({ status }) => {
+      status.tools.search._meta = {}
+    },
+  ]) {
+    const f = fixture(t)
+    await f.apps.refresh()
+    const row = await f.apps.link(connectorId)
+    change(f)
+    await assert.rejects(f.connections.call(row.id, 'search', {}, t.signal), /unavailable/)
+    assert.ok(!f.requests.some((r) => r.method === call))
+    assert.deepEqual(f.connections.list(), [])
+  }
+})
+
+test('ChatGPT toggles and renames never persist or modify saved provider connections', async (t) => {
+  const { apps, connections, status } = fixture(t)
+  connections.rows.push({ id: 'saved', name: 'Demo App', command: 'local', args: [], secret: 'sealed' })
+  connections.save()
+  const saved = fs.readFileSync(connections.file, 'utf8')
+  await apps.refresh()
+  status.tools.search._meta = { connectorId }
+  const row = await apps.link(connectorId)
+  assert.throws(() => connections.rename(row.id, 'Demo App'), /unique/)
+  connections.rename(row.id, 'My notes')
+  assert.equal(connections.list()[1].name, 'My notes')
+  await connections.toggle(row.id)
+  await assert.rejects(connections.get(row.id), /unavailable/)
+  assert.equal(connections.list()[1].disabled, true)
+  await connections.toggle(row.id)
+  assert.equal((await connections.get(row.id, true)).tools.length, 1)
+  await connections.remove(row.id)
+  assert.equal(apps.list()[0].connected, false)
+  assert.notEqual((await apps.link(connectorId)).id, row.id)
+  await assert.rejects(connections.call(row.id, 'search', {}, t.signal), /Reconnect/)
+  connections.close()
+  assert.deepEqual(apps.list(), [])
+  assert.deepEqual(
+    connections.list().map((r) => r.id),
+    ['saved']
+  )
+  assert.equal(fs.readFileSync(connections.file, 'utf8'), saved)
+})
+
+test('disconnect during discovery or RPC replacement blocks stale requests', async (t) => {
+  const { apps, connections, requests, handlers, rpc } = fixture(t)
+  await apps.refresh()
+  const row = await apps.link(connectorId)
+  const pending = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  const status = handlers['mcpServerStatus/list']
+  handlers['mcpServerStatus/list'] = () => {
+    started.resolve()
+    return pending.promise
+  }
+  const invocation = connections.call(row.id, 'search', {}, t.signal)
+  await started.promise
+  apps.clear()
+  pending.resolve(status())
+  await assert.rejects(invocation, /aborted/i)
+  assert.deepEqual(connections.list(), [])
+  handlers['mcpServerStatus/list'] = status
+  await apps.refresh()
+  const next = await apps.link(connectorId)
+  apps.server = async () => ({ ...rpc })
+  await assert.rejects(connections.call(next.id, 'search', {}, t.signal), /unavailable/)
+  assert.deepEqual(apps.list(), [])
+  assert.ok(!requests.some((r) => r.method === call))
+})
+
+test('RPC and provider errors never leak authentication data or retry a mutation', async (t) => {
+  const { apps, handlers, connections, requests } = fixture(t)
+  await apps.refresh()
+  const row = await apps.link(connectorId)
+  handlers[call] = () => {
+    throw Error('private-fixture')
+  }
+  await assert.rejects(connections.call(row.id, 'search', {}, t.signal), {
+    message: /^(?!.*private-fixture).*failed/,
+  })
+  assert.equal(requests.filter((r) => r.method === call).length, 1)
+  handlers[call] = () => ({ isError: true, content: [{ text: 'private-fixture' }] })
+  await assert.rejects(connections.call(row.id, 'search', {}, t.signal), {
+    message: /^(?!.*private-fixture).*failed/,
+  })
+  assert.equal(requests.filter((r) => r.method === call).length, 2)
+})

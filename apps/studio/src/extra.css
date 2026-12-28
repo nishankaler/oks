@@ -1,0 +1,194 @@
+.leaderList {
+  max-height: 42vh;
+  margin: 14px 0;
+}
+.leaderList button {
+  text-transform: capitalize;
+  padding: 10px;
+  border-radius: 9px;
+}
+.leaderList button:focus,
+.scriptJobs .selected {
+  background: var(--selected);
+}
+.leaderList kbd {
+  min-width: 24px;
+  text-align: center;
+}
+.leaderList.keyGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.scriptJobs,
+.extraRow {
+  margin-top: 12px;
+}
+.scriptJobs {
+  background: var(--soft);
+  padding: 12px;
+  border-radius: 12px;
+}
+.extraRow {
+  flex-wrap: wrap;
+}
+.modal textarea.scriptSource,
+.extraOutput {
+  font:
+    12px/1.6 Menlo,
+    monospace;
+  min-height: 112px;
+}
+.extraOutput {
+  max-height: 50vh;
+  background: var(--soft);
+  padding: 14px;
+  border-radius: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.generated {
+  display: block;
+  max-width: 100%;
+  max-height: 46vh;
+  margin: 18px auto;
+  border-radius: 10px;
+}
+.shell[data-render='precision'] .messages {
+  text-rendering: geometricPrecision;
+  -webkit-font-smoothing: antialiased;
+}
+.shell[data-render='speed'] .messages {
+  text-rendering: optimizeSpeed;
+  -webkit-font-smoothing: auto;
+}
+.shell[data-render='legibility'] .messages {
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: subpixel-antialiased;
+}
+.shell[data-scroll='hidden'] .messages {
+  scrollbar-width: none;
+}
+.shell[data-scroll='visible'] .messages {
+  scrollbar-width: thin;
+  scrollbar-color: var(--faint) transparent;
+}
+.pastePreview {
+  padding: 8px 12px;
+  max-width: 100%;
+  color: var(--secondary);
+  background: var(--soft);
+  border-radius: 11px;
+  gap: 10px;
+}
+.pastePreview button {
+  font-size: 12px;
+}
+.terminalTab button:first-child {
+  max-width: 210px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.modal:has(.scriptSource) textarea,
+.modal:has(.scriptJobs) textarea,
+.modal label > textarea {
+  border: 1px solid var(--line);
+  padding: 10px 12px;
+  width: 100%;
+  background: var(--bg);
+  border-radius: 10px;
+  resize: vertical;
+}
+.leaderList .entry + .entry {
+  border-top: 0;
+}
+.leaderList kbd {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--soft);
+  padding: 2px 5px;
+}
+.leaderList button {
+  gap: 12px;
+}
+.reviewKeys,
+.machineTools {
+  padding: 12px 14px;
+  background: var(--soft);
+  border-radius: 12px;
+  font-size: 13px;
+}
+.machineTools summary {
+  cursor: pointer;
+}
+.diffFileList {
+  max-height: 26vh;
+  border-bottom: 1px solid var(--line);
+}
+.tabCard {
+  position: fixed;
+  pointer-events: none;
+  z-index: 6;
+  max-width: 304px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 16px;
+  box-shadow: 0 6px 30px #0002;
+  overflow-wrap: anywhere;
+}
+.tabCard small {
+  display: block;
+  margin-top: 4px;
+}
+@media (max-width: 767px) {
+  .shell .side {
+    position: absolute;
+    height: 100%;
+    left: 0;
+    top: 0;
+    z-index: 6;
+    box-shadow: var(--shade);
+  }
+  .drawerShade {
+    position: fixed;
+    inset: 0;
+    background: #0004;
+    z-index: 5;
+  }
+  .shell .inspector,
+  .shell .inspector.wide {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    max-width: none;
+    width: 100%;
+    border: 0;
+  }
+  .slimTabs {
+    padding: 6px 14px;
+    border-bottom: 1px solid var(--border);
+    justify-content: space-between;
+  }
+  .slimTabs button {
+    font-size: 13px;
+    padding: 6px 12px;
+    border-radius: 8px;
+  }
+  .slimTabs button.chosen {
+    background: var(--selected);
+  }
+  .shell header .openFinder,
+  .shell header .perfStats {
+    display: none;
+  }
+  .shell .modal {
+    max-width: calc(100vw - 28px);
+  }
+  .shell .composer {
+    min-width: 0;
+  }
+  .shell .mainRow {
+    min-width: 0;
+  }
+}

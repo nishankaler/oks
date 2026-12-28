@@ -1,0 +1,190 @@
+import { hasStudioAction } from '../main/shared/studio-reply.mjs'
+
+function clean(item) {
+  switch (item.type) {
+    case 'userMessage':
+      return {
+        id: item.id,
+        type: 'userMessage',
+        images: item.images,
+        steer: item.steer,
+        refs: item.refs,
+        text: item.content
+          .filter((i) => i.type === 'text')
+          .map((i) => i.text)
+          .join('\n'),
+      }
+    case 'tasks':
+      return { id: item.id, type: 'tasks', entries: item.entries }
+    case 'summary':
+    case 'agentMessage':
+      if (hasStudioAction(item.text)) return null
+      return { id: item.id, type: item.type, text: item.text }
+    case 'commandExecution':
+      return {
+        id: item.id,
+        type: item.toolType || 'command',
+        provider: item.provider,
+        title: item.command,
+        child: item.child,
+        artifact: item.artifact,
+        view: item.view,
+        media: item.media,
+        images: item.images,
+        skipped: item.snapshotSkipped,
+        progress: item.progress,
+        detail: item.aggregatedOutput || '',
+        status: item.status,
+      }
+    case 'fileChange':
+      return {
+        id: item.id,
+        type: 'file',
+        progress: item.progress,
+        title: item.changes.map((c) => c.path.split('/').at(-1)).join(', '),
+        detail: item.changes.map((c) => c.diff).join('\n'),
+        status: item.status,
+      }
+    default:
+      return null
+  }
+}
+function upsert(items, item) {
+  if (!item) return items
+  const i = items.findIndex((row) => row.id === item.id)
+  if (i === -1) return [...items, item]
+  return items.with(i, item)
+}
+export const blank = { items: [], requests: [], busy: false }
+function update(session, { id, method, kind, params: p }) {
+  const { items, requests } = session
+  switch (method) {
+    case 'page':
+      if (items === p.source) return { ...session, items: p.items }
+      return session
+    case 'access':
+      return { ...session, grant: p.grant }
+    case 'queue':
+      return { ...session, queue: p.queue, paused: p.paused }
+    case 'history': {
+      const rows = p.turns.flatMap((t) => t.items.map(clean).filter(Boolean))
+      return {
+        ...session,
+        items: p.replace ? rows : items.reduce(upsert, rows),
+        context: p.turns.at(-1)?.context,
+        total: p.turns.reduce((sum, t) => sum + (t.tokens || 0), 0),
+        loaded: true,
+        tokens: p.turns.at(-1)?.tokens,
+        input: p.turns.at(-1)?.input,
+        output: p.turns.at(-1)?.output,
+        error: p.turns.at(-1)?.error?.message,
+        interrupted: p.turns.at(-1)?.status === 'interrupted',
+      }
+    }
+    case 'turn/started':
+      return {
+        ...session,
+        busy: true,
+        loaded: true,
+        started: Date.now(),
+        controlStop: false,
+        progress: 'Starting',
+        step: null,
+        tokens: null,
+        context: null,
+        input: null,
+        output: null,
+        error: null,
+        interrupted: false,
+      }
+    case 'studio/control':
+      return { ...session, controlStop: true }
+    case 'studio/progress':
+      return { ...session, progress: p.message, step: p.step }
+    case 'studio/summary': {
+      const item = clean(p.item)
+      if (!item || item.type !== 'summary' || !session.busy) return session
+      return { ...session, items: upsert(items, { ...item, live: true }) }
+    }
+    case 'studio/preview':
+      return { ...session, preview: { itemId: p.itemId, image: p.image } }
+    case 'studio/usage':
+      return {
+        ...session,
+        input: p.input,
+        output: p.output,
+        tokens: p.tokens ?? session.tokens,
+        context: p.context ?? session.context,
+      }
+    case 'turn/completed':
+      return {
+        ...session,
+        controlStop: false,
+        busy: false,
+        tokens: p.turn.tokens ?? session.tokens,
+        context: p.turn.context ?? session.context,
+        total: (session.total || 0) + (p.turn.tokens || 0),
+        // An aborted or broken stream never commits its partial summary.
+        items: items
+          .filter((i) => !(i.type === 'summary' && i.live))
+          .map((i) =>
+            i.status === 'inProgress' || i.live
+              ? { ...i, live: false, status: i.status === 'inProgress' ? 'stopped' : i.status }
+              : i
+          ),
+        error: p.turn.error?.message,
+        interrupted: p.turn.status === 'interrupted',
+        requests: [],
+      }
+    case 'error':
+      return { ...session, error: p.error?.message }
+    case 'item/discarded':
+      return { ...session, items: items.filter((item) => item.id !== p.itemId) }
+    case 'item/started':
+    case 'item/completed': {
+      const item = clean(p.item)
+      if (!item) return session
+      const live = method === 'item/started'
+      const progress = live ? item.title || 'Thinking' : 'Working'
+      return {
+        ...session,
+        progress,
+        items: upsert(items, { ...item, live }),
+      }
+    }
+    case 'item/agentMessage/delta':
+    case 'item/commandExecution/outputDelta': {
+      const existing = items.find((i) => i.id === p.itemId)
+      if (!existing) return session
+      const key = existing.type === 'agentMessage' ? 'text' : 'detail'
+      return {
+        ...session,
+        progress: existing.type === 'agentMessage' ? 'Writing' : session.progress,
+        items: upsert(items, { ...existing, [key]: ((existing[key] || '') + p.delta).slice(-150000) }),
+      }
+    }
+    case 'approval':
+      return { ...session, requests: [...requests, { id, kind, p }] }
+    case 'approval/resolved':
+      return { ...session, requests: requests.filter((r) => r.id !== p.requestId) }
+    default:
+      return session
+  }
+}
+export function timeline(state, event) {
+  const id = event.params.threadId
+  if (event.method === 'chat/deleted') {
+    const next = { ...state }
+    delete next[id]
+    return next
+  }
+  if (event.method === 'park') {
+    const next = { ...state }
+    for (const [key, s] of Object.entries(state)) {
+      if (key !== id && !s.busy && !s.grant && !s.requests.length && !s.queue?.length && s.loaded)
+        delete next[key]
+    }
+    return next
+  }
+  return { ...state, [id]: update(state[id] || blank, event) }
+}

@@ -1,0 +1,337 @@
+.pluginMarkets {
+  scroll-margin-top: 94px;
+}
+.content:has(> .packLibrary) > .pageHead,
+.pluginControls,
+.marketActions,
+.marketBar,
+.marketRowButtons,
+.marketAdd {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.content:has(> .packLibrary) > .pageHead h1 {
+  flex: 1 0 max-content;
+}
+.controls.pluginControls {
+  margin-bottom: 12px;
+}
+.pluginControls .filter {
+  flex: 1 1 210px;
+}
+.pluginControls select,
+.variantChoice select {
+  min-width: 0;
+  font-size: 13px;
+  color: var(--fg);
+  max-width: 100%;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+.pluginControls select,
+.pluginControls .button {
+  min-height: 36px;
+}
+.activeSource {
+  white-space: normal;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.variantChoice {
+  color: var(--secondary);
+  font-size: 12px;
+  margin: 4px 0;
+}
+.variantChoice select {
+  flex: 1;
+  font-size: 12px;
+  padding: 4px;
+}
+.marketNote,
+.marketWarning {
+  color: var(--secondary);
+  font-size: 12px;
+  margin: 10px 0 14px;
+  overflow-wrap: anywhere;
+}
+.marketWarning {
+  background: var(--soft);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.marketBar {
+  margin: 16px 0 12px;
+  gap: 8px;
+}
+.marketPaging {
+  font-size: 12px;
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+  gap: 4px;
+}
+.marketPageEnd {
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+.marketRows {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 276px), 1fr));
+  align-items: start;
+  gap: 7px;
+}
+.marketRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.marketRow:hover,
+.marketRow:focus-within,
+.marketRow.isOpen {
+  border-color: var(--line);
+}
+.marketRow:has(input:checked) {
+  background: var(--hover);
+  border-color: var(--secondary);
+}
+.marketRows .marketRow .connectorHeading {
+  position: relative;
+  min-width: 0;
+  gap: 0;
+  margin: 0;
+}
+.marketRow .pluginIdentity {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  gap: 9px;
+  color: var(--fg);
+  border-radius: 7px;
+}
+.marketRow .pluginIdentity:hover {
+  background: transparent;
+}
+.marketRow .pluginIdentity .grow {
+  min-width: 0;
+}
+.marketRow .pluginIdentity strong,
+.marketRow .pluginIdentity .connectorMeta {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.marketRow .pluginIdentity strong {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 550;
+}
+.marketRow .pluginIdentity .connectorMeta {
+  font-size: 11.5px;
+  line-height: 16px;
+  margin: 1px 0 0;
+  color: var(--secondary);
+}
+.marketRow .pluginChevron {
+  height: 13px;
+  width: 13px;
+  color: var(--faint);
+  flex: none;
+}
+.marketRow.isOpen .pluginChevron {
+  transform: rotate(180deg);
+}
+.marketRow .connectorHeading input[type='checkbox'] {
+  position: absolute;
+  width: 15px;
+  height: 15px;
+  top: -5px;
+  left: -5px;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.marketRow:is(:hover, :focus-within, .isOpen) .connectorHeading input[type='checkbox'],
+.marketRow .connectorHeading input[type='checkbox']:checked {
+  opacity: 1;
+}
+@media (hover: none) {
+  .marketRow .connectorHeading input[type='checkbox'] {
+    opacity: 1;
+  }
+}
+.marketRow .pluginIdentity :is(.appIcon.tile, .connectorIcon) {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  border-radius: 9px;
+}
+.marketRow .connectorIcon svg {
+  width: 17px;
+  height: 17px;
+}
+.marketRow:not(.isOpen) :is(.pluginActions, .marketRowButtons) {
+  display: contents;
+}
+.marketRow:not(.isOpen) .pluginActions :is(button, small):not(.quickAction) {
+  display: none;
+}
+.marketRow .quickAction,
+.marketRow .marketRowButtons .button {
+  font-size: 12px;
+  padding: 4px 9px;
+  min-height: 27px;
+  line-height: 1.25;
+}
+.marketRow:not(.isOpen) .quickAction {
+  max-width: 110px;
+  white-space: normal;
+}
+.marketRow.isOpen :is(.connectorHeading, .pluginExtra, .pluginActions) {
+  grid-column: 1 / -1;
+}
+.marketRow.isOpen .pluginIdentity strong {
+  white-space: normal;
+}
+.marketRow .pluginExtra:not([hidden]) {
+  min-width: 0;
+  padding-top: 7px;
+}
+.marketRow p {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--secondary);
+  margin: 0 0 5px;
+}
+.marketRow .row {
+  gap: 6px;
+}
+.marketRowButtons {
+  justify-content: flex-end;
+  padding-top: 6px;
+}
+.marketRowButtons small.grow {
+  flex: 1 1 108px;
+  white-space: normal;
+}
+.marketRowButtons .button svg {
+  width: 13px;
+  height: 13px;
+}
+.marketUnavailable {
+  padding-top: 4px;
+  line-height: 1.45;
+}
+.modal:has(> .marketSource) {
+  width: min(600px, 94vw);
+}
+.marketSourceList {
+  max-height: 42vh;
+  overflow: auto;
+}
+.marketSourceName {
+  display: block;
+  text-align: left;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.marketSourceName small {
+  display: block;
+  margin-top: 2px;
+}
+.marketAdd input[aria-label] {
+  flex: 1 1 170px;
+}
+.marketSource .marketActions {
+  margin-top: 12px;
+}
+.marketSource .sub {
+  font-size: 13px;
+}
+.marketSource .entry {
+  padding: 9px 3px;
+}
+.marketRevision {
+  font-size: 12px;
+  display: block;
+  overflow-wrap: anywhere;
+  user-select: text;
+  margin-top: 6px;
+}
+@media (max-width: 820px) {
+  .pluginControls .filter,
+  .marketBar > .grow {
+    flex-basis: 100%;
+  }
+}
+.modal:has(.server) {
+  width: min(660px, 94vw);
+}
+.modal .server .row {
+  flex-wrap: wrap;
+}
+.modal .server .entry > .grow {
+  flex: 1 1 125px;
+}
+
+.modal:has(.packReviewRow) {
+  width: min(680px, 95vw);
+}
+.packReviewRow {
+  border-bottom: 1px solid var(--border);
+}
+.modal .packReviewRow label.entry {
+  border: 0;
+  margin: 0;
+  padding: 12px 0;
+  min-width: 0;
+}
+.batchPreview {
+  padding: 8px 12px;
+  background: var(--soft);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  margin-bottom: 8px;
+}
+.batchPreview pre {
+  max-height: 32vh;
+  overflow: auto;
+}
+.batchPreview p {
+  margin: 6px 0;
+  font-size: 13px;
+}
+
+.studioApps { margin-bottom: 23px; }
+.studioApps strong { font-size: 15px; font-weight: 540; }
+.studioAppChoices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+.studioAppChoices button {
+  gap: 9px;
+  justify-content: flex-start;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.studioAppChoices button:hover { background: var(--soft); }
+.studioAppChoices .connectedDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+}

@@ -1,0 +1,249 @@
+.modal:has(.outputViewer) {
+  width: min(86vw, 820px);
+}
+.outputViewer pre,
+.imageViewer {
+  max-height: 52vh;
+  margin: 14px 0;
+  user-select: text;
+  background: var(--soft);
+  border-radius: 12px;
+  padding: 14px;
+}
+.outputViewer pre {
+  font:
+    13px/1.6 ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.imageViewer img {
+  display: block;
+  margin: auto;
+  max-height: 48vh;
+  max-width: 100%;
+  cursor: zoom-in;
+}
+.imageViewer .zoomed {
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
+}
+.outputTabs {
+  margin: 12px 0;
+}
+.outputTabs button {
+  flex: none;
+}
+.crumbs {
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.metricList {
+  margin: 18px 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 22px;
+}
+.metricList .row,
+.shortcut .grow {
+  text-transform: capitalize;
+}
+.perfStats {
+  font-variant-numeric: tabular-nums;
+  margin-right: 12px;
+}
+.messages .imageStrip img,
+.previewImage {
+  cursor: zoom-in;
+}
+.shell[data-text='serif'] .agentMsg {
+  font-family: Georgia, serif;
+  font-size: 1.1em;
+}
+.shell[data-text='mono'] .agentMsg {
+  font-family: ui-monospace, monospace;
+}
+.shell.still * {
+  animation-duration: 0s !important;
+  transition-duration: 0s !important;
+}
+.shell.still .spin {
+  animation-duration: 1s !important;
+}
+.historyButtons {
+  gap: 0;
+}
+.modal .entry .grow small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.modal .metricList .grow {
+  color: var(--secondary);
+}
+button.icon:disabled {
+  opacity: 0.38;
+}
+@media (max-width: 1060px) {
+  .perfStats {
+    display: none;
+  }
+}
+.reviewSource {
+  padding: 6px 0 12px;
+}
+.reviewSource button {
+  flex: none;
+}
+.changeFile {
+  gap: 1px;
+}
+.changeFile button.file.grow {
+  display: flex;
+}
+.inlineReview {
+  margin: 8px 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: auto;
+  max-height: 55vh;
+}
+.inlineReview .previewHead,
+.inlineReview .diffTools,
+.inlineReview .selectionBar {
+  min-width: 360px;
+}
+.approval.expandedApproval {
+  position: fixed;
+  inset: 7vh 6vw;
+  z-index: 10;
+  box-shadow: 0 0 0 120vmax #0006;
+  max-height: none;
+  overflow: auto;
+  background: var(--bg);
+  padding: 22px;
+}
+.approval.expandedApproval pre {
+  max-height: 60vh;
+}
+.approval > small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.pairs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 9px;
+}
+.pairs button {
+  border-radius: 13px;
+  height: 66px;
+  border: 1px solid var(--line);
+  font:
+    600 19px ui-monospace,
+    monospace;
+}
+.pairs button:disabled {
+  color: var(--green);
+  opacity: 0.7;
+}
+.detachedPreferences .veil {
+  background: var(--bg);
+  display: block;
+}
+.detachedPreferences .modal {
+  background: var(--bg);
+  width: 100%;
+  max-height: 100vh;
+  box-shadow: none;
+  border-radius: 0;
+}
+.modal:has(.promptEditor) {
+  width: min(760px, 86vw);
+}
+.modal .promptEditor {
+  min-height: 45vh;
+  max-height: 65vh;
+  line-height: 1.6;
+}
+.messages:focus-visible {
+  outline: none;
+}
+.chatRow .accessMark {
+  width: 15px;
+  height: 15px;
+  color: var(--red);
+}
+.toolbar .picker:has(option[value='full']:checked) > button,
+.toolbar .picker option[value='full'] svg {
+  color: var(--red);
+}
+.brandMark {
+  --warning-red: light-dark(#dc2c37, #ff5058);
+}
+.composer .accessAnimation {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: clamp(120px, 19vh, 164px);
+  padding: 8px;
+  background: radial-gradient(closest-side, var(--bg) 82%, transparent);
+  pointer-events: none;
+  z-index: 1;
+}
+.dailyUsage,
+.usageModel {
+  padding: 11px 0;
+  border-bottom: 1px solid var(--border);
+}
+.dailyUsage {
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--soft);
+  border: 0;
+}
+.usageBars {
+  display: flex;
+  align-items: stretch;
+  height: 54px;
+  gap: 2px;
+  margin: 10px 0;
+}
+.usageBars button {
+  padding: 0 1px;
+  flex: 1;
+  max-width: 32px;
+  min-width: 0;
+  display: flex;
+  align-items: end;
+}
+.usageBars button span {
+  width: 100%;
+  border-radius: 3px 3px 0 0;
+  background: var(--green);
+  opacity: 0.48;
+}
+.usageBars button[aria-pressed='true'] span {
+  opacity: 1;
+}
+.usageModel summary {
+  font-size: 12px;
+  color: var(--secondary);
+  cursor: pointer;
+  margin-top: 4px;
+}
+.usageModel details[open] summary {
+  margin-bottom: 9px;
+}
+.usageModel label {
+  min-width: 0;
+  flex: 1;
+}
+.usageModel input {
+  width: 100%;
+  min-width: 0;
+}
+.usageModel strong {
+  overflow-wrap: anywhere;
+}

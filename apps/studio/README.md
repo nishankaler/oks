@@ -1,0 +1,262 @@
+# OpenKey Studio for Mac
+
+Studio brings the OpenCode engine in this repository to [OpenKey](https://openkey.site). Open a local project, work with an agent, edit files and review changes in the same window. Use a chat without a folder when the model should have no project access.
+
+[Build Studio](#development) · [Start a chat](#start-a-chat) · [IDE guide](IDE-FEATURES.md) · [Marketplace](docs/marketplace.png) · [App connections](docs/plugins.png) · [Settings](docs/settings.png)
+
+![OpenKey Studio workspace](docs/home.png)
+
+## Desktop architecture
+
+The React interface and Electron host come from OpenKey Studio. Studio starts the [OpenCode CLI](../../packages/cli) when you begin composing an OpenKey chat or send a message, using the [session runner](../../packages/core/src/session/runner) from this checkout. OpenCode handles model steps, tools, streaming, steering and interruption. Its native tools read, search and change code and run shell commands. The [Studio bridge](bridge/index.js) adds app connections, desktop actions and project tools to the current session.
+
+The [local gateway](main/engine/gateway.cjs) sends model requests using the account, model and destination selected in Studio. Credentials stay in the desktop host. The engine and gateway listen on loopback ports with separate per-launch credentials. Studio filters the tool list for each turn and presents approvals in the conversation. Only use Full access with projects and tools you trust.
+
+Typing in an OpenKey chat prepares the local project and opens one connection to openkey.site. The draft and model key stay local until you send. Studio reuses the API connection for streaming replies. This preparation creates no model requests and does not enable paid priority service.
+
+Studio maintains local chat history. The engine keeps up to 24 recent sessions in memory and exits after five idle minutes. After a restart Studio can supply the latest 16 user and assistant messages plus any saved summary. Turning memory off creates an isolated session for each turn.
+
+## Workspace essentials
+
+**Settings** opens with ⌘, or `/settings`. Search the sidebar with ⌘F, use ↑ and ↓ to pick a result and press Return to open it. ⌘B toggles the settings sidebar without changing the workspace sidebar. Choose **Back to app** or press Esc to return. You can also open quick preferences with `/preferences` or use `/settings-window` to keep them open alongside a chat.
+
+- **General** includes engine status, default permissions, send keys, follow-ups, sleep prevention, tab restoration and the terminal shell. **Personalization** manages your own instructions and memory preferences. **Browser** controls built-in browsing and blocked addresses. **Appearance** controls colors, chat text, animation and scrolling.
+- **Notifications** lets you choose alerts for replies, approvals and watched pull requests. **Chat & voice** controls tool activity, model summaries, the speaking rate for Read aloud and transcription models for compatible providers.
+- Open **Keyboard shortcuts** to change chat key bindings. Go to **Projects** to set defaults for individual projects.
+- Use **Chats & storage** for archived chats, imports, draft recovery and automatic compaction. **About Studio** includes update checks, diagnostics, logs and the performance monitor.
+
+The inbox groups running work, approvals and unread replies. Use `/closed` and `/archived` to find previous conversations. Studio opens a new chat in your last project each time you launch it or reopen a closed window from the background. The welcome animation and a new greeting appear before you send anything. **Restore tabs** keeps up to ten previous chats handy without selecting one. Enable **Restore text drafts** to keep encrypted unsent chat text on this Mac. Turning it off stops saving and reloading drafts. Attachments, approvals, shells and queues stay in memory.
+
+**Navigation.** Use ⌘[ and ⌘] to move back and forward between chats, ⌥⌘↑ and ⌥⌘↓ to move between messages and ⇧⌘↑ or ⇧⌘↓ to visit user prompts. `/children` opens related chats. `/parent` returns to the main one. `/focus` returns to the composer, `/compose` opens a large draft editor and `/stashes` shows drafts set aside. `/media` opens images and the latest browser preview.
+
+**Projects.** `/worktrees` lists Git checkouts and creates new named branches or detached worktrees. Studio only removes clean, unlocked, branch-based checkouts from its own Worktrees folder. First remove the corresponding project from Settings. `/cd` selects a project subfolder for the chat’s file tools and commands. The inspector, attachments and terminal remain project-relative. `/move` offers two destinations. Moving to another Git worktree keeps the chat ID, conversation and history. Checkpoints stay tied to the project where the change happened. Choosing a text copy in another project archives the original and creates a new conversation.
+
+**Review.** In Changes, choose All changes, Staged or Unstaged. Expand individual patches or all patches in lists of up to 24 files. In a focused patch, J and K step through hunks, [ and ] move between files, V changes view, F toggles the expanded panel and R toggles review status. Use U and D to scroll half a page. `/editor` opens the inspected text file with the Mac’s default text editor.
+
+**Model controls.** `/presets` stores nine model and effort combinations. Recall them with ⌥⌘1–9. `/speed` offers an opt-in priority tier for OpenKey and compatible direct Chat Completions and Responses APIs. It can cost more. `/usage` shows reported tokens, actions, failures and durations from saved turns. Counts are not a billing statement. Automatic compaction is off by default. Enabling it adds a summarization request after eight remembered turns before the next message. `/auto` can preapprove direct edits for the next reply. Commands and external tools still prompt.
+
+**Delivery.** Ask for a text artifact or bundle a project folder. Use `/artifacts` to inspect source, save files in a fresh folder, share a version locally or remove it. The agent can list, read and update bundles. Updates create new versions. The limit is 32 UTF-8 files and 512 KB. Links display source as plain text on this Mac for one hour. Removing a version revokes its link. File contents remain inert in Studio. Check generated code before running it. `/share` creates a text-only snapshot accessible to anyone on this Mac who has the link. Links expire after one hour, on `/unshare`, on removal or when Studio quits. They are served on loopback only. `/diagnostics` saves and opens JSON captures containing event types, timestamps and counts.
+
+## Start a chat
+
+1. On first launch, use the message box right away. In an existing workspace, select **Chat without folder** in the sidebar or type `/chat`. If you want to work with project files, open a folder or use **Projects → Add project → Clone from GitHub**. Cloning requires GitHub CLI (`gh`) signed in to your account.
+2. Select **Sign in to OpenKey** or type `/login`. Studio opens [openkey.site](https://openkey.site/) in your default browser. Your signed-in account connects automatically. Otherwise choose Google, GitHub or email. If prompted, allow the browser to open OpenKey Studio. The link expires after five minutes. Your browser keeps the website session. Studio receives read-only access to model sync, available prepaid deliveries, account rates, wallet balance and active membership.
+3. Studio imports eligible active prepaid models after login, at launch, after a purchase and when you return to Studio more than a minute after the last sync. While signed in, Studio also checks every five minutes when focused and idle. Studio encrypts the model keys locally. **Settings → Account → Sync models** reuses the stored session for new purchases. Studio reuses locally saved keys. For other purchases marked saved, OpenKey grants model access for the current login using the original credit balance. The original key stays deleted. Signing out stops automatic sync and clears the saved session and OpenKey model credentials on this Mac. Additional providers have their own disconnect controls.
+4. Pick a connected model in the composer. **No folder** keeps project instructions, project files, Git, terminal commands and Full access out of the conversation. You can still choose a plugin, connect a service or compare answers with `/compare`.
+5. Press Return to send or Shift-Return for a line break. **+ → Add text files** lets you choose and review text directly in your draft. You can also drop text files onto the composer. Studio includes the selected names and contents in your message when you send it.
+
+In a project, **Read Only** allows file inspection. With **Default Permissions**, review requested changes and commands before approving them. Use `/scratch` to work in a private scratch folder when you need project tools without selecting a directory.
+
+Studio sends chats and inline edits straight to `POST /v1/chat/completions` using the selected saved model. Model discovery runs during setup or sync. A new login-environment key needs a one-time model check before Studio sends text. The gateway enforces access and quota on each completion. The selected model needs native tool support for coding actions. The engine has a 24-step limit for Build and 12 for Plan. Each step can consume prepaid quota, even when interrupted. The app rejects instructions printed as Studio actions in plain text without dispatching them or paying for a formatting retry.
+
+## OpenKey wallet and marketplace
+
+**Settings → Account** shows your active plan, any renewal or end date, and your available wallet balance in USD. **Top up on web** opens the wallet on openkey.site. Studio refreshes when you return if no chat or sync is running. You can also choose **Sync models**.
+
+Choose **Marketplace** under **Plugins**, or **Get more models** in Settings or the chat model picker. Search, compare supplier rates and performance, or star favorites on this Mac. Choose **Use** to select a connected model in chat.
+
+Choose **Buy** to allocate existing wallet credit to a new prepaid model key with automatic routing. For an existing model, open its details and choose **Buy another key**. The first time, choose **Connect wallet** and allow purchases on openkey.site for the current 30-day session. Return to Studio, choose an amount, review the remaining balance and confirm the purchase on your Mac. Studio syncs the new key automatically. If delivery takes longer, choose **Sync models** before buying again. Standard accounts can spend $5 or more, or their entire remaining balance below $5. Top-ups happen on the web.
+
+## Full access
+
+Choose a model and **Build** or another agent that can edit. Open the permissions dropdown and select **Full access**. Read the warning and choose **Enable full access**. The dots turn red and form a warning triangle before resuming their usual motion. The permissions label stays red while access is on.
+
+**This can permanently delete files, damage your Mac’s setup or expose private data.** The agent can act without individual approvals, including running commands outside the project, controlling Mac apps, browsing the internet and using connections you select. A file or web page can contain misleading instructions. Use this mode only with trusted tasks, models and sources.
+
+- Commands run as your macOS user. macOS privacy and Accessibility permissions still apply. Direct file tools stay project-relative. The agent can use commands for other paths.
+- Computer use and an isolated HTTP/HTTPS browser are included automatically. The internet browser closes at the end of the reply. The regular local preview remains separate.
+- Choose **Default permissions** or **Read only** to turn it off. This stops the active reply and removes full access from queued messages. It cannot undo previous actions. Switching models or agents, or quitting Studio, also ends access. New chats, forks, read-only helpers and scheduled tasks never inherit it.
+
+## ChatGPT account
+
+Choose **Settings → Account → Sign in with ChatGPT**. Finish in your browser, choose a model, then select **Use in chat**. You can also open sign-in from the model picker. Studio looks for the [official Codex CLI](https://developers.openai.com/codex/cli/) in `~/.local/bin`, Homebrew, `/usr/local/bin` or the installed Codex app. A recent build with the [app server](https://developers.openai.com/codex/app-server/) is required for this optional provider.
+
+- Studio uses a separate Codex profile and the Mac Keychain. Your terminal login, other apps’ sessions and OpenKey account stay separate. Studio does not import ChatGPT conversations or cookies.
+- ChatGPT models use the signed-in account’s Codex allowance and applicable credits. OpenAI receives your messages, relevant history, attachments and approved tool results. The account flow never falls back to a paid API key. A request can involve several model steps.
+- **Account**, **Model usage** and **Chat status** display the available account limits, reset times and activity totals when reported. Refresh in Account to check for changes. Account-wide numbers include other Codex activity.
+- In **Plugins**, refresh apps and choose **Use account** for an available ChatGPT app. Review the link and each proposed action. **Set up** opens ChatGPT for apps that need a connection. Linked tools are local to this Studio session. Sign out in Account to disconnect ChatGPT from Studio.
+
+## Model specifications
+
+Look under a model name in the picker, in **Settings → Model providers** or in the marketplace. Select **More info** for exact token counts, published total and active parameters, input and output formats, and supported settings. **More sorts** compares window size, parameters or output limit. **Filters** accepts minimum context and output in tokens and minimum total parameters in billions.
+
+The context indicator below the composer opens **Chat status**. It compares the latest request’s token count with the reported window or, when labeled as an estimate, the listed model capacity. A multi-step turn may resend history, so its total usage can exceed a single window. Chat status keeps those counts separate.
+
+Studio prefers numeric metadata from the selected service. It also uses published model cards, sizes in model IDs and an offline [Models.dev](https://models.dev/) reference under the [MIT license](main/shared/models-dev-LICENSE.txt). Availability, request limits and settings may vary by route or plan. A range from other providers is for comparison only. Undisclosed values read **Not reported**. Listing a setting means the model advertises it. Studio exposes a subset of settings in the composer.
+
+## Agents and models
+
+Use the agent button below the composer, `/agent`, or Shift-Tab to choose an agent. You can also pick one from the `@` menu.
+
+- **Build** can propose changes and commands. **Plan**, **Explore**, **Review** and **General** are read-only. The composer displays the effective permission level. The `/review` command also prepares a review prompt.
+- **New agent** saves instructions in a personal Markdown file. **Settings → Personalization** opens the folder. Projects can supply `.openkey/agents/*.md` and compatible `.opencode/agents/*.md` files. Add a simple frontmatter header with `description` and `access: read` or `access: edit`. Custom agents default to read only. Check the instructions before selecting a project agent. Project instructions cannot turn off approval prompts.
+- The agent can propose a separate research chat. In Default permissions, approve the assignment to let a read-only helper inspect the project and report back. Up to three helpers can work concurrently. Assignments and follow-ups can use additional requests on the selected model. Background helpers continue after the parent finishes. Select **Open research chat** to view its work. Stopping the parent also stops its running helper.
+- Use `/model` to star models. F2 and Shift-F2 cycle favorites, or all models when there are no favorites. The effort picker and Control-T change the requested reasoning effort. Default leaves it up to the model. Other choices require provider support. Use default effort for Anthropic Messages and Gemini.
+- **Settings → Model providers** or `/provider` connects a Chat Completions, Responses, Anthropic Messages or Gemini Generate Content API. Include the version in the base URL. Studio appends the API-specific route. Use HTTPS for remote hosts or a loopback URL such as `http://127.0.0.1:1234/v1`. Use **Find models** to request a list from the endpoint or enter the exact ID. Gemini uses the ID without `models/`. API keys are optional for local services. Direct APIs receive your messages, history, attachments and tool results. OpenKey account credentials are never sent there. Only Chat Completions currently streams on direct connections.
+- The bent arrow sends a steering message to the current turn. Studio applies it on the next model step, dropping an outstanding proposal if it arrives after you steer. An action already running may still finish. The list button queues a new turn.
+
+## Project workflows
+
+- Use `/terminal` or Control-backtick to toggle the shell. Open another with `/new-terminal`. Tabs stay live when hidden. Each project has its own terminals. Commands run as your macOS user. Use `/shell` to enter one command in the composer. In Default permissions you can review it before running locally. With full access it runs as soon as you send it. It needs Build access and makes no model request. The command text remains in the transcript and can enter future conversation context.
+- `/branch` lists local branches and can create or switch branches after confirmation in a clean project. Stop running chats and close project terminals first. `/worktree` starts a detached working tree at the current commit.
+- Press Command-P for quick open. Enter a filename or `path:line`. In the inspector, select a range and add a comment to your draft. Open **Changes** for side-by-side diffs, change navigation, review marks and the expanded view. Review marks last until the panel closes or refreshes.
+- The agent can search by glob, list common code declarations, inspect Git changes, propose multi-file patches and check formatting. Studio bundles parsers for JavaScript, TypeScript, CSS, SCSS, JSON, HTML and Markdown. It uses built-in style settings. Review the patch before applying. **Allow edits this reply** covers subsequent direct edits in this reply only. Commands and external tools still prompt individually.
+- `/automations` creates one-time, hourly, daily or weekly read-only project checks. Select a model and review the prompt and cost before scheduling. Studio checks due tasks every 30 seconds while open and idle. A late task runs once and skips missed intervals. Each run creates a chat, uses up to six model requests and pauses its schedule on error or interruption. Pause, resume or remove a schedule from the same dialog. Expand Instructions to edit it, run an extra check or open the last 20 runs. Stop a running check in its chat. Nothing is scheduled by default.
+- `/web` lets you select a connected MCP search tool or a direct Responses model with web search for the next prompt. Studio asks before sending a direct search query. Provider fees may apply. Check the returned sources. MCP resources and prompts are available alongside tools through selected connections.
+
+## Work with conversations and code
+
+- Press Shift-Command-P for commands or type `/help` for shortcuts. Command-F jumps to a message in the current chat. Switch open chat tabs with Control-Tab or Command-1 through Command-9 and Command-0. Shift-Command-T reopens a closed tab. `/background` leaves a reply running while you start a new chat. Use `/unread` to find a finished reply. Command-K searches saved titles and message text, including archived chats. Up and Down at the composer boundaries recall prompts. Use a message's copy or reuse controls, or fork an OpenKey chat after a specific turn.
+- Use `/stash`, `/stashes` and `/pop` for up to five temporary drafts per chat. `/details` hides or shows completed tool calls. Return during a reply queues a follow-up in that chat. Edit or remove queued messages before they run. Stopping a turn or receiving an error pauses the queue. Queues live in memory and close with Studio. Each delivered prompt can consume quota.
+- Use `/find` or Shift-Command-F to search text. The inspector opens results at the matching line and keeps file tabs. Click a line number, Shift-click another and choose **Add lines** to insert a range. `/diff` opens Git changes with unified and split views. Search is literal, case-insensitive and limited to 100 matches, 4,000 files and a bounded scan of project text.
+- Paste, drop or attach up to four PNG, JPEG or WebP images totaling 6 MB. Choose a model that accepts images. Attachments are saved in the local transcript. `/export` saves message text, file names and edit references as Markdown. Use `/copy` for Markdown on the clipboard. `/export-json` and `/import` transfer message text without attachments, tool state, secrets from the credential store or undo instructions. Review your message content before sharing.
+
+## OpenKey chat commands
+
+- `/undo` returns the previous prompt to the composer and reverses the turn's recorded project file changes after confirmation. `/redo` reapplies them. Sending a different prompt clears redo. Use the undo button on a prompt to roll back that turn and later ones. Redo restores one turn at a time. File changes are checked against saved fingerprints before restoration. For shell commands Studio compares eligible project text files before and after execution. It skips linked, binary, ignored and common credential files, generated folders and files over 512 KB. Concurrent commands or projects over the 15,000-entry or 24 MB budget can prevent a snapshot. Review the affected paths carefully. Concurrent edits may be included. External effects and unlisted files are outside these checkpoints.
+- `/btw` answers a side question outside the transcript. `/compact` saves a summary for future requests while retaining the last two turns and the full local transcript. Use `/title` to generate a new title. Each command uses one model request after confirmation. `/trim` keeps the last two turns in context without a model request.
+- Studio includes project `AGENTS.md` guidance, with `CLAUDE.md` as a fallback, and discovers nested instructions when the agent reads or lists files. Selected project references include text or directory entries up to a combined 32,000 characters. Check their contents before sending.
+- Add Markdown prompts in `.openkey/commands/` or `.opencode/commands/`. Nested folders create slash-separated names. Choose the command, enter arguments and review the expanded prompt. Use `$ARGUMENTS` for the full argument string or `$1`, `$2` for quoted arguments. The last position includes remaining arguments. Studio recognizes simple `description` and `agent` frontmatter. You can opt into the suggested agent when inserting the prompt. Shell snippets remain text. Project skills can also come from `.opencode/skills/` or `.agents/skills/`.
+
+## Appearance
+
+Follow macOS or choose Light or Dark in the title bar. Dark opens with warm charcoal surfaces. **Settings → Appearance** offers custom backgrounds, a True black preset, interface and code fonts, accent colors and motion preferences. **Reset background** restores the default for that mode.
+
+## Composer shortcuts and progress
+
+Type `@` anywhere after a space to search for project files, folders, selected services and tools. Type `/` for commands and skills, or `$` for skills alone. Use the arrow keys, Return or Tab to select an option. Escape leaves the text intact. Select several tools or references to combine them in one message.
+
+- `/plan` toggles inspection and planning for this chat. `/review` and `/init` insert editable requests.
+- `/ide-context` includes the current inspector file with messages in this project. The chip shows which path will be sent.
+- `/goal` and `/persistent` keep a local objective for follow-ups. Use `/pause`, `/resume` or `/clear` to manage it. A side chat copies completed turns and links back to the main chat.
+- `/status` and `/usage` show reported token usage. `/reasoning` toggles public model summaries when the provider supplies them. Studio never requests private reasoning.
+- Replies stream as text arrives. Expand the activity rows to inspect tool details and results. If a provider sends a complete message, Studio displays it immediately.
+
+## Run an app and preview a website
+
+Open **Build and run project** in the chat toolbar or type `/actions`. Select a command to review it and run it in a project terminal. Studio reads `.openkey/actions.json`, `t3.json` and package scripts. It uses the declared package manager or a recognized lockfile, with npm as the fallback. Swift packages and projects with a single Xcode project file also get a build command. Install the project's build tools and dependencies first.
+
+- Static sites with an `index.html` in the project root, `dist`, `build`, `out` or `public` can open automatically. The pane serves web assets from that folder at a temporary `127.0.0.1` address. Other local processes can access this address. Closing the pane or switching projects stops the static server.
+- To launch a development server, choose **Website previews → Start and preview** or select the script in **Build and run project**. Chat and file edits do not launch a preview command. Studio shows the terminal only after you approve the command. For standard scripts such as `vite` and `next dev`, Studio selects a free loopback port. For a custom server, print its local URL or set `previewUrl` on its action. Use **Terminal** to see the output. Close the server’s terminal tab to stop it.
+- Switch device sizes below the page, expand the pane, copy its address or pause live refresh. Closing the pane suppresses automatic reopening while you stay in the project. Use **Website previews** or `/preview` to open a site again, start a server or supply an existing address.
+- **Open window** lets you compare several device sizes at once. Static files in a separate window run without an HTTP listener. Right-click the page to change device size or pause refresh. Press ⌘R to reload. Each preview has a separate temporary session restricted to the selected origin.
+- Swift packages with an executable target also offer **Run** using `swift run`.
+- By default, previews refresh after a chat changes project files, a Studio editor save, undo, redo or a successful project action. Text-only replies leave the page alone. Studio keeps the current route and browser session. Pause refresh to protect unsaved form input.
+- Choose **Auto-build** beside a build command to rebuild after edits and refresh after success. **Only enable this for trusted projects.** After confirmation, the command can run updated code with your Mac permissions until you close the terminal tab. Hiding the terminal keeps it active. Changes to the action manifest stop automatic builds. If a build fails, check the output and use **Run again** or make another edit.
+
+## Computer use and web browsing
+
+Choose **+ → Computer use** or type `/computer`. In **Settings → Computer use**, allow **Accessibility** for mouse, keyboard and app controls. Allow **Screen Recording** for desktop screenshots on macOS 14 or later. Reopen Studio if macOS asks and check both indicators again. The isolated browser works without either permission.
+
+Try “Open TextEdit, create a blank document, type a short checklist, then select the first line.” Studio’s Swift helper can launch and focus apps by bundle ID, inspect windows, raise a window, press a control and replace text. It checks the process and control path after approval. Studio can also move the pointer, click up to three times with the left, right or middle button, drag between displays, scroll in both directions, type Unicode text and use keyboard shortcuts. It checks the target app before typing and refuses fields identified as secure. Handle passwords and system prompts yourself.
+
+Ask for a specific window when you want to keep other apps out of the screenshot. Studio checks the app process, window ID, title and bounds before capture. It can press an accessible button in a covered window without moving your mouse. It stops if the target is ambiguous or the app refuses. You can also ask it to find a menu command by name, insert text at a selection, open a control’s context menu or move a supported scroll bar to a percentage.
+
+For a larger view, ask for a screenshot of one display or a specific region. Studio briefly hides its workspace windows during display capture and direct input. Coordinates use macOS points from the top left of the selected display. Keep the target visible and avoid moving windows during an action. An approved screenshot sends visible pixels, potentially including private information, to the selected model for its next request. Use a model that accepts images. Studio shows the latest preview in memory and omits screenshot pixels from saved tool output. The separate **+ → Screenshot** tool lets you crop or cover an image before attaching it yourself.
+
+Choose **+ → Web browser** or `/browser` for browsing alone. Try “Open https://www.iana.org/domains/reserved, follow the link to example domains and summarize what you see.” Ask to open another page in a new tab to compare two sites. Each chat can keep up to eight temporary tabs, each with its own isolated session and window. Studio can switch between them, follow links, fill forms, wait for controls, hover, drag, type in embedded frames, resize the viewport and navigate history. The latest page inspection assigns short references to controls. If a referenced element is replaced, Studio asks the model to inspect the page again. It has separate cookies from your personal browser. Popups, downloads and permission requests are blocked. Page text, selectors and console output go to the model. Automatic previews stay local unless a screenshot is requested.
+
+With **Default Permissions**, review each operation before choosing **Allow once**. Public HTTP and HTTPS sites can load resources and navigate across origins. Opening a loopback address such as `http://localhost:5173` uses a separate session limited to that origin. After a project edit the next local inspection asks to reload the page. **Read Only** and `/plan` block computer and browser actions. **Full Access** preapproves these actions, including screenshots, and uses a separate browser that closes at the end of the reply.
+
+During an approved browser or Mac control turn, press **Control–Option–Escape** to stop all active control turns, even from another app. The shortcut is registered only while needed. If the shortcut is unavailable, use **Stop** in Studio. Stopping does not undo completed actions.
+
+Studio runs the controls locally with Swift and Electron. No Codex, T3 Code, OpenCode or Agent Device installation, hosted browser or external control server is required. Your chosen model still processes tool results. Offline imports can still read older transcripts.
+
+## Plugins, skills and direct connections
+
+Open **Plugins** to find apps, Studio tools, instructions and compatible contributions from public Claude Code and Codex listings. The bundled snapshot groups 2,925 entries from 18 sources into 2,533 catalog rows and preserves 2,875 listing IDs. Choose a name to expand the tile. If multiple listings are available, select the source before choosing **Inspect**. Verify the publisher and repository even when you recognize the connector icon.
+
+- In **Plugins**, filter by **T3 Code** or **OpenCode**. Install a skill and type `$` to select it. Find installed commands with `/`. Check the listed requirements before using a repository-specific guide. Studio does not install external binaries or run native OpenCode plugin packs.
+- The catalog includes ten [T3 Code skills](https://github.com/pingdotgg/t3code/tree/9ccdd68cc2836a7bbd64e183d6257466356a606c) from `.agents/skills`, `apps/mobile-nitro/.agents/skills` and `skills`. [OpenCode](https://github.com/anomalyco/opencode/tree/5dda8c5bef5819f8b020ec2b0bb9a23e63e802b5) contributes seven repository skills, Rune UI, two built-in guides and seven commands adapted for Studio. See the T3 Code and OpenCode notices in `licenses/`.
+- The 14 Figma entries are Studio adaptations of the [OpenCode Figma pack](https://github.com/anomalyco/opencode/tree/5dda8c5bef5819f8b020ec2b0bb9a23e63e802b5/packages/plugins/figma). Choose **Use with Figma** to attach the workflow and connection together. From the skill picker, also select `@Figma`. Capabilities depend on the tools your account exposes.
+- Connect Exa, Firecrawl, Parallel, Tavily or TinyFish under **Plugins**. Use `@` to select the service or `/web` for a compatible search tool. Sign-in requirements, usage limits and fees vary by provider.
+- Choose **Sources → Refresh public indexes** to update the list, or add a GitHub `owner/repository` for a marketplace or standalone plugin. Public inspection, adding and refreshing use anonymous GitHub requests. Browsing and filtering the bundled index work offline.
+- Choose **Scan this Mac** to find local catalogs and caches. Clear the search and choose **Review all local** to review all local matches. Read any skipped items, uncheck unwanted entries and choose **Import selected**. For a smaller group, use the checkboxes and **Review selected**.
+- Review changes using the **Updates** filter and **Review update** when the index supplies a new commit. Refreshing a source leaves imported copies alone. See [plugin formats and limits](IDE-FEATURES.md#bring-your-plugins) for review limits and host-specific behavior.
+
+Open **Plugins → Add plugin → Choose file or folder** to inspect another source, including a folder, Markdown file, ZIP, VSIX, theme or snippet. Review the supported items and any skipped files. Approve the selection to import it. Filter by **Installed** to find saved copies. **Remove from Studio** leaves your original files and separate connections intact.
+
+- **Use in chat** adds instructions or a selected connection to the composer. **Add to draft** inserts a suggested prompt for you to edit. Neither action sends a message.
+- **Tool sets** saves up to 20 named combinations of installed instructions and enabled connections. Select a set and choose **Add to chat**. Review any unavailable or renamed items. Select only instructions you trust.
+- **Review connection** opens a separate setup for a supported MCP server. App references let you review a matching Studio app or choose an enabled connection yourself. Sign in separately. Imported extension programs, scripts and hooks stay inactive.
+- In the file editor, press Control-Space for snippets. **Use editor colors** applies the supported foreground and background from an imported theme. **Reset editor colors** returns to Studio’s defaults.
+
+- **Plugins** includes built-in instructions. **Add plugin → Import Markdown** copies a trusted file into Studio. Inspect the instructions and select **Use in chat** to include them. Plugins grant no tool permissions. Searching the public MCP Registry is optional and sends your search terms to the registry.
+- **Settings → Personalization** opens the Studio skills and prompts folders. Store skills as `name.md` or `name/SKILL.md`. Projects can also supply `.openkey/skills/`. Use `$` to select a skill or `/` to insert a saved Markdown prompt.
+- Type **Connect Vercel** in chat, choose `@Vercel`, or open **Plugins**. Choose **Connect** and approve the sign-in in Safari. A standalone connection request runs locally. Studio adds the verified app to the composer for your next message. For a larger task, the agent can request a connection and continue that reply after approval. Select saved apps with `@` for later messages.
+- Vercel uses the bundled [Vercel CLI](https://vercel.com/docs/cli/login) in a separate temporary profile. Expect Vercel CLI on the approval screen. Studio checks the account with [Vercel’s API](https://vercel.com/docs/cli/api), saves the session encrypted on this Mac, and exposes tools to list teams, projects and deployments. The CLI uses a private temporary folder during each request. Disconnect in **Plugins** to remove the saved session and revoke access at Vercel to end the grant.
+- Choose **Connect** to sign in. Airtable, Atlassian, Figma, Linear, Notion and Supabase use provider OAuth. Asana, GitHub, Gmail, Google Calendar, Google Drive, HubSpot, Slack and Zoom open a separate Chrome profile for each app. Keep that window open to read and find text on its signed-in page. Google apps and GitHub also support searching from chat. Disconnect to remove the local app profile. Choose **MCP** for server tools or your own provider token, including for services that require a registered client. Some organizations restrict automated browser access. **Settings → Connections → MCP servers** also accepts custom Streamable HTTP endpoints and local executables with a JSON array of arguments. Use an HTTPS bearer token, its environment variable, or provider sign-in. Keep temporary URLs private and keep secrets out of command arguments. In Default permissions each tool call needs approval.
+- Studio runs its own chat loop, stores history and handles stop and approval requests. Use `/fork` to copy a transcript and `/compact` to limit earlier context. A chat goal adds instructions to future messages. It never starts a background job.
+
+## Local commands
+
+In `/preferences`, enable **Local commands** and save the Node.js client. It connects to Studio over a Unix socket in a private folder while the app is running. Processes running as your Mac user can list projects and paths, model names, tool names, conversation titles and statistics. Studio asks before running or stopping a request or exporting messages. Prompts appear in your shell history if you use arguments. Keep secrets out of them.
+
+```sh
+node main/openkey-cli.cjs help
+node main/openkey-cli.cjs ./
+node main/openkey-cli.cjs projects
+node main/openkey-cli.cjs models
+node main/openkey-cli.cjs stats
+node main/openkey-cli.cjs run PROJECT_ID MODEL_ID "Explain the test suite"
+node main/openkey-cli.cjs run --build PROJECT_ID MODEL_ID "Add tests for the parser"
+node main/openkey-cli.cjs continue CHAT_ID "Where should I add coverage?"
+node main/openkey-cli.cjs export CHAT_ID json
+```
+
+Replace the script path with the saved client path outside this repository. With the app installed, the client opens Studio in the current directory when given no arguments. Use an absolute path or a path starting with ./ to choose a different folder. Runs start in read-only Explore. Add --build after run or continue to request a Build chat with reviewed edits. Studio confirms each run. Disabling Local commands closes the socket. Stop any active reply from Studio.
+
+## Profiles
+
+This build keeps its own profile in `~/Library/Application Support/OpenKey Studio (OpenCode)`. Development uses `OpenKey Studio Development`. Existing standalone Studio profiles stay separate. Sign in to bring over active purchases. Conversations stored by an older app stay in its original profile.
+
+## Local data and permissions
+
+Studio stores workspace metadata, chat transcripts, tool output, imported plugin data, project notes, tasks, review comments and server definitions in the app's macOS Application Support folder. These files are local and readable by your macOS user. Saved API keys and connection credentials are encrypted separately with Electron safeStorage. Removing a key from Studio leaves the purchased key active on OpenKey. Removing a project or hiding a chat preserves underlying files. The separate permanent delete action removes the saved chat transcript.
+
+For OpenKey models, Studio sends prompts, relevant history, plugin context and tool results through the OpenKey gateway. Direct providers and ChatGPT receive that context through their own connections. File tools restrict paths to the project and skip common credential files. They cannot detect all secrets. Only open projects you may share with the selected model. Approved commands and MCP tools can act beyond the project folder. Review their arguments carefully. Stopping a turn cannot undo earlier actions.
+
+## Source notes
+
+[OpenCode](../../README.opencode.md) provides the engine. The desktop interface was adapted from OpenKey Studio revision `67e6805`. See the [upstream license](../../LICENSE) and [bundled notices](licenses). The companion, desktop controllers, editor, terminal, settings, app connections and local storage run in Studio.
+
+The computer-use implementation adapts [T3 Code guest input](https://github.com/pingdotgg/t3code/blob/80e9d12fb79da1dd5dabd1a97feb81691b08996b/apps/desktop/src/preview/GuestInput.ts) and [window capture](https://github.com/pingdotgg/t3code/blob/80e9d12fb79da1dd5dabd1a97feb81691b08996b/apps/desktop/src/snapShot/MacSnapShot.ts), [OpenCode browser references](https://github.com/anomalyco/opencode/blob/5dc83574deeb49785a4afafb1b350a268b852b58/packages/desktop/plugins/browser/mcp.js) and [input delivery](https://github.com/anomalyco/opencode/blob/5dc83574deeb49785a4afafb1b350a268b852b58/packages/desktop/features/browser/src/rpc/exec/input/dispatch.rs), and [Agent Device background interaction](https://github.com/callstack/agent-device/blob/feb52af8de95bdde1cf9d988b0c0eab11d540139/packages/platform-macos/macos-helper/Sources/AgentDeviceMacOSHelper/BackgroundInteraction.swift). MIT notices ship in `build/licenses` as `T3-Code.txt`, `OpenCode.txt` and `Agent-Device.txt`.
+
+## Development
+
+Use macOS with Xcode Command Line Tools, Swift, Node.js 22.12 or newer, npm and Bun 1.4.4. From the repository root run the following once.
+
+```sh
+bun install --filter '@opencode/cli' --frozen-lockfile --ignore-scripts
+cd apps/studio
+npm ci
+npm run build:engine
+npm start
+```
+
+The headless build skips Rune Web. Rebuild it after changes to the CLI or core. During interface development use `npm start` in this directory. Set `STUDIO_OPENCODE_BIN` to test a compatible local build. The packager always uses this checkout's compiled executable.
+
+From this directory, use `npm test` for the Node tests. The Electron checks use isolated profiles and simulated account and model responses.
+
+```sh
+npm run test:settings
+npm run test:marketplace
+npm run test:transport
+npm run test:chat
+npm run test:workspace
+npm run test:desktop
+npm run test:chatgpt
+npm run test:workbench
+npm run test:development
+```
+
+Run `npm run bundle` to build and verify `out/OpenKey Studio.app` for this Mac. Run `npm run package` for a zip. Both use local ad hoc signing. A public macOS release still needs Developer ID signing and notarization.
+
+When the checkout lives in a cloud-synced folder, build directly into an unsynced folder. File providers can add Finder metadata after signing. The new desktop bundle uses `site.openkey.studio.desktop` so a previous version of Studio can stay installed.
+
+```sh
+STUDIO_PACKAGE_DIR="$HOME/Library/Developer/OpenKey Studio" npm run bundle
+codesign --verify --deep --strict "$HOME/Library/Developer/OpenKey Studio/OpenKey Studio.app"
+```
+
+Shortcuts include ⌘N for a new chat, ⌘K for search, ⌘O to open a folder, ⌘B for the sidebar and ⌘, for settings.

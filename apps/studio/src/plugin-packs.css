@@ -1,0 +1,67 @@
+.packAdd button.entry {
+  justify-content: flex-start;
+  border-radius: 0;
+  padding: 14px;
+}
+.packAlternatives {
+  font-size: 13px;
+  margin: 8px 0;
+}
+.packAlternatives summary {
+  cursor: pointer;
+}
+.packAlternatives .grow {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.resetPalette {
+  margin-top: 12px;
+}
+.packContents .grow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.packContents {
+  overflow-y: auto;
+  max-height: 44vh;
+  margin: 10px 0;
+}
+.packContents details {
+  border-bottom: 1px solid var(--border);
+  padding: 9px 0;
+}
+.packContents summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+.packContents details details {
+  margin-left: 12px;
+}
+.packContents pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.packWarning {
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+:root[data-editor-palette] .fileEdit textarea[aria-label='File contents'] {
+  background-color: var(--plugin-editor-bg);
+  color: var(--plugin-editor-fg);
+  caret-color: var(--plugin-editor-fg);
+}
+
+.packApp {
+  overflow-wrap: anywhere;
+}
+.packAppActions {
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.packAppActions select {
+  min-width: 0;
+  max-width: 100%;
+}
