@@ -4,10 +4,11 @@
 }
 .messages .checkUpdate {
   display: flex;
+  flex: 1;
+  min-width: 0;
   align-items: baseline;
   gap: 8px;
-  margin: 6px 0 14px;
-  font-size: 14px;
+  color: var(--fg);
   line-height: 1.55;
   font-variant-numeric: tabular-nums;
 }
@@ -57,7 +58,7 @@
 .toolActivity .toolHeader .activity {
   margin: 0;
 }
-.toolHeader code,
+.commandDetails code,
 .toolActivity pre {
   font:
     12px/1.55 ui-monospace,
@@ -75,8 +76,23 @@
   border-radius: 9px;
   tab-size: 2;
 }
-.toolActivity .executed {
-  color: var(--secondary);
+.commandDetails {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0 14px 23px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.commandDetails code {
+  white-space: pre-wrap;
+  color: var(--fg);
+}
+.commandDetails pre {
+  min-width: 0;
+  margin: 0;
+}
+.commandActivity.failed .toolHeader > svg:first-child {
+  color: var(--red);
 }
 .toolHeader .toolChevron {
   color: var(--faint);

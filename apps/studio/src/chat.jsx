@@ -2,7 +2,8 @@ import { ChatModelDetails, ContextLabel, SpecLine } from './model-specs'
 import { PluginIcon } from './plugin-icon'
 import { Markup } from './markup'
 import { ChatGPTPanel } from './chatgpt-account'
-import { CheckUpdate, ToolActivity, elapsed, phase } from './chat-activity'
+import { ToolActivity, elapsed, phase } from './chat-activity'
+import { ArtifactResult, GeneratedMedia } from './chat-picture'
 import { progressMessages } from './chat-progress.mjs'
 import { ReviewTextFiles } from './text-files.jsx'
 import { readTextFiles } from './text-files.mjs'
@@ -164,7 +165,6 @@ const Message = memo(function Message({
   approval,
   interim,
   check,
-  compact,
 }) {
   const [copied, set] = useState(false)
   if (item.type === 'tasks') return <Tasks entries={item.entries} />
@@ -209,31 +209,20 @@ const Message = memo(function Message({
         </p>
       </details>
     )
-  if (compact && check && item.status === 'completed') return <CheckUpdate item={item} />
+  if (item.artifact) return <ArtifactResult item={item} command={command} />
+  if (item.media) return <GeneratedMedia key={item.media} name={item.media} command={command} />
   return (
     <>
       <ToolActivity
         item={item}
         detailed={detailed}
         approval={approval}
+        check={check}
         indicator={activity && <Activity session={activity} inline />}
       />
-      {check && !approval && <CheckUpdate item={item} />}
-      {item.skipped && <small>No file snapshot for this command.</small>}
       {item.view && (
         <button className="button" onClick={() => command('open-app', item)}>
           Open interactive app
-        </button>
-      )}
-      {item.media && (
-        <button className="button" onClick={() => command('gallery', item.media)}>
-          View generated media
-        </button>
-      )}
-      {item.artifact && (
-        <button className="button" onClick={() => command('artifacts', item.id)}>
-          <FileCode2 />
-          {item.artifact.title} · {item.artifact.files.length} files
         </button>
       )}
       {item.child && (
@@ -1229,6 +1218,9 @@ export function Chat({
                 .filter(
                   (item) =>
                     !concise ||
+                    item.artifact ||
+                    item.media ||
+                    item.images?.length ||
                     (updates && item.check) ||
                     !['command', 'tool', 'browser', 'computer'].includes(item.type) ||
                     item.child ||
@@ -1262,7 +1254,6 @@ export function Chat({
                   detailed={level === 'detailed'}
                   interim={interim.has(item.id)}
                   check={updates && item.check}
-                  compact={concise}
                   thinking={thinking && item === last ? session : null}
                   activity={inline && item === last ? session : null}
                   approval={!!request && item === last && item.live}

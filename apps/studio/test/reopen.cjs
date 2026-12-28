@@ -8,6 +8,7 @@ const { randomUUID } = require('node:crypto')
 const { once } = require('node:events')
 const { setTimeout: delay } = require('node:timers/promises')
 const hover = require('./fixtures/hover.cjs')
+const pictures = require('./fixtures/pictures.cjs')
 const source = process.env.STUDIO_TEST_ASAR || path.resolve(__dirname, '..')
 const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'studio-reopen-')))
 process.env.STUDIO_DATA_DIR = dir
@@ -31,6 +32,7 @@ const chats = ['hi', 'Last conversation'].map((title) => ({
 }))
 library.data.chats = chats
 library.save()
+pictures.seed(dir, chats[0].id)
 const ready = Promise.withResolvers()
 let win
 const errors = []
@@ -168,6 +170,7 @@ async function test() {
   win.emit('show')
   await delay(100)
   assert.equal(await run(workspace + '.id'), chats[1].id)
+  await pictures.check({ dir, win, wait, run })
   assert.deepEqual(errors, [])
   console.log(
     'Passed fresh chat, last project, greeting rotation, tab recovery, focus and background reopen.'

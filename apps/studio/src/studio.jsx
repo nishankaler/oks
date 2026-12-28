@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { call, Icon, Load, Modal, useLoad, Filter, matches } from './ui'
 import { imageUrl } from './chat-tools'
+import { PictureViewer, usePicture } from './chat-picture'
 import './studio.css'
 import { UsageBreakdown } from './usage'
 import { ChatGPTPanel } from './chatgpt-account'
@@ -307,6 +308,9 @@ export function Outputs({ active, session, close, notice, selected }) {
     [index, select] = useState(0)
   const row = rows.find((i) => i.id === key) || rows[0]
   const file = row?.artifact.files[index] || row?.artifact.files[0]
+  const src = usePicture(file)
+  const [source, showSource] = useState(null)
+  const preview = src && source !== file
   const link = useLoad(() => (row ? call('bundleLink', active.id, row.id) : null), [active.id, row?.id])
   const share = async () => {
     try {
@@ -321,10 +325,10 @@ export function Outputs({ active, session, close, notice, selected }) {
     }
   }
   return (
-    <Modal title="Artifacts" close={close}>
+    <Modal title={preview ? row.artifact.title : 'Artifacts'} close={close}>
       {row ? (
         <div className="outputViewer">
-          <div className="row">
+          <div className="row" hidden={!!preview && rows.length === 1}>
             <select
               className="grow"
               aria-label="Artifact"
@@ -332,6 +336,7 @@ export function Outputs({ active, session, close, notice, selected }) {
               onChange={(e) => {
                 open(e.target.value)
                 select(0)
+                showSource(null)
               }}
             >
               {rows.map((r, i) => (
@@ -364,28 +369,47 @@ export function Outputs({ active, session, close, notice, selected }) {
               <Trash2 />
             </Icon>
           </div>
-          <div className="row scroll outputTabs">
+          <div className="row scroll outputTabs" hidden={!!preview && row.artifact.files.length === 1}>
             {row.artifact.files.map((f, i) => (
               <button
                 key={i}
                 className={'button ' + (index === i ? 'chosen' : '')}
-                onClick={() => select(i)}
+                onClick={() => {
+                  select(i)
+                  showSource(null)
+                }}
               >
                 {f.name}
               </button>
             ))}
           </div>
-          <pre className="scroll">{file?.text}</pre>
-          {/\.(html?|svg)$/i.test(file?.name) && (
+          {preview ? (
+            <PictureViewer
+              key={row.id + ':' + index}
+              src={src}
+              title={row.artifact.title}
+              notice={notice}
+              showSource={() => showSource(file)}
+            />
+          ) : (
+            <pre className="scroll">{file?.text}</pre>
+          )}
+          {!src && /\.(html?|svg)$/i.test(file?.name) && (
             <button className="button" onClick={() => previewMarkup(file.text)}>
               Static preview
             </button>
           )}
-          <div className="row">
-            <small className="grow">
-              Source preview · {row.artifact.files.length}{' '}
-              {row.artifact.files.length === 1 ? 'file' : 'files'}
-            </small>
+          <div className="row outputActions" hidden={!!preview}>
+            {src ? (
+              <button className="button" onClick={() => showSource(null)}>
+                Show image
+              </button>
+            ) : (
+              <small className="grow">
+                Source preview · {row.artifact.files.length}{' '}
+                {row.artifact.files.length === 1 ? 'file' : 'files'}
+              </small>
+            )}
             {link.data && (
               <button
                 className="button"

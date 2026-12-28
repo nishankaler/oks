@@ -72,7 +72,14 @@
   animation-duration: 1s !important;
 }
 .historyButtons {
+  flex: none;
   gap: 0;
+}
+@media (max-width: 640px) {
+  header.noSide {
+    gap: 4px;
+    padding-right: 10px;
+  }
 }
 .modal .entry .grow small {
   white-space: normal;

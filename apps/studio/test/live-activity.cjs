@@ -111,9 +111,7 @@ async function test() {
     await wait('document.querySelector(".approval")?.innerText.includes(' + JSON.stringify(text) + ')')
     await run('document.querySelector(".approval .primary").click()')
   }
-  await wait(
-    'document.querySelector(".toolActivity.running[open] pre")?.innerText.includes("Checking index.js")'
-  )
+  await wait('!!document.querySelector(".commandActivity.running .checkUpdate")')
   const output = await run('document.body.innerText')
   await wait('document.querySelector(".progressUpdate")?.innerText.includes("I found the entry point.")')
   await wait('document.querySelector(".checkUpdate.running")?.innerText.includes("Running tests")')
@@ -124,9 +122,21 @@ async function test() {
     await run('document.querySelector(".toolHeader .activity")?.getAttribute("aria-label")'),
     'Running command'
   )
-  assert.doesNotMatch(output, /Private skill content|Passed/)
+  assert.doesNotMatch(output, /Private skill content|Passed|verify\.test\.cjs|Checking index\.js/)
+  assert.equal(await run('document.querySelector(".commandActivity").open'), false)
+  assert.equal(
+    await run('!!document.querySelector(".commandActivity pre, .commandActivity [title]")'),
+    false
+  )
   assert.equal(requests, 3)
   await shot('Running')
+  await run('document.querySelector(".commandActivity .checkUpdate").click()')
+  await wait(
+    'document.querySelector(".commandActivity[open] pre")?.innerText.includes("Checking index.js")'
+  )
+  assert.match(await run('document.querySelector(".commandActivity code").innerText'), /verify\.test\.cjs/)
+  await run('document.querySelector(".commandActivity summary").click()')
+  await wait('!document.querySelector(".commandActivity pre")')
   await wait('document.querySelector(".modelSummary[open]")?.innerText.includes("project requirements.")')
   await wait('document.querySelector(".checkUpdate.passed")?.innerText === "2 tests passed."')
   assert.match(
@@ -135,15 +145,16 @@ async function test() {
   )
   assert.equal(await run('document.querySelectorAll(".activity").length'), 1)
   assert.doesNotMatch(await run('document.body.innerText'), /private reasoning/i)
-  assert.match(await run('document.body.innerText'), /Exit 0/)
+  assert.doesNotMatch(await run('document.body.innerText'), /Exit 0|verify\.test\.cjs|Checking index\.js/)
   await shot('Thinking')
   release()
   await wait(
     'document.querySelector(".agentMsg:not(.live):not(.progressUpdate)")?.innerText.includes("The checks passed.")'
   )
   await wait('!document.querySelector(".activity, .toolActivity.running, .modelSummary[open]")')
-  await run('document.querySelectorAll(".toolActivity summary")[2].click()')
+  await run('document.querySelector(".checkUpdate.passed").click()')
   await wait('document.querySelector(".toolActivity[open] pre")?.innerText.includes("# pass 2")')
+  assert.match(await run('document.querySelector(".commandActivity").innerText'), /Exit 0/)
   await shot('Finished')
   assert.deepEqual(errors, [])
   assert.equal(requests, 4)

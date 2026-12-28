@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Blocks,
   BookOpen,
@@ -23,8 +23,6 @@ import { checkUpdate } from './chat-progress.mjs'
 import './chat-activity.css'
 
 const operations = {
-  shell: [Terminal, 'Running', 'Ran'],
-  run: [Terminal, 'Running', 'Ran'],
   read: [FileText, 'Reading', 'Read'],
   list: [FolderSearch, 'Listing', 'Listed'],
   glob: [FolderSearch, 'Finding files', 'Found files'],
@@ -62,21 +60,20 @@ export function phase(session) {
     if (last?.type === 'summary' && last.live) return 'Thinking'
     return session.progress || 'Starting OpenCode'
   }
+  if (isCommand(item)) return 'Running command'
   if (item.progress) return item.progress
-  if (item.operation === 'shell') return 'Running command'
   if (item.operation === 'connect') return session.progress
   if (item.operation === 'skill' && !item.title) return 'Listing skills'
   return operations[item.operation]?.[1] || session.progress || 'Working'
 }
 
-function Output({ item, terminal }) {
+function Output({ item }) {
   const box = useRef(null)
   const follow = useRef(true)
   useEffect(() => {
     const el = box.current
-    if (el && item.live && terminal && follow.current) el.scrollTop = el.scrollHeight
-  }, [item.detail, item.live, terminal])
-  if (!terminal && !item.detail) return null
+    if (el && item.live && follow.current) el.scrollTop = el.scrollHeight
+  }, [item.detail, item.live])
   return (
     <pre
       ref={box}
@@ -85,12 +82,6 @@ function Output({ item, terminal }) {
         follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 28
       }}
     >
-      {terminal && item.workdir && (
-        <span className="executed">
-          {item.workdir}
-          {'\n'}
-        </span>
-      )}
       {item.detail || (item.live ? 'Waiting for output…' : 'No output')}
     </pre>
   )
@@ -106,46 +97,100 @@ function Changes({ diff }) {
   ) : null
 }
 
-export function CheckUpdate({ item }) {
-  const result = checkUpdate(item)
-  if (!result) return null
+function CheckUpdate({ result }) {
   const Icon =
     result.tone === 'passed' ? CircleCheck : result.tone === 'failed' ? CircleAlert : CircleDashed
   return (
-    <div className={'checkUpdate ' + result.tone} role="status" aria-atomic="true">
+    <span className={'checkUpdate ' + result.tone} role="status" aria-atomic="true">
       <Icon aria-hidden="true" />
       <span>{result.text}</span>
-    </div>
+    </span>
   )
 }
 
-export function ToolActivity({ item, detailed, indicator, approval }) {
+function isCommand(item) {
+  return ['shell', 'run', 'bash'].includes(item.operation) || (item.type === 'command' && !item.operation)
+}
+
+function commandLabel(item, command, approval) {
+  if (approval) return 'Awaiting command approval'
+  if (item.background) return 'Started a background command'
+  if (item.status === 'declined') return 'Command declined'
+  if (item.status === 'stopped' || item.status === 'interrupted') return 'Command stopped'
+  const running = item.status === 'inProgress'
+  const failed = item.status === 'failed' || item.exit
+  if (/^(which |command -v )/.test(command)) {
+    if (failed) return 'Tool lookup failed'
+    return running ? 'Checking available tools' : 'Checked available tools'
+  }
+  if (failed) return 'Command failed'
+  if (/^git status\b/.test(command)) return running ? 'Checking Git status' : 'Checked Git status'
+  return running ? 'Running a command' : 'Ran a command'
+}
+
+function CommandActivity({ item, indicator, approval, check, className }) {
+  // A stream update or a nonzero exit must never change the user's disclosure choice.
+  const [expanded, expand] = useState(false)
+  const result = check && !approval && checkUpdate(item)
+  const command = (item.title || '').replace(/^(?:shell|run|bash) · /, '')
+  return (
+    <details className={className + ' commandActivity'} onToggle={(e) => expand(e.currentTarget.open)}>
+      <summary className="toolHeader">
+        {result ? (
+          <CheckUpdate result={result} />
+        ) : (
+          <>
+            <Terminal />
+            <span className="grow">{commandLabel(item, command, approval)}</span>
+          </>
+        )}
+        {indicator}
+        {item.status !== 'inProgress' && item.duration >= 1000 && <small>{elapsed(item.duration)}</small>}
+        <ChevronDown className="toolChevron" />
+      </summary>
+      {expanded && (
+        <div className="commandDetails">
+          {item.progress && <p className="summaryText">{item.progress}</p>}
+          {item.workdir && <small>{item.workdir}</small>}
+          {command && <code>{command}</code>}
+          <Output item={item} />
+          {item.exit != null && <small className="toolStatus">Exit {item.exit}</small>}
+          {item.skipped && <small>No file snapshot for this command.</small>}
+        </div>
+      )}
+    </details>
+  )
+}
+
+export function ToolActivity({ item, detailed, indicator, approval, check }) {
   const op = item.operation
-  const terminal = op === 'shell' || op === 'run'
   const live = item.status === 'inProgress'
   const failed = item.status === 'failed'
+  const className = 'action toolActivity' + (live ? ' running' : failed ? ' failed' : '')
+  if (isCommand(item)) return <CommandActivity {...{ item, indicator, approval, check, className }} />
   const info = operations[op]
   const Glyph = info?.[0] || icons[item.type] || Blocks
   let title = item.title || ''
   if (info && item.type !== 'file' && op !== 'skill' && op !== 'plugin') {
     if (title.startsWith(op + ' · ')) title = title.slice(op.length + 3)
-    else if (title.startsWith(op + ' ') && !terminal) title = title.slice(op.length + 1)
-    else if (title === op && !terminal) title = ''
+    else if (title.startsWith(op + ' ')) title = title.slice(op.length + 1)
+    else if (title === op) title = ''
   }
   let label = info?.[live ? 1 : 2]
   if (op === 'skill' && !title) label = live ? 'Listing skills' : 'Listed skills'
   if (item.background) label = 'Started in background'
-  if (approval && terminal) label = 'Command'
-  if (!live && item.status !== 'completed') label = terminal ? 'Command' : op
+  if (!live && item.status !== 'completed') label = op
+  if (op === 'artifact' && title === 'artifact list')
+    title = live ? 'Checking saved files' : 'Checked saved files'
   const status =
     item.exit != null ? 'Exit ' + item.exit : !live && item.status !== 'completed' ? item.status : ''
-  const expandable = terminal || !!item.detail || !!item.progress
+  const expandable = !!item.detail || !!item.progress
   const header = (
     <>
       {item.provider ? <AppIcon app={item} /> : <Glyph />}
       {label && <span>{label}</span>}
       <span className="grow toolTarget" title={title}>
-        {terminal ? <code>{title}</code> : title}
+        {title}
       </span>
       {item.type === 'file' && <Changes diff={item.detail} />}
       {indicator}
@@ -154,7 +199,6 @@ export function ToolActivity({ item, detailed, indicator, approval }) {
       {expandable && <ChevronDown className="toolChevron" />}
     </>
   )
-  const className = 'action toolActivity' + (live ? ' running' : failed ? ' failed' : '')
   if (!expandable)
     return (
       <div className={className}>
@@ -162,10 +206,10 @@ export function ToolActivity({ item, detailed, indicator, approval }) {
       </div>
     )
   return (
-    <details className={className} open={detailed || (terminal && ((live && !approval) || failed))}>
+    <details className={className} open={detailed}>
       <summary className="toolHeader">{header}</summary>
       {item.progress && <p className="summaryText">{item.progress}</p>}
-      <Output {...{ item, terminal }} />
+      {item.detail && <Output item={item} />}
     </details>
   )
 }
