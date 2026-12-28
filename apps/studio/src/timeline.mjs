@@ -15,7 +15,13 @@ function clean(item) {
           .join('\n'),
       }
     case 'tasks':
-      return { id: item.id, type: 'tasks', entries: item.entries }
+      return {
+        id: item.id,
+        type: 'tasks',
+        entries: item.entries,
+        messageID: item.messageID,
+        operation: 'tasks',
+      }
     case 'summary':
     case 'agentMessage':
       if (hasStudioAction(item.text)) return null
@@ -66,6 +72,16 @@ function upsert(items, item) {
   if (i === -1) return items.toSpliced(messagePosition(items, item), 0, item)
   return items.with(i, item)
 }
+// Only finished rows carry a turn. Keep the original tool payloads out of
+// this reference so older rows can still be released by the history pager.
+function finished(turn) {
+  return {
+    id: turn.id ?? turn.items?.[0]?.id,
+    duration: turn.finished >= turn.started ? turn.finished - turn.started : undefined,
+    status: turn.status,
+    local: turn.local,
+  }
+}
 export const blank = { items: [], requests: [], busy: false }
 function update(session, { id, method, kind, params: p }) {
   const { items, requests } = session
@@ -78,7 +94,13 @@ function update(session, { id, method, kind, params: p }) {
     case 'queue':
       return { ...session, queue: p.queue, paused: p.paused }
     case 'history': {
-      const rows = p.turns.flatMap((t) => t.items.map(clean).filter(Boolean))
+      const rows = p.turns.flatMap((t) => {
+        const turn = finished(t)
+        return t.items
+          .map(clean)
+          .filter(Boolean)
+          .map((item) => ({ ...item, turn }))
+      })
       return {
         ...session,
         items: p.replace ? rows : items.reduce(upsert, rows),
@@ -127,7 +149,8 @@ function update(session, { id, method, kind, params: p }) {
         tokens: p.tokens ?? session.tokens,
         context: p.context ?? session.context,
       }
-    case 'turn/completed':
+    case 'turn/completed': {
+      const turn = finished(p.turn)
       return {
         ...session,
         controlStop: false,
@@ -139,14 +162,15 @@ function update(session, { id, method, kind, params: p }) {
         items: items
           .filter((i) => !(i.type === 'summary' && i.live))
           .map((i) =>
-            i.status === 'inProgress' || i.live
-              ? { ...i, live: false, status: i.status === 'inProgress' ? 'stopped' : i.status }
-              : i
+            i.turn || i.cold
+              ? i
+              : { ...i, turn, live: false, status: i.status === 'inProgress' ? 'stopped' : i.status }
           ),
         error: p.turn.error?.message,
         interrupted: p.turn.status === 'interrupted',
         requests: [],
       }
+    }
     case 'error':
       return { ...session, error: p.error?.message }
     case 'item/discarded':

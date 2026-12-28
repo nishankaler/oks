@@ -1,7 +1,8 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { checkKind, testCounts } = require('../main/shared/checks.cjs')
-const { checkUpdate, progressMessages } = require('../src/chat-progress.mjs')
+const { activityRows, checkUpdate, pageStart, progressMessages } = require('../src/chat-progress.mjs')
+const { cool, warm } = require('../src/cold.mjs')
 const { timeline } = require('../src/timeline.mjs')
 const { receiveEvents } = require('../main/engine/events.cjs')
 const { accountReply } = require('../main/engine/account.cjs')
@@ -124,6 +125,88 @@ test('order a delayed bridge preamble before its own tools without moving the fi
     ['b', 'a', 'c', 'd']
   )
   assert.deepEqual([...progressMessages(state.chat.items, 0)], ['b'])
+})
+
+test('one group per finished reply, including steering, with live and restored results in place', () => {
+  const prompt = (id, steer) => ({ id, type: 'userMessage', steer, content: [{ type: 'text', text: id }] })
+  const tool = { type: 'commandExecution', operation: 'read', status: 'completed' }
+  const turn = {
+    id: 'one',
+    started: 1000,
+    finished: 24000,
+    status: 'completed',
+    items: [
+      prompt('first'),
+      { id: 'update', type: 'agentMessage', messageID: 'm1', text: 'Checking.' },
+      { id: 'read', ...tool, messageID: 'm1' },
+      { id: 'summary', type: 'summary', text: 'Checking the project.' },
+      prompt('follow-up', true),
+      { id: 'plan', type: 'tasks', entries: [] },
+      { id: 'file', type: 'fileChange', changes: [{ path: 'a', diff: '+a' }] },
+      { id: 'image', ...tool, media: 'a.png' },
+      { id: 'child', ...tool, child: 'research' },
+      { id: 'app', ...tool, view: 'interactive' },
+      { id: 'browser', ...tool, toolType: 'browser' },
+      { id: 'answer', type: 'agentMessage', text: 'Done.' },
+    ],
+  }
+  let state = {}
+  const apply = (method, params) => {
+    state = timeline(state, { method, params: { threadId: 'chat', ...params } })
+  }
+  const rows = () => activityRows(state.chat.items, progressMessages(state.chat.items, 0), 'browser')
+  apply('turn/started', { turn })
+  for (const item of turn.items) apply('item/completed', { item })
+  assert.equal(
+    rows().some((i) => i.type === 'activity'),
+    false
+  )
+  apply('turn/completed', { turn })
+  const ids = ['first', 'one', 'follow-up', 'image', 'child', 'app', 'browser', 'answer']
+  assert.deepEqual(
+    rows().map((i) => i.id),
+    ids
+  )
+  const log = rows()[1]
+  assert.equal(log.turn.duration, 23000)
+  assert.deepEqual(
+    log.steps.map((i) => i.id),
+    ['update', 'read', 'summary', 'plan', 'file', 'child', 'app', 'browser']
+  )
+  assert.equal(rows().filter((i) => i.type === 'result').length, 3)
+  apply('turn/started', {})
+  apply('item/completed', { item: prompt('next') })
+  apply('item/completed', { item: { id: 'new', ...tool } })
+  assert.deepEqual(
+    rows().map((i) => i.id),
+    [...ids, 'next', 'new']
+  )
+  apply('history', {
+    replace: true,
+    turns: [turn, { id: 'two', items: [prompt('next'), { id: 'new', ...tool }] }],
+  })
+  assert.deepEqual(
+    rows().map((i) => i.id),
+    [...ids, 'next', 'two']
+  )
+  assert.equal(rows()[1].turn.duration, 23000)
+})
+
+test('paging a long reply restores its entire activity group', async () => {
+  const items = Array.from({ length: 104 }, (_, i) => ({
+    id: String(i),
+    type: 'command',
+    detail: 'x'.repeat(500),
+    turn: { id: i < 4 ? 'one' : 'two' },
+  }))
+  const packed = await cool(items, items.length)
+  assert.ok(packed[12].cold)
+  const first = pageStart(packed, packed.length - 70)
+  assert.equal(first, 4)
+  const restored = await warm(packed, first)
+  const rows = activityRows(restored.slice(first), new Set())
+  assert.equal(rows.length, 1)
+  assert.deepEqual(rows[0].steps, items.slice(4))
 })
 
 test('structured updates use the same model response and cannot turn into extra actions', async (t) => {

@@ -50,6 +50,32 @@ export function elapsed(ms) {
   return seconds < 60 ? seconds + 's' : Math.floor(seconds / 60) + 'm ' + (seconds % 60) + 's'
 }
 
+export function ActivityGroup({ group, open, toggle, children }) {
+  const { duration, status } = group.turn
+  const count = group.steps.length
+  const steps = count === 1 ? '1 step' : count + ' steps'
+  const prefix =
+    status === 'interrupted' ? 'Stopped after ' : status === 'failed' ? 'Failed after ' : 'Worked for '
+  const timed = Number.isFinite(duration) && duration >= 1000
+  return (
+    <div className="turnActivity">
+      <button
+        type="button"
+        className="activityToggle"
+        aria-expanded={open}
+        aria-controls={'steps-' + group.id}
+        onClick={toggle}
+      >
+        {timed ? prefix + elapsed(duration) : steps}
+        <ChevronDown aria-hidden="true" />
+      </button>
+      <div id={'steps-' + group.id} className="activitySteps" hidden={!open}>
+        {children}
+      </div>
+    </div>
+  )
+}
+
 export function phase(session) {
   const active = session.items.slice(-70).filter((i) => i.status === 'inProgress')
   if (active.length > 1) return 'Running ' + active.length + ' tools'

@@ -2,9 +2,9 @@ import { ChatModelDetails, ContextLabel, SpecLine } from './model-specs'
 import { PluginIcon } from './plugin-icon'
 import { Markup } from './markup'
 import { ChatGPTPanel } from './chatgpt-account'
-import { ToolActivity, elapsed, phase } from './chat-activity'
+import { ActivityGroup, ToolActivity, elapsed, phase } from './chat-activity'
 import { ArtifactResult, GeneratedMedia } from './chat-picture'
-import { progressMessages } from './chat-progress.mjs'
+import { activityRows, pageStart, progressMessages } from './chat-progress.mjs'
 import { ReviewTextFiles } from './text-files.jsx'
 import { readTextFiles } from './text-files.mjs'
 import { promptFromURL } from '../main/prompt-link.cjs'
@@ -157,7 +157,6 @@ function groupItems(items, enabled) {
 }
 const Message = memo(function Message({
   item,
-  image,
   command,
   detailed,
   thinking,
@@ -212,14 +211,18 @@ const Message = memo(function Message({
   if (item.artifact) return <ArtifactResult item={item} command={command} />
   if (item.media) return <GeneratedMedia key={item.media} name={item.media} command={command} />
   return (
+    <ToolActivity
+      item={item}
+      detailed={detailed}
+      approval={approval}
+      check={check}
+      indicator={activity && <Activity session={activity} inline />}
+    />
+  )
+})
+function ToolResult({ item, command, image }) {
+  return (
     <>
-      <ToolActivity
-        item={item}
-        detailed={detailed}
-        approval={approval}
-        check={check}
-        indicator={activity && <Activity session={activity} inline />}
-      />
       {item.view && (
         <button className="button" onClick={() => command('open-app', item)}>
           Open interactive app
@@ -246,7 +249,7 @@ const Message = memo(function Message({
       )}
     </>
   )
-})
+}
 function Approval({ request, resolve }) {
   const [full, expand] = useState(false)
   const { p } = request
@@ -543,8 +546,47 @@ export function Chat({
   const [dialog, modal] = useState('')
   const [depth, unpack] = useState(70)
   const [foldPaste, collapse] = useState(false)
-  const first = Math.max(0, session.items.length - depth)
+  const [expanded, expand] = useState(() => new Set())
+  function setActivity(id, open) {
+    stick.current = false
+    expand((prev) => {
+      const next = new Set(prev)
+      if (open) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
+  const first = pageStart(session.items, session.items.length - depth)
   const interim = useMemo(() => progressMessages(session.items, first), [session.items, first])
+  const rows = useMemo(
+    () =>
+      groupItems(
+        activityRows(
+          session.items
+            .slice(first)
+            .filter((item) => !item.cold)
+            .filter((item) => updates || !interim.has(item.id))
+            .filter((item) => summaries || item.type !== 'summary')
+            .filter(
+              (item) =>
+                !concise ||
+                item.artifact ||
+                item.media ||
+                item.view ||
+                item.id === session.preview?.itemId ||
+                item.images?.length ||
+                (updates && item.check) ||
+                !['command', 'tool', 'browser', 'computer'].includes(item.type) ||
+                item.child ||
+                item.status !== 'completed'
+            ),
+          interim,
+          session.preview?.itemId
+        ),
+        grouped
+      ),
+    [session.items, session.preview?.itemId, first, interim, grouped, updates, summaries, concise]
+  )
   const loadingPage = useRef(false)
   useEffect(() => {
     if (!active || running || first < 1 || dialog) return
@@ -571,7 +613,7 @@ export function Chat({
     if (!el || !first || loadingPage.current) return
     loadingPage.current = true
     try {
-      await restoreRows(Math.max(0, first - 70))
+      await restoreRows(pageStart(session.items, first - 70))
     } catch (e) {
       notice(e.message)
       return
@@ -580,29 +622,28 @@ export function Chat({
     }
     const before = el.scrollHeight
     stick.current = false
-    unpack(depth + 70)
+    unpack(session.items.length - first + 70)
     requestAnimationFrame(() => {
       el.scrollTop += el.scrollHeight - before
     })
   }
   const jump = async (id) => {
     const index = session.items.findIndex((i) => i.id === id)
-    if (index >= 0 && index < first) {
-      await restoreRows(Math.max(0, index - 20))
-      unpack(session.items.length - index + 20)
-      requestAnimationFrame(() =>
-        scroll.current
-          ?.querySelector('[data-message="' + CSS.escape(id) + '"]')
-          ?.scrollIntoView({ block: 'center' })
-      )
-      stick.current = false
-      return
-    }
-    const node = scroll.current?.querySelector('[data-message="' + CSS.escape(id) + '"]')
-    if (!node) return
+    if (index < 0) return
     stick.current = false
-    node.scrollIntoView({ block: 'center' })
-    node.animate([{ opacity: 0.42 }, { opacity: 1 }], { duration: 450 })
+    if (index < first) {
+      await restoreRows(pageStart(session.items, index - 20))
+      unpack(session.items.length - index + 20)
+    }
+    const turn = session.items[index].turn
+    if (turn && (index < first ? progressMessages(session.items, index) : interim).has(id))
+      setActivity(turn.id, true)
+    requestAnimationFrame(() => {
+      const node = scroll.current?.querySelector('[data-message="' + CSS.escape(id) + '"]')
+      if (!node) return
+      node.scrollIntoView({ block: 'center' })
+      node.animate([{ opacity: 0.42 }, { opacity: 1 }], { duration: 450 })
+    })
   }
   useEffect(() => {
     if (dialog === 'jump' && session.items.some((i) => i.cold))
@@ -1146,6 +1187,62 @@ export function Chat({
       notice(e.message)
     }
   }
+  function renderRow(item) {
+    if (item.type === 'activity') {
+      const open = expanded.has(item.id)
+      return (
+        <ActivityGroup
+          key={'activity-' + item.id}
+          group={item}
+          open={open}
+          toggle={() => setActivity(item.id, !open)}
+        >
+          {open && groupItems(item.steps, grouped).map(renderRow)}
+        </ActivityGroup>
+      )
+    }
+    if (item.type === 'result')
+      return (
+        <ToolResult
+          key={'result-' + item.id}
+          item={item.item}
+          command={messageCommand}
+          image={session.preview?.itemId === item.id ? session.preview.image : null}
+        />
+      )
+    return item.type === 'exploration' ? (
+      <details className="action" key={item.id} open={level === 'detailed' || undefined}>
+        <summary>
+          <ChevronDown />
+          Inspected project · {item.steps.length} steps
+        </summary>
+        {item.steps.map((row) => (
+          <Message key={row.id} item={row} command={messageCommand} />
+        ))}
+      </details>
+    ) : item.type === 'userMessage' ? (
+      <Prompt
+        key={item.id}
+        item={item}
+        command={messageCommand}
+        reuse={reuseMessage}
+        allowFork={!running}
+        allowUndo={!running && !project.noFolder}
+      />
+    ) : (
+      <Message
+        key={item.id}
+        item={item}
+        detailed={level === 'detailed'}
+        interim={interim.has(item.id)}
+        check={updates && item.check}
+        thinking={thinking && item === last ? session : null}
+        activity={inline && item === last ? session : null}
+        approval={!!request && item === last && item.live}
+        command={messageCommand}
+      />
+    )
+  }
   return (
     <div className={'chat ' + (home ? 'home' : 'conversation')}>
       {home ? (
@@ -1209,59 +1306,7 @@ export function Chat({
                 Show earlier activity · {first}
               </button>
             )}
-            {groupItems(
-              session.items
-                .slice(first)
-                .filter((item) => !item.cold)
-                .filter((item) => updates || !interim.has(item.id))
-                .filter((item) => summaries || item.type !== 'summary')
-                .filter(
-                  (item) =>
-                    !concise ||
-                    item.artifact ||
-                    item.media ||
-                    item.images?.length ||
-                    (updates && item.check) ||
-                    !['command', 'tool', 'browser', 'computer'].includes(item.type) ||
-                    item.child ||
-                    item.status !== 'completed'
-                ),
-              grouped
-            ).map((item) =>
-              item.type === 'exploration' ? (
-                <details className="action" key={item.id} open={level === 'detailed' || undefined}>
-                  <summary>
-                    <ChevronDown />
-                    Inspected project · {item.steps.length} steps
-                  </summary>
-                  {item.steps.map((row) => (
-                    <Message key={row.id} item={row} command={messageCommand} />
-                  ))}
-                </details>
-              ) : item.type === 'userMessage' ? (
-                <Prompt
-                  key={item.id}
-                  item={item}
-                  command={messageCommand}
-                  reuse={reuseMessage}
-                  allowFork={!running}
-                  allowUndo={!running && !project.noFolder}
-                />
-              ) : (
-                <Message
-                  key={item.id}
-                  item={item}
-                  detailed={level === 'detailed'}
-                  interim={interim.has(item.id)}
-                  check={updates && item.check}
-                  thinking={thinking && item === last ? session : null}
-                  activity={inline && item === last ? session : null}
-                  approval={!!request && item === last && item.live}
-                  command={messageCommand}
-                  image={session.preview?.itemId === item.id ? session.preview.image : null}
-                />
-              )
-            )}
+            {rows.map(renderRow)}
             {pending && !session.busy && <div className="userMsg">{pending}</div>}
             {session.error && <div className="error">{session.error}</div>}
             {session.interrupted && <small>Stopped</small>}

@@ -20,7 +20,7 @@ export async function cool(items, limit) {
   const stream = new Blob([JSON.stringify(page)]).stream().pipeThrough(new CompressionStream('gzip'))
   const cold = await new Response(stream).blob()
   const next = items.slice()
-  for (const [i, row] of page) next[i] = { id: row.id, type: row.type, cold }
+  for (const [i, row] of page) next[i] = { id: row.id, type: row.type, turn: row.turn, cold }
   return next
 }
 export async function warm(items, start = 0) {

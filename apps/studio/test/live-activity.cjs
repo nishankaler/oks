@@ -112,6 +112,7 @@ async function test() {
     await run('document.querySelector(".approval .primary").click()')
   }
   await wait('!!document.querySelector(".commandActivity.running .checkUpdate")')
+  assert.equal(await run('!!document.querySelector(".turnActivity")'), false)
   const output = await run('document.body.innerText')
   await wait('document.querySelector(".progressUpdate")?.innerText.includes("I found the entry point.")')
   await wait('document.querySelector(".checkUpdate.running")?.innerText.includes("Running tests")')
@@ -152,10 +153,42 @@ async function test() {
     'document.querySelector(".agentMsg:not(.live):not(.progressUpdate)")?.innerText.includes("The checks passed.")'
   )
   await wait('!document.querySelector(".activity, .toolActivity.running, .modelSummary[open]")')
+  await wait('!!document.querySelector(\'.activityToggle[aria-expanded="false"]\')')
+  assert.equal(await run('document.querySelectorAll(".turnActivity").length'), 1)
+  assert.match(await run('document.querySelector(".activityToggle").innerText'), /^Worked for \d+s$/)
+  assert.equal(
+    await run('!!document.querySelector(".toolActivity, .progressUpdate, .modelSummary")'),
+    false
+  )
+  assert.match(await run('document.querySelector(".messages").innerText'), /The checks passed\./)
+  await shot('Collapsed')
+  await run('document.querySelector(".activityToggle").click()')
+  await wait(
+    'document.querySelector(".activitySteps .checkUpdate.passed")?.innerText === "2 tests passed."'
+  )
+  const shown = await run('document.querySelector(".activitySteps").innerText')
+  assert.match(
+    shown,
+    /Loaded skill\s+verify.*Read\s+index.js.*I found the entry point.*2 tests passed.*Model summary/s
+  )
+  assert.doesNotMatch(shown, /The checks passed|verify\.test\.cjs|Checking index\.js/)
+  await shot('Expanded')
   await run('document.querySelector(".checkUpdate.passed").click()')
   await wait('document.querySelector(".toolActivity[open] pre")?.innerText.includes("# pass 2")')
   assert.match(await run('document.querySelector(".commandActivity").innerText'), /Exit 0/)
   await shot('Finished')
+  await run('document.querySelector(".activityToggle").click()')
+  await wait('!document.querySelector(".commandDetails")')
+  assert.match(await run('document.querySelector(".messages").innerText'), /The checks passed\./)
+  await run('window.dispatchEvent(new Event("jump"))')
+  const match =
+    '[...document.querySelectorAll(".jumpList button")].find(b => b.innerText.includes("I found the entry point"))'
+  await wait('!!' + match)
+  await run(match + '.click()')
+  await wait(
+    'document.querySelector(".activitySteps .progressUpdate")?.innerText.includes("I found the entry point")'
+  )
+  assert.equal(await run('!!document.querySelector(".commandDetails")'), false)
   assert.deepEqual(errors, [])
   assert.equal(requests, 4)
   console.log(

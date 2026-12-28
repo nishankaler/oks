@@ -69,3 +69,41 @@ export function progressMessages(items, first) {
   }
   return updates
 }
+
+// A long reply can cross the normal 70-row page boundary. Its disclosure
+// must always include the first step, even after paging earlier rows back in.
+export function pageStart(items, start) {
+  const id = items[start]?.turn?.id
+  if (!id) return Math.max(0, start)
+  while (start > 0 && items[start - 1].turn?.id === id) start--
+  return start
+}
+
+export function activityRows(items, interim, preview) {
+  const rows = []
+  const groups = new Map()
+  for (const item of items) {
+    const turn = item.turn
+    if (
+      item.type === 'userMessage' ||
+      item.type === 'plan' ||
+      (item.type === 'agentMessage' && !interim.has(item.id)) ||
+      item.artifact ||
+      item.media
+    ) {
+      rows.push(item)
+      continue
+    }
+    if (!turn?.id || turn.local) rows.push(item)
+    else if (groups.has(turn.id)) groups.get(turn.id).steps.push(item)
+    else {
+      const group = { type: 'activity', id: turn.id, turn, steps: [item] }
+      groups.set(turn.id, group)
+      rows.push(group)
+    }
+    // The activity belongs in the log, but the result stays directly usable.
+    if (item.view || item.child || item.images?.length || item.id === preview)
+      rows.push({ type: 'result', id: item.id, item })
+  }
+  return rows
+}

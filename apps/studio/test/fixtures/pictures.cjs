@@ -23,6 +23,13 @@ function seed(dir, chat) {
   })
   const items = [
     { type: 'userMessage', id: randomUUID(), content: [{ type: 'text', text: 'Make a picture' }] },
+    {
+      type: 'commandExecution',
+      id: randomUUID(),
+      operation: 'artifact',
+      command: 'artifact list',
+      status: 'completed',
+    },
     { type: 'commandExecution', id: randomUUID(), operation: 'generate', media, status: 'completed' },
     saved('note.html', '<p>Report</p>' + art),
     saved('widget.html', '<script>window.widgetRan = true</script>' + art),
@@ -37,6 +44,7 @@ function seed(dir, chat) {
       exit: 1,
     },
     saved('picture.html', page),
+    { type: 'agentMessage', id: randomUUID(), text: 'Here is the picture.' },
   ]
   fs.mkdirSync(path.join(dir, 'sessions'), { recursive: true })
   fs.writeFileSync(
@@ -55,11 +63,18 @@ async function check({ dir, win, run, wait }) {
   assert.equal(await run('document.querySelectorAll(".artifactFile").length'), 2)
   assert.equal(await run('!!window.widgetRan'), false)
   assert.doesNotMatch(await run('document.body.innerText'), /which -a|sample not found|<svg/)
+  assert.equal(await run('document.querySelector(".activityToggle").innerText'), '2 steps')
+  assert.equal(await run('!!document.querySelector(".commandActivity")'), false)
+  assert.match(await run('document.querySelector(".messages").innerText'), /Here is the picture\./)
+  await run('document.querySelector(".activityToggle").click()')
+  await wait('document.querySelector(".activitySteps .commandActivity")')
   await run('document.querySelector(".commandActivity summary").click()')
   await wait('document.querySelector(".commandDetails")?.innerText.includes("sample not found")')
   assert.match(await run('document.querySelector(".commandDetails").innerText'), /which -a sample/)
   await run('document.querySelector(".commandActivity summary").click()')
   await wait('!document.querySelector(".commandDetails")')
+  await run('document.querySelector(".activityToggle").click()')
+  await wait('!document.querySelector(".commandActivity")')
   win.setSize(520, 720)
   await wait('innerWidth === 520')
   await run(picture + '.scrollIntoView({block: "center"})')

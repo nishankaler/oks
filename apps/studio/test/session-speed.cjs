@@ -6,6 +6,7 @@ const os = require('node:os')
 const path = require('node:path')
 const assert = require('node:assert/strict')
 const { setTimeout: delay } = require('node:timers/promises')
+const { completion } = require('./chat-fixture.cjs')
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-session-ui-'))
 process.env.STUDIO_DATA_DIR = dir
 process.env.HOME = dir
@@ -60,6 +61,8 @@ const final = ' Then review the styles.'
 const note = 'Checking the project structure to find the website’s entry point.'
 const list = '{"studio":"list","path":"."}'
 let writeAnswer, finish
+// Keep the OpenCode event stream on the real loopback transport.
+require(path.join(source, 'main/engine/runtime.cjs'))
 global.fetch = async (url, options) => {
   assert.equal(url, 'https://openkey.site/v1/chat/completions')
   assert.equal(JSON.parse(options.body).model, model)
@@ -67,9 +70,11 @@ global.fetch = async (url, options) => {
   requests++
   // Replay the exact duplicate shape seen on Astra with a real local project.
   if (requests === 2) return Response.json({ choices: [{ message: { content: list + list } }] })
-  if (requests === 3) {
+  if (requests === 3) return completion({ studio: 'list', path: '.' })
+  if (requests === 4) {
     const { messages } = JSON.parse(options.body)
-    assert.equal(messages.at(-2).content, list)
+    assert.equal(messages.at(-2).tool_calls.length, 1)
+    assert.equal(messages.at(-2).tool_calls[0].function.name, 'read')
     assert.match(messages.at(-1).content, /main\.js/)
     assert.match(messages.at(-1).content, /styles\.css/)
     assert.ok(!JSON.stringify(messages).includes(note))
@@ -156,7 +161,9 @@ async function run() {
       JSON.stringify(first + final) +
       ')'
   )
-  assert.equal(await evaluate('document.querySelectorAll(".modelSummary").length'), 1)
+  await wait('document.querySelector(\'.activityToggle[aria-expanded="false"]\')')
+  await evaluate('document.querySelector(".activityToggle").click()')
+  await wait('document.querySelectorAll(".modelSummary").length === 1')
   await evaluate('document.querySelector(".modelSummary summary").click()')
   await wait('document.querySelector(".modelSummary").open')
   assert.equal(await evaluate('document.querySelector(".modelSummary .summaryText").innerText'), note)
@@ -169,13 +176,28 @@ async function run() {
   assert.deepEqual(errors, [])
   await shot('Terminal-model')
   await evaluate('document.querySelector(".modelSummary summary").click()')
-  await evaluate(
-    `{const el=document.querySelector("textarea[aria-label=Message]");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'List the project files.');el.dispatchEvent(new Event('input',{bubbles:true}))}`
-  )
-  await wait(`document.querySelector('button[title="Send message"]')`)
-  await evaluate(`document.querySelector('button[title="Send message"]').click()`)
+  async function listFiles() {
+    await evaluate(
+      `{const el=document.querySelector("textarea[aria-label=Message]");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'List the project files.');el.dispatchEvent(new Event('input',{bubbles:true}))}`
+    )
+    await wait(`document.querySelector('button[title="Send message"]:enabled')`)
+    await evaluate(`document.querySelector('button[title="Send message"]').click()`)
+  }
+  await listFiles()
+  await wait('document.body.innerText.includes("No action was taken.")')
+  assert.equal(requests, 2)
+  assert.equal(await evaluate('document.querySelectorAll(".activityToggle").length'), 1)
+  await listFiles()
   await wait('document.body.innerText.includes("The project contains")')
-  assert.equal(requests, 3)
+  assert.equal(requests, 4)
+  await wait('document.querySelectorAll(".activityToggle").length === 2')
+  assert.equal(
+    await evaluate('document.querySelectorAll(\'.activityToggle[aria-expanded="true"]\').length'),
+    1
+  )
+  await evaluate('document.querySelectorAll(".activityToggle")[1].click()')
+  await wait('document.querySelector(".activitySteps .toolActivity")')
+  assert.equal(await evaluate('document.querySelectorAll(".modelSummary").length'), 1)
   assert.equal(await evaluate('document.querySelectorAll(".action:not(.modelSummary)").length'), 1)
   await evaluate('document.querySelector(".action:not(.modelSummary) summary").click()')
   assert.doesNotMatch(await evaluate('document.body.innerText'), /"studio"|invalid actions/)
@@ -184,7 +206,7 @@ async function run() {
   console.log(
     'Restored draft, streamed a live summary in a single request within ' +
       elapsed +
-      ' ms, verified collapse and one execution of a duplicated action.'
+      ' ms, verified independent activity groups, ignored plain text commands and ran one structured action.'
   )
 }
 const timeout = setTimeout(() => app.exit(1), 40000)
