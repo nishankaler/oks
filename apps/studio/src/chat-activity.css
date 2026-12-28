@@ -1,0 +1,91 @@
+.messages .toolActivity {
+  margin: 3px 0;
+  font-variant-numeric: tabular-nums;
+}
+.toolActivity .toolHeader {
+  min-height: 29px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  line-height: 1.5;
+  border-radius: 6px;
+}
+.toolActivity summary:hover {
+  color: var(--fg);
+  background: var(--hover);
+}
+.toolHeader svg {
+  width: 15px;
+  height: 15px;
+}
+.toolHeader .toolTarget {
+  color: var(--fg);
+}
+.toolActivity[open] .toolTarget {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.toolActivity .toolHeader .activity {
+  margin: 0;
+}
+.toolHeader code,
+.toolActivity pre {
+  font:
+    12px/1.55 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+.toolActivity pre {
+  margin: 4px 0 12px 23px;
+  padding: 10px 13px;
+  color: var(--fg);
+  max-height: min(220px, 25vh);
+  background: color-mix(in srgb, var(--soft) 75%, var(--bg));
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  tab-size: 2;
+}
+.toolActivity .executed {
+  color: var(--secondary);
+}
+.toolHeader .toolChevron {
+  color: var(--faint);
+  width: 13px;
+}
+.toolActivity:not([open]) .toolChevron {
+  transform: rotate(-90deg);
+}
+.toolActivity.failed .toolStatus,
+.changeCounts span {
+  color: var(--red);
+}
+.changeCounts .added {
+  color: var(--green);
+}
+.messages .activity {
+  font-variant-numeric: tabular-nums;
+  gap: 8px;
+  min-width: 0;
+}
+.activity small {
+  white-space: nowrap;
+  color: var(--faint);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .toolActivity.running .toolHeader > svg:first-child {
+    animation: pulse 1.2s alternate infinite;
+  }
+  .activity .phase {
+    background: linear-gradient(110deg, var(--secondary) 35%, var(--fg), var(--secondary) 65%) 100% 0 / 240%
+      100%;
+    background-clip: text;
+    color: transparent;
+    animation: phaseSweep 2.25s linear infinite;
+  }
+  @keyframes phaseSweep {
+    to {
+      background-position: -75% 0;
+    }
+  }
+}

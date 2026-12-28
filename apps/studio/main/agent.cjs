@@ -35,6 +35,32 @@ const chatTools = new Set([
 const limit = 16000
 const { redact: redacted } = require('./stream.cjs')
 const { hasStudioAction } = require('./shared/studio-reply.mjs')
+function skillName(id) {
+  if (typeof id !== 'string' || !id) return ''
+  return redacted(path.basename(id.replace(/\/SKILL\.md$/, ''), '.md')).slice(0, 120)
+}
+async function attachments(root, refs) {
+  const attached = []
+  let budget = 32000
+  // Fetch small batches in parallel while preserving attachment order and budget.
+  for (let i = 0; i < refs.length; i += 4) {
+    const batch = refs.slice(i, i + 4)
+    const values = await Promise.all(
+      batch.map(async (file) => {
+        const full = await localPath(root, file)
+        if ((await fs.promises.stat(full)).isDirectory())
+          return (await files(root, file)).map((f) => f.path).join('\n')
+        return preview(root, file)
+      })
+    )
+    for (const [index, value] of values.entries()) {
+      const excerpt = redacted(value).slice(0, budget)
+      attached.push(batch[index] + '\n' + excerpt + (value.length > budget ? '\n[truncated]' : ''))
+      budget -= excerpt.length
+    }
+  }
+  return attached
+}
 function run(argv, root, signal, onOutput) {
   if (!Array.isArray(argv) || !argv.length || argv.some((s) => typeof s !== 'string' || s.includes('\0')))
     throw Error('Use an argument array.')
@@ -522,25 +548,28 @@ class Agent {
     }
     const emit = (method, params) => this.emit({ method, params: { threadId, turnId: turn.id, ...params } })
     const append = (item) => {
+      if (item.started && item.duration === undefined) item.duration = Date.now() - item.started
       turn.items.push(item)
       emit('item/completed', { item })
     }
     const previous = chat.memoryOff ? [] : turns.slice(chat.compactedThrough || 0)
     const anchor = previous.findLastIndex((t) => t.brief)
-    const history = previous
-      .slice(anchor + 1)
-      .flatMap((t) =>
-        t.items
-          .filter(
-            (i) => i.type === 'userMessage' || (i.type === 'agentMessage' && !hasStudioAction(i.text))
-          )
-          .map((i) =>
-            i.type === 'userMessage'
-              ? { role: 'user', content: [i.content[0].text, ...(i.refs || [])].join('\n') }
-              : { role: 'assistant', content: i.text }
-          )
-      )
-      .slice(-16)
+    // A live OpenCode session already owns the conversation. Only rebuild
+    // context on a cold restore, stopping at the 16 messages we can use.
+    function history() {
+      const recent = []
+      for (let i = previous.length - 1; i > anchor && recent.length < 16; i--) {
+        const items = previous[i].items
+        for (let j = items.length - 1; j >= 0 && recent.length < 16; j--) {
+          const item = items[j]
+          if (item.type === 'userMessage')
+            recent.push({ role: 'user', content: [item.content[0].text, ...(item.refs || [])].join('\n') })
+          else if (item.type === 'agentMessage' && !hasStudioAction(item.text))
+            recent.push({ role: 'assistant', content: item.text })
+        }
+      }
+      return recent.reverse()
+    }
     let allowEdits = autoEdit && !child
     const review = async (command, local = false, patch = false, always = false) => {
       signal.throwIfAborted()
@@ -582,6 +611,7 @@ class Agent {
           status: 'inProgress',
         }
         await approve('Local shell · ' + root + '\n\n' + text, true)
+        item.started = Date.now()
         emit('item/started', { item: { ...item } })
         item.aggregatedOutput = await require('./snapshots.cjs').capture(projectRoot, item, () =>
           run(['/bin/zsh', '-c', text], root, signal, (delta) =>
@@ -611,9 +641,25 @@ class Agent {
         ]
       }
       const nativeTools = require('./agent-tools.cjs')
-      const context = tags.length
-        ? await this.tools.context(tags, noFolder ? null : projectRoot, mode, false, true)
-        : ''
+      if (tags.length || refs.length) emit('studio/progress', { message: 'Loading context' })
+      const [context, guidanceFiles, attached] = await Promise.all([
+        tags.length ? this.tools.context(tags, noFolder ? null : projectRoot, mode, false, true) : '',
+        noFolder ? '' : rules(projectRoot, chat.cwd || ''),
+        attachments(projectRoot, refs),
+      ])
+      signal.throwIfAborted()
+      for (const tag of tags) {
+        if (tag.kind !== 'skill' && tag.kind !== 'plugin') continue
+        const name =
+          tag.kind === 'skill' ? skillName(tag.id) : redacted(String(tag.name || tag.id)).slice(0, 120)
+        append({
+          id: randomUUID(),
+          type: 'commandExecution',
+          operation: tag.kind,
+          command: name,
+          status: 'completed',
+        })
+      }
       const guidance = [
         'Permission mode: ' + mode,
         'You are the coding assistant in OpenKey Studio. Use the available functions for actions. Never put tool calls in prose or ask for credentials. Use studio_tools to discover selected apps and studio_connect to request access.',
@@ -645,18 +691,6 @@ class Agent {
               : 'Commands and edits require explicit user approval.',
         child ? 'Independent research. Do not delegate, ask questions or access other chats.' : '',
       ].join('\n')
-      const guidanceFiles = noFolder ? '' : await rules(projectRoot, chat.cwd || '')
-      const attached = []
-      let budget = 32000
-      for (const file of refs) {
-        const full = await localPath(projectRoot, file)
-        const value = fs.statSync(full).isDirectory()
-          ? (await files(projectRoot, file)).map((f) => f.path).join('\n')
-          : await preview(projectRoot, file)
-        const excerpt = redacted(value).slice(0, budget)
-        attached.push(file + '\n' + excerpt + (value.length > budget ? '\n[truncated]' : ''))
-        budget -= excerpt.length
-      }
       // Guidance is request-scoped so it never accumulates in the session.
       const instructions = [
         guidance,
@@ -676,12 +710,13 @@ class Agent {
       ]
         .filter(Boolean)
         .join('\n\n')
-      const execute = async (op, step, call, tools) => {
+      const execute = async (op, call, tools) => {
         let result, answerImages, screenshot
         const item = {
           id: randomUUID(),
           type: 'commandExecution',
           operation: /^[a-z]{1,24}$/.test(op.studio) ? op.studio : 'other',
+          started: Date.now(),
           progress: typeof op.progress === 'string' ? redacted(op.progress).slice(0, 200) : undefined,
           toolType: ['computer', 'browser'].includes(op.studio)
             ? op.studio
@@ -691,17 +726,18 @@ class Agent {
                 ? 'tool'
                 : undefined,
           command: redacted(
-            [op.studio, op.action, op.app, op.tool, op.path, op.query]
+            [op.studio, op.action, op.app, op.tool, op.path, op.query, op.studio === 'delegate' && op.agent]
               .filter((x) => typeof x === 'string')
               .join(' ')
-          ),
+          ).slice(0, 2000),
           status: 'inProgress',
         }
+        if (op.studio === 'skill') item.command = skillName(op.id)
         if (op.studio === 'connect') item.provider = appName(op.app)
         if (op.studio === 'mcp' || op.studio === 'app')
           item.provider = tags.find((t) => t.kind === 'connection' && t.id === op.server)?.provider
         emit('item/started', { item: { ...item } })
-        emit('studio/progress', { message: item.progress || item.command, step })
+        emit('studio/progress', { message: item.progress || item.command || 'Listing skills' })
         const output = (delta) => emit('item/commandExecution/outputDelta', { itemId: item.id, delta })
         const direct = (operation) =>
           this.tools.direct(
@@ -1044,7 +1080,6 @@ class Agent {
               if (approved !== true) throw Error('Action declined.')
               emit('studio/progress', {
                 message: 'Connecting ' + name + ' · Finish sign-in in your browser',
-                step,
               })
               const row = await this.tools.connections.link(name, signal)
               signal.throwIfAborted()
@@ -1094,14 +1129,15 @@ class Agent {
         }
         result = redacted(String(result)).slice(0, limit)
         if (item.status === 'inProgress') item.status = 'completed'
-        item.aggregatedOutput =
-          op.studio === 'artifact' && op.action === 'read' && item.status === 'completed'
-            ? 'Read saved artifact.'
-            : result
+        item.aggregatedOutput = result
+        if (item.status === 'completed') {
+          if (op.studio === 'artifact' && op.action === 'read')
+            item.aggregatedOutput = 'Read saved artifact.'
+          if (op.studio === 'skill' && op.id) item.aggregatedOutput = redacted(String(op.id)).slice(0, 500)
+        }
         append(item)
         return { result, answerImages, screenshot: item.status === 'completed' && screenshot }
       }
-      let step = 0
       await this.engine.run({
         chat,
         root,
@@ -1126,7 +1162,7 @@ class Agent {
         tools: () =>
           nativeTools.agentTools(mode, child, tags).filter((t) => !noFolder || chatTools.has(t.name)),
         execute: async (name, input, tools) => {
-          const outcome = await execute({ ...input, studio: name }, ++step, { name, input }, tools)
+          const outcome = await execute({ ...input, studio: name }, { name, input }, tools)
           const content = [{ type: 'text', text: outcome.result }]
           for (const img of outcome.answerImages || [])
             content.push({

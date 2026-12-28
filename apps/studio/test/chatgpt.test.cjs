@@ -310,6 +310,29 @@ test('Only inline images and valid effort reach a text turn, history preserves r
   image.content[0].image_url.url = 'https://example.invalid/a.png'
   assert.throws(() => prepare(input, row), /attachment/)
 })
+test('account transport requests public summaries and ignores raw reasoning and other turns', async () => {
+  const rpc = new Fake()
+  const parts = []
+  const reply = completeChatGPT(
+    rpc,
+    { ...item, efforts: ['high'] },
+    chat,
+    new AbortController().signal,
+    undefined,
+    undefined,
+    (text) => parts.push(text)
+  )
+  await tick()
+  assert.equal(rpc.calls.at(-1)[1].summary, 'auto')
+  rpc.send('item/reasoning/textDelta', { delta: 'private' })
+  rpc.send('item/reasoning/summaryTextDelta', { turnId: 'unrelated', delta: 'other' })
+  rpc.send('item/reasoning/summaryTextDelta', { itemId: 'r', summaryIndex: 0, delta: 'Public summary' })
+  assert.deepEqual(parts, ['Public summary'])
+  rpc.send('turn/completed', {
+    turn: { id: 'turn', status: 'completed', items: [{ type: 'agentMessage', text: 'Done' }] },
+  })
+  assert.equal(await reply, 'Done')
+})
 test('Stop interrupts only the active thread and action envelopes are never streamed', async () => {
   const ctrl = new AbortController(),
     rpc = new Fake()

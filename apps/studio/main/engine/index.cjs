@@ -103,11 +103,18 @@ class Engine {
   warm(root) {
     return this.withServer(async (server) => {
       if (server.prepared === root) return
+      if (server.warming?.root === root) return server.warming.request
       // Resolving the location starts its plugins without a session, a user
       // prompt or a model call. A real send still checks the bridge's state.
       const query = new URLSearchParams({ 'location[directory]': root })
-      await server.api('location?' + query, undefined, AbortSignal.timeout(5000))
-      server.prepared = root
+      const request = server.api('location?' + query, undefined, AbortSignal.timeout(5000))
+      server.warming = { root, request }
+      try {
+        await request
+        server.prepared = root
+      } finally {
+        if (server.warming?.request === request) server.warming = null
+      }
     })
   }
   run(options) {
@@ -162,7 +169,7 @@ class Engine {
     finish.promise.catch(() => {})
     const restore = reuse
       ? previous.restore
-      : history.map((item) => ({
+      : history().map((item) => ({
           role: item.role,
           content: [{ type: 'text', text: item.content }],
         }))

@@ -100,6 +100,9 @@ test('only explicitly selected Studio or project skill files and saved prompts a
   )
   assert.match(await kit.context([tags[1]], root), /Project instruction/)
   assert.doesNotMatch(await kit.context([tags[1]], root), /Studio instruction/)
+  await assert.rejects(kit.skill(root, 'Project/.openkey/skills/escape/SKILL.md'), /unavailable/)
+  fs.rmSync(path.join(root, '.openkey/skills/local/SKILL.md'))
+  await assert.rejects(kit.skill(root, tags[1].id), /unavailable/)
   await assert.rejects(kit.context([{ kind: 'skill', id: 'Project/../../private' }], root), /unavailable/)
 })
 test(

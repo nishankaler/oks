@@ -1,6 +1,7 @@
 const { digest, read } = require('../checkpoints.cjs')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
+const { setTimeout: delay } = require('node:timers/promises')
 const { publicDelta, redact } = require('../stream.cjs')
 const { usageContext } = require('../shared/model-specs.cjs')
 
@@ -53,6 +54,24 @@ function checkpoint(project, before) {
     inserted: last.slice(start, last.length - end),
   }
 }
+// OpenCode streams the command into a location-scoped buffer. Only page the
+// active command, and stop reading as soon as its authoritative result lands.
+async function previewShell(api, root, shell, signal, emit) {
+  const write = publicDelta(emit, { terminal: true })
+  const route = 'shell/' + encodeURIComponent(shell) + '/output?'
+  const query = new URLSearchParams({ 'location[directory]': root })
+  let cursor = 0
+  for (let wait = 100; cursor < 16000;) {
+    await delay(wait, undefined, { signal })
+    query.set('cursor', cursor)
+    query.set('limit', 16000 - cursor)
+    const page = await api(route + query, undefined, signal)
+    if (signal.aborted || !Number.isSafeInteger(page.cursor) || page.cursor < cursor) return
+    wait = page.cursor === cursor ? Math.min(1000, wait * 2) : 125
+    cursor = page.cursor
+    write(page.output)
+  }
+}
 function receiveEvents({
   api,
   sessionID,
@@ -71,7 +90,12 @@ function receiveEvents({
   const messages = new Map()
   const tools = new Map()
   const edits = new Map()
-  let step = 0
+  const previews = new Map()
+  const stop = () => {
+    for (const controller of previews.values()) controller.abort()
+    previews.clear()
+  }
+  finish.promise.then(stop, stop)
   async function permission(data) {
     let decision = 'reject'
     const files = data.metadata?.files || []
@@ -103,8 +127,10 @@ function receiveEvents({
     if (signal.aborted) return
     const key = data.assistantMessageID + ':' + data.ordinal
     switch (type) {
-      case 'session.step.started':
-        emit('studio/progress', { step: ++step, message: step === 1 ? 'Thinking' : 'Reviewing results' })
+      case 'session.reasoning.started':
+        // The native reasoning stream can include private text. Only provider
+        // summary events from the gateway can populate the summary row.
+        emit('studio/progress', { message: 'Thinking' })
         break
       case 'session.text.started': {
         const item = { id: randomUUID(), type: 'agentMessage', text: '' }
@@ -134,6 +160,7 @@ function receiveEvents({
           id: randomUUID(),
           type: 'commandExecution',
           operation: data.name,
+          started: Date.now(),
           status: 'inProgress',
         })
         break
@@ -141,19 +168,38 @@ function receiveEvents({
         const item = tools.get(data.id)
         if (!item) break
         const input = data.input || {}
-        item.command = redact(
-          [item.operation, input.filePath || input.path || input.command || input.pattern]
-            .filter(Boolean)
-            .join(' · ')
-        ).slice(0, 2000)
+        const target = [input.pattern, input.filePath || input.path, input.command]
+          .filter((value) => typeof value === 'string' && value)
+          .join(' · ')
+        item.command = redact([item.operation, target].filter(Boolean).join(' · ')).slice(0, 2000)
+        if (item.operation === 'shell' && typeof input.workdir === 'string')
+          item.workdir = redact(input.workdir).slice(0, 500)
         emit('item/started', { item: { ...item } })
-        emit('studio/progress', { message: item.command, step })
+        break
+      }
+      case 'session.tool.progress': {
+        const item = tools.get(data.id)
+        const shell = data.metadata?.shellID
+        if (item?.operation !== 'shell' || previews.has(data.id) || typeof shell !== 'string') break
+        item.started = Date.now()
+        const controller = new AbortController()
+        previews.set(data.id, controller)
+        const pending = AbortSignal.any([signal, controller.signal])
+        previewShell(api, root, shell, pending, (delta) =>
+          emit('item/commandExecution/outputDelta', { itemId: item.id, delta })
+        ).catch(() => {}) // A preview failure never interrupts the actual command.
         break
       }
       case 'session.tool.failed':
       case 'session.tool.success': {
         const item = tools.get(data.id)
         if (!item) break
+        previews.get(data.id)?.abort()
+        previews.delete(data.id)
+        if (item.operation === 'shell') {
+          if (Number.isInteger(data.metadata?.exit)) item.exit = data.metadata.exit
+          if (data.metadata?.status === 'running') item.background = true
+        }
         const output =
           data.error?.message ||
           data.content
@@ -179,7 +225,10 @@ function receiveEvents({
         edits.delete(data.id)
         append({
           ...item,
-          status: data.error ? 'failed' : 'completed',
+          status:
+            data.error || item.exit || (item.operation === 'shell' && data.metadata?.signal)
+              ? 'failed'
+              : 'completed',
           aggregatedOutput: redact(output).slice(0, 16000),
         })
         tools.delete(data.id)

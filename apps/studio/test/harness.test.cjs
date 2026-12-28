@@ -120,6 +120,51 @@ async function harness(t, answers, allow = true, native = false) {
   }
   return { a, b, send, actions, events, mock, root, dir, agent }
 }
+test('OpenCode streams shell output before exit and reports the real exit code', async (t) => {
+  const ctx = await harness(t, [
+    { studio: 'run', argv: 'printf "started\\n" && sleep 0.8 && printf "ending\\n" && exit 7' },
+    'The check failed.',
+  ])
+  const { turn } = await ctx.send()
+  assert.equal(turn.status, 'completed', turn.error?.message)
+  const command = turn.items.find((item) => item.operation === 'shell')
+  assert.equal(command.exit, 7)
+  assert.equal(command.status, 'failed')
+  assert.match(command.aggregatedOutput, /ending/)
+  const chunks = ctx.events.filter((e) => e.method === 'item/commandExecution/outputDelta')
+  assert.equal(chunks[0]?.params.itemId, command.id)
+  assert.match(chunks[0].params.delta, /started/)
+  assert.doesNotMatch(chunks[0].params.delta, /ending/)
+  assert.ok(
+    ctx.events.indexOf(chunks[0]) <
+      ctx.events.findIndex((e) => e.method === 'item/completed' && e.params.item.id === command.id)
+  )
+  assert.equal(ctx.actions.length, 2)
+})
+
+test('the timeline names both selected and requested skills without saving their instructions', async (t) => {
+  const ctx = await harness(t, [
+    { studio: 'skill', id: 'Project/.agents/skills/check-tests/SKILL.md' },
+    'Checked.',
+  ])
+  ctx.agent.tools = new Toolkit(ctx.dir)
+  const base = path.join(ctx.root, '.agents/skills')
+  fs.mkdirSync(path.join(base, 'check-tests'), { recursive: true })
+  fs.writeFileSync(path.join(base, 'check-tests/SKILL.md'), 'Private skill instructions')
+  fs.writeFileSync(path.join(base, 'style.md'), 'Private style guide')
+  const { turn } = await ctx.send({ tags: [{ kind: 'skill', id: 'Project/.agents/skills/style.md' }] })
+  assert.equal(turn.status, 'completed', turn.error?.message)
+  const skills = turn.items.filter((i) => i.operation === 'skill')
+  assert.deepEqual(
+    skills.map((i) => i.command),
+    ['style', 'check-tests']
+  )
+  assert.match(JSON.stringify(ctx.actions[0]), /Private style guide/)
+  assert.match(JSON.stringify(ctx.actions[1]), /Private skill instructions/)
+  assert.doesNotMatch(JSON.stringify(turn.items), /Private/)
+  assert.equal(ctx.events.filter((e) => e.method === 'approval').length, 1)
+})
+
 test('a full local agent turn reads, edits and runs only with approvals, then switches keys', async (t) => {
   const ctx = await harness(t, [
     { studio: 'read', path: 'main.js' },

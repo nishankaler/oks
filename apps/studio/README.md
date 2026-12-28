@@ -8,11 +8,11 @@ Studio brings the OpenCode engine in this repository to [OpenKey](https://openke
 
 ## Desktop architecture
 
-The React interface and Electron host come from OpenKey Studio. Studio starts the [OpenCode CLI](../../packages/cli) when you begin composing an OpenKey chat or send a message, using the [session runner](../../packages/core/src/session/runner) from this checkout. OpenCode handles model steps, tools, streaming, steering and interruption. Its native tools read, search and change code and run shell commands. The [Studio bridge](bridge/index.js) adds app connections, desktop actions and project tools to the current session.
+The React interface and Electron host come from OpenKey Studio. Studio starts the [OpenCode CLI](../../packages/cli) when a project and model are ready in the focused window, using the [session runner](../../packages/core/src/session/runner) from this checkout. OpenCode handles model steps, tools, streaming, steering and interruption. Its native tools read, search and change code and run shell commands. The [Studio bridge](bridge/index.js) adds app connections, desktop actions and project tools to the current session.
 
 The [local gateway](main/engine/gateway.cjs) sends model requests using the account, model and destination selected in Studio. Credentials stay in the desktop host. The engine and gateway listen on loopback ports with separate per-launch credentials. Studio filters the tool list for each turn and presents approvals in the conversation. Only use Full access with projects and tools you trust.
 
-Typing in an OpenKey chat prepares the local project and opens one connection to openkey.site. The draft and model key stay local until you send. Studio reuses the API connection for streaming replies. This preparation creates no model requests and does not enable paid priority service.
+Opening an OpenKey chat prepares the local project and opens one connection to openkey.site. The draft and model key stay local until you send. Studio reuses the API connection for streaming replies. This preparation creates no model requests and does not enable paid priority service.
 
 Studio maintains local chat history. The engine keeps up to 24 recent sessions in memory and exits after five idle minutes. After a restart Studio can supply the latest 16 user and assistant messages plus any saved summary. Turning memory off creates an isolated session for each turn.
 
@@ -130,7 +130,8 @@ Type `@` anywhere after a space to search for project files, folders, selected s
 - `/ide-context` includes the current inspector file with messages in this project. The chip shows which path will be sent.
 - `/goal` and `/persistent` keep a local objective for follow-ups. Use `/pause`, `/resume` or `/clear` to manage it. A side chat copies completed turns and links back to the main chat.
 - `/status` and `/usage` show reported token usage. `/reasoning` toggles public model summaries when the provider supplies them. Studio never requests private reasoning.
-- Replies stream as text arrives. Expand the activity rows to inspect tool details and results. If a provider sends a complete message, Studio displays it immediately.
+- **Thinking** appears when Studio sends a model request. The step number and elapsed time update while you wait. Expand a row to inspect a skill, file read, edit, app call or search.
+- Foreground commands show a live preview of up to 16 KB of output. When a command finishes, expand its row to review the result and exit code. Failed commands stay expanded.
 
 ## Run an app and preview a website
 
@@ -244,6 +245,7 @@ npm run test:marketplace
 npm run test:transport
 npm run test:chat
 npm run test:workspace
+npm run test:activity
 npm run test:desktop
 npm run test:chatgpt
 npm run test:workbench

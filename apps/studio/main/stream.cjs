@@ -4,9 +4,9 @@ const redact = (text) => text.replace(/(?:openkey_p1|ok_live_p1)\.[a-zA-Z0-9_-]+
 // Hold back only an ambiguous boundary, never re-scan the whole reply for
 // every token. A complete item replaces the preview when generation finishes.
 const prefixes = ['openkey_p1.', 'ok_live_p1.']
-function publicDelta(emit) {
+function publicDelta(emit, { terminal = false } = {}) {
   let pending = '',
-    start = true,
+    start = !terminal,
     hidden = false,
     masking = false
   return (chunk) => {
@@ -32,7 +32,7 @@ function publicDelta(emit) {
         return
       }
     }
-    const action = text.search(/[{,]\s*["']studio["']\s*:/i)
+    const action = terminal ? -1 : text.search(/[{,]\s*["']studio["']\s*:/i)
     if (action >= 0) {
       hidden = true
       if (action) emit(redact(text.slice(0, action)))
@@ -40,7 +40,7 @@ function publicDelta(emit) {
     }
     let cut = text.length
     const sep = Math.max(text.lastIndexOf('{'), text.lastIndexOf(','))
-    if (sep >= 0) {
+    if (!terminal && sep >= 0) {
       const next = text
         .slice(sep + 1)
         .trim()
@@ -144,4 +144,41 @@ async function streamText(response, delta, usage, summary) {
   if (event(buffer) || finished) return finish()
   throw Error('Incomplete stream.')
 }
-module.exports = { redact, publicDelta, streamText, summaryText }
+// Show the first token immediately. A burst of small deltas for the same row
+// needs just one IPC message per frame. Always flush before a state change.
+function paceUpdates(emit) {
+  const turns = new Map()
+  function flush(row) {
+    clearTimeout(row.timer)
+    row.timer = null
+    if (!row.next) return
+    const next = row.next
+    row.next = null
+    row.at = performance.now()
+    emit(next)
+  }
+  return (event) => {
+    const { method, params } = event
+    const id = params.turnId
+    if (!id) return emit(event)
+    const key =
+      method === 'studio/summary'
+        ? params.item.id
+        : method === 'item/agentMessage/delta' || method === 'item/commandExecution/outputDelta'
+          ? params.itemId
+          : undefined
+    const row = turns.get(id)
+    if (!key || row?.key !== key || row.method !== method) {
+      if (row) flush(row)
+      if (key) turns.set(id, { key, method, at: performance.now() })
+      else turns.delete(id)
+      return emit(event)
+    }
+    if (row.next && method !== 'studio/summary') row.next.params.delta += params.delta
+    else row.next = { ...event, params: { ...params } }
+    const wait = 16 - (performance.now() - row.at)
+    if (wait <= 0) flush(row)
+    else row.timer ??= setTimeout(() => flush(row), wait)
+  }
+}
+module.exports = { redact, publicDelta, streamText, summaryText, paceUpdates }

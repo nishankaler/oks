@@ -432,20 +432,28 @@ class ChatGPTAccount {
       throw Error('Choose an available ChatGPT model in Settings → Account.')
     return {
       ...row,
-      runChatGPT: async (chat, signal, delta, usage) => {
+      runChatGPT: async (chat, signal, delta, usage, summary) => {
         const server = await this.check(await this.server(), signal)
         if (!this.rows.some((m) => m.id === id)) throw Error('Refresh your ChatGPT models.')
         try {
-          return await completeChatGPT(server, row, chat, signal, delta, (u) => {
-            const { context } = declaredSpecs({ context: u.modelContextWindow })
-            const current = this.rows.find((m) => m.id === id)
-            if (current && context && current.specs?.context !== context) {
-              current.observedContext = context
-              current.specs = { ...current.specs, context }
-              this.emit(this.state, this.message, true)
-            }
-            usage?.(u)
-          })
+          return await completeChatGPT(
+            server,
+            row,
+            chat,
+            signal,
+            delta,
+            (u) => {
+              const { context } = declaredSpecs({ context: u.modelContextWindow })
+              const current = this.rows.find((m) => m.id === id)
+              if (current && context && current.specs?.context !== context) {
+                current.observedContext = context
+                current.specs = { ...current.specs, context }
+                this.emit(this.state, this.message, true)
+              }
+              usage?.(u)
+            },
+            summary
+          )
         } finally {
           this.scheduleUsage()
         }

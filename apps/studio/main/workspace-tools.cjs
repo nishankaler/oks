@@ -57,7 +57,7 @@ class WorkspaceTools {
     for (const folder of ['skills', 'prompts', 'agents'])
       fs.mkdirSync(path.join(this.dir, folder), { recursive: true, mode: 0o700 })
   }
-  async skills(root) {
+  async skills(root, only) {
     const rows = []
     for (const [source, base, folder] of [
       ['Studio', this.dir, 'skills'],
@@ -66,10 +66,14 @@ class WorkspaceTools {
       ['Project', root, '.agents/skills'],
     ]) {
       if (!base) continue
+      // A selected skill still needs a fresh directory check. Skip unrelated
+      // roots and sibling directories even when the catalog has hundreds.
+      if (only && !only.startsWith(source + '/' + folder + '/')) continue
       const entries = await files(base, folder).catch(() => [])
       for (const entry of entries) {
         if (!entry.dir && !entry.name.endsWith('.md')) continue
         const rel = entry.dir ? path.join(entry.path, 'SKILL.md') : entry.path
+        if (only && source + '/' + rel !== only) continue
         if (
           entry.dir &&
           !(await files(base, entry.path).catch(() => [])).some((f) => !f.dir && f.name === 'SKILL.md')
@@ -86,7 +90,8 @@ class WorkspaceTools {
     return rows
   }
   async skill(root, id) {
-    const skill = (await this.skills(root)).find((s) => s.id === id)
+    if (typeof id !== 'string' || !id) throw Error('Skill unavailable.')
+    const skill = (await this.skills(root, id)).find((s) => s.id === id)
     if (!skill) throw Error('Skill unavailable.')
     const project = id.startsWith('Project/')
     const body = await preview(project ? root : this.dir, id.slice(id.indexOf('/') + 1))

@@ -24,6 +24,11 @@ function clean(item) {
       return {
         id: item.id,
         type: item.toolType || 'command',
+        operation: item.operation,
+        duration: item.duration,
+        exit: item.exit,
+        background: item.background,
+        workdir: item.workdir,
         provider: item.provider,
         title: item.command,
         child: item.child,
@@ -40,6 +45,8 @@ function clean(item) {
       return {
         id: item.id,
         type: 'file',
+        operation: item.operation,
+        duration: item.duration,
         progress: item.progress,
         title: item.changes.map((c) => c.path.split('/').at(-1)).join(', '),
         detail: item.changes.map((c) => c.diff).join('\n'),
@@ -51,7 +58,7 @@ function clean(item) {
 }
 function upsert(items, item) {
   if (!item) return items
-  const i = items.findIndex((row) => row.id === item.id)
+  const i = items.findLastIndex((row) => row.id === item.id)
   if (i === -1) return [...items, item]
   return items.with(i, item)
 }
@@ -88,7 +95,7 @@ function update(session, { id, method, kind, params: p }) {
         loaded: true,
         started: Date.now(),
         controlStop: false,
-        progress: 'Starting',
+        progress: 'Starting OpenCode',
         step: null,
         tokens: null,
         context: null,
@@ -100,7 +107,7 @@ function update(session, { id, method, kind, params: p }) {
     case 'studio/control':
       return { ...session, controlStop: true }
     case 'studio/progress':
-      return { ...session, progress: p.message, step: p.step }
+      return { ...session, progress: p.message, step: p.step ?? session.step }
     case 'studio/summary': {
       const item = clean(p.item)
       if (!item || item.type !== 'summary' || !session.busy) return session
@@ -145,7 +152,11 @@ function update(session, { id, method, kind, params: p }) {
       const item = clean(p.item)
       if (!item) return session
       const live = method === 'item/started'
-      const progress = live ? item.title || 'Thinking' : 'Working'
+      const progress = live
+        ? item.title || 'Thinking'
+        : item.type === 'userMessage' || item.type === 'summary'
+          ? session.progress
+          : 'Working'
       return {
         ...session,
         progress,
@@ -154,13 +165,14 @@ function update(session, { id, method, kind, params: p }) {
     }
     case 'item/agentMessage/delta':
     case 'item/commandExecution/outputDelta': {
-      const existing = items.find((i) => i.id === p.itemId)
-      if (!existing) return session
+      const index = items.findLastIndex((i) => i.id === p.itemId)
+      const existing = items[index]
+      if (!existing?.live) return session
       const key = existing.type === 'agentMessage' ? 'text' : 'detail'
       return {
         ...session,
         progress: existing.type === 'agentMessage' ? 'Writing' : session.progress,
-        items: upsert(items, { ...existing, [key]: ((existing[key] || '') + p.delta).slice(-150000) }),
+        items: items.with(index, { ...existing, [key]: ((existing[key] || '') + p.delta).slice(-150000) }),
       }
     }
     case 'approval':

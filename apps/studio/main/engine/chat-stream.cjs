@@ -1,22 +1,17 @@
-const { randomUUID } = require('node:crypto')
-const { publicDelta, redact, summaryText } = require('../stream.cjs')
+const { summaryText } = require('../stream.cjs')
+const { publicSummary } = require('./summary.cjs')
 const { hasStudioAction } = require('../shared/studio-reply.mjs')
 
 // Keep prose streaming. Release a batch of tool calls to OpenCode only once
 // the upstream has confirmed it finished and the entire batch is well formed.
 async function* chatStream(stream, run, generation) {
   const calls = new Map()
-  const id = randomUUID()
+  const summary = publicSummary(run)
   let text = '',
-    summary = '',
-    preview = '',
+    writing = false,
+    preparing = false,
     buffer = '',
     finished = false
-  const show = publicDelta((value) => {
-    preview = (preview + value).slice(0, 4000)
-    if (preview.trim())
-      run.emit('studio/summary', { item: { type: 'summary', id, text: preview, live: true } })
-  })
   function decode(data) {
     if (data === '[DONE]') {
       if (finished) return
@@ -31,10 +26,20 @@ async function* chatStream(stream, run, generation) {
     if (frame.error || choice?.error || delta.error) throw Error('Model request failed.')
     if (!choice) return frame
     if (finished) throw Error('Unexpected data after completion.')
-    const extra = summaryText(delta.reasoning_summary)
-    if (extra && summary.length < 4000) {
-      summary += extra
-      show(extra)
+    const note = summaryText(delta.reasoning_summary)
+    if (note) summary.write(note)
+    if (Array.isArray(delta.reasoning_details)) {
+      if (!note) {
+        for (const detail of delta.reasoning_details) {
+          if (detail?.type === 'reasoning.summary' || detail?.type === 'summary')
+            summary.write(detail.summary, detail.index)
+        }
+      }
+      const opaque = delta.reasoning_details.filter(
+        (d) => d?.type === 'reasoning.encrypted' || d?.type === 'encrypted'
+      )
+      if (opaque.length) delta.reasoning_details = opaque
+      else delete delta.reasoning_details
     }
     delete delta.reasoning_summary
     delete delta.reasoning_content
@@ -47,18 +52,31 @@ async function* chatStream(stream, run, generation) {
       current.id ||= item.id
       current.function.name += item.function?.name || ''
       current.function.arguments += item.function?.arguments || ''
+      if (!preparing && !choice.finish_reason) {
+        preparing = true
+        const name = current.function.name
+        const message =
+          name === 'shell'
+            ? 'Preparing command'
+            : ['edit', 'write', 'patch'].includes(name)
+              ? 'Preparing edits'
+              : name === 'studio_skill'
+                ? 'Preparing skill'
+                : 'Preparing tools'
+        run.emit('studio/progress', { message })
+      }
       if (current.function.arguments.length > 4e6 || calls.size > 100)
         throw Error('Tool request too large.')
       calls.set(index, current)
     }
     delete delta.tool_calls
+    if (!choice.finish_reason && !frame.usage && !Object.keys(delta).length) return
     if (choice.finish_reason) {
       finished = true
       if (hasStudioAction(text))
         throw Error('The model printed a command as plain text. No action was taken.')
       if (choice.finish_reason === 'length') throw Error('The reply reached its output limit.')
-      if (summary.trim())
-        run.append({ type: 'summary', id, text: redact(summary).slice(0, 4000), live: false })
+      summary.finish()
       if (calls.size && run.steering.generation === generation) {
         const ids = new Set()
         for (const call of calls.values()) {
@@ -86,6 +104,10 @@ async function* chatStream(stream, run, generation) {
       buffer += chunk
       const frames = buffer.split(/\r?\n\r?\n/)
       buffer = frames.pop()
+      // A single network read may contain hundreds of tokens. Coalesce only
+      // adjacent plain answer fragments within it. Never wait for another read
+      // or merge across a tool, role, usage record or finish marker.
+      let pending
       for (const block of frames) {
         const data = block
           .split(/\r?\n/)
@@ -94,8 +116,30 @@ async function* chatStream(stream, run, generation) {
           .join('\n')
         if (!data) continue
         const frame = decode(data)
-        if (frame) yield 'data: ' + JSON.stringify(frame) + '\n\n'
+        if (!frame) continue
+        const choice = frame.choices?.[0]
+        if (!writing && choice?.delta?.content) {
+          writing = true
+          yield 'data: ' + JSON.stringify(frame) + '\n\n'
+          continue
+        }
+        const plain =
+          frame.choices?.length === 1 &&
+          !frame.usage &&
+          !choice?.finish_reason &&
+          !choice?.logprobs &&
+          typeof choice?.delta?.content === 'string' &&
+          !!choice.delta.content &&
+          Object.keys(choice.delta).length === 1
+        if (pending && plain && pending.id === frame.id && pending.choices[0].index === choice.index) {
+          pending.choices[0].delta.content += choice.delta.content
+          continue
+        }
+        if (pending) yield 'data: ' + JSON.stringify(pending) + '\n\n'
+        pending = plain ? frame : undefined
+        if (!plain) yield 'data: ' + JSON.stringify(frame) + '\n\n'
       }
+      if (pending) yield 'data: ' + JSON.stringify(pending) + '\n\n'
     }
     if (!finished) throw Error('Incomplete model stream.')
     yield 'data: [DONE]\n\n'

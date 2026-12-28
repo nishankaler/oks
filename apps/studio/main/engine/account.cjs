@@ -1,4 +1,5 @@
 const { randomUUID } = require('node:crypto')
+const { publicSummary } = require('./summary.cjs')
 
 // The optional account transport accepts a constrained final message. Map it
 // to one OpenCode call. Only OpenCode can dispatch it and request permissions.
@@ -22,9 +23,17 @@ async function accountReply(run, body, res, signal) {
       JSON.stringify(schema),
     ].join('\n')
   }
-  const reply = await run.pair.runChatGPT(body, signal, undefined, (value) => {
-    run.usage = value
-  })
+  const summary = publicSummary(run)
+  const reply = await run.pair.runChatGPT(
+    body,
+    signal,
+    undefined,
+    (value) => {
+      run.usage = value
+    },
+    summary.write
+  )
+  summary.finish()
   const delta = { role: 'assistant' }
   if (!names.length) delta.content = reply
   else if (generation !== run.steering.generation)

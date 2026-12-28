@@ -456,11 +456,11 @@ const handlers = {
   },
   engineStatus: () => agent.engine.status(),
   prepareOpenKey(projectId, modelId) {
-    if (typeof modelId !== 'string' || !/^(key|cli)-/.test(modelId)) return
+    if (typeof modelId !== 'string' || !/^(key|cli|provider|chatgpt)-/.test(modelId)) return
     const project = library.project(projectId)
     // Warming is opportunistic. No draft, attachments or credentials enter it.
     agent.engine.warm(project.root).catch(() => {})
-    require('./openkey.cjs').preconnect()
+    if (/^(key|cli)-/.test(modelId)) require('./openkey.cjs').preconnect()
   },
   behavior: (options) => {
     keepAwake = options.awake === true
@@ -1741,7 +1741,7 @@ else {
             )
           : null
       models = new Models(data, safeStorage, vault, chatgpt, terminalModels)
-      agent = new Agent(data, library, models, emit, tools)
+      agent = new Agent(data, library, models, require('./stream.cjs').paceUpdates(emit), tools)
       tools.controlStop = new ControlStop(require('electron').globalShortcut, (id) => agent.stop(id))
       tools.controlActive = (threadId) => emit({ method: 'studio/control', params: { threadId } })
       accountSync = new AccountSync({

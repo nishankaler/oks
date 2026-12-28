@@ -2,6 +2,7 @@ import { ChatModelDetails, ContextLabel, SpecLine } from './model-specs'
 import { PluginIcon } from './plugin-icon'
 import { Markup } from './markup'
 import { ChatGPTPanel } from './chatgpt-account'
+import { ToolActivity, elapsed, phase } from './chat-activity'
 import { ReviewTextFiles } from './text-files.jsx'
 import { readTextFiles } from './text-files.mjs'
 import { promptFromURL } from '../main/prompt-link.cjs'
@@ -13,7 +14,7 @@ import { effortNames, Presets, useChatDisplay, useStored } from './studio'
 import { WelcomeMark } from './logo/WelcomeMark'
 import { nextGreeting, timeOfDay } from './greetings.mjs'
 import { Agents, Jump, WebSearch, Help } from './workflows'
-import { useState, useRef, useEffect, memo } from 'react'
+import { useState, useRef, useEffect, useCallback, useLayoutEffect, memo } from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import {
@@ -32,7 +33,6 @@ import {
   Clipboard,
   Eye,
   FileCode2,
-  FilePenLine,
   FolderOpen,
   Globe,
   Paperclip,
@@ -77,7 +77,7 @@ function TagIcon({ tag }) {
   if (tag.kind === 'builtin') return tag.id === 'browser' ? <Globe /> : <Monitor />
   return tag.kind === 'web' ? <Globe /> : <Blocks />
 }
-function Activity({ session }) {
+function Activity({ session, inline = false }) {
   const [now, tick] = useState(Date.now)
   useEffect(() => {
     let timer
@@ -95,14 +95,19 @@ function Activity({ session }) {
     }
   }, [])
   return (
-    <span className="row activity" role="status">
+    <span className="row activity" role="status" aria-label={inline ? phase(session) : undefined}>
       <Spinner />
-      <span>{session.progress || 'Starting'}</span>
+      {!inline && <span className="phase">{phase(session)}</span>}
       {session.controlStop && (
         <small title="Stop all active computer and browser turns">⌃⌥Esc to stop</small>
       )}
       {session.step && <small>Step {session.step}</small>}
-      {session.started && <small>{Math.max(0, Math.floor((now - session.started) / 1000))}s</small>}
+      {session.started && (
+        <small aria-hidden="true">
+          {session.step ? '· ' : ''}
+          {elapsed(now - session.started)}
+        </small>
+      )}
     </span>
   )
 }
@@ -148,7 +153,7 @@ function groupItems(items, enabled) {
   }
   return rows
 }
-const Message = memo(function Message({ item, image, command, detailed, thinking }) {
+const Message = memo(function Message({ item, image, command, detailed, thinking, activity, approval }) {
   const [copied, set] = useState(false)
   if (item.type === 'tasks') return <Tasks entries={item.entries} />
   if (item.type === 'agentMessage' || item.type === 'plan')
@@ -192,21 +197,14 @@ const Message = memo(function Message({ item, image, command, detailed, thinking
         </p>
       </details>
     )
-  const Glyph = { command: Terminal, file: FilePenLine, tool: Plug, browser: Globe, computer: Monitor }[
-    item.type
-  ]
   return (
     <>
-      <details className="action" open={detailed || undefined}>
-        <summary>
-          {item.provider ? <AppIcon app={item} /> : <Glyph />}
-          <span className="grow">{item.title}</span>
-          {item.status === 'inProgress' ? <Spinner /> : <small>{item.status}</small>}
-          {item.detail && <ChevronDown />}
-        </summary>
-        {item.progress && <p className="summaryText">{item.progress}</p>}
-        {item.detail && <pre>{item.detail}</pre>}
-      </details>
+      <ToolActivity
+        item={item}
+        detailed={detailed}
+        approval={approval}
+        indicator={activity && <Activity session={activity} inline />}
+      />
       {item.skipped && <small>No file snapshot for this command.</small>}
       {item.view && (
         <button className="button" onClick={() => command('open-app', item)}>
@@ -368,6 +366,16 @@ function Greeting({ idle }) {
   }, [idle])
   return line.text
 }
+// Changing composer state must not invalidate the memoized Markdown and code
+// blocks in every older message. Clicks still use the latest chat's handlers.
+const Prompt = memo(UserMessage)
+function useMessageAction(action) {
+  const current = useRef(action)
+  useLayoutEffect(() => {
+    current.current = action
+  }, [action])
+  return useCallback((...args) => current.current(...args), [])
+}
 export function Chat({
   greetingKey,
   composerChoices,
@@ -410,6 +418,8 @@ export function Chat({
 }) {
   const { grouped, group, level, verbosity, summaries, showSummaries, concise, hideTools } =
     useChatDisplay()
+  const messageCommand = useMessageAction(command)
+  const reuseMessage = useMessageAction(reuse)
   const threadId = active?.id || project?.id
   const previous = composerChoices.current.get(threadId)
   const choices = previous?.project === project?.id && !session.grant ? previous : null
@@ -494,13 +504,31 @@ export function Chat({
   const [shell, setShell] = useState(false)
   const prepared = useRef(null)
   function prepareOpenKey(value) {
-    if (shell || !project || !selected || selected.base || accountModel || !/^[^/!\s]/.test(value)) return
+    if (shell || !project || !selected || (value !== undefined && !/^[^/!\s]/.test(value))) return
     const now = performance.now()
     const last = prepared.current
     if (last?.project === project.id && last.model === selected.id && now - last.time < 30000) return
     prepared.current = { project: project.id, model: selected.id, time: now }
     call('prepareOpenKey', project.id, selected.id).catch(() => {})
   }
+  // Let the welcome screen paint first. Also cover paste-and-send and opening
+  // a previously hidden window after the local server's idle timeout.
+  useEffect(() => {
+    if (shell || !project || !selected) return
+    let timer
+    const prepare = () => {
+      clearTimeout(timer)
+      if (!document.hidden && document.hasFocus()) timer = setTimeout(() => prepareOpenKey(), 150)
+    }
+    prepare()
+    window.addEventListener('focus', prepare)
+    document.addEventListener('visibilitychange', prepare)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('focus', prepare)
+      document.removeEventListener('visibilitychange', prepare)
+    }
+  }, [shell, project?.id, selected?.id])
   useEffect(() => {
     const select = (e) => model(e.detail)
     window.addEventListener('chooseModel', select)
@@ -1104,6 +1132,7 @@ export function Chat({
     return () => obs.disconnect()
   }, [home])
   const request = session.requests[0]
+  const inline = running && !request && last?.status === 'inProgress' && !session.controlStop
   async function resolve(allow) {
     try {
       await call('respond', request.id, allow)
@@ -1196,13 +1225,15 @@ export function Chat({
                     Inspected project · {item.steps.length} steps
                   </summary>
                   {item.steps.map((row) => (
-                    <Message key={row.id} item={row} command={command} />
+                    <Message key={row.id} item={row} command={messageCommand} />
                   ))}
                 </details>
               ) : item.type === 'userMessage' ? (
-                <UserMessage
+                <Prompt
                   key={item.id}
-                  {...{ item, command, reuse }}
+                  item={item}
+                  command={messageCommand}
+                  reuse={reuseMessage}
                   allowFork={!running}
                   allowUndo={!running && !project.noFolder}
                 />
@@ -1212,7 +1243,9 @@ export function Chat({
                   item={item}
                   detailed={level === 'detailed'}
                   thinking={thinking && item === last ? session : null}
-                  command={command}
+                  activity={inline && item === last ? session : null}
+                  approval={!!request && item === last && item.live}
+                  command={messageCommand}
                   image={session.preview?.itemId === item.id ? session.preview.image : null}
                 />
               )
@@ -1220,7 +1253,7 @@ export function Chat({
             {pending && !session.busy && <div className="userMsg">{pending}</div>}
             {session.error && <div className="error">{session.error}</div>}
             {session.interrupted && <small>Stopped</small>}
-            {running && !request && !thinking && <Activity session={session} />}
+            {running && !request && !thinking && !inline && <Activity session={session} />}
           </div>
         </div>
       )}

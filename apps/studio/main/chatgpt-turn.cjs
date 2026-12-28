@@ -96,10 +96,11 @@ function turnFailure(turn) {
       : 'ChatGPT could not finish this reply. Check your model and connection.'
   )
 }
-async function completeChatGPT(server, row, chat, signal, delta, usage) {
+async function completeChatGPT(server, row, chat, signal, delta, usage, summary) {
   signal?.throwIfAborted()
   if (server.apps || row.model !== chat.model) throw Error('Select the ChatGPT model again.')
   const { instructions, ...params } = prepare(chat, row)
+  if (summary && row.efforts?.length) params.summary = 'auto'
   const threadId = await server.newThread({ model: row.model, instructions, signal })
   try {
     signal?.throwIfAborted()
@@ -170,6 +171,10 @@ async function completeChatGPT(server, row, chat, signal, delta, usage) {
             if (Number.isSafeInteger(window) && window > 0) counts.modelContextWindow = window
             reported = counts
           }
+          return
+        }
+        if (method === 'item/reasoning/summaryTextDelta') {
+          summary?.(p.delta, p.itemId + ':' + p.summaryIndex)
           return
         }
         if (method === 'item/started' || method === 'item/completed') {

@@ -1,6 +1,7 @@
 const { accountReply } = require('./account.cjs')
 const http = require('node:http')
 const { chatStream } = require('./chat-stream.cjs')
+const { responseSummaries } = require('./summary.cjs')
 const { Readable } = require('node:stream')
 const { pipeline } = require('node:stream/promises')
 const { randomBytes } = require('node:crypto')
@@ -16,6 +17,10 @@ async function forward(run, body, res) {
   const { pair, chat, signal } = run
   if (run.failure) throw Error(run.failure)
   run.usage = undefined
+  // The provider can spend seconds on a step before OpenCode receives its
+  // first token. Start the indicator at dispatch, even on a silent stream.
+  run.step = (run.step || 0) + 1
+  run.emit('studio/progress', { message: 'Thinking', step: run.step })
   const protocol = pair.protocol || 'chat'
   const generation = run.steering.generation
   // Screenshots go to just the next request. They never enter either session history.
@@ -87,7 +92,11 @@ async function forward(run, body, res) {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
   res.flushHeaders()
   const source =
-    protocol === 'chat' ? chatStream(stream.body, run, generation) : Readable.fromWeb(stream.body)
+    protocol === 'chat'
+      ? chatStream(stream.body, run, generation)
+      : protocol === 'responses'
+        ? responseSummaries(stream.body, run)
+        : Readable.fromWeb(stream.body)
   await pipeline(source, res, { signal })
 }
 
