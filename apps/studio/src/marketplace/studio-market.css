@@ -39,10 +39,28 @@
 }
 .studioMarket .mk-categories {
   padding: 0;
+  gap: clamp(4px, 1.4cqi, 12px);
 }
 .studioMarket .mk-categories button {
-  padding: 0;
-  width: auto;
+  padding: 0 clamp(8px, 1.5cqi, 14px);
+  margin-block: 4px;
+  min-height: 38px;
+  border-radius: 8px;
+  justify-content: center;
+}
+.studioMarket .mk-categories button[aria-current]::after {
+  bottom: -5px;
+}
+.studioMarket .mk-categories button[aria-current]:hover,
+.studioMarket .mk-table .mk-name:hover,
+.studioMarket .mk-table th button:hover {
+  background: transparent;
+}
+.studioMarket :is(.mk-layout, .mk-presets) button[aria-pressed='true']:hover {
+  background: var(--canvas);
+}
+.studioMarket .mk-categories button:focus-visible {
+  outline-offset: -2px;
 }
 .studioMarket .mk-name {
   white-space: normal;

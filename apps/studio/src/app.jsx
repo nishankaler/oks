@@ -135,25 +135,36 @@ function ChatRow({ chat, select, active, session, manage, unread }) {
   const d = new Date(chat.updated)
   return (
     <div className={'row chatRow ' + (active ? 'chosen' : '')}>
-      <button className="grow" title={chat.title} onClick={() => select(chat)}>
+      <button
+        className="grow"
+        aria-label={chat.title}
+        aria-current={active ? 'page' : undefined}
+        onMouseEnter={({ currentTarget }) => {
+          if (currentTarget.scrollWidth > currentTarget.clientWidth) currentTarget.title = chat.title
+        }}
+        onMouseLeave={({ currentTarget }) => currentTarget.removeAttribute('title')}
+        onClick={() => select(chat)}
+      >
         {chat.pinned ? '◆ ' : ''}
         {chat.title}
       </button>
       {session?.grant && <TriangleAlert className="accessMark" aria-label="Full access enabled" />}
-      {unread || session?.requests.length ? (
-        <span className="dot" />
-      ) : session?.busy ? (
-        <Spinner />
-      ) : (
-        <small>
-          {d.toDateString() === new Date().toDateString()
-            ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-            : d.toLocaleDateString([], { month: 'short', day: 'numeric' })}
-        </small>
-      )}
-      <Icon title="Chat options" onClick={() => manage(chat)}>
-        <Ellipsis />
-      </Icon>
+      <div className="chatRowEnd">
+        {unread || session?.requests.length ? (
+          <span className="dot" />
+        ) : session?.busy ? (
+          <Spinner />
+        ) : (
+          <small>
+            {d.toDateString() === new Date().toDateString()
+              ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+              : d.toLocaleDateString([], { month: 'short', day: 'numeric' })}
+          </small>
+        )}
+        <Icon title="Chat options" onClick={() => manage(chat)}>
+          <Ellipsis />
+        </Icon>
+      </div>
     </div>
   )
 }
@@ -1422,7 +1433,6 @@ function App() {
               <div className={'row terminalTab ' + (id === c.id ? 'chosen' : '')} key={c.id}>
                 <button
                   aria-label={c.title}
-                  title={c.title}
                   onMouseEnter={(e) => peekTab(e, c)}
                   onMouseLeave={leaveTab}
                   onMouseDown={leaveTab}

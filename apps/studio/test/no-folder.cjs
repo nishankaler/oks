@@ -280,7 +280,7 @@ async function test() {
   await wait(el('[title="Files and changes"]'))
   assert.equal((await studio('library')).current, moved.current)
   await wait(has('Follow-up complete.'))
-  await click('.side .chatRow [title^="Side chat ·"]')
+  await click('.side .chatRow [aria-label^="Side chat ·"]')
   await wait(el('[title="Attach a folder to this chat"]'))
   await wait(mainChat)
   await run(mainChat + '.click()')

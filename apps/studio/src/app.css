@@ -222,10 +222,10 @@ header > .icon svg {
   width: 18px;
   height: 18px;
 }
-nav {
+:where(.side, .settingsView) nav {
   padding: 6px 10px 0;
 }
-nav button,
+:where(.side, .settingsView) nav button,
 .addProject,
 .chatRow,
 .folder {
@@ -237,17 +237,17 @@ nav button,
   border-radius: 8px;
   gap: 10px;
 }
-nav button svg,
+:where(.side, .settingsView) nav button svg,
 .folder svg {
   stroke-width: 1.65;
 }
-nav kbd {
+.side nav kbd {
   margin-left: auto;
   color: var(--faint);
   font-family: inherit;
   opacity: 0;
 }
-nav button:hover kbd {
+.side nav button:is(:hover, :focus-visible) kbd {
   opacity: 1;
 }
 .sideTitle {
@@ -273,38 +273,78 @@ nav button:hover kbd {
 .chatRow button.grow {
   height: 100%;
 }
+/* The entire row owns the hover background, including over its controls. */
+.projects :is(.folder, .chatRow) button:hover,
+.row.terminalTab button:hover {
+  background: transparent;
+  color: var(--fg);
+}
+.projects :is(.folder, .chatRow) button.grow:focus-visible {
+  outline-offset: -2px;
+}
 .folderToggle {
   width: 18px;
+  flex: none;
   height: 24px;
   color: var(--secondary);
 }
 .folderToggle svg + svg,
-.folder:hover .folderToggle svg:first-child,
-.chatRow:hover small {
+.folder:is(:hover, :has(:focus-visible)) .folderToggle svg:first-child,
+.folder:is(:hover, :has(:focus-visible)) small {
   display: none;
 }
-.folder:hover .folderToggle svg + svg {
+.folder:is(:hover, :has(:focus-visible)) .folderToggle svg + svg {
   display: block;
 }
-.folder .icon,
-.chatRow .icon {
+.folder .icon {
   display: none;
+}
+.folder .icon,
+.chatRowEnd .icon {
   width: 22px;
   height: 22px;
 }
-.folder:hover .icon,
-.chatRow:hover .icon {
+.folder:is(:hover, :has(:focus-visible)) .icon {
   display: flex;
 }
 .chatRow {
+  position: relative;
   font-size: 13px;
   padding-left: 37px;
   height: 31px;
   gap: 5px;
 }
-.chatRow small {
+.chatRow > .grow::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+/* Keep the title width stable when the timestamp gives way to the menu. */
+.chatRowEnd {
+  display: grid;
+  grid-template-columns: auto 22px;
+  column-gap: 5px;
+  place-items: center end;
+  flex: none;
+  white-space: nowrap;
+}
+.chatRowEnd small {
+  grid-area: 1 / 1 / 2 / -1;
   font-size: 11px;
   color: var(--faint);
+}
+.chatRowEnd .icon {
+  grid-area: 1 / 2;
+  position: relative;
+  opacity: 0;
+  pointer-events: none;
+}
+.chatRow:is(:hover, :has(:focus-visible)) small {
+  visibility: hidden;
+}
+.chatRow:is(:hover, :has(:focus-visible)) .chatRowEnd .icon {
+  opacity: 1;
+  pointer-events: auto;
 }
 .dot {
   background: #2f84ec;
@@ -313,10 +353,12 @@ nav button:hover kbd {
   border-radius: 50%;
 }
 .folder:hover,
-.chatRow:hover {
+.chatRow:hover,
+.row.terminalTab:not(.chosen):hover {
   background: var(--hover);
 }
 .chosen,
+.side nav button.chosen,
 .folder.chosen,
 .chatRow.chosen {
   background: var(--selected);

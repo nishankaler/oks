@@ -35,13 +35,6 @@
   font-size: 11px;
   color: var(--faint);
 }
-.folder:hover small {
-  display: none;
-}
-.folder:focus-within .icon,
-.chatRow:focus-within .icon {
-  display: flex;
-}
 .groupPills {
   flex-wrap: wrap;
 }

@@ -1,6 +1,7 @@
 // Run with Electron and an isolated profile. No network, Keychain or browser access.
 const { app, shell, dialog, nativeTheme } = require('electron')
 const { setTimeout: delay } = require('node:timers/promises')
+const hover = require('./fixtures/hover.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -244,6 +245,26 @@ async function run() {
     await wait('!!' + el)
     await evaluate(el + '.click()')
   }
+  const checkCategories = async (size) => {
+    const active = '.mk-categories button[aria-current]'
+    const other = '.mk-categories button:not([aria-current])'
+    const fill = () =>
+      evaluate("getComputedStyle(document.querySelector('.mk-categories button:hover')).backgroundColor")
+    await hover(win, active, size + 'Selected')
+    assert.equal(await fill(), 'rgba(0, 0, 0, 0)')
+    await hover(win, other, size + 'Hover')
+    assert.notEqual(await fill(), 'rgba(0, 0, 0, 0)')
+    assert.ok(
+      await evaluate(`(() => {
+      const nav = document.querySelector('.mk-categories')
+      return nav.scrollWidth <= nav.clientWidth && [...nav.children].every(button => {
+        const css = getComputedStyle(button)
+        return button.scrollWidth <= button.clientWidth &&
+          parseFloat(css.paddingLeft) >= 8 && parseFloat(css.paddingRight) >= 8
+      })
+    })()`)
+    )
+  }
   const checkSummaries = async () => {
     const summaries = await evaluate(`Array.from(
       document.querySelectorAll('.mk-market tbody tr, .mk-slide, .mk-leader'), row => {
@@ -279,7 +300,9 @@ async function run() {
   await wait(`!!document.querySelector('${restrictedBuy}:enabled')`)
   assert.doesNotMatch(await evaluate('document.querySelector(".studioMarket").innerText'), /Pro or higher/)
   await shot('Ultra')
+  await checkCategories('Wide')
   await click('.mk-categories button:nth-child(2)')
+  await checkCategories('AllModels')
   assert.equal(await evaluate('!!document.querySelector(".mk-locked-models")'), false)
   await click('[aria-label="More info about Qwen 3"]')
   await wait(`!!document.querySelector('dialog ${restrictedBuy}:enabled')`)
@@ -467,6 +490,16 @@ async function run() {
   await delay(160)
   await evaluate('document.querySelector(".studioMarket").scrollTop=0')
   await shot('Compact')
+  await checkCategories('Compact')
+  win.setSize(768, 780)
+  await wait('innerWidth === 768')
+  await evaluate('document.querySelector(".side").style.flexBasis = "48%"')
+  await checkCategories('Narrow')
+  win.setSize(520, 680)
+  await wait('innerWidth === 520 && !document.querySelector(".side")')
+  await checkCategories('Minimum')
+  win.setSize(880, 780)
+  await wait('innerWidth === 880 && !!document.querySelector(".side")')
   await evaluate('document.querySelector(".mk-catalog").scrollIntoView()')
   await checkSummaries()
   await shot('CompactModels')

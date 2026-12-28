@@ -144,6 +144,7 @@
 @media (max-width: 767px) {
   .shell .side {
     position: absolute;
+    width: min(288px, calc(100vw - 44px));
     height: 100%;
     left: 0;
     top: 0;

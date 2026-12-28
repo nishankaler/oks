@@ -7,6 +7,7 @@ const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { once } = require('node:events')
 const { setTimeout: delay } = require('node:timers/promises')
+const hover = require('./fixtures/hover.cjs')
 const source = process.env.STUDIO_TEST_ASAR || path.resolve(__dirname, '..')
 const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'studio-reopen-')))
 process.env.STUDIO_DATA_DIR = dir
@@ -19,10 +20,10 @@ function folder(name) {
   fs.mkdirSync(root)
   return library.open(root)
 }
-const last = folder('Last project')
+const last = folder('Last project with a long name that needs to fit in the sidebar')
 folder('Other project')
 library.data.current = last.id
-const chats = ['Earlier chat', 'Last conversation'].map((title) => ({
+const chats = ['hi', 'Last conversation'].map((title) => ({
   id: 'local-' + randomUUID(),
   title,
   project: last.id,
@@ -56,7 +57,7 @@ async function wait(code) {
 }
 const workspace = "JSON.parse(localStorage.getItem('studio.workspace'))"
 const home = "document.querySelector('.home .welcome h1')?.textContent"
-const row = 'document.querySelector(\'.chatRow button[title="Last conversation"]\')'
+const row = 'document.querySelector(\'.chatRow button[aria-label="Last conversation"]\')'
 async function selectThread() {
   await wait(row)
   await run(row + '.click()')
@@ -73,9 +74,52 @@ async function checkHome() {
   assert.equal(await run("document.querySelector('textarea[aria-label=Message]').value"), '')
   return run(home)
 }
+async function checkSidebar() {
+  const short = '.chatRow button[aria-label="hi"]'
+  const transparent = 'rgba(0, 0, 0, 0)'
+  const fill = (selector) => run(`getComputedStyle(document.querySelector('${selector}')).backgroundColor`)
+  const width = await run(`document.querySelector('${short}').clientWidth`)
+  await hover(win, short, 'ShortChat')
+  assert.equal(await run(`document.querySelector('${short}').clientWidth`), width)
+  assert.equal(await run(`document.querySelector('${short}').title`), '')
+  assert.notEqual(await fill('.chatRow:hover'), transparent)
+  assert.equal(await fill(short), transparent)
+  assert.equal(
+    await run("getComputedStyle(document.querySelector('.chatRow:hover small')).visibility"),
+    'hidden'
+  )
+  await hover(win, '.chatRow:hover .icon', 'Options')
+  assert.equal(await fill('.chatRow:hover .icon'), transparent)
+  const original = await run("document.querySelector('.side').style.flexBasis")
+  await run("document.querySelector('.side').style.flexBasis = '195px'")
+  await hover(win, '.chatRow button[aria-label="Last conversation"]', 'ClippedChat')
+  assert.equal(await run(row + '.title'), 'Last conversation')
+  await hover(win, '.project:has(.chatRow) .folder .grow', 'NarrowProject')
+  assert.equal(await run(row + '.title'), '')
+  assert.equal(await fill('.folder:hover .grow'), transparent)
+  assert.deepEqual(
+    await run(`[...document.querySelectorAll('.folder:hover .icon')].map(el => el.clientWidth)`),
+    [22, 22]
+  )
+  assert.ok(
+    await run(`[...document.querySelectorAll('.side nav button, .folder, .chatRow, .projects')]
+    .every(el => el.scrollWidth <= el.clientWidth + 1)`)
+  )
+  await run("document.querySelector('.side').style.flexBasis = " + JSON.stringify(original))
+  const size = win.getSize()
+  win.setSize(520, 660)
+  await wait("!document.querySelector('.side')")
+  await run('document.querySelector(\'header button[aria-label^="Toggle sidebar"]\').click()')
+  await wait("document.querySelector('.side')")
+  await hover(win, short, 'Drawer')
+  assert.ok(await run(`document.querySelector('.side').getBoundingClientRect().right <= innerWidth - 44`))
+  win.setSize(...size)
+  await wait("document.querySelector('.sideResize')")
+}
 async function test() {
   await ready.promise
   const greeting = await checkHome()
+  await checkSidebar()
   await selectThread()
   await run(
     'localStorage.setItem("studio.workspace", JSON.stringify({...' +
@@ -89,6 +133,9 @@ async function test() {
   await loaded
   assert.notEqual(await checkHome(), greeting)
   assert.equal(await run("document.querySelectorAll('.chatTabs .terminalTab').length"), 2)
+  await hover(win, '.chatTabs .terminalTab button:first-child')
+  await wait("document.querySelector('.tabCard')")
+  assert.equal(await run("document.querySelector('.chatTabs .terminalTab button:first-child').title"), '')
   await selectThread()
   win.emit('focus')
   await delay(100)
