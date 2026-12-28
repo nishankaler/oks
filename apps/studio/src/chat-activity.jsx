@@ -52,7 +52,12 @@ export function phase(session) {
   const active = session.items.slice(-70).filter((i) => i.status === 'inProgress')
   if (active.length > 1) return 'Running ' + active.length + ' tools'
   const item = active[0]
-  if (!item) return session.progress || 'Starting OpenCode'
+  if (!item) {
+    // A late tool completion can reset progress while a summary is streaming.
+    const last = session.items.at(-1)
+    if (last?.type === 'summary' && last.live) return 'Thinking'
+    return session.progress || 'Starting OpenCode'
+  }
   if (item.progress) return item.progress
   if (item.operation === 'shell') return 'Running command'
   if (item.operation === 'connect') return session.progress
