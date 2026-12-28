@@ -605,6 +605,8 @@ module.exports = async ({
   assert.equal(fs.existsSync(path.join(build.root, 'task-result.txt')), false)
   await click('.approval .primary')
   await wait(has('Build task is ready.'))
+  // The final text can stream in before the completed turn is saved for task review.
+  await wait(el('.composer [aria-label="Send message"]'))
   assert.equal(fs.readFileSync(path.join(build.root, 'task-result.txt'), 'utf8'), 'Isolated change')
   assert.equal(fs.existsSync(path.join(root, 'task-result.txt')), false)
   assert.equal(fs.readFileSync(path.join(root, 'main.js'), 'utf8'), sourceText('Bonjour'))
