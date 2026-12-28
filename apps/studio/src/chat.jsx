@@ -322,9 +322,11 @@ function Approval({ request, resolve }) {
     </div>
   )
 }
-function Picker({ label, value, change, children, options, disabled }) {
+function Picker({ label, value, change, children, options, disabled, permissions }) {
   return (
     <select
+      ref={permissions}
+      data-permissions={permissions ? '' : undefined}
       className="picker"
       disabled={disabled}
       aria-label={label}
@@ -340,6 +342,9 @@ function Picker({ label, value, change, children, options, disabled }) {
           {icon}
           <span>
             {name}
+            {permissions && id === 'full' && value !== 'full' && (
+              <small className="accessHint">Hold for 1.5s · Mouse or Enter</small>
+            )}
             {detail && <small> · {detail}</small>}
             {model && (
               <>
@@ -773,6 +778,7 @@ export function Chat({
         ? 'Finish pending replies first'
         : ''
   const [warning, showWarning] = useState(false)
+  const permissions = useRef(null)
   useEffect(() => {
     if (!fullAccess) {
       showWarning(false)
@@ -1029,7 +1035,12 @@ export function Chat({
         return
       }
       case 'auto-accept':
-        return choosePermission(fullAccess ? 'edit' : 'full')
+        if (fullAccess) return choosePermission('edit')
+        if (project.noFolder) return notice('Attach a folder for full access.')
+        if (accessUnavailable) return notice(accessUnavailable)
+        permissions.current.showPicker()
+        permissions.current.querySelector('option[value="full"]').focus()
+        return
       case 'speed':
         if (fast) {
           setFast(false)
@@ -1828,7 +1839,17 @@ export function Chat({
                   </>
                 )}
               </div>
+              {/* Replacing the picker cancels a hold if its permission scope changes. */}
               <Picker
+                key={JSON.stringify([
+                  project.id,
+                  selected?.id,
+                  agent,
+                  accessMode,
+                  accessUnavailable,
+                  changing,
+                ])}
+                permissions={permissions}
                 label="File permissions"
                 value={accessMode}
                 disabled={!!currentAgent?.readOnly || changing}

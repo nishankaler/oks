@@ -158,6 +158,7 @@ async function confirmRemove(item) {
   )
 }
 let settingsWindow
+let showingAccessWarning = false
 let notifications = {}
 let window,
   library,
@@ -1304,27 +1305,38 @@ const handlers = {
     library.open(await clone(name, parent))
     return library.data
   },
-  enableFullAccess: (scope) => {
+  enableFullAccess: (scope, owner) => {
     if (queue.rows.has(scope.id)) throw Error('Finish queued messages before enabling full access.')
     return agent.enableFullAccess(scope, async (model, profile) => {
-      const { response } = await dialog.showMessageBox(window, {
-        type: 'warning',
-        message: 'Enable full access for this chat?',
-        detail:
-          'This can damage your Mac or permanently delete files.\n\n' +
-          'The agent can run commands, change files anywhere your account can access, control the mouse and keyboard, send screenshots to the selected model, use selected connections and access the internet without asking again.\n\n' +
-          'A malicious file or website could trick it into sharing private data with the model or other sites. Only proceed if you trust the task and its sources.\n\n' +
-          'Access ends when you turn it off, switch models or agents, or quit Studio.\n\n' +
-          profile.name +
-          ' · ' +
-          modelLabel(model.model) +
-          ' · ' +
-          (model.base || 'OpenKey'),
-        buttons: ['Cancel', 'Enable full access'],
-        defaultId: 0,
-        cancelId: 0,
-      })
-      return response === 1
+      if (showingAccessWarning || owner.isDestroyed() || owner.view.current !== scope.project) return false
+      const seen = path.join(agent.home, 'full-access-warning-seen')
+      if (fs.existsSync(seen)) return true
+      showingAccessWarning = true
+      try {
+        const { response } = await dialog.showMessageBox(owner, {
+          type: 'warning',
+          message: 'Enable full access for this chat?',
+          detail:
+            'This can damage your Mac or permanently delete files.\n\n' +
+            'The agent can run commands, change files anywhere your account can access, control the mouse and keyboard, send screenshots to the selected model, use selected connections and access the internet without asking again.\n\n' +
+            'A malicious file or website could trick it into sharing private data with the model or other sites. Only proceed if you trust the task and its sources.\n\n' +
+            'Access ends when you turn it off, switch models or agents, or quit Studio.\n\n' +
+            'This warning appears once. Future holds enable Full Access immediately.\n\n' +
+            profile.name +
+            ' · ' +
+            modelLabel(model.model) +
+            ' · ' +
+            (model.base || 'OpenKey'),
+          buttons: ['Cancel', 'Enable full access'],
+          defaultId: 0,
+          cancelId: 0,
+        })
+        // Remember only that the warning was shown. Cancel never grants access.
+        fs.writeFileSync(seen, '', { flag: 'wx', mode: 0o600 })
+        return response === 1 && !owner.isDestroyed() && owner.view.current === scope.project
+      } finally {
+        showingAccessWarning = false
+      }
     })
   },
   disableFullAccess: (id) => queue.disableFullAccess(id),
@@ -1953,7 +1965,10 @@ else {
             owners.get(args[0]) !== source
           )
             throw Error('Terminal belongs to another window.')
-          const value = await handlers[key](...args)
+          const value =
+            key === 'enableFullAccess'
+              ? await handlers.enableFullAccess(args[0], source)
+              : await handlers[key](...args)
           for (const id of guests.rooms.keys())
             if (!library.data.chats.some((c) => c.id === id && !c.archived)) guests.stop(id)
           if (key === 'terminal' && value) {

@@ -59,7 +59,7 @@ Choose **Buy** to allocate existing wallet credit to a new prepaid model key wit
 
 ## Full access
 
-Choose a model and **Build** or another agent that can edit. Open the permissions dropdown and select **Full access**. Read the warning and choose **Enable full access**. The dots turn red and form a warning triangle before resuming their usual motion. The permissions label stays red while access is on.
+Choose a model and **Build** or another agent that can edit. Open the permissions menu, then press and hold **Full Access** for 1.5 seconds. You can also highlight it with the arrow keys and hold **Enter**. Release early to cancel. The first completed hold shows a one-time warning for this Studio profile. **Cancel** keeps your current permissions. Each later hold enables Full Access directly. The dots turn red and form a warning triangle before resuming their usual motion. The permissions label stays red while access is on.
 
 **This can permanently delete files, damage your Mac’s setup or expose private data.** The agent can act without individual approvals, including running commands outside the project, controlling Mac apps, browsing the internet and using connections you select. A file or web page can contain misleading instructions. Use this mode only with trusted tasks, models and sources.
 

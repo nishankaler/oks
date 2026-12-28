@@ -6,10 +6,11 @@ const os = require('node:os')
 const assert = require('node:assert/strict')
 const http = require('node:http')
 const { setTimeout: delay } = require('node:timers/promises')
-const { Browsers } = require('../main/control.cjs')
-const { Vault } = require('../main/openkey.cjs')
-const { providers, Connections } = require('../main/connections.cjs')
-const { publicTools } = require('../main/shared/apps.cjs')
+const source = process.env.STUDIO_TEST_ASAR || path.resolve(__dirname, '..')
+const { Browsers } = require(path.join(source, 'main/control.cjs'))
+const { Vault } = require(path.join(source, 'main/openkey.cjs'))
+const { providers, Connections } = require(path.join(source, 'main/connections.cjs'))
+const { publicTools } = require(path.join(source, 'main/shared/apps.cjs'))
 dialog.showErrorBox = (title, message) => {
   console.error(title, message)
   app.exit(1)
@@ -35,9 +36,9 @@ Vault.prototype.read = () => ({ model: fakeModel.model, key: 'ok_live_p1.' + 'z'
 Vault.prototype.verify = async function () {
   return this.read()
 }
-require('../main/library.cjs').gh = async () => 'fixture'
+require(path.join(source, 'main/library.cjs')).gh = async () => 'fixture'
 const answers = [{ studio: 'computer', action: 'apps' }]
-require(path.join(path.resolve(__dirname, '..'), 'main/engine/runtime.cjs'))
+require(path.join(source, 'main/engine/runtime.cjs'))
 global.fetch = async (url, options) => {
   assert.equal(url, 'https://openkey.site/v1/chat/completions')
   assert.equal(JSON.parse(options.body).model, fakeModel.model)
@@ -60,7 +61,7 @@ app.on('browser-window-created', (_event, win) => {
 const timeout = setTimeout(() => {
   console.error('Desktop check timed out')
   app.exit(1)
-}, 30000)
+}, 50000)
 app.on('quit', () => {
   clearTimeout(timeout)
   fs.rmSync(data, { recursive: true, force: true, maxRetries: 3 })
@@ -274,29 +275,77 @@ async function test() {
   await wait('document.documentElement.dataset.theme==="system"')
   const permissions = 'document.querySelector(\'select[aria-label="File permissions"]\')'
   const mode = permissions + '.value'
-  const choosePermission = async (move) => {
+  const openPermissions = async (move) => {
     await wait('!' + permissions + '.disabled')
     await main.webContents.executeJavaScript(permissions + '.showPicker()', true)
     await wait(
       permissions + '.matches(":open") && ' + permissions + '.options[0].getBoundingClientRect().height > 0'
     )
     key(move)
-    key('Enter')
-    await wait('!' + permissions + '.matches(":open") && !' + permissions + '.disabled')
   }
-  assert.deepEqual(await evaluate('Array.from(' + permissions + '.options, o => o.text.trim())'), [
-    'Read Only',
-    'Default Permissions',
-    'Full Access',
-  ])
+  const option = permissions + '.options[2]'
+  const holding = option + '.hasAttribute("data-holding")'
+  const holdKey = (type) => main.webContents.sendInputEvent({ type, keyCode: 'Enter' })
+  assert.deepEqual(
+    await evaluate(
+      'Array.from(' + permissions + '.options, o => o.querySelector("span").firstChild.textContent)'
+    ),
+    ['Read Only', 'Default Permissions', 'Full Access']
+  )
+  assert.match(await evaluate(option + '.text'), /Hold for 1.5s · Mouse or Enter/)
   const warnings = []
   dialog.showMessageBox = async (_window, options) => {
     warnings.push(options)
     return { response: warnings.length === 1 ? 0 : 1 }
   }
   assert.equal(await evaluate(mode), 'edit')
-  await choosePermission('End')
-  await wait('!' + permissions + '.disabled')
+  await openPermissions('End')
+  await wait('document.activeElement === ' + option)
+  holdKey('keyDown')
+  await wait(holding)
+  await delay(250)
+  holdKey('keyUp')
+  await wait('!' + holding)
+  holdKey('keyDown')
+  await wait(holding)
+  await evaluate('window.dispatchEvent(new Event("blur"))')
+  await wait('!' + holding)
+  holdKey('keyUp')
+  const pos = await evaluate(`(() => {
+    const b = ${option}.getBoundingClientRect()
+    return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) }
+  })()`)
+  const mouse = (type, point = pos) =>
+    main.webContents.sendInputEvent({ type, button: 'left', clickCount: 1, ...point })
+  mouse('mouseMove')
+  mouse('mouseDown')
+  await wait(holding)
+  mouse('mouseUp')
+  await wait('!' + holding)
+  mouse('mouseDown')
+  await wait(holding)
+  mouse('mouseMove', { x: 10, y: 10 })
+  await wait('!' + holding)
+  mouse('mouseUp', { x: 10, y: 10 })
+  assert.equal(warnings.length, 0)
+  assert.equal(await evaluate(mode), 'edit')
+  if (!(await evaluate(permissions + '.matches(":open")'))) await openPermissions('End')
+  await evaluate(option + '.focus()')
+  const start = Date.now()
+  holdKey('keyDown')
+  await wait(holding)
+  await delay(800)
+  assert.equal(warnings.length, 0)
+  if (process.env.STUDIO_TEST_PREVIEWS) {
+    const shot = await main.webContents.capturePage()
+    fs.writeFileSync(
+      path.join(process.env.STUDIO_TEST_PREVIEWS, 'Hold.png'),
+      shot.resize({ width: 1100 }).toPNG()
+    )
+  }
+  await wait('!' + permissions + '.matches(":open") && !' + permissions + '.disabled')
+  holdKey('keyUp')
+  assert.ok(Date.now() - start >= 1500)
   assert.equal(await evaluate(mode), 'edit')
   assert.equal(warnings[0].type, 'warning')
   assert.equal(warnings[0].defaultId, 0)
@@ -304,8 +353,18 @@ async function test() {
   assert.deepEqual(warnings[0].buttons, ['Cancel', 'Enable full access'])
   assert.match(warnings[0].detail, /permanently delete files/)
   assert.match(warnings[0].detail, /internet/)
-  await choosePermission('End')
+  assert.equal(warnings.length, 1)
+  assert.ok(fs.existsSync(path.join(data, 'full-access-warning-seen')))
+  assert.equal(await evaluate('window.studio.call("enableFullAccess", {})'), false)
+  await openPermissions('End')
+  mouse('mouseMove')
+  const mouseStart = Date.now()
+  mouse('mouseDown')
+  await wait(holding)
   await wait(mode + ' === "full"')
+  mouse('mouseUp')
+  assert.ok(Date.now() - mouseStart >= 1500)
+  assert.equal(warnings.length, 1)
   await wait(has('Full Access'))
   if (!reduced) {
     const red =
@@ -341,9 +400,10 @@ async function test() {
   await wait(mode + ' === "edit"')
   await click('.chatRow button.grow')
   await wait(mode + ' === "full"')
-  await choosePermission('Up')
+  await openPermissions('Up')
+  key('Enter')
   await wait(mode + ' === "edit"')
-  assert.equal(warnings.length, 2)
+  assert.equal(warnings.length, 1)
   await wait(has('Default Permissions'))
   const command = async (name) => {
     await draft('/' + name)
@@ -362,16 +422,32 @@ async function test() {
   )
   await click('.modal button.entry')
   await wait('!document.querySelector(".modal")')
-  await choosePermission('End')
+  await command('auto-accept')
+  await wait(permissions + '.matches(":open") && document.activeElement === ' + option)
+  assert.equal(await evaluate(mode), 'edit')
+  key('Enter')
+  await delay(150)
+  assert.equal(await evaluate(mode), 'edit')
+  holdKey('keyDown')
+  await wait(holding)
   await wait(mode + ' === "full"')
+  assert.equal(
+    await evaluate(
+      'document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", repeat: true, cancelable: true, bubbles: true }))'
+    ),
+    false
+  )
+  holdKey('keyUp')
   if (!reduced) await wait('!!document.querySelector(".accessAnimation")')
   await command('plan')
   await wait(permissions + '.disabled && !document.querySelector(".accessMark")')
   await command('build')
   await wait('!' + permissions + '.disabled')
   assert.equal(await evaluate(mode), 'edit')
-  assert.equal(warnings.length, 3)
-  console.log('Passed Full access cancellation, confirmation, browser isolation, command and revocation.')
+  assert.equal(warnings.length, 1)
+  console.log(
+    'Passed Full Access holds, cancellation, one-time confirmation, browser isolation, command and revocation.'
+  )
   await click('button[title="Add context"]')
   await wait(has('Computer use'))
   await evaluate(
@@ -560,7 +636,7 @@ async function test() {
   assert.equal(BrowserWindow.getAllWindows().length, 1)
   console.log('Passed local browser isolation, phone and desktop sizes, fill, click and close.')
 }
-require('../main/index.cjs')
+require(path.join(source, 'main/index.cjs'))
 test()
   .then(
     () => 0,
