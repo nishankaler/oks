@@ -703,6 +703,8 @@ async function test() {
     )
 
   console.log('Passed preferences, diagnostics, preset, local link, usage, folder and chat history checks.')
+  // The transcript is removed before the renderer switches to the new chat.
+  await wait(el('.home textarea[aria-label=Message]'))
   await command('new-terminal')
   await wait(el('.xterm-rows'))
   await delay(350)
