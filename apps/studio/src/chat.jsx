@@ -713,7 +713,12 @@ export function Chat({
       window.removeEventListener('refreshProfiles', list.refresh)
     }
   })
+  function stop() {
+    textarea.current?.focus()
+    return call('stop', active.id).catch((e) => notice(e.message))
+  }
   async function steer() {
+    textarea.current?.focus()
     change(true)
     try {
       await call('steer', active.id, draft)
@@ -843,6 +848,10 @@ export function Chat({
   const terminalModel = terminalMatches.length === 1 ? terminalMatches[0] : null
   const [unlocking, setUnlocking] = useState(false)
   const [appLink, linkApp] = useState(null)
+  const [goal, setGoal] = useState(!!choices?.goal)
+  const canSteer =
+    running && !shell && !tags.length && !refs.length && !images.length && !shareFile && !goal
+  const steerOnEnter = canSteer && prefs.followUp === 'steer' && !session.queue?.length
   const directApp = !shell && !running && requestedApp(draft)
   useEffect(() => linkApp(null), [greetingKey])
   async function unlockModel() {
@@ -859,7 +868,7 @@ export function Chat({
       setUnlocking(false)
     }
   }
-  async function submit(event) {
+  async function submit(event, delivery = 'auto') {
     if (appLink) return
     if (directApp && !changing && !historyLoading) {
       popup(null)
@@ -878,18 +887,8 @@ export function Chat({
         goal)
     )
       return notice('Use Build with default permissions and remove attachments before running a command.')
-    if (
-      running &&
-      prefs.followUp === 'steer' &&
-      !shell &&
-      !tags.length &&
-      !refs.length &&
-      !images.length &&
-      !shareFile &&
-      !goal &&
-      !session.queue?.length
-    )
-      return steer()
+    if (delivery === 'auto' && steerOnEnter) return steer()
+    textarea.current?.focus()
     historyIndex.current = -1
     popup(null)
     if (!project) return open()
@@ -926,8 +925,7 @@ export function Chat({
     allow(false)
     setShell(false)
   }
-  const [match, popup] = useState(null),
-    [goal, setGoal] = useState(!!choices?.goal)
+  const [match, popup] = useState(null)
   useEffect(() => {
     if (!threadId || !project) return
     const saved = composerChoices.current
@@ -1068,7 +1066,7 @@ export function Chat({
       case 'open':
         return command('quick')
       case 'stop':
-        return call('stop', active.id).catch((e) => notice(e.message))
+        return stop()
       case 'agent-back':
         return cycle(-1)
       case 'next-message':
@@ -1576,9 +1574,11 @@ export function Chat({
                     : 'Enter a command to review and run…'
                   : home
                     ? 'Ask anything, @ for context, / for commands'
-                    : running
-                      ? 'Queue a follow-up…'
-                      : 'Ask a follow-up…'
+                    : steerOnEnter
+                      ? 'Steer the current reply…'
+                      : running
+                        ? 'Queue a follow-up…'
+                        : 'Ask a follow-up…'
               }
               onPaste={(e) => {
                 if (e.clipboardData.files.length) {
@@ -1929,33 +1929,22 @@ export function Chat({
                   </button>
                 </>
               )}
-              {running &&
-                draft.trim() &&
-                !shell &&
-                !tags.length &&
-                !refs.length &&
-                !images.length &&
-                !shareFile && (
-                  <Icon title="Steer current reply" disabled={!!pending || changing} onClick={steer}>
-                    <CornerUpRight />
-                  </Icon>
-                )}
+              {canSteer && draft.trim() && (
+                <Icon title="Steer current reply" disabled={!!pending || changing} onClick={steer}>
+                  <CornerUpRight />
+                </Icon>
+              )}
               {running && draft.trim() && (
                 <Icon
                   title="Queue message"
                   disabled={!!pending || (!shell && !selected) || changing}
-                  onClick={submit}
+                  onClick={() => submit(null, 'queue')}
                 >
                   <ListPlus />
                 </Icon>
               )}
               {running ? (
-                <button
-                  className="send"
-                  title="Stop"
-                  disabled={!active || !!pending}
-                  onClick={() => call('stop', active.id).catch((e) => notice(e.message))}
-                >
+                <button className="send" title="Stop" disabled={!active || !!pending} onClick={stop}>
                   <Square fill="currentColor" />
                 </button>
               ) : (

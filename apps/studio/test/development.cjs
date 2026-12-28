@@ -262,12 +262,17 @@ async function test() {
   const previousSave = dialog.showSaveDialog
   dialog.showSaveDialog = async (_, opts) => ({ filePath: path.join(dir, opts.defaultPath) })
   await click('[title="Save preview image"]')
-  await wait(() => fs.existsSync(path.join(dir, 'Preview.png')), 'Save preview')
+  await wait(() => evaluate('document.body.innerText.includes("Saved preview image.")'), 'Save preview')
+  assert.ok(fs.statSync(path.join(dir, 'Preview.png')).size > 0)
   await click('[title^="Record preview"]')
   await wait(() => visible('.stopCapture'), 'Start capture')
   await delay(1300)
   await click('.stopCapture')
-  await wait(() => fs.existsSync(path.join(dir, 'Preview.webm')), 'Save recording')
+  // The file can exist before writeFile has finished writing the recording.
+  await wait(
+    () => evaluate('document.body.innerText.includes("Saved preview recording.")'),
+    'Save recording'
+  )
   assert.ok(fs.statSync(path.join(dir, 'Preview.webm')).size > 500)
   const recording = fs.readFileSync(path.join(dir, 'Preview.webm'))
   assert.equal(
@@ -477,11 +482,15 @@ async function test() {
   assert.equal(await text(agentPage), 'Saved')
   await browse({ action: 'inspect' }, 'reload', 'Fresh', 2)
   await browse({ action: 'inspect' }, 'inspect', 'Fresh', 3)
+  await agentPage.executeJavaScript(`window.presses = 0
+    document.querySelector('button').addEventListener('click', () => window.presses++)
+    true`)
   await click('[title="Inspect element"]')
   await wait(() => visible('.previewPicking'), 'Inspect a controlled browser')
   await click('[title="Close element inspector"]')
   await browse({ action: 'click', selector: 'button' }, 'click', 'Pressed', 4)
   assert.equal(await text(agentPage), 'Pressed')
+  assert.equal(await agentPage.executeJavaScript('window.presses'), 1, 'One click after the reload')
   await browse({ action: 'resize', device: 'phone' }, 'resize', 'Pressed', 5)
   await wait(() => visible('.liveSizes [aria-label="Phone"][aria-pressed="true"]'), 'Follow chat resize')
   assert.equal(await agentPage.executeJavaScript('innerWidth'), 390)

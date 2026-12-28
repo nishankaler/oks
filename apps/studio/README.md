@@ -107,7 +107,8 @@ Use the agent button below the composer, `/agent`, or Shift-Tab to choose an age
 ## Work with conversations and code
 
 - Press Shift-Command-P for commands or type `/help` for shortcuts. Command-F jumps to a message in the current chat. Switch open chat tabs with Control-Tab or Command-1 through Command-9 and Command-0. Shift-Command-T reopens a closed tab. `/background` leaves a reply running while you start a new chat. Use `/unread` to find a finished reply. Command-K searches saved titles and message text, including archived chats. Up and Down at the composer boundaries recall prompts. Use a message's copy or reuse controls, or fork an OpenKey chat after a specific turn.
-- Use `/stash`, `/stashes` and `/pop` for up to five temporary drafts per chat. `/details` hides or shows completed tool calls. Return during a reply queues a follow-up in that chat. Edit or remove queued messages before they run. Stopping a turn or receiving an error pauses the queue. Queues live in memory and close with Studio. Each delivered prompt can consume quota.
+- Return during a reply queues a follow-up by default. Change **Follow-up messages** to steer with Return. The list button always queues a message. Attachments and messages sent behind an existing queue wait their turn. You can edit or remove queued messages before they run. Stopping a reply or receiving an error pauses the queue. Queues live in memory and close with Studio. Each delivered prompt can consume quota.
+- You can start typing again as soon as you send. If Studio cannot accept your prompt, it restores the prompt and puts any follow-up draft in **Saved drafts**. Use `/stash`, `/stashes` and `/pop` for up to five temporary drafts per chat. `/details` hides or shows completed tool calls.
 - Use `/find` or Shift-Command-F to search text. The inspector opens results at the matching line and keeps file tabs. Click a line number, Shift-click another and choose **Add lines** to insert a range. `/diff` opens Git changes with unified and split views. Search is literal, case-insensitive and limited to 100 matches, 4,000 files and a bounded scan of project text.
 - Paste, drop or attach up to four PNG, JPEG or WebP images totaling 6 MB. Choose a model that accepts images. Attachments are saved in the local transcript. `/export` saves message text, file names and edit references as Markdown. Use `/copy` for Markdown on the clipboard. `/export-json` and `/import` transfer message text without attachments, tool state, secrets from the credential store or undo instructions. Review your message content before sharing.
 
@@ -250,6 +251,7 @@ npm run test:transport
 npm run test:chat
 npm run test:workspace
 npm run test:activity
+npm run test:session
 npm run test:desktop
 npm run test:chatgpt
 npm run test:workbench

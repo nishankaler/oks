@@ -141,10 +141,13 @@ async function* chatStream(stream, run, generation) {
       }
       if (pending) yield 'data: ' + JSON.stringify(pending) + '\n\n'
     }
-    if (!finished) throw Error('Incomplete model stream.')
+    if (!finished) throw Error('The model stopped sending data before the reply finished.')
     yield 'data: [DONE]\n\n'
   } catch (error) {
-    run.failure = error instanceof SyntaxError ? 'Malformed model stream.' : error.message
+    if (error instanceof SyntaxError) run.failure = 'Malformed model stream.'
+    else if (error.message === 'terminated' || error.cause?.code === 'UND_ERR_SOCKET')
+      run.failure = 'The connection to the model dropped before the reply finished.'
+    else run.failure = error.message
     run.finish.reject(Error(run.failure))
     throw error
   }

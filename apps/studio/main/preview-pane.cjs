@@ -221,9 +221,12 @@ class PreviewPanes {
         forward: history.canGoForward(),
       })
     }
-    // A cross-site navigation can replace the initial about:blank renderer.
+    // A reload can replace the render widget even on the same origin. Reapply
+    // the active view's policy so macOS can deliver input while Studio is covered.
     wc.on('dom-ready', () => {
-      if (pane.active()) this.layout(pane.owner, pane)
+      if (!pane.active()) return
+      wc.setBackgroundThrottling(false)
+      this.layout(pane.owner, pane)
     })
     wc.on('did-navigate', pane.location)
     wc.on('did-navigate-in-page', pane.location)

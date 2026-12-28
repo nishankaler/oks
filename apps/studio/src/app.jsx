@@ -398,11 +398,13 @@ function App() {
       .catch((e) => notice(e.message))
   }, [])
   const [loading, load] = useState(false),
-    [pending, sendPending] = useState(null),
+    [pending, sendPending] = useState({}),
     [focus, bump] = useState(0)
   const [drafts, write] = useState({}),
     [mentions, tag] = useState({}),
     [refs, attach] = useState({})
+  const composers = useRef()
+  composers.current = { drafts, mentions, refs, pictures, pending }
   const [keys, updateKeys] = useState([]),
     [preferred, chooseModel] = useState(() => {
       const id = localStorage.getItem('preferredModel')
@@ -443,7 +445,7 @@ function App() {
     if (!prefs.restoreDrafts || !ready) return
     const save = () => {
       for (const [key, value] of Object.entries(drafts)) {
-        if (key === 'new' || persisted.current.get(key) === value) continue
+        if (key === 'new' || pending[key] || persisted.current.get(key) === value) continue
         if (!library.projects.some((p) => p.id === key) && !library.chats.some((c) => c.id === key))
           continue
         persisted.current.set(key, value)
@@ -456,7 +458,7 @@ function App() {
       clearTimeout(timer)
       window.removeEventListener('beforeunload', save)
     }
-  }, [ready, drafts, prefs.restoreDrafts, library])
+  }, [ready, drafts, prefs.restoreDrafts, library, pending])
   const activeView = useRef(current)
   activeView.current = current
   const destinations = useLoad(
@@ -843,16 +845,45 @@ function App() {
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   })
+  function stashComposer(ignore = []) {
+    const latest = composers.current
+    const draft = {
+      text: latest.drafts[current] || '',
+      tags: latest.mentions[current] || [],
+      refs: latest.refs[current] || [],
+      images: latest.pictures[current] || [],
+    }
+    if (
+      (!draft.text.trim() || ignore.includes(draft.text.trim())) &&
+      !draft.tags.length &&
+      !draft.refs.length &&
+      !draft.images.length
+    )
+      return false
+    setSavedDrafts((prev) => ({ ...prev, [current]: [...(prev[current] || []).slice(-4), draft] }))
+    return true
+  }
   async function send(options, onLocked, advance = false) {
-    if (pending) return
-    sendPending({ current, text: options.text })
+    if (pending[current]) return
+    // Let the next draft start while Studio validates the submitted one.
+    sendPending((prev) => ({ ...prev, [current]: options.text }))
+    setDraft('')
+    addImages([])
+    setMention([])
+    addRefs([])
     try {
       const chat = await call('send', { ...options, autoCompact: !!prefs.autoCompact })
       composerChoices.current.delete(current)
-      addImages([])
-      setDraft('')
-      setMention([])
-      addRefs([])
+      // A new chat starts under the project key until the host assigns its ID.
+      if (chat.id !== current && !advance) {
+        for (const set of [write, attach, tag, setPictures]) {
+          set((prev) => {
+            const value = prev[current]
+            if (!value?.length) return prev
+            return { ...prev, [current]: typeof value === 'string' ? '' : [], [chat.id]: value }
+          })
+        }
+      }
       setLibrary((prev) => ({ ...prev, chats: [chat, ...prev.chats.filter((c) => c.id !== chat.id)] }))
       if (activeView.current === current) {
         if (!advance) select(chat.id)
@@ -869,12 +900,23 @@ function App() {
       fold((v) => v.filter((p) => p !== chat.project))
       return true
     } catch (e) {
+      // Keep the two messages separate, especially when the first was a shell command.
+      const stash = composers.current.pending[current] && stashComposer()
+      setDraft(drafts[current] || '')
+      addImages(pictures[current] || [])
+      setMention(mentions[current] || [])
+      addRefs(refs[current] || [])
       if (e.message.startsWith('Sync models to refresh access')) modal('key')
       else if (e.message.startsWith('Saved model locked.') && onLocked) onLocked(options.model)
-      else notice(e.message)
+      else if (!stash) notice(e.message)
+      if (stash) notice(e.message + ' Your follow-up is in Saved drafts.')
       return false
     } finally {
-      sendPending(null)
+      sendPending((prev) => {
+        const next = { ...prev }
+        delete next[current]
+        return next
+      })
     }
   }
   async function runCommand(name, messageId, target = active) {
@@ -1100,19 +1142,7 @@ function App() {
           params: { threadId: target.id, turns: result.history, replace: true },
         })
         if (result.restored) {
-          if (
-            (drafts[current]?.trim() && !['/undo', '/redo'].includes(drafts[current].trim())) ||
-            mentions[current]?.length ||
-            pictures[current]?.length ||
-            refs[current]?.length
-          ) {
-            const draft = {
-              text: drafts[current] || '',
-              tags: mentions[current] || [],
-              refs: refs[current] || [],
-              images: pictures[current] || [],
-            }
-            setSavedDrafts((rows) => ({ ...rows, [current]: [...(rows[current] || []).slice(-4), draft] }))
+          if (stashComposer(['/undo', '/redo'])) {
             notice('Draft set aside. Use /pop to restore it.')
           }
           setMention([])
@@ -1498,7 +1528,7 @@ function App() {
               session={session}
               historyLoading={loading}
               send={send}
-              pending={pending?.current === current ? pending.text : null}
+              pending={pending[current]}
               dispatch={dispatch}
               models={models}
               notice={notice}

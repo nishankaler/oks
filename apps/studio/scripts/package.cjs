@@ -79,7 +79,7 @@ async function main() {
       fs.constants.X_OK
     )
     if (process.env.STUDIO_CHECK_PACKAGE === '1') {
-      for (const suite of ['reopen', 'settings', 'workspace', 'no-folder', 'chatgpt', 'development', 'workbench', 'browser-controls', 'openkey-transport', 'live-activity']) {
+      for (const suite of ['reopen', 'settings', 'workspace', 'no-folder', 'chatgpt', 'development', 'workbench', 'browser-controls', 'openkey-transport', 'live-activity', 'coding-session']) {
         execFileSync(require('electron'), [path.resolve('test', suite + '.cjs')], {
           stdio: 'inherit',
           env: { ...process.env, STUDIO_TEST_ASAR: path.join(app, 'Contents/Resources/app.asar') },
