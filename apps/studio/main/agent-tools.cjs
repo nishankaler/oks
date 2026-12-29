@@ -243,7 +243,7 @@ const computer = tool(
 function agentTools(mode, child, tags) {
   if (child) return project
   const tools = [...project, ...interactive]
-  const connected = tags.some(t => t.kind === 'connection')
+  const connected = tags.some((t) => t.kind === 'connection')
   if (connected || mode !== 'read') tools.push(discover)
   if (connected && mode !== 'read') tools.push(...connections)
   if (mode === 'read') return tools

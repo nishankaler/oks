@@ -394,6 +394,33 @@ const handlers = {
     )
   },
   microphone() {},
+  transcribeLocal(samples) {
+    if (!(samples instanceof Int16Array) || !samples.length || samples.length > 181 * 16000)
+      throw Error('Record up to three minutes of speech.')
+    const binary = path.join(__dirname, '../build/StudioDictation').replace(/\.asar[/]/, '.asar.unpacked/')
+    return new Promise((resolve, reject) => {
+      const child = require('node:child_process').execFile(
+        binary,
+        [],
+        { timeout: 45000 },
+        (error, output) => {
+          if (error?.code === 2)
+            return reject(
+              Error(
+                'Enable Dictation in Mac Keyboard settings on macOS 26 or later, or use /dictate with a provider.'
+              )
+            )
+          if (error)
+            return reject(Error('Local dictation failed. Try again or use /dictate with a provider.'))
+          if (!output.trim()) return reject(Error('No speech detected. Try recording again.'))
+          resolve(output.trim())
+        }
+      )
+      // A Mac without the language pack can exit before reading any samples.
+      child.stdin.on('error', () => {})
+      child.stdin.end(samples)
+    })
+  },
   narrate: (id, text, rate) => require('./narrator.cjs').narrate(id, text, rate),
   stopReading: (id) => require('./narrator.cjs').stopReading(id),
   async deleteChat(id) {
@@ -1343,9 +1370,9 @@ const handlers = {
           message: 'Enable full access for this chat?',
           detail:
             'This can damage your Mac or permanently delete files.\n\n' +
-          (library.project(scope.project).noFolder
-            ? 'The agent can control Mac apps, type, click, send screenshots to this model, browse and use selected connections without asking again. Direct shell and project tools remain unavailable. Mac apps can still change files.\n\n'
-            : 'The agent can run commands, change files anywhere your account can access, control the mouse and keyboard, send screenshots to the selected model, use selected connections and access the internet without asking again.\n\n') +
+            (library.project(scope.project).noFolder
+              ? 'The agent can control Mac apps, type, click, send screenshots to this model, browse and use selected connections without asking again. Direct shell and project tools remain unavailable. Mac apps can still change files.\n\n'
+              : 'The agent can run commands, change files anywhere your account can access, control the mouse and keyboard, send screenshots to the selected model, use selected connections and access the internet without asking again.\n\n') +
             'A malicious file or website could trick it into sharing private data with the model or other sites. Only proceed if you trust the task and its sources.\n\n' +
             'Access ends when you turn it off, switch models or agents, or quit Studio.\n\n' +
             'This warning appears once. Future holds enable Full Access immediately.\n\n' +
@@ -1613,13 +1640,17 @@ function createWindow(view = { key: '', current: library.data.current }) {
   })
   win.loadFile(path.join(__dirname, '../build/index.html'), {
     query: {
-      view: view.key, chat: view.chat || '',
+      view: view.key,
+      chat: view.chat || '',
       // A downloaded bundle can require fresh TCC grants even at the same version.
-      setup: !view.key && !view.chat && !process.argv.includes('--studio-service')
-        ? process.env.STUDIO_DATA_DIR
-          ? process.env.STUDIO_TEST_SETUP || ''
-          : app.isPackaged ? app.getVersion() + '-' + fs.statSync(process.execPath).birthtimeMs : ''
-        : '',
+      setup:
+        !view.key && !view.chat && !process.argv.includes('--studio-service')
+          ? process.env.STUDIO_DATA_DIR
+            ? process.env.STUDIO_TEST_SETUP || ''
+            : app.isPackaged
+              ? app.getVersion() + '-' + fs.statSync(process.execPath).birthtimeMs
+              : ''
+          : '',
     },
   })
 }
@@ -1785,9 +1816,9 @@ else {
         openExternal: (url) => {
           if (!app.isPackaged || process.platform !== 'darwin' || process.env.STUDIO_DATA_DIR)
             return shell.openExternal(url)
-          return require('node:util').promisify(require('node:child_process').execFile)(
-            '/usr/bin/open', ['-a', 'Safari', url]
-          ).catch(() => shell.openExternal(url))
+          return require('node:util')
+            .promisify(require('node:child_process').execFile)('/usr/bin/open', ['-a', 'Safari', url])
+            .catch(() => shell.openExternal(url))
         },
         clearApps: () => {
           appDirectoryError = ''

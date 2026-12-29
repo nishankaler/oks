@@ -9,7 +9,9 @@ ipcRenderer.on('studio:fullscreen', (_, active) => {
 let confirmed = false
 let holdingEnter = false
 const accessOption = (event) =>
-  event.target.closest?.('select[data-permissions]:open:enabled option[value="full"]:enabled:not(:checked), button[data-grant]:enabled')
+  event.target.closest?.(
+    'select[data-permissions]:open:enabled option[value="full"]:enabled:not(:checked), button[data-grant]:enabled'
+  )
 
 function hold(event) {
   const keyboard = event.type === 'keydown'

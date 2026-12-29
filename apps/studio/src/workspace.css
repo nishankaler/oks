@@ -147,9 +147,6 @@ main header b {
 .approval .row {
   margin-top: 10px;
 }
-.location .usageButton {
-  margin-left: auto;
-}
 .location button span {
   white-space: nowrap;
   overflow: hidden;

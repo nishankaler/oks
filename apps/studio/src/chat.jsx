@@ -1,5 +1,6 @@
+import { Dictation } from './dictation'
 import { ControlStrip } from './control-strip'
-import { ChatModelDetails, ContextLabel, SpecLine } from './model-specs'
+import { ChatModelDetails, ContextMeter, SpecLine } from './model-specs'
 import { PluginIcon } from './plugin-icon'
 import { Markup } from './markup'
 import { ChatGPTPanel } from './chatgpt-account'
@@ -402,6 +403,7 @@ function useMessageAction(action) {
   return useCallback((...args) => current.current(...args), [])
 }
 export function Chat({
+  suspended,
   greetingKey,
   composerChoices,
   project,
@@ -1329,32 +1331,77 @@ export function Chat({
             )}
             {rows.map(renderRow)}
             {pending && !session.busy && <div className="userMsg">{pending}</div>}
-            {session.error && (/^(Step|Action) limit reached\./.test(session.error) && !active?.memoryOff && !active?.parent ? (
-              <div className="stepResume">
-                <span>The previous turn reached its limit. You can now continue without a step limit. Paid calls still use credit.</span>
-                <button className="button" disabled={running || !!draft.trim() || shell} onClick={() => {
-                  const recent = session.items.slice(session.items.findLastIndex(i => i.type === 'userMessage') + 1)
-                  const actions = recent.filter(i => i.status === 'completed' && ['browser', 'computer'].includes(i.operation || i.type))
-                    .map(i => (i.title || i.command)?.match(/^(browser|computer) [a-zA-Z]+\b/)?.[0] || i.operation).filter(Boolean)
-                  const summary = actions.length ? ' Completed actions in order: ' + actions.slice(-48).join(', ') + '.' : ''
-                  const start = actions.some(a => a.startsWith('computer ')) ? 'Use computer use to continue' :
-                    actions.length ? 'Use the browser to continue' : 'Continue'
-                  setDraft(start + ' the previous task from where it stopped.' + summary +
-                    ' Check the current state before acting. Do not repeat completed changes. Ask me if the prior state is unclear.')
-                  textarea.current?.focus()
-                }}>Draft continuation</button>
-              </div>
-            ) : /unclear tool request|printed a command as plain text|invalid structured reply|invalid or duplicate tool request/i.test(session.error) ? (
-              <div className="stepResume">
-                <span>The model returned an invalid tool request. Studio skipped it. For a written answer, retry with tools disabled.</span>
-                <button className="button" disabled={running || !!draft.trim() || shell} onClick={() => {
-                  const previous = session.items.findLast(i => i.type === 'userMessage')?.text
-                  if (!previous) return notice('Enter your question starting with Text only:')
-                  setDraft('Text only: ' + previous.replace(/^text only:\s*/i, ''))
-                  textarea.current?.focus()
-                }}>Draft text-only retry</button>
-              </div>
-            ) : <div className="error">{session.error}</div>)}
+            {session.error &&
+              (/^(Step|Action) limit reached\./.test(session.error) &&
+              !active?.memoryOff &&
+              !active?.parent ? (
+                <div className="stepResume">
+                  <span>
+                    The previous turn reached its limit. You can now continue without a step limit. Paid
+                    calls still use credit.
+                  </span>
+                  <button
+                    className="button"
+                    disabled={running || !!draft.trim() || shell}
+                    onClick={() => {
+                      const recent = session.items.slice(
+                        session.items.findLastIndex((i) => i.type === 'userMessage') + 1
+                      )
+                      const actions = recent
+                        .filter(
+                          (i) =>
+                            i.status === 'completed' &&
+                            ['browser', 'computer'].includes(i.operation || i.type)
+                        )
+                        .map(
+                          (i) =>
+                            (i.title || i.command)?.match(/^(browser|computer) [a-zA-Z]+\b/)?.[0] ||
+                            i.operation
+                        )
+                        .filter(Boolean)
+                      const summary = actions.length
+                        ? ' Completed actions in order: ' + actions.slice(-48).join(', ') + '.'
+                        : ''
+                      const start = actions.some((a) => a.startsWith('computer '))
+                        ? 'Use computer use to continue'
+                        : actions.length
+                          ? 'Use the browser to continue'
+                          : 'Continue'
+                      setDraft(
+                        start +
+                          ' the previous task from where it stopped.' +
+                          summary +
+                          ' Check the current state before acting. Do not repeat completed changes. Ask me if the prior state is unclear.'
+                      )
+                      textarea.current?.focus()
+                    }}
+                  >
+                    Draft continuation
+                  </button>
+                </div>
+              ) : /unclear tool request|printed a command as plain text|invalid structured reply|invalid or duplicate tool request/i.test(
+                  session.error
+                ) ? (
+                <div className="stepResume">
+                  <span>
+                    {session.error} For a written answer, retry with tools disabled.
+                  </span>
+                  <button
+                    className="button"
+                    disabled={running || !!draft.trim() || shell}
+                    onClick={() => {
+                      const previous = session.items.findLast((i) => i.type === 'userMessage')?.text
+                      if (!previous) return notice('Enter your question starting with Text only:')
+                      setDraft('Text only: ' + previous.replace(/^text only:\s*/i, ''))
+                      textarea.current?.focus()
+                    }}
+                  >
+                    Draft text-only retry
+                  </button>
+                </div>
+              ) : (
+                <div className="error">{session.error}</div>
+              ))}
             {session.interrupted && <small>Stopped</small>}
             {running && !request && !thinking && !inline && <Activity session={session} />}
           </div>
@@ -1452,7 +1499,7 @@ export function Chat({
                 readOnly={accessMode === 'read'}
                 unlimited={!running && !active?.parent && !/Max model calls:\s*\d+\s*$/i.test(draft)}
                 controlling={!!session.controlStop && running}
-                stop={() => call('stop', threadId).catch(e => notice(e.message))}
+                stop={() => call('stop', threadId).catch((e) => notice(e.message))}
                 manage={() => go('Plugins')}
               />
             )}
@@ -1963,6 +2010,19 @@ export function Chat({
                   </button>
                 </>
               )}
+              {!shell && (active || selected) && (
+                <ContextMeter
+                  model={selected}
+                  {...{ session, active, running }}
+                  autoCompact={prefs.autoCompact}
+                  status={() => modal('status')}
+                  compact={() => modal('compact')}
+                  fresh={() => command('new')}
+                />
+              )}
+              {!shell && !suspended && !dialog && !pending && (
+                <Dictation key={greetingKey} {...{ textarea, setDraft, notice }} />
+              )}
               {canSteer && draft.trim() && (
                 <Icon title="Steer current reply" disabled={!!pending || changing} onClick={steer}>
                   <CornerUpRight />
@@ -2050,11 +2110,6 @@ export function Chat({
               <button title="Choose branch" className="branchName" onClick={() => command('branch')}>
                 <GitBranch />
                 <span>{branch}</span>
-              </button>
-            )}
-            {(active || selected) && (
-              <button className="usageButton" title="Chat status" onClick={() => modal('status')}>
-                <ContextLabel model={selected} session={session} />
               </button>
             )}
           </div>

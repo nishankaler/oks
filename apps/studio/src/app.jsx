@@ -1630,6 +1630,7 @@ function App() {
           {isChat && (
             <Chat
               key={current}
+              suspended={inOpenBot || !!dialog}
               composerChoices={composerChoices}
               greetingKey={ready ? greetingKey : null}
               prefs={prefs}

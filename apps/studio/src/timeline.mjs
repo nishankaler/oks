@@ -115,6 +115,7 @@ function update(session, { id, method, kind, params: p }) {
       }
     }
     case 'turn/started':
+      // Keep the last measured context window until the next request reports usage.
       return {
         ...session,
         busy: true,
@@ -124,7 +125,6 @@ function update(session, { id, method, kind, params: p }) {
         progress: 'Starting OpenCode',
         step: null,
         tokens: null,
-        context: null,
         input: null,
         output: null,
         error: null,

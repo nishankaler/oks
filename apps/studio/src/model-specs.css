@@ -80,3 +80,75 @@
   background: light-dark(#087c61, #57d7ae);
   border-radius: 6px;
 }
+.toolbar .usageButton {
+  anchor-name: --chat-context;
+  color: var(--secondary);
+}
+.toolbar .usageButton svg {
+  width: 17px;
+  height: 17px;
+}
+.usageButton[data-level='quiet'] {
+  color: var(--faint);
+}
+.usageButton[data-level='warning'],
+.contextSummary[data-level='warning'] {
+  --meter: light-dark(#ad6300, #f9bd64);
+}
+.usageButton[data-level='danger'],
+.contextSummary[data-level='danger'] {
+  --meter: var(--red);
+}
+.usageButton svg,
+.contextSummary strong:not(.grow) {
+  color: var(--meter, currentColor);
+}
+.usageButton:has(+ :popover-open) {
+  background: var(--hover);
+}
+#context-window {
+  position: fixed;
+  position-anchor: --chat-context;
+  position-area: top span-left;
+  position-try-fallbacks: flip-inline, flip-block;
+  width: min(268px, 90vw);
+  margin: 0 0 8px;
+  inset: auto;
+  font-size: 13px;
+}
+#context-window button {
+  gap: 8px;
+}
+#context-window button svg {
+  width: 15px;
+  height: 15px;
+  color: var(--secondary);
+}
+.contextSummary {
+  display: grid;
+  gap: 4px;
+  padding: 9px 10px 12px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+.contextSummary span,
+.contextSummary small {
+  color: var(--secondary);
+  font-size: 12px;
+}
+.contextSummary progress {
+  width: 100%;
+  height: 6px;
+  margin: 6px 0;
+  appearance: none;
+}
+.contextSummary progress::-webkit-progress-bar {
+  border-radius: 4px;
+  background: var(--border);
+  overflow: hidden;
+}
+.contextSummary progress::-webkit-progress-value {
+  background: var(--meter, var(--secondary));
+  border-radius: 4px;
+}

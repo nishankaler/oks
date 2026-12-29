@@ -33,14 +33,15 @@ class Toolkit extends WorkspaceTools {
           ? 'Use the studio_' + id + ' function. '
           : 'Use {"studio":"' + id + '","action":"..."} with action fields at top level. '
         notes.push(instruction + descriptions[id])
-        if (id === 'computer' && !native) notes.push(
-          'Use the same computer tool regardless of model name. For a known target, start with ' +
-          '{"studio":"computer","action":"inspect","app":"BUNDLE_ID"}. ' +
-          'For a requested button press, wait for inspection, then use ' +
-          '{"studio":"computer","action":"press","app":"BUNDLE_ID","ref":"CURRENT_REF"}. ' +
-          'Replace placeholders with actual values. Send one JSON action at a time. ' +
-          'Use accessibility text for verification. Only request screenshots if needed and supported.'
-        )
+        if (id === 'computer' && !native)
+          notes.push(
+            'Use the same computer tool regardless of model name. For a known target, start with ' +
+              '{"studio":"computer","action":"inspect","app":"BUNDLE_ID"}. ' +
+              'For a requested button press, wait for inspection, then use ' +
+              '{"studio":"computer","action":"press","app":"BUNDLE_ID","ref":"CURRENT_REF"}. ' +
+              'Replace placeholders with actual values. Send one JSON action at a time. ' +
+              'Use accessibility text for verification. Only request screenshots if needed and supported.'
+          )
         if (!fullAccess) notes.push('Each action requires approval.')
       } else if (kind === 'web') {
         const search = native
@@ -110,7 +111,7 @@ class Toolkit extends WorkspaceTools {
         const name = tool === 'browser' ? 'web browser' : 'computer use'
         const words = q.split(/[^a-z0-9]+/).filter(Boolean)
         const aliases = tool === 'computer' ? ['computer', 'mac', 'desktop'] : ['browser']
-        const named = words.some(word => aliases.includes(word))
+        const named = words.some((word) => aliases.includes(word))
         if (q && !named && !name.includes(q) && !description.toLowerCase().includes(q)) continue
         rows.push({ tool, builtin: true, description })
       }

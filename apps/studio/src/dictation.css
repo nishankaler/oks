@@ -1,0 +1,48 @@
+.voiceDraft {
+  flex: none;
+  gap: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  background: var(--soft);
+  border-radius: 16px;
+}
+.voiceDraft [role='status'] {
+  gap: 5px;
+  padding-right: 10px;
+}
+.voiceDraft canvas {
+  width: 72px;
+  height: 18px;
+}
+.voiceDraft time {
+  color: var(--fg);
+}
+.voiceDraft .icon {
+  border-radius: 50%;
+}
+.voiceDraft .icon:last-child {
+  background: var(--fg);
+  color: var(--composer-bg);
+}
+.toolbar .voiceDraft svg {
+  width: 16px;
+  height: 16px;
+}
+.toolbar:has(.voiceDraft) [title='Send message'],
+.toolbar:has(.voiceDraft) [title='Steer current reply'],
+.toolbar:has(.voiceDraft) [title='Queue message'] {
+  display: none;
+}
+@container chat (max-width: 730px) {
+  .toolbar:has(.voiceDraft) .permissionName {
+    display: none;
+  }
+}
+@container chat (max-width: 510px) {
+  .voiceDraft canvas {
+    display: none;
+  }
+  .toolbar:has(.voiceDraft) .modelName {
+    display: none;
+  }
+}

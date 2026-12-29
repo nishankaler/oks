@@ -1,3 +1,4 @@
+import { useRecording } from './dictation'
 import { modelSummary } from './model-specs'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -182,9 +183,7 @@ export function Extra(props) {
           <div className="row footer">
             <button
               className="button"
-              onClick={() =>
-                run(() => call('external', 'https://github.com/nishankaler/oks/releases'))
-              }
+              onClick={() => run(() => call('external', 'https://github.com/nishankaler/oks/releases'))}
             >
               View releases <ArrowUpRight />
             </button>
@@ -244,7 +243,9 @@ function Utility({ dialog, run, insert, notice, working }) {
   return (
     <Load state={state}>
       {(data) =>
-        dialog === 'guide' ? <StudioGuide source={data} /> : dialog === 'apps' ? (
+        dialog === 'guide' ? (
+          <StudioGuide source={data} />
+        ) : dialog === 'apps' ? (
           <>
             {!data.apps.length && (
               <p>
@@ -883,7 +884,9 @@ function Hosts({ run, working, insert, project: local, notice }) {
               {data.models.map((m) => (
                 <option key={m.id} value={m.id}>
                   <ModelIcon model={m.model} />
-                  <span>{m.model} · {modelSummary(m)}</span>
+                  <span>
+                    {m.model} · {modelSummary(m)}
+                  </span>
                 </option>
               ))}
             </select>
@@ -979,52 +982,10 @@ function Generate({ dialog, models, run, working, insert, modal, close, runComma
   const [kind, choose] = useState(dialog === 'dictate' ? 'dictation' : 'image')
   const [defaults, save] = useStored('mediaModels', {})
   const model = defaults[provider + kind] || ''
-  const [prompt, set] = useState(''),
-    [recording, record] = useState(false),
-    [audio, store] = useState()
-  const rec = useRef(),
-    alive = useRef(true)
-  function stop() {
-    const r = rec.current
-    if (r?.state === 'recording') r.stop()
-    r?.stream.getTracks().forEach((t) => t.stop())
-    call('microphone', false).catch(notify)
-  }
-  useEffect(
-    () => () => {
-      alive.current = false
-      stop()
-    },
-    []
-  )
-  async function capture() {
-    await call('microphone', true)
-    let stream
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      if (!alive.current) {
-        stream.getTracks().forEach((t) => t.stop())
-        return
-      }
-      const r = (rec.current = new MediaRecorder(stream, { mimeType: 'audio/webm' }))
-      const chunks = []
-      r.ondataavailable = (e) => chunks.push(e.data)
-      const timer = setTimeout(stop, 180000)
-      r.onstop = async () => {
-        clearTimeout(timer)
-        record(false)
-        store(new Uint8Array(await new Blob(chunks).arrayBuffer()))
-      }
-      r.start()
-      record(true)
-      store(null)
-    } catch (e) {
-      stream?.getTracks().forEach((t) => t.stop())
-      throw e
-    } finally {
-      await call('microphone', false)
-    }
-  }
+  const [prompt, set] = useState('')
+  const [audio, store] = useState()
+  const voice = useRecording((data) => new Uint8Array(data), store, notify)
+  const recording = voice.phase === 'Recording'
   if (!providers.length)
     return (
       <>
@@ -1076,7 +1037,15 @@ function Generate({ dialog, models, run, working, insert, modal, close, runComma
       {kind === 'dictation' ? (
         <>
           <p>Record up to three minutes. Review the destination before sending audio for transcription.</p>
-          <button className="button" disabled={working} onClick={() => (recording ? stop() : run(capture))}>
+          <button
+            className="button"
+            disabled={working || (!!voice.phase && !recording)}
+            onClick={() => {
+              if (recording) return voice.stop()
+              store(null)
+              voice.capture()
+            }}
+          >
             {recording ? (
               <>
                 <Square /> Stop recording

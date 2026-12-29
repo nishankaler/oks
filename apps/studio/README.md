@@ -57,10 +57,10 @@ The inbox groups running work, approvals and unread replies. Use `/closed` and `
 
 ## Start a chat
 
-1. On first launch, use the message box right away. In an existing workspace, select **Chat without folder** in the sidebar or type `/chat`. If you want to work with project files, open a folder or use **Projects → Add project → Clone from GitHub**. Cloning requires GitHub CLI (`gh`) signed in to your account.
+1. On first launch, choose a model and test the browser, or select **Skip setup** to go straight to chat. In an existing workspace, select **Chat without folder** in the sidebar or type `/chat`. If you want to work with project files, open a folder or use **Projects → Add project → Clone from GitHub**. Cloning requires GitHub CLI (`gh`) signed in to your account.
 2. Select **Sign in to OpenKey** or type `/login`. Studio opens [openkey.site](https://openkey.site/) in your default browser. Your signed-in account connects automatically. Otherwise choose Google, GitHub or email. If prompted, allow the browser to open OpenKey Studio. The link expires after five minutes. Your browser keeps the website session. Studio receives read-only access to model sync, available prepaid deliveries, account rates, wallet balance and active membership.
 3. Studio imports eligible active prepaid models after login, at launch, after a purchase and when you return to Studio more than a minute after the last sync. While signed in, Studio also checks every five minutes when focused and idle. Studio encrypts the model keys locally. **Settings → Account → Sync models** reuses the stored session for new purchases. Studio reuses locally saved keys. For other purchases marked saved, OpenKey grants model access for the current login using the original credit balance. The original key stays deleted. Signing out stops automatic sync and clears the saved session and OpenKey model credentials on this Mac. Additional providers have their own disconnect controls.
-4. Pick a connected model in the composer. **No folder** keeps project instructions, project files, Git, terminal commands and Full access out of the conversation. You can still choose a plugin, connect a service or compare answers with `/compare`.
+4. Pick a connected model in the composer. **No folder** keeps project instructions, project files, Git and shell commands out of the conversation. You can still choose a plugin, connect a service or compare answers with `/compare`.
 5. Press Return to send or Shift-Return for a line break. **+ → Add text files** lets you choose and review text directly in your draft. You can also drop text files onto the composer. Studio includes the selected names and contents in your message when you send it.
 
 In a project, **Read Only** allows file inspection. With **Default Permissions**, review requested changes and commands before approving them. Use `/scratch` to work in a private scratch folder when you need project tools without selecting a directory.
@@ -74,6 +74,12 @@ Studio sends chats and inline edits straight to `POST /v1/chat/completions` usin
 Choose **Marketplace** under **Plugins**, or **Get more models** in Settings or the chat model picker. Search, compare supplier rates and performance, or star favorites on this Mac. Choose **Use** to select a connected model in chat.
 
 Choose **Buy** to allocate existing wallet credit to a new prepaid model key with automatic routing. For an existing model, open its details and choose **Buy another key**. The first time, choose **Connect wallet** and allow purchases on openkey.site for the current 30-day session. Return to Studio, choose an amount, review the remaining balance and confirm the purchase on your Mac. Studio syncs the new key automatically. If delivery takes longer, choose **Sync models** before buying again. Standard accounts can spend $5 or more, or their entire remaining balance below $5. Top-ups happen on the web.
+
+## Voice drafts
+
+Select the microphone beside Send, speak for up to three minutes, then select the checkmark to insert the transcript at the cursor. Escape or **Cancel dictation** discards the recording. Review the draft before sending. The microphone uses the installed macOS 26 dictation language on this Mac. Audio stays in memory and is discarded after transcription.
+
+To use a provider instead, configure a transcription model in **Settings → Chat & voice** and use `/dictate`. Studio asks before sending the recording. This option also works on earlier macOS versions.
 
 ## Chat controls
 
@@ -108,7 +114,7 @@ Choose **Settings → Account → Sign in with ChatGPT**. Finish in your browser
 
 Look under a model name in the picker, in **Settings → Model providers** or in the marketplace. Select **More info** for exact token counts, published total and active parameters, input and output formats, and supported settings. **More sorts** compares window size, parameters or output limit. **Filters** accepts minimum context and output in tokens and minimum total parameters in billions.
 
-The context indicator below the composer opens **Chat status**. It compares the latest request’s token count with the reported window or, when labeled as an estimate, the listed model capacity. A multi-step turn may resend history, so its total usage can exceed a single window. Chat status keeps those counts separate.
+The ring beside the microphone shows how much of the model’s context window the last request used. Select it for exact token counts, **Chat status**, **Compact conversation** and **New chat**. It compares the latest request’s token count with the reported window or, when labeled as an estimate, the listed model capacity. A multi-step turn may resend history, so its total usage can exceed a single window. Chat status keeps those counts separate.
 
 Studio prefers numeric metadata from the selected service. It also uses published model cards, sizes in model IDs and an offline [Models.dev](https://models.dev/) reference under the [MIT license](main/shared/models-dev-LICENSE.txt). Availability, request limits and settings may vary by route or plan. A range from other providers is for comparison only. Undisclosed values read **Not reported**. Listing a setting means the model advertises it. Studio exposes a subset of settings in the composer.
 

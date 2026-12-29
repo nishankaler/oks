@@ -45,10 +45,10 @@ async function main() {
             CFBundleTypeRole: 'Viewer',
           },
         ],
-        NSMicrophoneUsageDescription: 'Record a voice draft for transcription with your chosen provider.',
+        NSMicrophoneUsageDescription: 'Dictate a draft on this Mac or record a voice draft for your chosen transcription provider.',
       },
       asar: {
-        unpack: '**/{StudioControl,worker.cjs,pattern.cjs,t3-reader.cjs,debug-bootstrap.mjs,keychain.node}',
+        unpack: '**/{StudioControl,StudioDictation,worker.cjs,pattern.cjs,t3-reader.cjs,debug-bootstrap.mjs,keychain.node}',
         unpackDir: 'build/runtime',
       },
       prune: false,
@@ -76,6 +76,7 @@ async function main() {
       env: { HOME: stage, CI: '1', VERCEL_TELEMETRY_DISABLED: '1' },
     })
     fs.accessSync(path.join(app, 'Contents/Resources/app.asar.unpacked/main/debug-bootstrap.mjs'))
+    fs.accessSync(path.join(resources, 'app.asar.unpacked/build/StudioDictation'), fs.constants.X_OK)
     const control = path.join(app, 'Contents/Resources/app.asar.unpacked/build/StudioControl')
     fs.accessSync(control, fs.constants.X_OK)
     // Check the actual packaged helper. Status never prompts for permissions.

@@ -1,3 +1,4 @@
+import { Info, Minimize2, SquarePen } from 'lucide-react'
 import { modelSpecs, specFields, specLine, compactNumber } from '../main/shared/model-specs.cjs'
 import './model-specs.css'
 
@@ -41,15 +42,97 @@ function percentage(used, size) {
   if (n > 0 && n < 1) return '<1%'
   return Math.floor(n) + '%'
 }
-export function ContextLabel({ model, session }) {
-  const usage = current(model, session.context)
-  if (usage?.size) return <>{percentage(usage.used, usage.size)} context</>
-  if (usage) return <>{compactNumber(usage.used)} tokens</>
-  const { context } = modelSpecs(model)
-  if (context) return <>{compactNumber(context)} context</>
-  return model ? 'Model details' : 'Status'
-}
 const count = (n) => n.toLocaleString('en-US')
+export function ContextMeter({ model, session, active, running, autoCompact, status, compact, fresh }) {
+  const usage = current(model, session.context)
+  const size = usage?.size || modelSpecs(model).context
+  const share = usage && size ? Math.min(1, usage.used / size) : 0
+  const level = share >= 0.9 ? 'danger' : share >= 0.8 ? 'warning' : share >= 0.5 ? 'normal' : 'quiet'
+  const label =
+    usage && size
+      ? percentage(usage.used, size) + ' context used'
+      : usage
+        ? compactNumber(usage.used) + ' tokens used'
+        : size
+          ? compactNumber(size) + ' context window'
+          : 'Context window'
+  return (
+    <>
+      <button
+        type="button"
+        className="icon usageButton"
+        aria-label={label}
+        title={label}
+        popoverTarget="context-window"
+        data-level={level}
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" opacity=".24" />
+          {share > 0 && (
+            <circle
+              cx="12"
+              cy="12"
+              r="9"
+              strokeLinecap="round"
+              pathLength="100"
+              strokeDasharray={share * 100 + ' 100'}
+              transform="rotate(-90 12 12)"
+            />
+          )}
+        </svg>
+      </button>
+      <div id="context-window" className="menu" popover="auto" aria-label="Context window">
+        <div className="contextSummary" data-level={level}>
+          <div className="row">
+            <strong className="grow">Context window</strong>
+            {usage && size ? <strong>{percentage(usage.used, size)} used</strong> : null}
+          </div>
+          {usage && size ? (
+            <>
+              <progress max={size} value={Math.min(size, usage.used)} aria-label="Context used" />
+              <span>
+                {count(usage.used)} of {count(size)} tokens
+              </span>
+              <span>
+                {count(Math.max(0, size - usage.used))} remaining{usage.reported ? '' : ' · Estimated'}
+              </span>
+            </>
+          ) : (
+            <span>
+              {usage
+                ? count(usage.used) + ' tokens used · Window unknown'
+                : size
+                  ? count(size) + ' tokens · No usage reported yet'
+                  : 'Window size not reported'}
+            </span>
+          )}
+          {active && !active.memoryOff && autoCompact && <small>Auto-compact is on</small>}
+        </div>
+        <button popoverTarget="context-window" popoverTargetAction="hide" onClick={status}>
+          <Info />
+          Chat status
+        </button>
+        {active && model && !active.memoryOff && (
+          <button
+            disabled={running}
+            popoverTarget="context-window"
+            popoverTargetAction="hide"
+            onClick={compact}
+          >
+            <Minimize2 />
+            Compact conversation
+          </button>
+        )}
+        {active && (
+          <button popoverTarget="context-window" popoverTargetAction="hide" onClick={fresh}>
+            <SquarePen />
+            New chat
+          </button>
+        )}
+      </div>
+    </>
+  )
+}
 export function ChatModelDetails({ model, context }) {
   if (!model) return null
   const usage = current(model, context)

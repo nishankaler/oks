@@ -151,7 +151,10 @@ async function test() {
     await assert.rejects(studio('send', { ...input, ...bad }), /Open a project folder/)
   const confirmAccess = dialog.showMessageBox
   let declined = false
-  dialog.showMessageBox = async () => { declined = true; return { response: 0 } }
+  dialog.showMessageBox = async () => {
+    declined = true
+    return { response: 0 }
+  }
   async function holdAccess() {
     await run(el('.fullToggle') + '.focus()')
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' })
@@ -242,8 +245,9 @@ async function test() {
   assert.equal(prompts.length, 3)
   assert.match(prompts[0][0].content, /no project folder/)
   assert.ok(!JSON.stringify(prompts).includes(privateText))
-  assert.ok(prompts[2].filter(m => m.role === 'tool').length === 2)
-  for (const item of prompts[2].filter(m => m.role === 'tool')) assert.match(item.content, /not available|No tool named/)
+  assert.ok(prompts[2].filter((m) => m.role === 'tool').length === 2)
+  for (const item of prompts[2].filter((m) => m.role === 'tool'))
+    assert.match(item.content, /not available|No tool named/)
   assert.equal(folderPrompts, 0)
   const [chat] = (await studio('library')).chats
   assert.equal(chat.project, group.id)
@@ -291,9 +295,11 @@ async function test() {
   assert.match(JSON.stringify(prompts.at(-1)), /Hello without files/)
   assert.equal(folderPrompts, 0)
   const priorCalls = prompts.length
-  const report = message => win.webContents.send('studio:event', {
-    method: 'error', params: {threadId: chat.id, error: {message}},
-  })
+  const report = (message) =>
+    win.webContents.send('studio:event', {
+      method: 'error',
+      params: { threadId: chat.id, error: { message } },
+    })
   report('Step limit reached. Send a follow-up to continue.')
   await click('.stepResume button')
   await wait(el('textarea[aria-label=Message]') + '.value.includes("previous task")')

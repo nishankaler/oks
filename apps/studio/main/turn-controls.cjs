@@ -1,9 +1,12 @@
+const fs = require('node:fs')
+const path = require('node:path')
+
 // Only the user's own request can select a built-in. Never inspect page content,
 // model output, attachments or earlier turns. Toolkit still approves each action.
 function cloudRequest(text) {
   return /\b(?:cloud|remote|hosted) (?:computer|desktop|browser)\b/i.test(text)
 }
-function controls(tags, text, mode) {
+function controls(tags, text, mode, root) {
   if (cloudRequest(text)) return tags.filter((t) => t.kind !== 'builtin')
   if (mode !== 'edit' || tags.some((t) => t.kind === 'builtin')) return tags
   const request = String(text)
@@ -14,12 +17,16 @@ function controls(tags, text, mode) {
     /^computer use(?:[?!. ]*$|\s*:\s*\S)/i.test(request)
   )
     return [...tags, { kind: 'builtin', id: 'computer' }]
+  // A bare domain can also name a project file, as in "Check main.js".
+  const target = /^(?:open|visit|go to|check|look at)\s+((?:[\w-]+\.)+[a-z]{2,})\b/i.exec(request)
+  if (root && target && fs.existsSync(path.join(root, target[1]))) return tags
   const id =
     /^(?:use (?:the |my )?(?:computer(?: use)?|mac|desktop)\b|control (?:my |the )?(?:mac|computer)\b)/i.test(
       request
     )
       ? 'computer'
-      : /^(?:browse\b|use (?:the |your )?(?:in-app |web |app )?browser\b|(?:open|visit|go to|check|look at)\s+(?:https?:\/\/|(?:[\w-]+\.)+[a-z]{2,}\b))/i.test(
+      : target ||
+          /^(?:browse\b|use (?:the |your )?(?:in-app |web |app )?browser\b|(?:open|visit|go to|check|look at)\s+https?:\/\/)/i.test(
             request
           )
         ? 'browser'

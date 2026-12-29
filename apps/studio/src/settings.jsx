@@ -572,6 +572,10 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
         </select>
       </label>
       <h3>Dictation</h3>
+      <p>
+        The chat microphone transcribes on this Mac using an installed dictation language on macOS 26 or
+        later. Use /dictate to record with a provider below.
+      </p>
       {providers.length ? (
         providers.map((key) => (
           <label className="row entry" key={key.id}>
@@ -767,15 +771,17 @@ function SettingsContent({
     case 'computer':
       return (
         <>
-          <button className="button" onClick={() => modal('studio-setup')}>Run setup again</button>
+          <button className="button" onClick={() => modal('studio-setup')}>
+            Run setup again
+          </button>
           <ControlStatus notice={notice} />
           <h3>Using computer control</h3>
           <div className="row entry">
             <div className="grow">
               <strong>Start a control session</strong>
               <small>
-                Type /computer in chat for Mac controls and browsing. Use Build with Default Permissions
-                and review each action before approving it.
+                Type /computer in chat for Mac controls and browsing. Use Build with Default Permissions and
+                review each action before approving it.
               </small>
             </div>
           </div>

@@ -81,6 +81,11 @@ if (process.platform === 'darwin') {
     binary = 'build/StudioControl'
   if (!fs.existsSync(binary) || fs.statSync(binary).mtimeMs < fs.statSync(source).mtimeMs)
     execFileSync('xcrun', ['swiftc', '-O', source, '-o', binary], { stdio: 'inherit' })
+  const voice = 'build/StudioDictation'
+  if (!fs.existsSync(voice) || fs.statSync(voice).mtimeMs < fs.statSync('native/Dictation.swift').mtimeMs)
+    execFileSync('xcrun', ['swiftc', '-O', '-parse-as-library', 'native/Dictation.swift', '-o', voice], {
+      stdio: 'inherit',
+    })
 }
 
 // Retire the earlier ACP-only runtime. The engine is packaged next to the app archive.
