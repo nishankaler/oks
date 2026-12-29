@@ -172,11 +172,37 @@ main header b {
 .chat.conversation:has(.approval) .palette {
   position: static;
 }
-.home {
+.chat.home {
+  container-type: size;
+  justify-content: safe center;
   overflow-y: auto;
 }
+.home .welcome,
+.welcome .brandMark {
+  min-height: 0;
+}
+.welcome .brandMark {
+  flex-shrink: 1;
+}
+.home .bottom {
+  max-height: none;
+}
 .home .composer {
+  /* Reserve room for the greeting and wrapped controls above the terminal. */
+  --draft-space: calc(100cqh - 310px);
   margin-bottom: 1px;
+}
+.home .composer textarea {
+  max-height: clamp(66px, var(--draft-space), min(235px, 31vh));
+}
+.home .imageStrip img {
+  max-width: min(108px, 18cqw);
+  max-height: clamp(32px, var(--draft-space), 74px);
+}
+@container chat (max-height: 600px) {
+  .home:has(.imageStrip) .welcome {
+    display: none;
+  }
 }
 .home .palette {
   bottom: auto;
@@ -309,6 +335,7 @@ main header b {
   display: flex;
   flex-direction: column;
   flex: 0 0 clamp(190px, 34vh, 370px);
+  min-height: 0;
   border-top: 1px solid var(--border);
   background: var(--bg);
   min-width: 0;
@@ -386,6 +413,12 @@ main:has(.dock:not([hidden])) .chat.home .paletteRows {
 }
 main:has(.dock:not([hidden])) .chat.home .menu {
   max-height: 24vh;
+}
+main:has(.dock:not([hidden])) .home {
+  padding-bottom: 0;
+}
+main:has(.dock:not([hidden])) .home .welcome {
+  margin-bottom: 14px;
 }
 main:has(.dock:not([hidden])) .home .brandMark {
   width: clamp(96px, calc(55vh - 300px), 180px);
