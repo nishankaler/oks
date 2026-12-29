@@ -1,5 +1,6 @@
 const path = require('node:path')
 const { setTimeout: delay } = require('node:timers/promises')
+const { aborted } = require('node:util')
 const { modelSpecs } = require('../shared/model-specs.cjs')
 const { agentTools } = require('../agent-tools.cjs')
 const { launch, modelRef, runtime, version } = require('./runtime.cjs')
@@ -79,7 +80,13 @@ class Engine {
       const lost = () => {
         if (this.server === server) this.close()
       }
-      events(stream, this.active).then(lost, lost)
+      server.warming = new Map()
+      server.updated = Promise.withResolvers()
+      events(stream, this.active, () => {
+        server.prepared = undefined
+        server.updated.resolve()
+        server.updated = Promise.withResolvers()
+      }).then(lost, lost)
       return server
     } catch (error) {
       if (bridge && this.bridge !== bridge) bridge.close()
@@ -116,26 +123,44 @@ class Engine {
     }
   }
   warm(root) {
-    return this.withServer(async (server) => {
-      if (server.prepared === root) return
-      if (server.warming?.root === root) return server.warming.request
-      // Resolving the location starts its plugins without a session, a user
-      // prompt or a model call. A real send still checks the bridge's state.
-      const query = new URLSearchParams({ 'location[directory]': root })
-      const request = server.api('location?' + query, undefined, AbortSignal.timeout(5000))
-      server.warming = { root, request }
-      try {
-        await request
+    return this.withServer((server) => this.prepare(server, root))
+  }
+  // The startup hint and concurrent chats share plugin discovery. A stopped
+  // chat leaves immediately without cancelling another chat's preparation.
+  async prepare(server, root, signal) {
+    signal?.throwIfAborted()
+    if (server.prepared === root) return
+    if (!server.warming.has(root)) {
+      const request = this.waitForPlugin(server, root).finally(() => server.warming.delete(root))
+      server.warming.set(root, request)
+    }
+    const request = server.warming.get(root)
+    if (!signal) return request
+    await Promise.race([request, aborted(signal, request)])
+    signal.throwIfAborted()
+  }
+  async waitForPlugin(server, root) {
+    const signal = AbortSignal.timeout(15000)
+    const query = new URLSearchParams({ 'location[directory]': root })
+    for (;;) {
+      const updated = server.updated.promise
+      const plugins = await server.api('plugin?' + query, undefined, signal)
+      const plugin = plugins.find((item) => item.id === 'openkey.studio')
+      if (plugin?.state.status === 'active') {
         server.prepared = root
-      } finally {
-        if (server.warming?.request === request) server.warming = null
+        return
       }
-    })
+      if (plugin?.state.status === 'failed') throw Error('The OpenKey Studio plugin could not load.')
+      // The event usually arrives first. Keep a bounded fallback for
+      // engines that do not announce an already-starting plugin.
+      await Promise.race([updated, delay(500, undefined, { signal, ref: false })])
+    }
   }
   run(options) {
-    return this.withServer(({ api }) => this.prompt(api, options))
+    return this.withServer((server) => this.prompt(server, options))
   }
-  async prompt(api, options) {
+  async prompt(server, options) {
+    const { api } = server
     const { chat, root, pair, turn, signal, profile, noFolder, history, text, images, steering, mode } =
       options
     signal.throwIfAborted()
@@ -173,19 +198,7 @@ class Engine {
         )
     const sessionID = session.id
     const route = 'session/' + sessionID
-    // Plugin setup is asynchronous and location-scoped. Wait for this specific
-    // bridge, bounded by the user's stop signal, before the first model request.
-    if (!reuse) {
-      const query = new URLSearchParams({ 'location[directory]': root })
-      const ready = AbortSignal.any([signal, AbortSignal.timeout(15000)])
-      for (let wait = 12; ; wait = Math.min(100, wait * 2)) {
-        const plugins = await api('plugin?' + query, undefined, ready)
-        const plugin = plugins.find((item) => item.id === 'openkey.studio')
-        if (plugin?.state.status === 'active') break
-        if (plugin?.state.status === 'failed') throw Error('The OpenKey Studio plugin could not load.')
-        await delay(wait, undefined, { signal: ready })
-      }
-    }
+    await this.prepare(server, root, signal)
     const finish = Promise.withResolvers()
     finish.promise.catch(() => {})
     const restore = reuse
@@ -287,7 +300,7 @@ class Engine {
         run.invalidAction
       ) {
         options.emit('studio/progress', { message: 'Retrying the written answer without tools' })
-        return this.prompt(api, { ...options, textOnly: true, callLimit: 1 })
+        return this.prompt(server, { ...options, textOnly: true, callLimit: 1 })
       }
       if (run.failure) throw Error(run.failure)
       throw error

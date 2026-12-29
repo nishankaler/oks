@@ -6,6 +6,7 @@ import { Services } from './services'
 import { builtins } from './palette.mjs'
 import { PluginCard } from './plugin-card'
 import { pluginLibrary, filterLibrary } from './plugin-library.mjs'
+import { presets } from '../main/shared/apps.cjs'
 import { connectorName, ConnectorIcon } from './connector-icon'
 import './plugin-catalog.css'
 
@@ -172,7 +173,7 @@ export function PluginCatalog({
           data,
           installed: installed.data || [],
           plugins: list.data || [],
-          services: services.data || empty,
+          services: { ...(services.data || empty), presets },
           builtins,
         },
         connectorName
@@ -350,12 +351,20 @@ export function PluginCatalog({
             <option value="opencode">OpenCode</option>
           </optgroup>
         </select>
-        <button className="button" disabled={busy} onClick={() => mutate('catalog-scan')}>
+        <button
+          className="button"
+          title="Scan this Mac"
+          aria-label="Scan this Mac"
+          disabled={busy}
+          onClick={() => mutate('catalog-scan')}
+        >
           <ScanSearch />
-          Scan this Mac
+          <span>Scan this Mac</span>
         </button>
         <button
           className="button"
+          title="Sources"
+          aria-label="Sources"
           disabled={busy}
           onClick={() => {
             fail('')
@@ -363,7 +372,7 @@ export function PluginCatalog({
           }}
         >
           <Library />
-          Sources
+          <span>Sources</span>
         </button>
         <button
           className={'icon' + (accounts ? ' accountRefresh' : '')}

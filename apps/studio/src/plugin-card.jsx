@@ -1,7 +1,7 @@
 import { PluginIcon, pluginWebsite } from './plugin-icon'
 import { useState } from 'react'
 import { ChevronDown, Check, Globe, Monitor } from 'lucide-react'
-import { appDetail, connectionStatus, publicApp } from '../main/shared/apps.cjs'
+import { appDetail, connectionStatus, links, publicApp } from '../main/shared/apps.cjs'
 import { ConnectorIcon } from './connector-icon'
 import { AppIcon } from './app-icon'
 
@@ -106,6 +106,7 @@ export function PluginCard({
     pack?.description ||
     tool?.description ||
     plugin?.summary ||
+    provider?.preset?.detail ||
     (provider && (!connection || publicApp(connection)) && appDetail(provider.name)) ||
     account?.description ||
     listing?.description
@@ -149,7 +150,7 @@ export function PluginCard({
           ) : plugin && pluginWebsite(plugin.id) ? (
             <PluginIcon plugin={plugin} tile />
           ) : provider || connection ? (
-            <AppIcon app={provider ? { provider: provider.name } : connection} tile />
+            <AppIcon app={provider ? { provider: provider.name, name: provider.name } : connection} tile />
           ) : (
             <ConnectorIcon item={item} localIcon={localIcon} />
           )}
@@ -274,25 +275,32 @@ export function PluginCard({
             )}
             {provider && !connection && (
               <>
-                <button
-                  className="button"
-                  onClick={() =>
-                    connect({
-                      name: services.rows.some((r) => r.name === provider.name)
-                        ? provider.name + ' (MCP)'
-                        : provider.name,
-                      url: provider.url,
-                      provider: provider.name,
-                    })
-                  }
-                >
-                  MCP
-                </button>
+                {links[provider.name] && (
+                  <button
+                    className="button"
+                    onClick={() =>
+                      connect({
+                        name: services.rows.some((r) => r.name === provider.name)
+                          ? provider.name + ' (MCP)'
+                          : provider.name,
+                        url: provider.url,
+                        provider: provider.name,
+                        ...(provider.preset?.fields && { preset: provider.name }),
+                      })
+                    }
+                  >
+                    {provider.preset?.fields ? 'API key' : 'MCP'}
+                  </button>
+                )}
                 <button
                   className={'button primary appConnect' + quick('connect')}
-                  onClick={() => link(provider.name)}
+                  onClick={() =>
+                    links[provider.name]
+                      ? link(provider.name)
+                      : connect({ name: provider.name, preset: provider.name })
+                  }
                 >
-                  Connect
+                  {links[provider.name] ? 'Connect' : 'Set up'}
                 </button>
               </>
             )}

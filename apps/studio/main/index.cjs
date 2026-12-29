@@ -64,6 +64,7 @@ async function refreshChatGPTApps() {
 const { Agent } = require('./agent.cjs')
 const { Toolkit } = require('./toolkit.cjs')
 const { Connections, providers } = require('./connections.cjs')
+const { links } = require('./shared/apps.cjs')
 const { countThreadSearchOccurrences, findThreadSearchOccurrences } = require('./shared/threadSearch.mjs')
 const { findFiles } = require('./workspace-tools.cjs')
 const { computer, checkBrowser } = require('./control.cjs')
@@ -286,6 +287,23 @@ async function external(raw) {
   return shell.openExternal(url.href)
 }
 const appSignIns = new Map()
+async function connectApp(requestId, open) {
+  if (typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/.test(requestId) || appSignIns.has(requestId))
+    throw Error('Invalid sign-in request.')
+  const controller = new AbortController()
+  appSignIns.set(requestId, controller)
+  const parent = window
+  const cancel = () => controller.abort()
+  parent.once('closed', cancel)
+  try {
+    const row = await open(controller.signal)
+    if (!controller.signal.aborted && !parent.isDestroyed()) parent.focus()
+    return row
+  } finally {
+    parent.removeListener('closed', cancel)
+    appSignIns.delete(requestId)
+  }
+}
 async function safari(url) {
   try {
     await require('node:util').promisify(require('node:child_process').execFile)('/usr/bin/open', [
@@ -984,42 +1002,29 @@ const handlers = {
       return null
     return chatgptApps.link(id)
   },
-  async linkApp(name, requestId) {
-    if (typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/.test(requestId) || appSignIns.has(requestId))
-      throw Error('Invalid sign-in request.')
-    const controller = new AbortController()
-    appSignIns.set(requestId, controller)
-    const parent = window
-    const cancel = () => controller.abort()
-    parent.once('closed', cancel)
-    try {
-      const row = await connections.link(name, controller.signal)
-      if (!parent.isDestroyed()) parent.focus()
-      return row
-    } finally {
-      parent.removeListener('closed', cancel)
-      appSignIns.delete(requestId)
-    }
-  },
+  linkApp: (name, requestId) => connectApp(requestId, (signal) => connections.link(name, signal)),
   cancelAppLink: (requestId) => appSignIns.get(requestId)?.abort(),
-  async connectService(input) {
-    const detail =
-      input.type === 'stdio' ? JSON.stringify([input.command, input.args]) : new URL(input.url).origin
-    if (
-      !(await ask(
-        'Connect ' + input.name + '?',
-        detail +
-          (input.opRef?.trim()
-            ? '\nUse 1Password field ' +
-              input.opRef.trim() +
-              ' as the provider token for this endpoint whenever it connects.'
-            : '') +
-          '\nOnly connect trusted providers. Local commands can run with your Mac permissions. Tool results are shared with the selected model after approval.',
-        'Connect'
-      ))
-    )
-      return null
-    return connections.add(input)
+  connectService(input, requestId = require('node:crypto').randomUUID()) {
+    return connectApp(requestId, async (signal) => {
+      const detail =
+        input.type === 'stdio' ? JSON.stringify([input.command, input.args]) : new URL(input.url).origin
+      if (
+        !(await ask(
+          'Connect ' + input.name + '?',
+          detail +
+            (input.opRef?.trim()
+              ? '\nUse 1Password field ' +
+                input.opRef.trim() +
+                ' as the provider token for this endpoint whenever it connects.'
+              : '') +
+            '\nOnly connect trusted providers. Local commands can run with your Mac permissions. Tool results are shared with the selected model after approval.',
+          'Connect'
+        ))
+      )
+        return null
+      signal.throwIfAborted()
+      return connections.add(input, signal)
+    })
   },
   async disconnectService(id) {
     const row = connections.list().find((r) => r.id === id)
@@ -1801,7 +1806,7 @@ else {
           throw Error('Unsupported authorization URL.')
         if (
           provider &&
-          (url.origin === new URL(providers[provider]).origin ||
+          (url.origin === new URL(links[provider]).origin ||
             (provider === 'Airtable' && url.origin === 'https://airtable.com') ||
             (provider === 'Figma' && url.origin === 'https://www.figma.com') ||
             (provider === 'Supabase' && url.origin === 'https://api.supabase.com') ||
@@ -1823,6 +1828,7 @@ else {
         if (response === 0) return provider ? safari(url) : external(url.href)
         throw Error('Sign-in cancelled.')
       })
+      connections.changed = () => emit({ method: 'connection/updated', params: {} })
       connections.migrate(library)
       integrations = new Integrations(data)
       try {

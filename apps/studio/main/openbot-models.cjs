@@ -78,7 +78,8 @@ async function openBotModels(models) {
         'Cache-Control': 'no-store',
       })
       await pipeline(Readable.fromWeb(result.body), res, { signal })
-    } catch {
+    } catch (error) {
+      if (error.status === 413) message = requestError(413).message
       if (res.headersSent) return res.destroy()
       // Do not retry a potentially billed request or expose raw upstream errors.
       res.writeHead(400, { 'Content-Type': 'application/json' })

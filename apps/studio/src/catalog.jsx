@@ -4,7 +4,8 @@ import { ToolSets } from './tool-sets'
 import { PluginPacks } from './plugin-packs'
 import { AppLink } from './app-link'
 import { Registry } from './registry'
-import { Connect, Services } from './services'
+import { Connect } from './connect'
+import { Services, useConnections } from './services'
 import { useEffect, useState } from 'react'
 import { ArrowUpRight, Download, LockKeyhole, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { call, useLoad, Load, Icon, Filter, GitHubIcon, Modal, Spinner, matches, RepoGlyph } from './ui'
@@ -249,7 +250,7 @@ export function Plugins({ extensions, usePlugin, insert, notice, projectTools })
   const [selected, select] = useState(null)
   const [target, connect] = useState(null)
   const [adding, add] = useState(false)
-  const services = useLoad(() => call('connections'))
+  const services = useConnections()
   // Show saved connections immediately while the account directory loads.
   // Re-read cached rows after it finishes so concurrent edits stay current.
   useEffect(() => {
@@ -318,7 +319,7 @@ export function Plugins({ extensions, usePlugin, insert, notice, projectTools })
 export function Servers({ notice }) {
   const [query, set] = useState('')
   const [target, connect] = useState(null)
-  const services = useLoad(() => call('connections'))
+  const services = useConnections()
   function connected(row) {
     connect(null)
     services.refresh()

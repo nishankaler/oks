@@ -78,7 +78,7 @@ test('partial tool envelopes never render or execute',async()=>{
 test('registry search only returns supported credential-free endpoints',()=>{
  const remote={type:'streamable-http',url:'https://example.org/mcp'}
  const servers=[{server:{name:'org.example/demo',title:'Demo',remotes:[remote,remote,{...remote,url:'http://localhost/mcp'},{...remote,url:'https://example.com/mcp?key=value'},{...remote,type:'sse',url:'https://example.org/sse'},{...remote,url:'https://{tenant}.example.com/mcp'}]}}]
- assert.deepEqual(listings({servers}).map(r=>r.url),[remote.url])
+ assert.deepEqual(listings({servers}).map(r=>[r.url,r.type]),[[remote.url,'http'],['https://example.org/sse','sse']])
 })
 test('composer triggers at the cursor, keeps URLs and email addresses intact, and handles nested files', async()=>{
  const {trigger,commands,projectName}=await import('../src/palette.mjs')

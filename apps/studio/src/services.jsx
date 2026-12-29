@@ -1,151 +1,20 @@
 import { useEffect, useState } from 'react'
-import { Globe, Monitor, Plug, RefreshCw, Unplug, ShieldCheck } from 'lucide-react'
+import { Globe, Monitor, RefreshCw, Unplug, ShieldCheck } from 'lucide-react'
 import { call, Modal, Spinner, Icon, matches, useLoad } from './ui'
 import { builtins } from './palette.mjs'
 import { AppIcon } from './app-icon'
 import { AppLink } from './app-link'
 import { linkedApp, browserApps, connectionStatus, publicTools } from '../main/shared/apps.cjs'
-export function Connect({ target, close, done }) {
-  const [vault, useVault] = useState(false)
-  const [type, choose] = useState(target.type === 'stdio' ? 'stdio' : 'http'),
-    [url, setUrl] = useState(target.url || ''),
-    [busy, working] = useState(false),
-    [error, fail] = useState('')
-  async function submit(e) {
-    e.preventDefault()
-    const form = e.currentTarget
-    const input = Object.fromEntries(new FormData(form))
-    if (form.elements.token) form.elements.token.value = ''
-    working(true)
-    fail('')
-    try {
-      const result = await call('connectService', { ...input, type })
-      if (result) done(result)
-    } catch (err) {
-      fail(err.message)
-    } finally {
-      working(false)
-    }
-  }
-  return (
-    <Modal title={'Connect ' + (target.name || 'a service')} close={close}>
-      <form onSubmit={submit}>
-        <label>
-          Name
-          <input name="name" defaultValue={target.name} required maxLength={80} />
-        </label>
-        <label>
-          Connection
-          <select value={type} onChange={(e) => choose(e.target.value)}>
-            <option value="http">Remote MCP server</option>
-            <option value="stdio">Local MCP command</option>
-          </select>
-        </label>
-        {type === 'http' ? (
-          <>
-            <label>
-              Provider MCP URL
-              <input
-                name="url"
-                required
-                type="url"
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-                placeholder="https://example.com/mcp"
-              />
-            </label>
-            <label className="row">
-              <input type="checkbox" checked={vault} onChange={(e) => useVault(e.target.checked)} />
-              Use 1Password
-            </label>
-            {vault ? (
-              <>
-                <label>
-                  1Password Field
-                  <input
-                    required
-                    name="opRef"
-                    maxLength={600}
-                    autoComplete="off"
-                    placeholder="op://Vault/Item/Field"
-                  />
-                </label>
-                <label>
-                  Account (optional)
-                  <input
-                    name="opAccount"
-                    autoComplete="off"
-                    maxLength={180}
-                    placeholder="my.1password.com"
-                  />
-                </label>
-                <small>
-                  Studio stores the encrypted reference and asks the 1Password CLI for the token on
-                  connection. It sends the token only to this HTTPS endpoint.
-                </small>
-              </>
-            ) : (
-              <>
-                <label>
-                  Provider access token (optional)
-                  <input
-                    type="password"
-                    name="token"
-                    autoComplete="off"
-                    placeholder="Leave blank for browser sign-in"
-                  />
-                </label>
-                <label>
-                  Or use a token environment variable
-                  <input name="tokenEnv" placeholder="MY_MCP_TOKEN" autoComplete="off" />
-                </label>
-                <small>
-                  Use an official endpoint. Sign in with the provider if prompted. Some providers require an
-                  access token or a registered client. Credentials are encrypted on this Mac.
-                </small>
-              </>
-            )}
-          </>
-        ) : (
-          <>
-            <label>
-              Executable
-              <input
-                name="command"
-                required
-                defaultValue={target.command || ''}
-                placeholder="/usr/local/bin/node"
-              />
-            </label>
-            <label>
-              Arguments
-              <input name="args" placeholder='["/path/to/server.js"]' />
-            </label>
-            <small>
-              Only use commands you trust. Arguments are stored locally as plain text. Keep credentials out
-              of them.
-            </small>
-          </>
-        )}
-        {error && <p className="error">{error}</p>}
-        <div className="row footer">
-          <button type="button" className="button" onClick={close} disabled={busy}>
-            Cancel
-          </button>
-          <button className="button primary" disabled={busy}>
-            {busy ? (
-              <Spinner />
-            ) : target.provider && type === 'http' && url === target.url ? (
-              <AppIcon app={target} />
-            ) : (
-              <Plug />
-            )}
-            {busy ? 'Connecting…' : 'Connect'}
-          </button>
-        </div>
-      </form>
-    </Modal>
+export function useConnections(project) {
+  const services = useLoad(() => call('connections'), [project])
+  useEffect(
+    () =>
+      window.studio.listen(({ method }) => {
+        if (method === 'connection/updated') services.refresh()
+      }),
+    []
   )
+  return services
 }
 export function ControlStatus({ notice }) {
   const status = useLoad(() => call('computerStatus'))

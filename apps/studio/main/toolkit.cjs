@@ -1,6 +1,8 @@
 const { WorkspaceTools } = require('./workspace-tools.cjs')
 const { Computer, Browsers, descriptions, browserURL, loopback } = require('./control.cjs')
 const { redact } = require('./stream.cjs')
+const { toolPage } = require('./mcp-tools.cjs')
+const { publicApp } = require('./shared/apps.cjs')
 
 function selected(tags, kind, id) {
   return tags.some((tag) => tag.kind === kind && tag.id === id)
@@ -70,18 +72,24 @@ class Toolkit extends WorkspaceTools {
       } else if (kind === 'connection') {
         const row = this.connections.list().find((r) => r.id === id)
         if (!row || row.disabled) throw Error('Connection unavailable. Select it again in Plugins.')
+        const action = row.app ? 'app' : 'mcp'
+        const use = native
+          ? 'Use studio_tools to discover, then studio_' + action + ' with server ' + id + ' for both.'
+          : 'Call tools then ' +
+            action +
+            ' with server and tool from the result. First send ' +
+            JSON.stringify({ studio: 'tools', server: id }) +
+            ', then ' +
+            JSON.stringify({ studio: action, server: id, tool: 'NAME', arguments: {} }) +
+            ' using the returned schema.'
         notes.push(
           (row.app ? 'Selected app ' : 'Selected connection ') +
             row.name +
-            (native ? '. Use studio_tools with query ' : '. Use tools with query ') +
-            id +
-            ' then ' +
-            (native ? 'studio_' : '') +
-            (row.app ? 'app' : 'mcp') +
-            ' with server ' +
-            id +
-            '. Tools: ' +
-            row.tools.slice(0, 90).join(', ')
+            '. ' +
+            use +
+            ' Tools: ' +
+            row.tools.slice(0, 16).join(', ') +
+            (row.tools.length > 16 ? '… Search for additional tools by name.' : '')
         )
       } else if (kind === 'skill') {
         notes.push(await this.skill(root, id))
@@ -100,12 +108,12 @@ class Toolkit extends WorkspaceTools {
       )
     return redact(combined.slice(0, limit))
   }
-  async list(query, tags, mode, signal, approve) {
+  async list(query, tags, mode, signal, approve, options = {}) {
     const rows = []
     const q = query.trim().toLowerCase()
     // The text adapter asks for selected tools before acting. Include native
     // controls here as well as in the prompt, without requiring an MCP server.
-    if (mode === 'edit' || mode === 'full') {
+    if (!options.server && (mode === 'edit' || mode === 'full')) {
       for (const [tool, description] of Object.entries(descriptions)) {
         if (!selectedControl(tags, tool)) continue
         const name = tool === 'browser' ? 'web browser' : 'computer use'
@@ -118,31 +126,40 @@ class Toolkit extends WorkspaceTools {
     }
     for (const row of this.connections?.list() || []) {
       if (row.disabled || !selected(tags, 'connection', row.id)) continue
-      const all = !q || [row.id, row.name].some((s) => s.toLowerCase().includes(q))
+      if (options.server && options.server !== row.id) continue
+      const all = !q || [row.id, row.name, row.app].some((s) => s?.toLowerCase().includes(q))
       // Recheck live clients on each iteration. Another connection can close
       // while a previous one is waiting for review.
       // ChatGPT sessions keep only selected tool metadata here. Calls still go through direct().
-      let entry = row.chatgpt ? await this.connections.get(row.id) : this.connections.active.get(row.id)
-      if (!entry) {
+      if (!row.chatgpt && !this.connections.active.has(row.id)) {
         if (mode !== 'edit' && mode !== 'full') continue
-        if (!all && !row.tools.some((t) => t.toLowerCase().includes(q))) continue
+        if (
+          !options.server &&
+          !all &&
+          !publicApp(row) &&
+          row.tools.length &&
+          !row.tools.some((t) => t.toLowerCase().includes(q))
+        )
+          continue
         await approve(
           redact('Connect to ' + row.name + ' to list tools\n' + this.connections.target(row.id))
         )
         signal.throwIfAborted()
-        entry = await this.connections.get(row.id)
       }
+      const entry = await this.connections.get(row.id, false, signal)
       signal.throwIfAborted()
       for (const t of entry.tools) {
         if (all || [t.name, t.description].join(' ').toLowerCase().includes(q))
           rows.push({
             server: row.id,
             tool: t.name,
-            ...(q ? { description: t.description?.slice(0, 240), arguments: t.inputSchema } : {}),
+            ...(q || options.server
+              ? { description: t.description?.slice(0, 240), arguments: t.inputSchema }
+              : {}),
           })
       }
     }
-    return JSON.stringify(rows.slice(0, q ? 12 : 100))
+    return toolPage(rows, q, options.offset)
   }
   async direct(id, op, tags, mode, signal, approve, preview, progress) {
     const fullAccess = mode === 'full'
@@ -164,7 +181,7 @@ class Toolkit extends WorkspaceTools {
       const query = redact(op.query)
       await review({ connection: row.name, target: this.connections.target(server), tool, query }, row)
       signal.throwIfAborted()
-      const { tools } = await this.connections.get(server)
+      const { tools } = await this.connections.get(server, false, signal)
       const schema = tools.find((t) => t.name === tool)?.inputSchema
       const field = ['query', 'q', 'search_query', 'searchQuery', 'term', 'text'].find((k) =>
         Object.hasOwn(schema?.properties || {}, k)
@@ -186,6 +203,7 @@ class Toolkit extends WorkspaceTools {
         throw Error('Select this connection in the composer first.')
       if (row.chatgpt && (row.disabled || !row.tools.includes(op.tool)))
         throw Error('Choose an enabled ChatGPT app and a listed tool.')
+      if (row.disabled) throw Error('Enable this server in Settings first.')
       if (key === 'app' && !row.app) throw Error('Use mcp for this selected server.')
       if (typeof op.tool !== 'string' || !op.tool) throw Error('Choose a listed tool.')
       await review(

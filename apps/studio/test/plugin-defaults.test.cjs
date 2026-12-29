@@ -6,7 +6,7 @@ const os = require('node:os')
 const { Connections } = require('../main/connections.cjs')
 const { Integrations } = require('../main/integrations.cjs')
 const { installDefaults } = require('../main/plugin-defaults.cjs')
-const { providers, connectionStatus } = require('../main/shared/apps.cjs')
+const { providers, links, connectionStatus } = require('../main/shared/apps.cjs')
 const { Toolkit } = require('../main/toolkit.cjs')
 
 function profile(t) {
@@ -37,11 +37,30 @@ test('fresh profiles get the account-free catalog offline with no implicit selec
   const rows = connections.list()
   assert.deepEqual(
     rows.map((r) => r.app),
-    ['Exa', 'Firecrawl', 'Parallel']
+    [
+      'Exa',
+      'Firecrawl',
+      'Parallel',
+      '1inch',
+      'Aave',
+      'AWS Knowledge',
+      'CoinGecko',
+      'Context7',
+      'Convex',
+      'DeepWiki',
+      'GoDaddy',
+      'Hugging Face',
+      'Parallel MCP',
+      'Svelte',
+      'Twilio Docs',
+    ]
   )
   for (const row of rows) {
-    assert.equal(row.url, providers[row.app])
+    assert.equal(row.url, new URL(links[row.app]).href)
     assert.equal(connectionStatus(row), 'Installed')
+    assert.match(row.url, /^https:/)
+    assert.ok(row.tools.length)
+    if (!['Exa', 'Firecrawl', 'Parallel'].includes(row.app)) continue
     const tool = row.tools.find((name) => name.includes('search'))
     const web = { kind: 'web', id: JSON.stringify([row.id, tool]) }
     assert.ok((await kit.context([web], dir)).includes(row.name + ' / ' + tool))
@@ -71,7 +90,7 @@ test('upgrades keep existing installations, disabled and custom servers, names a
   assert.match(plugins.instructions('review'), /Existing review workflow/)
   assert.match(plugins.instructions('imported'), /My own guide/)
   assert.deepEqual(connections.rows.slice(0, 3), saved)
-  assert.equal(connections.rows.length, 4)
+  assert.equal(connections.rows.length, 16)
   assert.equal(connections.rows[3].name, 'Firecrawl (2)')
   assert.equal(connections.rows[3].url, providers.Firecrawl)
   assert.deepEqual(start().connections.rows, connections.rows)
@@ -91,7 +110,7 @@ test('disabled and removed defaults stay that way when a new default arrives', a
   const next = start()
   assert.throws(() => next.plugins.instructions('review'), /Install/)
   assert.ok(next.plugins.instructions('test-design'))
-  assert.equal(next.connections.list().length, 2)
+  assert.equal(next.connections.list().length, 14)
   await assert.rejects(next.connections.get(exa.id), /Enable/)
   assert.deepEqual(next.connections.rows, connections.rows)
   const files = [marker, plugins.file, connections.file]

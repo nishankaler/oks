@@ -56,7 +56,7 @@ async function controlReply(run, body, res, signal) {
   const { studio, ...args } = JSON.parse(text)
   const name = 'studio_' + studio
   if (
-    !['computer', 'browser', 'tools'].includes(studio) ||
+    !['computer', 'browser', 'tools', 'app', 'mcp', 'events', 'websearch'].includes(studio) ||
     !body.tools?.some((tool) => tool.function.name === name)
   )
     throw Error('The requested control is unavailable. No action was taken.')

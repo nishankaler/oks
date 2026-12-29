@@ -323,7 +323,7 @@ async function describe(file, source = 'Local', id = digest(file), options = {})
   }
   function mcp(data) {
     if (!data) return
-    let rows = data.mcpServers || data.servers || data
+    let rows = data.mcpServers || data.servers || data.mcp || data
     if (Array.isArray(rows))
       rows = Object.fromEntries(rows.filter((o) => plain(o) && label(o.name)).map((o) => [o.name, o]))
     if (!plain(rows)) return
@@ -344,9 +344,12 @@ async function describe(file, source = 'Local', id = digest(file), options = {})
         row.urlTemplates ||
         row.urlTemplate ||
         (row.httpUrl && row.url) ||
-        (row.type === 'stdio' && (row.url || row.httpUrl)) ||
-        (row.type && row.type !== 'stdio' && row.command) ||
-        (row.type && !['stdio', 'http', 'streamableHttp', 'streamable-http'].includes(row.type))
+        (['local', 'stdio'].includes(row.type) && (row.url || row.httpUrl)) ||
+        (row.type && !['local', 'stdio'].includes(row.type) && row.command) ||
+        (row.type &&
+          !['local', 'remote', 'stdio', 'sse', 'http', 'streamableHttp', 'streamable-http'].includes(
+            row.type
+          ))
       ) {
         skipped.add('Templated or unsupported MCP transport')
         continue
@@ -354,6 +357,7 @@ async function describe(file, source = 'Local', id = digest(file), options = {})
       if (
         row.headers ||
         row.env ||
+        row.environment ||
         row.env_vars ||
         row.envVars ||
         row.http_headers ||
@@ -370,17 +374,23 @@ async function describe(file, source = 'Local', id = digest(file), options = {})
         const endpoint = row.httpUrl ?? row.url
         if (typeof endpoint === 'string' && endpoint) {
           if (endpoint.length > 2048 || sensitive(endpoint) || /[{}$]|%7[bd]/i.test(endpoint)) throw Error()
-          const { url } = validateServer({ name, type: 'http', url: endpoint })
-          servers.push({ name, type: 'http', url })
+          const type = row.type === 'sse' ? 'sse' : 'http'
+          const { url } = validateServer({ name, type, url: endpoint })
+          servers.push({ name, type, url })
+          if (type === 'sse') continue
           const provider = Object.keys(providers).find((p) => new URL(providers[p]).href === url)
           if (provider) suggest({ name: provider, provider })
-        } else if (typeof row.command === 'string') {
+        } else {
           // Never import argv or env. Many local configurations put tokens there.
-          if (!/^[a-z0-9_./+-]{1,256}$/i.test(row.command) || sensitive(row.command)) throw Error()
-          validateServer({ name, type: 'stdio', command: row.command })
-          servers.push({ name, type: 'stdio', command: row.command })
-          if (row.args?.length) skipped.add('Local arguments · enter trusted arguments manually')
-        } else throw Error()
+          const argv = row.type === 'local' && Array.isArray(row.command) ? row.command : null
+          const command = argv ? argv[0] : row.command
+          if (typeof command !== 'string' || !/^[a-z0-9_./+-]{1,256}$/i.test(command) || sensitive(command))
+            throw Error()
+          validateServer({ name, type: 'stdio', command })
+          servers.push({ name, type: 'stdio', command })
+          if (row.args?.length || argv?.length > 1)
+            skipped.add('Local arguments · enter trusted arguments manually')
+        }
       } catch {
         skipped.add('Unsupported or private MCP endpoint')
       }
@@ -477,7 +487,7 @@ async function describe(file, source = 'Local', id = digest(file), options = {})
     if (contribution) extra = contribution
     else {
       const data = await json(picked)
-      if (!data.mcpServers && !data.servers && !/^\.?mcp\.json$/i.test(picked))
+      if (!data.mcpServers && !data.servers && !data.mcp && !/^\.?mcp\.json$/i.test(picked))
         throw Error('Choose an MCP configuration, supported plugin manifest or editor snippet file.')
       mcp(data)
     }

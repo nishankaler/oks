@@ -6,7 +6,7 @@ function validateServer(input) {
   const name = input.name.trim()
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(name))
     throw Error('Use letters, numbers, dashes and underscores for the name.')
-  if (input.type === 'http') {
+  if (input.type === 'http' || input.type === 'sse') {
     const url = new URL(input.url)
     if (
       url.username ||
@@ -21,7 +21,7 @@ function validateServer(input) {
     const tokenEnv = input.tokenEnv?.trim()
     if (tokenEnv && !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tokenEnv))
       throw Error('Enter an environment variable name, never a token.')
-    return { name, url: url.href, tokenEnv }
+    return { name, url: url.href, tokenEnv, ...(input.type === 'sse' && { type: 'sse' }) }
   }
   let args
   try {
@@ -39,7 +39,10 @@ function validateServer(input) {
   ) {
     throw Error('Provide an executable and a JSON array of string arguments.')
   }
-  return { name, command, args }
+  const executable = command.startsWith('~/')
+    ? path.join(require('node:os').homedir(), command.slice(2))
+    : command
+  return { name, command: executable, args }
 }
 
 // Instruction plugins are text only. They receive no implicit access

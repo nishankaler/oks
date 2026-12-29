@@ -1,7 +1,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
-const { providers, publicTools } = require('./shared/apps.cjs')
+const { links, publicTools } = require('./shared/apps.cjs')
 
 // Remember each default once, including existing installs. A missing item after
 // that is a user removal. Only bundled instructions and known public apps qualify.
@@ -24,7 +24,7 @@ function installDefaults(dir, integrations, connections) {
     const key = 'app:' + app
     if (seen.has(key)) continue
     seen.add(key)
-    const url = providers[app]
+    const url = new URL(links[app]).href
     if (rows.some((r) => r.app === app || r.url === url)) continue
     let name = app
     for (let i = 2; names.has(name.toLowerCase()); i++) name = app + ' (' + i + ')'

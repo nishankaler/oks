@@ -3,12 +3,14 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { validateServer } = require('./integrations.cjs')
+const { appSetup } = require('./app-setup.cjs')
+const { discover, toolText } = require('./mcp-tools.cjs')
 const { env } = require('./environment.cjs')
 
 function providerURL(url) {
   return !/(^|\.)chatgpt\.com\.?$/i.test(url.hostname)
 }
-const { providers, browserApps, appName, linkedApp, publicApp } = require('./shared/apps.cjs')
+const { providers, links, browserApps, appName, linkedApp, publicApp } = require('./shared/apps.cjs')
 // Match the configured service, even after a rename. Never infer a logo from a user-supplied name.
 const providerOrigins = new Map(Object.entries(providers).map(([name, url]) => [new URL(url).origin, name]))
 // One short-lived loopback receiver per interactive sign-in. Never pass codes to the renderer.
@@ -75,7 +77,7 @@ class Connections {
       try {
         config = validateServer({
           ...old,
-          type: old.url ? 'http' : 'stdio',
+          type: old.url ? (old.type === 'sse' ? 'sse' : 'http') : 'stdio',
           args: JSON.stringify(old.args || []),
         })
         if (config.url && !providerURL(new URL(config.url))) throw Error('Use a direct endpoint.')
@@ -89,6 +91,7 @@ class Connections {
       while ((existing = this.rows.find((r) => r.name.toLowerCase() === config.name.toLowerCase()))) {
         if (
           existing.url === config.url &&
+          (existing.type === 'sse') === (config.type === 'sse') &&
           existing.command === config.command &&
           existing.tokenEnv === config.tokenEnv &&
           JSON.stringify(existing.args) === JSON.stringify(config.args)
@@ -106,7 +109,8 @@ class Connections {
   }
   list() {
     const rows = this.rows.map(
-      ({ id, name, app, account, url, command, tools = [], apps = [], disabled, watch }) => ({
+      ({ id, name, app, account, url, type, command, tools = [], apps = [], disabled, watch }) => ({
+        ...(type === 'sse' && { type }),
         disabled: !!disabled,
         watch: !!watch,
         events: this.events.get(id) || [],
@@ -149,7 +153,7 @@ class Connections {
     signal = AbortSignal.any([signal, controller.signal])
     try {
       const native = name === 'Vercel'
-      const url = new URL(providers[name]).href
+      const url = new URL(links[name]).href
       const saved = this.rows.find((r) => linkedApp(r, name, url))
       if (saved?.disabled) throw Error('Enable ' + name + ' in Plugins first.')
       if (saved && this.pending.has(saved.id)) throw Error('Connection in progress.')
@@ -189,7 +193,7 @@ class Connections {
       this.linking.delete(name)
     }
   }
-  async add(input) {
+  async add(input, signal) {
     const name = input.name?.trim()
     if (!name || name.length > 80 || /[\x00-\x1f]/.test(name)) throw Error('Enter a connection name.')
     const { name: unused, ...config } = validateServer({ ...input, name: 'studio' })
@@ -197,6 +201,16 @@ class Connections {
     if (this.list().some((r) => r.name.toLowerCase() === name.toLowerCase()))
       throw Error('This connection already exists. Disconnect it first.')
     const row = { id: 'studio-' + randomUUID(), name, ...config }
+    if (input.preset) {
+      if (input.opRef || input.token || input.tokenEnv || !Array.isArray(input.values))
+        throw Error('Use the fields provided for this app.')
+      if (this.rows.some((saved) => saved.app === input.preset))
+        throw Error('This app is already connected.')
+      row.app = input.preset
+      row.preset = true
+      appSetup(row, input.values)
+      if (input.values.length) row.secret = this.seal({ app: row.app, values: input.values })
+    }
     const vaultField = require('./one-password.cjs').reference(input, row.url)
     if (vaultField) row.secret = this.seal({ vaultField })
     if (input.token?.trim()) {
@@ -209,19 +223,26 @@ class Connections {
         throw Error('Use a provider token and an HTTPS endpoint.')
       row.secret = this.seal({ bearer: input.token.trim() })
     }
-    await this.open(row, true)
-    this.rows.push(row)
-    this.save()
+    const entry = await this.open(row, true, signal)
+    try {
+      signal?.throwIfAborted()
+      this.save([...this.rows, row])
+    } catch (error) {
+      this.active.delete(row.id)
+      await entry.client.close().catch(() => {})
+      throw error
+    }
     return this.list().find((r) => r.id === row.id)
   }
   async open(row, interactive = false, signal = new AbortController().signal, provider) {
+    signal.throwIfAborted()
     if (this.pending.has(row.id)) return this.pending.get(row.id)
     const job = this.connect(row, interactive, signal, provider).finally(() => this.pending.delete(row.id))
     this.pending.set(row.id, job)
     return job
   }
   async connect(row, interactive, signal, provider) {
-    const { Client, StreamableHTTPClientTransport, StdioClientTransport } = this.sdk
+    const { Client, StreamableHTTPClientTransport, SSEClientTransport, StdioClientTransport } = this.sdk
     const access = interactive ? (operation) => operation() : require('./credentials.cjs').withoutPrompt
     const session = row.secret
       ? JSON.parse(access(() => this.storage.decryptString(Buffer.from(row.secret, 'base64'))))
@@ -240,7 +261,9 @@ class Connections {
         interactive,
         signal,
         onClose: () => {
-          if (this.active.get(row.id) === entry) this.active.delete(row.id)
+          if (this.active.get(row.id) !== entry) return
+          this.active.delete(row.id)
+          this.changed?.()
         },
       })
       this.active.set(row.id, entry)
@@ -271,6 +294,9 @@ class Connections {
     if (bearer && /^(openkey_p1|ok_live_p1)\./.test(bearer.trim()))
       throw Error('Use the service provider’s access token.')
     if (row.tokenEnv && !bearer) throw Error('Set ' + row.tokenEnv + ' before launching OpenKey Studio.')
+    if (session.app && (session.app !== row.app || !row.preset))
+      throw Error('Reconnect this app in Plugins.')
+    const setup = row.preset ? appSetup(row, session.values) : null
     const anonymous = publicApp(row) && !row.secret && !row.tokenEnv
     let callback,
       verifier,
@@ -278,12 +304,16 @@ class Connections {
       client,
       makeTransport,
       authorizing = false
-    let signInSignal = signal
-    const cancel = () => callback?.close()
+    const opening = new AbortController()
+    const cancel = () => {
+      opening.abort()
+      callback?.close()
+      client?.close().catch(() => {})
+    }
     signal.addEventListener('abort', cancel, { once: true })
     try {
       if (row.url) {
-        if (interactive && !bearer && !anonymous) callback = await receiver()
+        if (interactive && !bearer && !anonymous && !setup) callback = await receiver()
         signal.throwIfAborted()
         if (callback) {
           if (session.redirect !== callback.url && !session.tokens) delete session.client
@@ -326,30 +356,40 @@ class Connections {
             authorizing = true
           },
         }
-        const options = anonymous
-          ? {}
-          : bearer
-            ? { requestInit: { headers: { Authorization: 'Bearer ' + bearer } } }
-            : { authProvider }
+        const options = setup
+          ? { requestInit: { headers: setup.headers } }
+          : anonymous
+            ? {}
+            : bearer
+              ? { requestInit: { headers: { Authorization: 'Bearer ' + bearer } } }
+              : { authProvider }
+        const Transport = row.type === 'sse' ? SSEClientTransport : StreamableHTTPClientTransport
         makeTransport = () =>
-          new StreamableHTTPClientTransport(new URL(row.url), {
+          new Transport(new URL(row.url), {
             ...options,
-            fetch: (url, init) =>
-              fetch(url, {
-                ...init,
-                ...(anonymous ? { credentials: 'omit', redirect: 'error' } : {}),
-                ...(session.vaultField ? { redirect: 'error' } : {}),
-                signal: AbortSignal.any(
-                  [signInSignal, AbortSignal.timeout(30000), init?.signal].filter(Boolean)
-                ),
-              }),
+            // Bound the wait for headers, not the lifetime of the event stream.
+            // The SDK handles the individual request timeouts and cancellation.
+            fetch: async (url, init) => {
+              const pending = new AbortController()
+              const timer = setTimeout(() => pending.abort(), init?.method === 'POST' ? 90000 : 30000)
+              try {
+                return await fetch(url, {
+                  ...init,
+                  ...(anonymous ? { credentials: 'omit', redirect: 'error' } : {}),
+                  ...(bearer || setup ? { redirect: 'error' } : {}),
+                  signal: AbortSignal.any([opening.signal, pending.signal, init?.signal].filter(Boolean)),
+                })
+              } finally {
+                clearTimeout(timer)
+              }
+            },
           })
         transport = makeTransport()
       } else {
         transport = new StdioClientTransport({
           command: row.command,
           args: row.args,
-          env: { PATH: env.PATH },
+          env: { PATH: env.PATH, ...setup?.env },
           stderr: 'ignore',
         })
       }
@@ -364,11 +404,18 @@ class Connections {
         )
         for (const schema of this.sdk.events || [])
           client.setNotificationHandler(schema, (notice) => {
+            if (notice.method === 'notifications/tools/list_changed') {
+              const entry = this.active.get(row.id)
+              if (entry?.client === client) {
+                entry.stale = true
+                this.refreshTools(row, entry).catch(() => {})
+              }
+            }
             if (row.watch) this.notify?.(row.name + ' · ' + notice.method)
             const rows = this.events.get(row.id) || []
             this.events.set(row.id, [{ method: notice.method, time: Date.now() }, ...rows].slice(0, 30))
           })
-        await client.connect(transport, { timeout: 30000 })
+        await client.connect(transport, { timeout: 30000, signal })
       }
       try {
         await start()
@@ -379,70 +426,27 @@ class Connections {
         transport = makeTransport()
         await start()
       }
-      const tools = []
-      let cursor
-      const seen = new Set()
-      const capabilities = client.getServerCapabilities?.()
-      if (!capabilities || capabilities.tools)
-        do {
-          if (seen.has(cursor) || seen.size >= 100) throw Error('Invalid tool pagination.')
-          seen.add(cursor)
-          const page = await client.listTools({ cursor })
-          tools.push(
-            ...page.tools.map(({ name, description, inputSchema, _meta }) => ({
-              name,
-              description,
-              inputSchema,
-              ui: [
-                _meta?.ui?.resourceUri,
-                _meta?.['ui/resourceUri'],
-                _meta?.['openai/outputTemplate'],
-              ].find((uri) => typeof uri === 'string' && uri.startsWith('ui://') && uri.length <= 3000),
-            }))
-          )
-          cursor = page.nextCursor
-        } while (cursor && tools.length < 2500)
-      // Keep resources and prompt templates under the same explicit connection and approval policy as tools.
-      const expose = (method, description, properties = {}, required = []) => {
-        const name = 'studio.' + method
-        if (!tools.some((t) => t.name === name))
-          tools.push({ name, description, inputSchema: { type: 'object', properties, required }, method })
-      }
-      if (capabilities?.resources) {
-        expose('listResources', 'List resources from this server', { cursor: { type: 'string' } })
-        expose(
-          'readResource',
-          'Read the text of a resource from this server',
-          { uri: { type: 'string' } },
-          ['uri']
-        )
-      }
-      if (capabilities?.prompts) {
-        expose('listPrompts', 'List available prompt templates', { cursor: { type: 'string' } })
-        expose(
-          'getPrompt',
-          'Expand a prompt template from this server',
-          {
-            name: { type: 'string' },
-            arguments: { type: 'object', additionalProperties: { type: 'string' } },
-          },
-          ['name']
-        )
-      }
-      if (!tools.length) throw Error('No tools returned.')
+      const tools = await discover(client, signal)
       signal.throwIfAborted()
       const old = this.active.get(row.id)
       client.onclose = () => {
-        if (this.active.get(row.id)?.client === client) this.active.delete(row.id)
+        if (this.active.get(row.id)?.client !== client) return
+        this.active.delete(row.id)
+        this.changed?.()
       }
-      this.active.set(row.id, { client, tools })
+      // Expired sessions must be initialized again. Never replay a tool call
+      // that may already have changed data at the provider.
+      client.onerror = (error) => {
+        if (transport.sessionId && error.code === 404 && error instanceof this.sdk.StreamableHTTPError) {
+          client.onclose()
+          client.close().catch(() => {})
+        }
+      }
+      const entry = { client, tools }
+      this.active.set(row.id, entry)
       await old?.client.close().catch(() => {})
-      row.tools = tools.map((t) => t.name)
-      // Cache only names for discovery after restart. Reconnect and validate
-      // the actual resource against a live tool when the user opens it.
-      row.apps = tools.filter((t) => t.ui).map((t) => t.name)
-      if (this.rows.includes(row)) this.save()
-      return { client, tools }
+      this.storeTools(row, tools)
+      return entry
     } catch (err) {
       await client?.close().catch(() => {})
       signal.throwIfAborted()
@@ -464,23 +468,52 @@ class Connections {
       )
     } finally {
       // Stopping a later step in the chat must not disable the saved transport.
-      signInSignal = undefined
       signal.removeEventListener('abort', cancel)
       callback?.close()
       callback = null
     }
   }
-  async get(id, refresh = false) {
+  storeTools(row, tools) {
+    row.tools = tools.map((t) => t.name)
+    row.apps = tools.filter((t) => t.ui).map((t) => t.name)
+    if (!this.rows.includes(row)) return
+    this.save()
+    this.changed?.()
+  }
+  async refreshTools(row, entry) {
+    if (entry.updating) return entry.updating
+    entry.updating = (async () => {
+      do {
+        entry.stale = false
+        const tools = await discover(entry.client)
+        if (this.active.get(row.id) !== entry) throw Error('Reconnect this service in Plugins.')
+        entry.tools = tools
+      } while (entry.stale)
+      this.storeTools(row, entry.tools)
+      return entry
+    })()
+    try {
+      return await entry.updating
+    } catch (error) {
+      entry.stale = true
+      throw error
+    } finally {
+      entry.updating = null
+    }
+  }
+  async get(id, refresh = false, signal) {
+    signal?.throwIfAborted()
     if (this.chatgptApps?.has(id)) return this.chatgptApps.get(id, refresh)
     const row = this.rows.find((r) => r.id === id)
     if (!row) throw Error('Reconnect this service in Plugins.')
     if (row.disabled) throw Error('Enable this server in Settings first.')
-    if (!refresh && this.active.has(id)) return this.active.get(id)
-    return this.open(row, refresh, undefined, row.app)
+    const entry = this.active.get(id)
+    if (!refresh && entry) return entry.stale || entry.updating ? this.refreshTools(row, entry) : entry
+    return this.open(row, refresh, signal, row.app)
   }
   async call(id, tool, args, signal, onprogress) {
     if (this.chatgptApps?.has(id)) return this.chatgptApps.call(id, tool, args, signal)
-    const { client, tools } = await this.get(id)
+    const { client, tools } = await this.get(id, false, signal)
     const selected = tools.find((t) => t.name === tool)
     if (!selected) throw Error('Choose a listed tool.')
     if (client.invoke) return client.invoke(tool, args || {}, signal)
@@ -498,7 +531,7 @@ class Connections {
       onprogress,
       timeout: 90000,
     })
-    const content = JSON.stringify(result.structuredContent ?? result.content)
+    const content = toolText(result)
     if (result.isError) throw Error(content.slice(0, 1200))
     return content
   }

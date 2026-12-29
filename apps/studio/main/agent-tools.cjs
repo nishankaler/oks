@@ -1,4 +1,3 @@
-const { providers } = require('./shared/apps.cjs')
 const { Ajv } = require(process.versions.electron ? '../build/ai-sdk.cjs' : './ai-sdk.mjs')
 const ajv = new Ajv({ ownProperties: true })
 const validators = new WeakMap()
@@ -174,15 +173,15 @@ const writable = [
   ),
   tool(
     'connect',
-    'Request app access. Studio handles approval and sign-in.',
-    { app: choice(...Object.keys(providers)) },
+    'Request a named app from Plugins, for example GitHub or Canva. Studio handles approval and sign-in.',
+    { app: str },
     ['app']
   ),
 ]
 const discover = tool(
   'tools',
-  'Discover selected tools. Query by server or name for argument schemas.',
-  query
+  'Discover selected tools. Search by tool or server name for schemas. Pass server to scope the search. If nextOffset is returned, repeat with offset to continue.',
+  { ...query, server: str, offset: { type: 'integer', minimum: 0 } }
 )
 const connections = [
   tool('app', 'Call a selected app. Discover its schema with tools first.', connected, ['server', 'tool']),

@@ -1,6 +1,8 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
+const { promisify } = require('node:util')
+const { gzip } = require('node:zlib')
 
 const { streamText, redact, summaryText } = require('./stream.cjs')
 const { declaredSpecs } = require('./shared/model-specs.cjs')
@@ -34,12 +36,33 @@ function preconnect() {
 function apiFetch(url, options) {
   if (!url.startsWith(base + '/')) throw Error('Invalid OpenKey destination.')
   if (!transport) return fetch(url, options)
-  return transport.fetch(url, {
+  const init = {
     ...options,
     credentials: 'same-origin',
     cache: 'no-store',
     redirect: 'error',
     bypassCustomProtocolHandlers: true,
+  }
+  if (url === base + '/chat/completions' && typeof init.body === 'string' && init.body.length >= 8192)
+    return sendChat(transport, url, init)
+  return transport.fetch(url, init)
+}
+// Keep compression off the UI thread. Only OpenKey accepts these encoded
+// requests. Never re-send an inference if the endpoint rejects the upload.
+const compress = promisify(gzip)
+async function sendChat(network, url, init) {
+  init.signal?.throwIfAborted()
+  const size = Buffer.byteLength(init.body)
+  const limit = 4 * 1024 * 1024
+  if (size > 2 * limit) throw requestError(413)
+  const body = await compress(init.body, { level: 1 })
+  init.signal?.throwIfAborted()
+  if (size <= limit && body.length >= size) return network.fetch(url, init)
+  if (body.length > limit) throw requestError(413)
+  return network.fetch(url, {
+    ...init,
+    headers: { ...init.headers, 'Content-Encoding': 'gzip' },
+    body,
   })
 }
 const { keyPattern, ConfiguredKey } = require('./configured-key.cjs')
@@ -50,6 +73,7 @@ const errors = {
   403: 'This key cannot access that model.',
   404: 'This model is no longer available. Sync your OpenKey models or choose another model.',
   409: 'No provider fits this key’s price limit right now. Choose another model or try again later.',
+  413: 'This request is too large for OpenKey. Compact the chat or reduce the attached images.',
   429: 'Rate limit reached. Wait before sending another message.',
   503: 'OpenKey is temporarily unavailable. Try again shortly.',
   504: 'OpenKey timed out. Check usage before sending another message.',
@@ -81,8 +105,9 @@ async function request(key, chat, signal, delta, usage, summary, metadata) {
       const content = await streamText(response, delta, usage, summary)
       body = { choices: [{ message: { content } }] }
     } else if (response.ok) body = await response.json()
-  } catch {
+  } catch (error) {
     signal?.throwIfAborted()
+    if (error.status === 413) throw error
     throw Object.assign(
       Error(
         'Could not reach OpenKey.' +
@@ -189,11 +214,26 @@ class Vault {
     })
     return Object.keys(specs).length ? { specs } : {}
   }
+  // One PAYG allocation has many model rows carrying the identical sealed
+  // credential. Use one original row for silent reads and explicit unlocks.
+  credential(row) {
+    if (!row.payAsYouGo || !row.purchase || !row.secret || row.hidden || row.sessionOnly) return row
+    return this.keys.find(
+      (key) =>
+        key.payAsYouGo &&
+        !key.hidden &&
+        !key.sessionOnly &&
+        key.purchase === row.purchase &&
+        key.studioSession === row.studioSession &&
+        key.secret === row.secret
+    )
+  }
   read(id) {
     const row = this.keys.find((k) => k.id === id && !k.hidden)
     if (!row) throw Error('Choose a saved model in the composer.')
     return {
-      key: this.configured.read(row, this.keys) ?? this.credentials.read(row, this.storage),
+      key:
+        this.configured.read(row, this.keys) ?? this.credentials.read(this.credential(row), this.storage),
       model: row.model,
       ...this.specsFor(row),
     }
@@ -202,7 +242,7 @@ class Vault {
     const row = this.keys.find((k) => k.id === id && !k.hidden)
     if (!row) throw Error('Choose a saved model in the composer.')
     if (this.configured.matches(row, this.keys)) return
-    await this.credentials.unlock(row, this.storage)
+    await this.credentials.unlock(this.credential(row), this.storage)
     if (!keyPattern.test(this.read(id).key)) throw Error('Reconnect this model in Settings.')
   }
   // Imports and account sync already bind a key to its model. The only

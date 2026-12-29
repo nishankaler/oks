@@ -1,11 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
-import { appDetail, browserApps, publicTools } from '../main/shared/apps.cjs'
+import { appDetail, browserApps, links, publicTools } from '../main/shared/apps.cjs'
+import { Connect } from './connect'
 import { AppIcon } from './app-icon'
 import { Spinner, call } from './ui'
 import './app-link.css'
 
-export function AppLink({ name, close, done, autoStart = false }) {
+export function AppLink(props) {
+  if (!Object.hasOwn(links, props.name))
+    return (
+      <Connect target={{ name: props.name, preset: props.name }} close={props.close} done={props.done} />
+    )
+  return <Link {...props} />
+}
+function Link({ name, close, done, autoStart = false }) {
   const [busy, setBusy] = useState(false)
   const [error, fail] = useState('')
   const active = useRef(null)

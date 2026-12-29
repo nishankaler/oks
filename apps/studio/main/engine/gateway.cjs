@@ -80,7 +80,8 @@ async function forward(run, body, res) {
     redirect: 'error',
     cache: 'no-store',
     signal: AbortSignal.any([signal, controller.signal, AbortSignal.timeout(180000)]),
-  }).catch(() => {
+  }).catch((error) => {
+    if (!pair.base && error.status === 413) throw error
     throw Error('Could not reach the selected model. Check your connection.')
   })
   if (!response.ok) {

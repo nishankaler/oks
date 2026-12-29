@@ -184,11 +184,11 @@ function contributions(row, manifest) {
         sensitive.test(key) ||
         !object(value) ||
         Object.keys(value).length !== 2 ||
-        value.type !== 'http' ||
+        !['http', 'sse'].includes(value.type) ||
         !publicEndpoint(value.url)
       )
         continue
-      servers[key] = { type: 'http', url: value.url }
+      servers[key] = { type: value.type, url: value.url }
     }
     if (Object.keys(servers).length) manifest.mcpServers = servers
   }

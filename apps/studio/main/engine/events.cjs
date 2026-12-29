@@ -7,7 +7,7 @@ const { checkKind, testCounts } = require('../shared/checks.cjs')
 const { usageContext } = require('../shared/model-specs.cjs')
 
 // One event subscription per server, even when multiple chats are running.
-async function events(stream, active) {
+async function events(stream, active, invalidate) {
   let buffer = ''
   for await (const chunk of stream.pipeThrough(new TextDecoderStream())) {
     buffer += chunk
@@ -18,6 +18,7 @@ async function events(stream, active) {
       const data = frame.split('\n').find((line) => line.startsWith('data:'))
       if (!data) continue
       const event = JSON.parse(data.slice(5))
+      if (event.type === 'plugin.updated' || event.type === 'location.shutdown') invalidate()
       active.get(event.data.sessionID)?.receive(event.type, event.data)
     }
   }

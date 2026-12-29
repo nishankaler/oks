@@ -147,6 +147,7 @@ test('App and HTTP declarations retain display hints without host settings or au
   assert.deepEqual(preview.servers, [
     { name: 'Tracker', type: 'http', url: providers.Linear },
     { name: 'Custom', type: 'http', url: 'https://example.org/mcp' },
+    { name: 'Legacy', type: 'sse', url: providers.GitHub },
   ])
   assert.doesNotMatch(JSON.stringify(preview), /opaque-id|other-id|private-setting/)
   assert.ok(preview.unsupported.includes('Templated or unsupported MCP transport'))

@@ -2,14 +2,14 @@ import { useState } from 'react'
 import { Globe, Monitor, Plug, ShieldCheck, Square, TriangleAlert, Check } from 'lucide-react'
 import { call, Modal, useLoad } from './ui'
 import { builtins } from './palette.mjs'
-import { ControlStatus } from './services'
+import { ControlStatus, useConnections } from './services'
 import './control-strip.css'
 
 function ChatPlugins({ tags, setTags, manage, close }) {
   const [query, search] = useState('')
   const [draft, select] = useState(tags)
   const plugins = useLoad(() => call('plugins', false))
-  const connections = useLoad(() => call('connections'))
+  const connections = useConnections()
   const rows = [
     ...(connections.data?.rows || []).map((row) => ({ ...row, kind: 'connection' })),
     ...(plugins.data || []).map((row) => ({ ...row, kind: 'plugin' })),

@@ -10,17 +10,23 @@ function listings(data) {
     )
       continue
     for (const remote of server.remotes) {
-      if (remote?.type !== 'streamable-http' || typeof remote.url !== 'string' || /[{}]/.test(remote.url))
+      if (
+        !['streamable-http', 'sse'].includes(remote?.type) ||
+        typeof remote.url !== 'string' ||
+        /[{}]/.test(remote.url)
+      )
         continue
       if (remote.headers?.some?.((h) => h.isRequired && !/^authorization$/i.test(h.name))) continue
       try {
-        const { url } = validateServer({ type: 'http', name: 'registry', url: remote.url })
+        const type = remote.type === 'sse' ? 'sse' : 'http'
+        const { url } = validateServer({ type, name: 'registry', url: remote.url })
         const host = new URL(url).hostname
         if (!url.startsWith('https://') || /(^|\.)(localhost|chatgpt\.com)$|^\[|^\d+(\.\d+){3}$/.test(host))
           continue
-        if (!rows.has(url))
+        if (!rows.has(url) || (rows.get(url).type === 'sse' && type === 'http'))
           rows.set(url, {
             url,
+            type,
             publisher: server.name.slice(0, 150),
             name: (server.title || server.name).slice(0, 80),
             description: String(server.description || '').slice(0, 220),

@@ -9,7 +9,7 @@ export function Registry({ query, connect, connected }) {
     start(row.url)
     fail('')
     try {
-      const linked = await call('connectService', { name: row.name, url: row.url, type: 'http' })
+      const linked = await call('connectService', { name: row.name, url: row.url, type: row.type })
       if (linked) connected(linked)
     } catch (e) {
       fail(e.message)

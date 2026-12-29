@@ -18,7 +18,8 @@ import {
 import { call, useLoad, Spinner } from './ui'
 import { rank, builtins } from './palette.mjs'
 import { AppIcon } from './app-icon'
-import { linkedApp, browserApps, publicTools } from '../main/shared/apps.cjs'
+import { appNames, linkedApp, links, browserApps, publicTools } from '../main/shared/apps.cjs'
+import { useConnections } from './services'
 const icons = {
   agent: AtSign,
   chat: MessageSquare,
@@ -67,7 +68,7 @@ export function Palette({
     else choose(row)
   }
   const plugins = useLoad(() => call('plugins', false), [project])
-  const services = useLoad(() => call('connections'), [project])
+  const services = useConnections(project)
   const skills = useLoad(() => call('skills', project), [project])
   const templates = useLoad(() => (noFolder ? [] : call('templates', project)), [project])
   const prompts = useLoad(() => call('prompts'))
@@ -86,18 +87,21 @@ export function Palette({
         description: r.tools.length + ' tools',
       })),
     ...(char === '@'
-      ? Object.entries(services.data?.providers || {})
-          .filter(([name, url]) => !services.data.rows.some((r) => linkedApp(r, name, url)))
-          .map(([name]) => ({
+      ? (services.data && query ? appNames : Object.keys(services.data?.providers || {}))
+          .filter((name) => !query || name.toLowerCase().includes(query.toLowerCase()))
+          .filter((name) => !services.data.rows.some((r) => linkedApp(r, name)))
+          .map((name) => ({
             kind: 'app',
             id: name,
             provider: name,
             name,
-            description: Object.hasOwn(publicTools, name)
-              ? 'Connect without sign-in'
-              : browserApps[name]
-                ? 'Connect in Chrome'
-                : 'Connect in Safari',
+            description: !links[name]
+              ? 'Review setup'
+              : Object.hasOwn(publicTools, name)
+                ? 'Connect without sign-in'
+                : browserApps[name]
+                  ? 'Connect in Chrome'
+                  : 'Connect in Safari',
           }))
       : []),
     ...(plugins.data || []).map((p) => ({

@@ -18,6 +18,8 @@ import firecrawl from '../assets/apps/firecrawl.svg'
 import parallel from '../assets/apps/parallel.svg'
 import tavily from '../assets/apps/tavily.svg'
 import tinyfish from '../assets/apps/tinyfish.svg'
+import artwork from '../assets/connector-art.json'
+import { presets } from '../main/shared/apps.cjs'
 
 export const logos = {
   Airtable: airtable,
@@ -44,7 +46,11 @@ export const logos = {
 
 // Only bundled artwork is eligible. A custom connection can have any display name.
 export function AppIcon({ app, tile = false }) {
-  const logo = Object.hasOwn(logos, app.provider) && logos[app.provider]
+  const entry =
+    Object.hasOwn(presets, app.provider) && artwork[app.provider.toLowerCase().replace(/[._ &]+/g, '-')]
+  const logo = Object.hasOwn(logos, app.provider)
+    ? logos[app.provider]
+    : entry?.file && './connectors/' + entry.file
   return <BrandIcon logo={logo} name={app.name} tile={tile} />
 }
 

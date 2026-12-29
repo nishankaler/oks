@@ -1,3 +1,5 @@
+import { publicApp } from '../main/shared/apps.cjs'
+
 // A card can offer several ways to use one plugin. A name match only groups
 // display choices. Actions always use their original connection, provider or
 // listing ID, including when two publishers use the same name.
@@ -36,6 +38,11 @@ export function pluginLibrary({ data, installed, plugins, services, builtins }, 
     const connection = rows.find((r) => r.app === name)
     if (connection) used.add(connection.id)
     add('app:' + name, name, { provider: { name, url }, connection }, true)
+  }
+  for (const [name, preset] of Object.entries(services.presets || {})) {
+    const connection = rows.find((r) => r.app === name)
+    if (connection) used.add(connection.id)
+    add('app:' + name, name, { provider: { name, url: preset.url, preset }, connection }, true)
   }
   for (const account of accountApps) {
     const connection = account.connected && rows.find((r) => r.id === (account.connectionId || account.id))
@@ -77,6 +84,7 @@ export function pluginLibrary({ data, installed, plugins, services, builtins }, 
     card.title = key(name)
     card.text = searchable([
       name,
+      card.provider?.preset?.detail,
       tool?.description,
       plugin?.summary,
       plugin?.category,
@@ -89,8 +97,10 @@ export function pluginLibrary({ data, installed, plugins, services, builtins }, 
       ...saved.flatMap((p) => [p.name, p.description, ...(instructions.get(p.id) || [])]),
       ...variants.flatMap((v) => [v.name, v.title, v.description, v.category, v.repo]),
     ])
-    // Keep saved connections and imports visible ahead of the bundled guides.
-    if (card.installed) card.priority = plugin?.category && !plugin.provider ? 1 : 0
+    // Imports and user connections should stay ahead of preinstalled apps.
+    if (tool || saved.length || accountConnection || (connection && !publicApp(connection)))
+      card.priority = -1
+    else if (card.installed) card.priority = plugin?.category && !plugin.provider ? 1 : 0
     else card.priority = plugin || card.provider || account?.available ? 2 : 3
   }
   return cards.sort((a, b) => a.priority - b.priority)
@@ -130,6 +140,9 @@ export function filterLibrary(cards, { query, status, source, choices }) {
     const rank = (card) =>
       card.title === term ? 0 : card.title.startsWith(term) ? 1 : card.title.includes(term) ? 2 : 3
     result.sort((a, b) => rank(a) - rank(b))
+  } else if (status === 'apps') {
+    // Keep personal connections handy, then browse the whole app directory alphabetically.
+    result.sort((a, b) => Number(b.priority < 0) - Number(a.priority < 0) || a.name.localeCompare(b.name))
   }
   return result
 }

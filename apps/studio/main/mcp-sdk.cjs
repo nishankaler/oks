@@ -1,5 +1,9 @@
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js')
-const { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/client/streamableHttp.js')
+const {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} = require('@modelcontextprotocol/sdk/client/streamableHttp.js')
+const { SSEClientTransport } = require('@modelcontextprotocol/sdk/client/sse.js')
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js')
 const {
   ToolListChangedNotificationSchema,
@@ -16,5 +20,7 @@ module.exports = {
   ],
   Client,
   StreamableHTTPClientTransport,
+  StreamableHTTPError,
+  SSEClientTransport,
   StdioClientTransport,
 }
