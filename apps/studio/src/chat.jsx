@@ -56,6 +56,7 @@ import { Palette } from './palette'
 import { AppIcon } from './app-icon'
 import { AppLink } from './app-link'
 import { requestedApp } from '../main/shared/apps.cjs'
+import { chatPanels } from '../main/shared/cli-panels.cjs'
 import { ModelIcon } from './model-icon'
 import { trigger, builtins, commands, projectName } from './palette.mjs'
 import {
@@ -809,8 +810,9 @@ export function Chat({
       .catch((e) => notice(e.message))
   const [custom, template] = useState(null)
   useEffect(() => {
-    function show() {
+    function show(event) {
       if (!textarea.current) return
+      if (chatPanels.includes(event.detail)) return modal(event.detail)
       const el = textarea.current
       el.focus()
       popup({ char: '/', start: el.selectionStart, end: el.selectionStart, query: '', global: true })

@@ -1934,6 +1934,19 @@ else {
         connections,
         version: app.getVersion(),
         ask,
+        tools: {
+          knowledge: handlers.knowledge,
+          taskBoard: handlers.taskBoard,
+          workflows: handlers.workflows,
+          reviewNotes: handlers.reviewNotes,
+          projectTools: handlers.projectTools,
+          codeContext: handlers.codeContext,
+        },
+        panel: (name) => {
+          if (!window || window.isDestroyed()) throw Error('Open the Studio window first.')
+          window.show()
+          window.webContents.send('studio:event', { method: 'panel/open', params: { name } })
+        },
         navigate: (chat) => {
           if (!window || window.isDestroyed()) return
           window.show()

@@ -4,9 +4,28 @@ const { spawn } = require('node:child_process')
 const { redact } = require('./stream.cjs')
 const { randomUUID } = require('node:crypto')
 const valid = (alias) => typeof alias === 'string' && /^[a-zA-Z0-9][\w.-]{0,126}$/.test(alias)
-// Only a fixed socket relay runs on the host. All application data travels over stdin.
+// The saved client and the fixed relay must agree on which Studio profile
+// owns the socket. Only packaged code goes into this command. Requests and
+// all project data travel separately over stdin.
+function relayRequest(resolveSocket) {
+  let body = ''
+  process.stdin.setEncoding('utf8')
+  process.stdin.on('data', (text) => (body += text))
+  process.stdin.on('end', () => {
+    try {
+      const socket = require('node:net').connect(resolveSocket())
+      socket.on('connect', () => socket.write(body))
+      socket.on('error', () => (process.exitCode = 1))
+      socket.pipe(process.stdout)
+    } catch (error) {
+      process.stdout.write(JSON.stringify({ error: error.message }))
+    }
+  })
+}
+const { studioSocket } = require('./openkey-cli.cjs')
+const script = '(' + relayRequest.toString() + ')(' + studioSocket.toString() + ')'
 const relay =
-  'PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" node -e \'const s=require("node:net").connect(require("node:os").homedir()+"/Library/Application Support/OpenKey Studio/cli/studio.sock");let b="";process.stdin.setEncoding("utf8");process.stdin.on("data",x=>b+=x);process.stdin.on("end",()=>s.write(b));s.pipe(process.stdout);s.on("end",()=>s.destroy());\''
+  'PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" node -e ' + "'" + script.replaceAll("'", "'\\''") + "'"
 function remote(host, args, signal) {
   if (
     !valid(host) ||

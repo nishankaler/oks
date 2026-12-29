@@ -254,7 +254,36 @@ node main/openkey-cli.cjs export CHAT_ID json
 
 Replace the script path with the saved client path outside this repository. With the app installed, the client opens Studio in the current directory when given no arguments. Use an absolute path or a path starting with ./ to choose a different folder. Runs start in read-only Explore. Add --build after run or continue to request a Build chat with reviewed edits. Studio confirms each run. Disabling Local commands closes the socket. Stop any active reply from Studio.
 
+### Project records and desktop views
+
+Use the ID from `projects` to query a specific folder. Studio asks before sharing content or changing local records. An approved edit still needs the current version or revision where the desktop view requires it. Refresh the list if the record changed. These commands cannot run a task or workflow.
+
+```sh
+node main/openkey-cli.cjs project PROJECT_ID codebase "Where does checkout start?"
+node main/openkey-cli.cjs project PROJECT_ID knowledge wiki
+node main/openkey-cli.cjs project PROJECT_ID tasks create '{"title":"Check checkout totals"}'
+node main/openkey-cli.cjs project PROJECT_ID workflows
+node main/openkey-cli.cjs project PROJECT_ID review-notes
+node main/openkey-cli.cjs project PROJECT_ID tests
+node main/openkey-cli.cjs panel list
+node main/openkey-cli.cjs panel project-defaults
+node main/openkey-cli.cjs action list
+node main/openkey-cli.cjs action settings-window
+```
+
+`panel` uses the current desktop project. Close any open dialog before opening a new one. Processes running as your Mac user can request that Studio open these views while Local commands are enabled. The standalone OpenKey CLI also accepts these examples with `openkey studio` in place of `node main/openkey-cli.cjs`. Run `openkey studio project --help` to see the available actions.
+
+Use `action` for a change to the current desktop window. Studio asks before every action, including opening windows, switching chats, changing display settings, revoking a share and clearing logs. A request returns once dispatched. Check the result in Studio. Open Chat for composer dialogs such as `panel web` or `panel agent`. Editor clients and the HTTP server cannot send these commands.
+
+Paired machines use the same socket discovery as the saved client. If multiple profiles have Local commands enabled on a remote Mac, select one in its environment with `STUDIO_DATA_DIR` or disable Local commands in the other profiles.
+
 ## Profiles
+
+The saved client looks for an enabled Local commands socket in the packaged, development and legacy Studio profiles. If several profiles are available, choose one explicitly. A running client stays on the profile it selected.
+
+```sh
+STUDIO_DATA_DIR="$HOME/Library/Application Support/OpenKey Studio (OpenCode)" node main/openkey-cli.cjs status
+```
 
 This build keeps its own profile in `~/Library/Application Support/OpenKey Studio (OpenCode)`. Development uses `OpenKey Studio Development`. Existing standalone Studio profiles stay separate. Sign in to bring over active purchases. Conversations stored by an older app stay in its original profile.
 

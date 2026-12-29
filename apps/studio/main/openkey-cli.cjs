@@ -1,14 +1,47 @@
 #!/usr/bin/env node
 const net = require('node:net')
+const fs = require('node:fs')
 const path = require('node:path')
 const args = process.argv.slice(2)
 const readline = require('node:readline')
-const folder =
-  process.env.STUDIO_DATA_DIR ||
-  path.join(require('node:os').homedir(), 'Library', 'Application Support', 'OpenKey Studio')
+// This file also runs by itself after Save client. Keep a session bound to
+// one profile, including while a second copy of Studio starts or exits.
+let endpoint
+function studioSocket(optional = false) {
+  // This resolver also runs on a paired Mac inside the fixed socket relay.
+  const fs = require('node:fs')
+  const path = require('node:path')
+  const data = process.env.STUDIO_DATA_DIR
+  const folders = data
+    ? [path.resolve(data)]
+    : ['OpenKey Studio (OpenCode)', 'OpenKey Studio Development', 'OpenKey Studio'].map((name) =>
+        path.join(require('node:os').homedir(), 'Library', 'Application Support', name)
+      )
+  const sockets = folders.flatMap((folder) => {
+    const dir = path.join(folder, 'cli')
+    const file = path.join(dir, 'studio.sock')
+    const info = fs.lstatSync(file, { throwIfNoEntry: false })
+    if (!info) return []
+    const parent = fs.lstatSync(dir)
+    if (
+      !parent.isDirectory() ||
+      parent.uid !== process.getuid() ||
+      parent.mode & 0o077 ||
+      !info.isSocket() ||
+      info.uid !== process.getuid()
+    )
+      throw Error('Use a private Studio command directory and socket owned by your user.')
+    return [file]
+  })
+  if (sockets.length > 1) throw Error('Multiple Studio profiles found. Set STUDIO_DATA_DIR to choose one.')
+  if (!sockets.length && !optional)
+    throw Error('Open Studio and enable Local commands in workspace preferences.')
+  return sockets[0]
+}
 function request(args, signal) {
   return new Promise((resolve, reject) => {
-    const socket = net.createConnection({ path: path.join(folder, 'cli', 'studio.sock'), signal })
+    endpoint ??= studioSocket()
+    const socket = net.createConnection({ path: endpoint, signal })
     let reply = ''
     socket.setEncoding('utf8')
     socket.on('connect', () => socket.write(JSON.stringify(args) + '\n'))
@@ -49,7 +82,8 @@ async function mini(project, model) {
       } catch (e) {
         console.error(e.message)
       }
-    rl.prompt()
+    // The input may have closed while Studio was answering.
+    if (!rl.closed) rl.prompt()
   }
   rl.close()
 }
@@ -354,7 +388,6 @@ async function serve(options) {
 }
 async function main() {
   if (!args.length || (args.length === 1 && /^(?:\.{1,2}(?:\/|$)|\/)/.test(args[0]))) {
-    const fs = require('node:fs')
     const project = fs.realpathSync(args[0] || '.')
     if (!fs.statSync(project).isDirectory()) throw Error('Choose a project directory.')
     require('node:child_process').execFileSync('/usr/bin/open', [
@@ -373,6 +406,9 @@ async function main() {
       [
         'OpenKey Studio · launch in the current directory or pass ./folder',
         'status | projects | models | mcp | sessions [project] | agents project | stats [project] [days]',
+        'panel [list|name] | project id codebase "question" | project id symbols|tests|problems',
+        'action [list|name] · Studio asks before acting on the current desktop window',
+        'project id knowledge|tasks|workflows|review-notes [action [JSON]] · reviewed in Studio',
         'run [--build] project model "prompt" | continue [--build] chat "text" | open chat | stop chat | export chat [json]',
         'serve [port | --stdio | --service] | api [command ...] | mini [project model] | acp [model] | upgrade | uninstall | debug heap-dump',
         'debug config | debug paths | debug logs | reload | auth list | auth login | auth logout | auth switch model',
@@ -382,6 +418,7 @@ async function main() {
         'pair sshAlias | machine [list] | machine add sshAlias | machine update id [alias] | machine remove id | machine exec id projects',
         'machine copy|move local:projectID/path host:projectID/path | machine forward host localPort remotePort | machine forwards | machine unforward id',
         'Enable Local commands in Studio preferences. Studio reviews model requests and transcript exports.',
+        'Set STUDIO_DATA_DIR to the profile folder when more than one copy of Studio is running.',
       ].join('\n  ')
     )
   if (args[0] === 'serve') {
@@ -395,31 +432,24 @@ async function main() {
   }
   if (args[0] === 'mini') return mini(...args.slice(1))
   if (args[0] === 'acp') return acp(args[1])
-  if (args[0] === 'service' && args[1] === 'start') {
-    try {
-      await request(['status'])
-    } catch {
-      require('node:child_process').execFileSync('/usr/bin/open', [
-        '-n',
-        '-g',
-        '-a',
-        'OpenKey Studio',
-        '--args',
-        '--studio-service',
-      ])
-      for (let i = 0; i < 120; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 500))
-        try {
-          await request(['status'])
-          break
-        } catch {}
-      }
+  if (args[0] === 'service' && args[1] === 'start' && !studioSocket(true)) {
+    if (process.env.STUDIO_DATA_DIR) throw Error('Enable Local commands in the selected Studio profile.')
+    require('node:child_process').execFileSync(
+      '/usr/bin/open',
+      ['-n', '-g', '-a', 'OpenKey Studio', '--args', '--studio-service'],
+      { env: { HOME: require('node:os').homedir(), PATH: '/usr/bin:/bin' } }
+    )
+    for (let i = 0; i < 120; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      if (studioSocket(true)) break
     }
   }
   const result = await request(args)
   if (result != null) console.log(typeof result === 'string' ? result : JSON.stringify(result, null, 2))
 }
-main().catch((e) => {
-  console.error(e.message)
-  process.exitCode = 1
-})
+module.exports = { studioSocket }
+if (require.main === module)
+  main().catch((e) => {
+    console.error(e.message)
+    process.exitCode = 1
+  })

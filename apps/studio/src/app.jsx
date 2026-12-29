@@ -84,6 +84,7 @@ import { Chat } from './chat'
 import { Inspector } from './inspector'
 import { blank, timeline } from './timeline.mjs'
 import { folderCommands, projectName } from './palette.mjs'
+import { chatPanels } from '../main/shared/cli-panels.cjs'
 import { modelLabel } from '../main/model-label.cjs'
 import { Dock } from './terminal'
 import './app.css'
@@ -511,6 +512,26 @@ function App() {
   }, [ready, drafts, prefs.restoreDrafts, library, pending])
   const activeView = useRef(current)
   activeView.current = current
+  // The Studio event subscription lives for the window. Use the current
+  // project and preserve an open dialog, including unsaved changes.
+  const openPanel = useRef()
+  openPanel.current = (name) => {
+    if (dialog || org.dialog || document.querySelector('.veil, dialog[open]'))
+      return notice('Close the current dialog before opening ' + name + '.')
+    if (!active && ['organize', 'artifacts', 'cd', 'share', 'move', 'children', 'pop-out', 'unshare'].includes(name))
+      return notice('Choose a desktop conversation first.')
+    if (!folder && (folderCommands.has(name) || name === 'cd'))
+      return notice('Open a project folder to use this command.')
+    if (page !== 'Chat' && (chatPanels.includes(name) || name === 'find' || name === 'diff'))
+      return notice('Open Chat to use this command.')
+    if (chatPanels.includes(name))
+      return window.dispatchEvent(new CustomEvent('commands', { detail: name }))
+    if (name === 'tabs' || name === 'cd') return modal(name)
+    if (name === 'mcp') return go('MCP servers')
+    if (name === 'plugins') return go('Plugins')
+    if (name === 'settings') return go('Settings')
+    return runCommand(name)
+  }
   const destinations = useLoad(
     () => (dialog === 'move' && folder ? call('trees', folder.id).catch(() => []) : []),
     [dialog === 'move', project?.id]
@@ -709,6 +730,7 @@ function App() {
         return setOpenBot(event.params.state === 'closed' ? null : event.params)
       if (event.method === 'chat/new') return showComposer()
       if (event.method === 'settings/open') return go('Settings')
+      if (event.method === 'panel/open') return openPanel.current(event.params.name)
       if (event.method === 'pr/changed') return event.params.message && notice(event.params.message)
       if (['project/changed', 'preview/status', 'preview/browser', 'tasks/changed'].includes(event.method))
         return

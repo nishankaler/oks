@@ -8,8 +8,8 @@ const { totals } = require('./metrics.cjs')
 
 // One request per local socket. Clients never receive encrypted configuration, tool logs or credentials.
 class LocalCommands {
-  constructor({ agent, ask, connections, navigate, version }) {
-    Object.assign(this, { agent, ask, connections, navigate, version })
+  constructor({ agent, ask, connections, navigate, version, tools, panel }) {
+    Object.assign(this, { agent, ask, connections, navigate, version, tools, panel })
     this.folder = path.join(agent.home, 'cli')
     this.socket = path.join(this.folder, 'studio.sock')
     this.clients = new Set()
@@ -90,6 +90,19 @@ class LocalCommands {
     const { agent, ask } = this
     const { library, vault } = agent
     switch (name) {
+      case 'project':
+        return require('./cli-project.cjs').projectCommand(this, id, value, args, live)
+      case 'action':
+        if (value !== undefined) throw Error('Choose one desktop command from action list.')
+        return require('./cli-project.cjs').desktopAction(this, id, live)
+      case 'panel': {
+        const { panels } = require('./cli-project.cjs')
+        if (value !== undefined) throw Error('Choose a panel from panel list.')
+        if (!id || id === 'list') return panels
+        if (!panels.includes(id)) throw Error('Choose a panel from panel list.')
+        this.panel(id)
+        return { requested: id }
+      }
       case 'service':
         if (!id || id === 'status') return this.command(['status'])
         return this.manage([name, id, value, ...args])
