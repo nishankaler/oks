@@ -1,6 +1,6 @@
 // Opt-in network smoke test. Use public IANA domain pages in a
 // disposable Chromium profile with no shared state, credentials or agent.
-const { app } = require('electron')
+const { app } = require('./fixtures/electron.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

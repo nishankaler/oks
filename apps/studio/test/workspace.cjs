@@ -1,5 +1,5 @@
 // Exercise the packaged runtime with disposable projects and a loopback-only provider.
-const { app, dialog } = require('electron')
+const { app, dialog } = require('./fixtures/electron.cjs')
 const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')

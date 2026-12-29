@@ -1,5 +1,5 @@
 // Run with Electron, using only a temporary Studio profile and loopback fixtures.
-const { app, BrowserWindow, dialog } = require('electron')
+const { app, BrowserWindow, dialog } = require('./fixtures/electron.cjs')
 const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')

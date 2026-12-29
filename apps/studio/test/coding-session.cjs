@@ -1,6 +1,6 @@
 // A multi-turn session with the real renderer, OpenCode, workspace and HTTP transport.
 // Hold the loopback provider at each step so clicks never depend on the speed of a model.
-const { app, dialog, shell } = require('electron')
+const { app, dialog, shell } = require('./fixtures/electron.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const http = require('node:http')

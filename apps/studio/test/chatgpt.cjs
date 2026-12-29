@@ -1,6 +1,6 @@
 // A fresh Electron profile and a local JSONL fixture exercise the actual composer,
 // account, plugin directory and approval path without logging in or spending usage.
-const { app, dialog, shell, nativeTheme } = require('electron')
+const { app, dialog, shell, nativeTheme } = require('./fixtures/electron.cjs')
 const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')

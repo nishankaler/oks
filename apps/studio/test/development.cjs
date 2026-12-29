@@ -1,5 +1,5 @@
 // Run through the real Electron bridge, PTY and chat loop with a disposable project.
-const { app, BrowserWindow, dialog } = require('electron')
+const { app, BrowserWindow, dialog } = require('./fixtures/electron.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const http = require('node:http')

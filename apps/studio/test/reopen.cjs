@@ -1,5 +1,5 @@
 // Exercise the real renderer against a disposable workspace. No credentials or inference.
-const { app, dialog } = require('electron')
+const { app, dialog } = require('./fixtures/electron.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')

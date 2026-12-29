@@ -1,5 +1,5 @@
 // Run with Electron and an isolated profile. No network, Keychain or browser access.
-const { app, shell, dialog, nativeTheme } = require('electron')
+const { app, shell, dialog, nativeTheme } = require('./fixtures/electron.cjs')
 const { setTimeout: delay } = require('node:timers/promises')
 const hover = require('./fixtures/hover.cjs')
 const assert = require('node:assert/strict')

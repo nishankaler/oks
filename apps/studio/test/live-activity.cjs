@@ -1,5 +1,5 @@
 // Real Electron UI, OpenCode engine and terminal. No account or paid calls.
-const { app, dialog, nativeTheme } = require('electron')
+const { app, dialog, nativeTheme } = require('./fixtures/electron.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

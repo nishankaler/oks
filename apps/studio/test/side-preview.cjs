@@ -1,5 +1,5 @@
 // Test the real app, native guest and renderer together using a disposable profile.
-const { app, BrowserWindow, dialog } = require('electron')
+const { app, BrowserWindow, dialog } = require('./fixtures/electron.cjs')
 const { setTimeout: delay } = require('node:timers/promises')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')

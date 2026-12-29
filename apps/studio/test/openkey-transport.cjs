@@ -1,5 +1,5 @@
 // Exercise Chromium's real API transport against a local, unbilled stream.
-const { app, session } = require('electron')
+const { app, session } = require('./fixtures/electron.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

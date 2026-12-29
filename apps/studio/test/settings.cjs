@@ -1,5 +1,5 @@
 // Exercise real renderer navigation without accessing personal accounts or macOS permissions.
-const { app, dialog, nativeTheme, shell } = require('electron')
+const { app, dialog, nativeTheme, shell } = require('./fixtures/electron.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

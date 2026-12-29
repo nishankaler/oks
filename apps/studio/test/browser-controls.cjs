@@ -1,5 +1,5 @@
 // Exercise real Chromium input using only disposable, loopback fixture pages.
-const { app, BrowserWindow } = require('electron')
+const { app, BrowserWindow } = require('./fixtures/electron.cjs')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
