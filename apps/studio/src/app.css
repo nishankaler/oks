@@ -261,7 +261,8 @@ header.noSide .studioWordmark,
   }
 }
 .traffic svg,
-header > .icon svg {
+header > .icon svg,
+:root[data-fullscreen] .settingsBar > .icon svg {
   width: 18px;
   height: 18px;
 }
@@ -418,9 +419,16 @@ header {
 header.noSide {
   padding-left: 88px;
 }
-:root[data-fullscreen] .traffic,
-:root[data-fullscreen] header.noSide {
-  padding-left: 10px;
+:root[data-fullscreen] :is(.traffic, header.noSide, .settingsBar) {
+  padding-left: 8px;
+}
+/* Bring OpenKey closer without moving the toggle off the toolbar's center line. */
+:root[data-fullscreen] .traffic {
+  height: 44px;
+  padding-top: 8px;
+}
+:root[data-fullscreen] .sidebarBrand {
+  padding-left: 14px;
 }
 header b {
   max-width: 60%;
