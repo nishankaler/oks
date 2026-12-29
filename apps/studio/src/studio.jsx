@@ -714,6 +714,7 @@ export const shortcuts = {
   unread: 'Meta+Shift+BracketRight',
   'previous-unread': 'Meta+Shift+BracketLeft',
   presets: 'Meta+Shift+KeyM',
+  dictation: 'Meta+Shift+KeyD',
   usage: 'Meta+Shift+KeyU',
   close: 'Meta+KeyW',
 }
@@ -721,6 +722,18 @@ export function chord(e) {
   return [e.metaKey && 'Meta', e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.code]
     .filter(Boolean)
     .join('+')
+}
+export function shortcutLabel(binding) {
+  return binding
+    .replace('Meta', '⌘')
+    .replace('Alt', '⌥')
+    .replace('Shift', '⇧')
+    .replace('Ctrl', '⌃')
+    .replace('Key', '')
+    .replace('Arrow', '')
+    .replace('BracketLeft', '[')
+    .replace('BracketRight', ']')
+    .replaceAll('+', ' ')
 }
 const initialPrefs = { restore: true, text: 'system', motion: true }
 export function usePreferences() {
@@ -756,7 +769,7 @@ const workspaceOptions = [
   [
     'autoCompact',
     'Automatic compaction',
-    'Summarize after eight turns with memory enabled. Uses an extra request to the selected model before sending.',
+    'Summarize earlier messages before sending. Requires chat memory and uses one extra model request each time.',
   ],
   [
     'restoreDrafts',
@@ -900,18 +913,7 @@ export function KeyboardShortcuts({ prefs, set, notice }) {
               .toLowerCase()}
           </span>
           <kbd>
-            {listen === k
-              ? 'Press ⌘ or ⌃ with a key'
-              : v
-                  .replace('Meta', '⌘')
-                  .replace('Alt', '⌥')
-                  .replace('Shift', '⇧')
-                  .replace('Ctrl', '⌃')
-                  .replace('Key', '')
-                  .replace('Arrow', '')
-                  .replace('BracketLeft', '[')
-                  .replace('BracketRight', ']')
-                  .replaceAll('+', ' ')}
+            {listen === k ? 'Press ⌘ or ⌃ with a key' : shortcutLabel(v)}
           </kbd>
         </button>
       ))}

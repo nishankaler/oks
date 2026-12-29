@@ -78,6 +78,9 @@ function configuration(origin, token, tools) {
     plugins: [{ package: pathToFileURL(plugin).href, options: { origin, token, tools } }],
     providers,
     model: 'studio-chat/studio-128000',
+    // The Studio queue owns the user's compaction setting. A second summary
+    // here would spend tokens even when the user turned it off.
+    compaction: { auto: false, background: false },
     update: 'disable',
     share: 'disabled',
     automations: false,

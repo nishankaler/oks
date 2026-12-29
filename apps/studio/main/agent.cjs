@@ -333,6 +333,8 @@ class Agent {
       throw Error('Compaction keeps the last two turns. There is no earlier context to summarize.')
     const controller = new AbortController()
     this.consults.set(id, controller)
+    let saved = false
+    if (compact) this.emit({ method: 'studio/compaction', params: { threadId: id, running: true } })
     try {
       const pair = await this.vault.forRequest(model, controller.signal)
       const included = compact ? context.slice(0, -2) : context
@@ -371,17 +373,21 @@ class Agent {
       controller.signal.throwIfAborted()
       if (compact) {
         const current = this.history(id, true)
-        if (
-          this.active.has(id) ||
-          JSON.stringify(current.filter((t) => !t.undone)) !== JSON.stringify(turns)
-        )
+        const visible = current.filter((turn) => !turn.undone)
+        if (this.active.has(id) || JSON.stringify(visible) !== JSON.stringify(turns))
           throw Error('Chat changed. Try again.')
-        current[turns.length - 3].brief = answer.slice(0, 8000)
+        visible.at(-3).brief = answer.slice(0, 8000)
         this.saveHistory(id, current)
+        // A warm OpenCode session still holds the original messages. Restore it
+        // from the summary and the two retained turns on the next request.
+        this.engine.forget(id)
+        saved = true
       }
       return answer
     } finally {
       this.consults.delete(id)
+      if (compact)
+        this.emit({ method: 'studio/compaction', params: { threadId: id, running: false, saved } })
     }
   }
   async send(

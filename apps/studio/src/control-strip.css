@@ -93,3 +93,19 @@
   padding: 0 4px;
   cursor: help;
 }
+@container chat (max-width: 720px) {
+  .controlStrip .stepBudget {
+    order: 1;
+    flex-basis: 100%;
+    padding-inline: 7px;
+  }
+}
+@container chat (max-width: 535px) {
+  .controlStrip .controlLabel {
+    display: none;
+  }
+  .controlStrip button svg {
+    width: 16px;
+    height: 16px;
+  }
+}

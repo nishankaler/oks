@@ -82,15 +82,18 @@
 }
 .toolbar .usageButton {
   anchor-name: --chat-context;
-  color: var(--secondary);
+  border-radius: 50%;
+  color: var(--meter, var(--secondary));
 }
 .toolbar .usageButton svg {
-  width: 17px;
-  height: 17px;
+  width: 16px;
+  height: 16px;
+  stroke-width: 6;
 }
 .usageButton[data-level='quiet'] {
-  color: var(--faint);
+  --meter: var(--faint);
 }
+.usageButton[aria-busy='true'],
 .usageButton[data-level='warning'],
 .contextSummary[data-level='warning'] {
   --meter: light-dark(#ad6300, #f9bd64);
@@ -99,56 +102,108 @@
 .contextSummary[data-level='danger'] {
   --meter: var(--red);
 }
-.usageButton svg,
-.contextSummary strong:not(.grow) {
-  color: var(--meter, currentColor);
-}
 .usageButton:has(+ :popover-open) {
   background: var(--hover);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .usageButton svg circle {
+    transition: stroke-dasharray 160ms ease-out;
+  }
+  .usageButton[aria-busy='true'] svg {
+    animation: spin 900ms linear infinite;
+  }
 }
 #context-window {
   position: fixed;
   position-anchor: --chat-context;
   position-area: top span-left;
   position-try-fallbacks: flip-inline, flip-block;
-  width: min(268px, 90vw);
+  width: min(280px, 90vw);
+  max-height: calc(100vh - 24px);
   margin: 0 0 8px;
   inset: auto;
-  font-size: 13px;
-}
-#context-window button {
-  gap: 8px;
-}
-#context-window button svg {
-  width: 15px;
-  height: 15px;
-  color: var(--secondary);
+  border-radius: 10px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 20px;
+  box-shadow: var(--shade);
 }
 .contextSummary {
   display: grid;
-  gap: 4px;
-  padding: 9px 10px 12px;
-  margin-bottom: 4px;
-  border-bottom: 1px solid var(--border);
-  font-variant-numeric: tabular-nums;
-}
-.contextSummary span,
-.contextSummary small {
+  gap: 12px;
+  padding: 12px 16px;
   color: var(--secondary);
-  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
 }
-.contextSummary progress {
-  width: 100%;
-  height: 6px;
-  margin: 6px 0;
-  appearance: none;
+.contextSummary .row {
+  justify-content: space-between;
 }
-.contextSummary progress::-webkit-progress-bar {
-  border-radius: 4px;
+#context-window .contextStatus {
+  width: auto;
+  padding: 0;
+  gap: 5px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--fg);
+}
+#context-window .contextStatus:is(:hover, :focus-visible) {
+  background: transparent;
+}
+.contextStatus svg {
+  width: 14px;
+  height: 14px;
+  color: var(--faint);
+}
+.contextStatus:is(:hover, :focus-visible) svg {
+  color: var(--fg);
+}
+.contextPercent {
+  color: var(--meter, var(--fg));
+}
+.contextSummary p {
+  font-size: 13px;
+  line-height: 18px;
+}
+.contextBar {
+  position: relative;
+  display: flex;
+  height: 8px;
+  gap: 2px;
+  direction: ltr;
+  margin-bottom: 4px;
+}
+.contextBar span {
+  flex-basis: 0;
   background: var(--border);
-  overflow: hidden;
-}
-.contextSummary progress::-webkit-progress-value {
-  background: var(--meter, var(--secondary));
   border-radius: 4px;
+}
+.contextBar .contextUsed {
+  min-width: 4px;
+  background: var(--meter, var(--fg));
+}
+.contextBar i {
+  position: absolute;
+  inset-block: -4px;
+  width: 2px;
+  transform: translateX(-50%);
+  background: var(--fg);
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px var(--surface);
+}
+.contextActions {
+  display: grid;
+  padding: 6px;
+  gap: 6px;
+  border-top: 1px solid var(--border);
+}
+.contextActions button {
+  font-size: 14px;
+  height: 32px;
+  gap: 8px;
+  padding: 0 10px;
+}
+.contextActions button svg {
+  width: 16px;
+  height: 16px;
 }

@@ -1,5 +1,5 @@
-import { Info, Minimize2, SquarePen } from 'lucide-react'
-import { modelSpecs, specFields, specLine, compactNumber } from '../main/shared/model-specs.cjs'
+import { Info, MessageCirclePlus, Minimize2 } from 'lucide-react'
+import { modelSpecs, specFields, specLine, compactNumber, compactAt } from '../main/shared/model-specs.cjs'
 import './model-specs.css'
 
 export const modelSummary = (model) => specLine(modelSpecs(model))
@@ -43,19 +43,30 @@ function percentage(used, size) {
   return Math.min(100, Math.round(n)) + '%'
 }
 const count = (n) => n.toLocaleString('en-US')
-export function ContextMeter({ model, session, active, running, autoCompact, status, compact, fresh }) {
-  const usage = current(model, session.context)
+const short = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
+export function ContextMeter({ model, session, active, running, prefs, status, compact, fresh }) {
+  const usage = session.compacted ? null : current(model, session.context)
   const size = usage?.size || modelSpecs(model).context
   const share = usage && size ? Math.min(1, usage.used / size) : 0
-  const level = share >= 0.9 ? 'danger' : share >= 0.8 ? 'warning' : share >= 0.5 ? 'normal' : 'quiet'
-  const label =
-    usage && size
-      ? percentage(usage.used, size) + ' context used'
-      : usage
-        ? compactNumber(usage.used) + ' tokens used'
-        : size
-          ? compactNumber(size) + ' context window'
-          : 'Context window'
+  const memoryOff = active ? active.memoryOff : prefs.memoryOff
+  const enabled = !memoryOff && prefs.autoCompact
+  const automatic = enabled && prefs.compactWhen === 'context'
+  const warning = automatic ? (compactAt / 100) * 0.875 : compactAt / 100
+  const level =
+    !automatic && share >= 0.9 ? 'danger' : share >= warning ? 'warning' : share >= 0.5 ? 'normal' : 'quiet'
+  const percent = usage && size ? percentage(usage.used, size) : ''
+  const label = session.compacting
+    ? 'Compacting context'
+    : session.compacted
+      ? 'Context compacted'
+      : percent
+        ? percent + ' context used'
+        : usage
+          ? compactNumber(usage.used) + ' tokens used'
+          : size
+            ? compactNumber(size) + ' context window'
+            : 'Context window'
+  const ready = session.turns - (active?.compactedThrough || 0) >= 3 && !session.compacted
   return (
     <>
       <button
@@ -65,69 +76,105 @@ export function ContextMeter({ model, session, active, running, autoCompact, sta
         title={label}
         popoverTarget="context-window"
         data-level={level}
+        aria-busy={!!session.compacting}
       >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" aria-hidden="true">
-          <circle cx="12" cy="12" r="9" opacity=".24" />
-          {share > 0 && (
-            <circle
-              cx="12"
-              cy="12"
-              r="9"
-              strokeLinecap="round"
-              pathLength="100"
-              strokeDasharray={share * 100 + ' 100'}
-              transform="rotate(-90 12 12)"
-            />
-          )}
+        <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" aria-hidden="true">
+          <circle cx="24" cy="24" r="21" stroke="var(--line)" />
+          <circle
+            cx="24"
+            cy="24"
+            r="21"
+            pathLength="100"
+            strokeDasharray={(session.compacting ? 28 : share * 100) + ' 100'}
+            transform="rotate(-90 24 24)"
+          />
         </svg>
       </button>
       <div id="context-window" className="menu" popover="auto" aria-label="Context window">
         <div className="contextSummary" data-level={level}>
           <div className="row">
-            <strong className="grow">Context window</strong>
-            {usage && size ? <strong>{percentage(usage.used, size)} used</strong> : null}
+            <button
+              className="contextStatus"
+              popoverTarget="context-window"
+              popoverTargetAction="hide"
+              onClick={status}
+              aria-label="Chat status"
+              title="Chat status and exact token counts"
+            >
+              Context <Info />
+            </button>
+            {percent && <span className="contextPercent">{percent} full</span>}
           </div>
-          {usage && size ? (
-            <>
-              <progress max={size} value={Math.min(size, usage.used)} aria-label="Context used" />
-              <span>
-                {count(usage.used)} of {count(size)} tokens
-              </span>
-              <span>
+          {percent ? (
+            <div>
+              <div
+                className="contextBar"
+                role="meter"
+                aria-label="Context used"
+                aria-valuemin={0}
+                aria-valuemax={size}
+                aria-valuenow={Math.min(usage.used, size)}
+                aria-valuetext={count(usage.used) + ' of ' + count(size) + ' tokens'}
+              >
+                {share > 0 && <span className="contextUsed" style={{ flexGrow: share }} />}
+                {share < 1 && <span style={{ flexGrow: 1 - share }} />}
+                <i style={{ left: compactAt + '%' }} title={compactAt + '% of context'} />
+              </div>
+              <p title={count(usage.used) + ' of ' + count(size) + ' tokens'}>
+                {short.format(usage.used)} of {short.format(size)} tokens
+              </p>
+              <p>
                 {count(Math.max(0, size - usage.used))} remaining{usage.reported ? '' : ' · Estimated'}
-              </span>
-            </>
+              </p>
+            </div>
           ) : (
-            <span>
-              {usage
-                ? count(usage.used) + ' tokens used · Window unknown'
-                : size
-                  ? count(size) + ' tokens · No usage reported yet'
-                  : 'Window size not reported'}
-            </span>
+            <p>
+              {session.compacted
+                ? 'Context compacted. Usage updates with the next request.'
+                : usage
+                  ? count(usage.used) + ' tokens used · Window unknown'
+                  : size
+                    ? short.format(size) + ' tokens · No usage reported yet'
+                    : 'Window size not reported'}
+            </p>
           )}
-          {active && !active.memoryOff && autoCompact && <small>Auto-compact is on</small>}
+          {session.compacting ? (
+            <p role="status">Compacting context…</p>
+          ) : memoryOff ? (
+            <p>Chat memory is off.</p>
+          ) : enabled ? (
+            <p>
+              {automatic
+                ? size
+                  ? 'Context compacts automatically at ' + compactAt + '%.'
+                  : 'Auto-compact needs a known window size.'
+                : 'Context compacts after 8 turns.'}
+            </p>
+          ) : share >= compactAt / 100 ? (
+            <p>{ready ? 'Compact or start a new chat to make room.' : 'Start a new chat to make room.'}</p>
+          ) : null}
         </div>
-        <button popoverTarget="context-window" popoverTargetAction="hide" onClick={status}>
-          <Info />
-          Chat status
-        </button>
-        {active && model && !active.memoryOff && (
-          <button
-            disabled={running}
-            popoverTarget="context-window"
-            popoverTargetAction="hide"
-            onClick={compact}
-          >
-            <Minimize2 />
-            Compact conversation
-          </button>
-        )}
         {active && (
-          <button popoverTarget="context-window" popoverTargetAction="hide" onClick={fresh}>
-            <SquarePen />
-            New chat
-          </button>
+          <div className="contextActions">
+            {model && !active.memoryOff && (
+              <button
+                disabled={running || session.compacting || !ready}
+                title={
+                  !ready ? 'Keep the last two turns. Earlier messages are needed to compact.' : undefined
+                }
+                popoverTarget="context-window"
+                popoverTargetAction="hide"
+                onClick={compact}
+              >
+                <Minimize2 />
+                Compact now
+              </button>
+            )}
+            <button popoverTarget="context-window" popoverTargetAction="hide" onClick={fresh}>
+              <MessageCirclePlus />
+              New chat
+            </button>
+          </div>
         )}
       </div>
     </>

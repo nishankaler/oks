@@ -132,10 +132,12 @@ export function ControlStrip({
         {builtins.map((item) => {
           const selected = tags.some((t) => t.kind === 'builtin' && t.id === item.id)
           const included = fullAccess || (desktop && item.id === 'browser')
+          const name = item.id === 'computer' ? 'Computer use' : 'Browser'
           return (
             <button
               key={item.id}
               type="button"
+              aria-label={name}
               disabled={included || readOnly}
               title={
                 readOnly
@@ -152,13 +154,19 @@ export function ControlStrip({
               }
             >
               {item.id === 'computer' ? <Monitor /> : <Globe />}
-              {item.id === 'computer' ? 'Computer use' : 'Browser'}
+              <span className="controlLabel">{name}</span>
             </button>
           )
         })}
-        <button type="button" onClick={() => open('plugins')}>
+        <button
+          type="button"
+          aria-label={count ? 'Plugins · ' + count : 'Plugins'}
+          title="Plugins for this message"
+          onClick={() => open('plugins')}
+        >
           <Plug />
-          Plugins{count ? ' · ' + count : ''}
+          <span className="controlLabel">Plugins</span>
+          {count || null}
         </button>
         <button
           type="button"

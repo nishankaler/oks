@@ -104,7 +104,9 @@ function update(session, { id, method, kind, params: p }) {
       return {
         ...session,
         items: p.replace ? rows : items.reduce(upsert, rows),
-        context: p.turns.at(-1)?.context,
+        context: p.turns.findLast((turn) => !turn.local)?.context,
+        compacted: !!p.turns.at(-3)?.brief,
+        turns: p.turns.length,
         total: p.turns.reduce((sum, t) => sum + (t.tokens || 0), 0),
         loaded: true,
         tokens: p.turns.at(-1)?.tokens,
@@ -132,6 +134,8 @@ function update(session, { id, method, kind, params: p }) {
       }
     case 'studio/control':
       return { ...session, controlStop: true }
+    case 'studio/compaction':
+      return { ...session, compacting: p.running, compacted: p.saved || session.compacted }
     case 'studio/progress':
       return { ...session, progress: p.message, step: p.step ?? session.step }
     case 'studio/summary': {
@@ -148,6 +152,7 @@ function update(session, { id, method, kind, params: p }) {
         output: p.output,
         tokens: p.tokens ?? session.tokens,
         context: p.context ?? session.context,
+        compacted: p.context ? false : session.compacted,
       }
     case 'turn/completed': {
       const turn = finished(p.turn)
@@ -157,6 +162,8 @@ function update(session, { id, method, kind, params: p }) {
         busy: false,
         tokens: p.turn.tokens ?? session.tokens,
         context: p.turn.context ?? session.context,
+        compacted: p.turn.context ? false : session.compacted,
+        turns: (session.turns || 0) + 1,
         total: (session.total || 0) + (p.turn.tokens || 0),
         // An aborted or broken stream never commits its partial summary.
         items: items

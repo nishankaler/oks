@@ -821,6 +821,10 @@ function App() {
         )?.[0]
         if (binding && project && (binding !== 'close' || active)) {
           e.preventDefault()
+          if (binding === 'dictation') {
+            if (!e.repeat) window.dispatchEvent(new Event('toggleDictation'))
+            return
+          }
           if (['previousMessage', 'nextMessage', 'previousUser', 'nextUser', 'presets'].includes(binding))
             window.dispatchEvent(new CustomEvent('chatShortcut', { detail: binding }))
           else runCommand(binding)
@@ -932,7 +936,11 @@ function App() {
     setMention(advance ? [] : pinned)
     addRefs([])
     try {
-      const chat = await call('send', { ...options, autoCompact: !!prefs.autoCompact })
+      const chat = await call('send', {
+        ...options,
+        autoCompact: !!prefs.autoCompact,
+        compactWhen: prefs.compactWhen,
+      })
       composerChoices.current.delete(current)
       if (advance && pinned.length) tag(prev => ({...prev, [chat.id]: pinned}))
       // A new chat starts under the project key until the host assigns its ID.

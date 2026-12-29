@@ -10,7 +10,7 @@ import { activityRows, pageStart, progressMessages } from './chat-progress.mjs'
 import { ReviewTextFiles } from './text-files.jsx'
 import { readTextFiles } from './text-files.mjs'
 import { promptFromURL } from '../main/prompt-link.cjs'
-import { ReplyControls } from './reply-controls'
+import { ReplyControls, useReadAloud } from './reply-controls'
 import { markdownEdit, quoteMessage } from './writing.mjs'
 import { markdownProseDirection } from '../main/shared/textDirection.mjs'
 import { cool, warm } from './cold.mjs'
@@ -23,6 +23,7 @@ import Markdown from 'react-markdown'
 import { localAddress } from './preview-url.mjs'
 import gfm from 'remark-gfm'
 import {
+  AudioLines,
   Star,
   Store,
   GitBranch,
@@ -173,6 +174,8 @@ function groupItems(items, enabled) {
 const Message = memo(function Message({
   item,
   command,
+  read,
+  playing,
   detailed,
   thinking,
   activity,
@@ -207,7 +210,9 @@ const Message = memo(function Message({
           >
             {copied ? <Check /> : <Clipboard />}
           </Icon>
-          {!item.live && !interim && <ReplyControls command={command} text={item.text} />}
+          {!item.live && !interim && (
+            <ReplyControls {...{ command, playing }} text={item.text} read={() => read(item.id)} />
+          )}
         </div>
       )
     )
@@ -487,6 +492,7 @@ export function Chat({
   const textarea = useRef(),
     scroll = useRef(),
     stick = useRef(true)
+  const narration = useReadAloud(scroll)
   const [favorites, favorite] = useState(() => JSON.parse(localStorage.getItem('modelFavorites') || '[]'))
   const options = models.toSorted(
     (a, b) => Number(favorites.includes(b.id)) - Number(favorites.includes(a.id))
@@ -497,6 +503,7 @@ export function Chat({
     localStorage.setItem('modelFavorites', JSON.stringify(list))
   }
   const selected = modelId ? models.find((m) => m.id === modelId) : models.find((m) => !m.base)
+  const favoriteModel = favorites.includes(selected?.id)
   const accountModel = selected?.protocol === 'chatgpt'
   const allowedEfforts = accountModel
     ? effortLevels.filter((level) => level === 'default' || selected.efforts?.includes(level))
@@ -609,6 +616,10 @@ export function Chat({
       ),
     [session.items, session.preview?.itemId, first, interim, grouped, updates, summaries, concise]
   )
+  const latestReply = rows.findLast(
+    (row) =>
+      row.type === 'agentMessage' && row.turn?.status === 'completed' && !interim.has(row.id) && row.text
+  )
   const loadingPage = useRef(false)
   useEffect(() => {
     if (!active || running || first < 1 || dialog) return
@@ -719,7 +730,7 @@ export function Chat({
   })
   function stop() {
     textarea.current?.focus()
-    return call('stop', active.id).catch((e) => notice(e.message))
+    return call(session.compacting ? 'cancelConsult' : 'stop', active.id).catch((e) => notice(e.message))
   }
   async function steer() {
     textarea.current?.focus()
@@ -878,7 +889,15 @@ export function Chat({
       linkApp({ name: directApp, request: draft })
       return
     }
-    if (!draft.trim() || !!pending || (!selected && !shell) || historyLoading || changing) return
+    if (
+      !draft.trim() ||
+      pending ||
+      session.compacting ||
+      (!selected && !shell) ||
+      historyLoading ||
+      changing
+    )
+      return
     if (
       shell &&
       (mode === 'read' ||
@@ -1258,6 +1277,8 @@ export function Chat({
         key={item.id}
         item={item}
         detailed={level === 'detailed'}
+        read={narration.read}
+        playing={narration.playing === item.id}
         interim={interim.has(item.id)}
         check={updates && item.check}
         thinking={thinking && item === last ? session : null}
@@ -1404,7 +1425,13 @@ export function Chat({
                 <div className="error">{session.error}</div>
               ))}
             {session.interrupted && <small>Stopped</small>}
-            {running && !request && !thinking && !inline && <Activity session={session} />}
+            {session.compacting ? (
+              <span className="row activity" role="status">
+                <Spinner /> Compacting context…
+              </span>
+            ) : (
+              running && !request && !thinking && !inline && <Activity session={session} />
+            )}
           </div>
         </div>
       )}
@@ -2014,15 +2041,31 @@ export function Chat({
               {!shell && (active || selected) && (
                 <ContextMeter
                   model={selected}
-                  {...{ session, active, running }}
-                  autoCompact={prefs.autoCompact}
+                  {...{ session, active, running, prefs }}
                   status={() => modal('status')}
                   compact={() => modal('compact')}
                   fresh={() => command('new')}
                 />
               )}
+              {!shell && (latestReply || narration.playing) && (
+                <button
+                  type="button"
+                  className="icon readLatest"
+                  aria-pressed={!!narration.playing}
+                  aria-label={narration.playing ? 'Stop reading aloud' : 'Read latest reply'}
+                  title={narration.playing ? 'Stop reading aloud' : 'Read latest reply'}
+                  onClick={narration.playing ? narration.stop : () => narration.read(latestReply.id)}
+                >
+                  {narration.playing ? <Square fill="currentColor" /> : <AudioLines />}
+                </button>
+              )}
               {!shell && !suspended && !dialog && !pending && (
-                <Dictation key={greetingKey} {...{ textarea, setDraft, notice }} />
+                <Dictation
+                  key={greetingKey}
+                  {...{ textarea, setDraft, notice }}
+                  shortcut={prefs.keys?.dictation}
+                  stopReading={narration.stop}
+                />
               )}
               {canSteer && draft.trim() && (
                 <Icon title="Steer current reply" disabled={!!pending || changing} onClick={steer}>
@@ -2038,8 +2081,13 @@ export function Chat({
                   <ListPlus />
                 </Icon>
               )}
-              {running ? (
-                <button className="send" title="Stop" disabled={!active || !!pending} onClick={stop}>
+              {running || session.compacting ? (
+                <button
+                  className="send"
+                  title="Stop"
+                  disabled={!active || (!!pending && !session.compacting)}
+                  onClick={stop}
+                >
                   <Square fill="currentColor" />
                 </button>
               ) : (
@@ -2107,6 +2155,18 @@ export function Chat({
             >
               {effortNames[effort]} Effort
             </Picker>
+            {!shell && selected && (
+              <button
+                type="button"
+                className="favoriteModel"
+                title={favoriteModel ? 'Remove model from favorites' : 'Favorite this model'}
+                aria-label="Favorite this model"
+                aria-pressed={favoriteModel}
+                onClick={() => toggleFavorite(selected.id)}
+              >
+                <Star fill={favoriteModel ? 'currentColor' : 'none'} />
+              </button>
+            )}
             {branch && (
               <button title="Choose branch" className="branchName" onClick={() => command('branch')}>
                 <GitBranch />

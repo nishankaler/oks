@@ -32,6 +32,7 @@ import { Appearance } from './appearance'
 import { Keys, openOnWeb } from './keys'
 import { ModelIcon } from './model-icon'
 import { modelLabel } from '../main/model-label.cjs'
+import { compactAt } from '../main/shared/model-specs.cjs'
 import { projectName } from './palette.mjs'
 import { ControlStatus } from './services'
 import {
@@ -39,6 +40,8 @@ import {
   KeyboardShortcuts,
   PreferenceSwitch,
   preferenceOptions,
+  shortcutLabel,
+  shortcuts,
   SwitchRow,
   UsagePanel,
   useChatDisplay,
@@ -230,7 +233,7 @@ const groups = [
         title: 'Chats & storage',
         description: 'Manage chat history and drafts stored on this Mac.',
         topics: ['Archived chats', 'Import T3 Conversations', 'Chat transcripts'],
-        keywords: 'data privacy memory archive',
+        keywords: 'data privacy memory archive context window threshold tokens',
         toggles: ['restoreDrafts', 'autoCompact'],
       },
     ],
@@ -573,7 +576,9 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
       </label>
       <h3>Dictation</h3>
       <p>
-        The chat microphone transcribes on this Mac using an installed dictation language on macOS 26 or
+        Click the microphone or press{' '}
+        <kbd>{shortcutLabel(prefs.keys?.dictation || shortcuts.dictation)}</kbd> to dictate on this Mac.
+        Press again to insert, or Escape to cancel. Requires an installed dictation language on macOS 26 or
         later. Use /dictate to record with a provider below.
       </p>
       {providers.length ? (
@@ -921,6 +926,19 @@ function SettingsContent({
           </div>
           {toggle('restoreDrafts')}
           {toggle('autoCompact')}
+          {prefs.autoCompact && (
+            <Choice
+              {...options}
+              name="compactWhen"
+              label="Compact when"
+              hint={
+                prefs.compactWhen === 'context'
+                  ? 'Uses the last measured request for the selected model. Skips unknown windows and keeps the last two turns.'
+                  : 'Keep the last two turns and summarize the rest.'
+              }
+              choices={{ turns: 'After 8 turns', context: 'At ' + compactAt + '% of context' }}
+            />
+          )}
         </>
       )
     case 'about':

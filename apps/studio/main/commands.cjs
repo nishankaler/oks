@@ -100,6 +100,7 @@ async function command({ library, agent, queue, dir, ask, directory, reset }, na
     }
     case 'trim':
       chat.compactedThrough = Math.max(0, agent.history(id).length - 2)
+      agent.engine.forget(id)
       message = 'Only the last two turns will be included in the next request. Your transcript is intact.'
       break
     case 'memories':

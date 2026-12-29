@@ -1,5 +1,17 @@
 const { randomUUID } = require('node:crypto')
 const { redact } = require('./stream.cjs')
+const { compactAt, modelSpecs } = require('./shared/model-specs.cjs')
+
+function shouldCompact(agent, options, turns) {
+  if (options.compactWhen !== 'context') return turns.length >= 8
+  if (turns.length < 3) return false
+  const usage = turns.findLast((turn) => !turn.local)?.context
+  if (!usage || usage.model !== options.model) return false
+  // A saved request may predate the locally synced window size shown by the meter.
+  const size =
+    usage.size || modelSpecs(agent.vault.list().find((model) => model.id === options.model)).context
+  return !!size && usage.used / size >= compactAt / 100
+}
 
 // Queue only explicit submissions, in memory. A stop or failure always pauses delivery.
 class Queue {
@@ -49,7 +61,8 @@ class Queue {
       const chat = this.agent.library.chat(options.id)
       if (!chat.memoryOff) {
         const turns = this.agent.history(options.id).slice(chat.compactedThrough || 0)
-        if (turns.length - turns.findLastIndex((t) => t.brief) - 1 >= 8)
+        const recent = turns.slice(turns.findLastIndex((turn) => turn.brief) + 1)
+        if (shouldCompact(this.agent, options, recent))
           await this.agent.consult(options.id, options.model, 'compact')
       }
     }

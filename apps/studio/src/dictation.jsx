@@ -1,6 +1,7 @@
 import { Check, Mic, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { call, Icon, Spinner } from './ui'
+import { shortcutLabel, shortcuts } from './studio'
 import './dictation.css'
 
 // Grant microphone access only while opening the stream. Closing a chat, including
@@ -18,9 +19,18 @@ export function useRecording(transcribe, insert, fail) {
     current.current = null
     set('')
   }
-  useEffect(() => cancel, [])
+  useEffect(() => {
+    const lock = () => {
+      if (document.documentElement.hasAttribute('data-screen-locked')) cancel()
+    }
+    document.addEventListener('studio:lockchange', lock)
+    return () => {
+      document.removeEventListener('studio:lockchange', lock)
+      cancel()
+    }
+  }, [])
   async function capture() {
-    if (current.current) return
+    if (current.current || document.documentElement.hasAttribute('data-screen-locked')) return
     const take = {}
     current.current = take
     set('Starting')
@@ -106,7 +116,7 @@ function Levels({ stream }) {
   )
 }
 
-export function Dictation({ textarea, setDraft, notice }) {
+export function Dictation({ textarea, setDraft, notice, shortcut = shortcuts.dictation, stopReading }) {
   const recording = useRecording(
     localTranscript,
     (text) => {
@@ -124,9 +134,16 @@ export function Dictation({ textarea, setDraft, notice }) {
     (error) => notice(error.message)
   )
   const active = recording.phase === 'Recording'
+  function toggle() {
+    if (active) return recording.stop()
+    if (recording.phase) return
+    stopReading()
+    textarea.current?.focus()
+    recording.capture()
+  }
   useEffect(() => {
-    if (!recording.phase) return
     const onKey = (event) => {
+      if (!recording.phase || event.isComposing) return
       if (event.key === 'Enter' && event.target === textarea.current && !event.shiftKey) {
         event.preventDefault()
         event.stopImmediatePropagation()
@@ -138,14 +155,25 @@ export function Dictation({ textarea, setDraft, notice }) {
       event.stopImmediatePropagation()
       recording.cancel()
     }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
+    window.addEventListener('toggleDictation', toggle)
+    if (recording.phase) window.addEventListener('keydown', onKey, true)
+    return () => {
+      window.removeEventListener('toggleDictation', toggle)
+      window.removeEventListener('keydown', onKey, true)
+    }
   }, [recording.phase])
   if (!recording.phase)
     return (
-      <Icon title="Dictate" onClick={recording.capture}>
+      <button
+        type="button"
+        className="icon dictate"
+        aria-label="Dictate"
+        aria-keyshortcuts={shortcut.replace('Ctrl', 'Control').replace('Key', '')}
+        title={'Dictate (' + shortcutLabel(shortcut) + ')'}
+        onClick={toggle}
+      >
         <Mic />
-      </Icon>
+      </button>
     )
   return (
     <div className="row voiceDraft" aria-label="Dictation" role="group">

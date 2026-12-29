@@ -3,6 +3,7 @@
 const reference = require('./model-reference.json')
 const catalog = require('./openkey-model-limits.json')
 const facts = require('./model-facts.json')
+const compactAt = 80
 const modes = new Set(['text', 'image', 'audio', 'video', 'pdf', 'embedding', 'file', 'speech'])
 const options = new Set([
   'temperature',
@@ -306,4 +307,4 @@ function usageContext(model, usage) {
   const size = reported || modelSpecs(model).context
   return { model: model.id, used, ...(size ? { size } : {}), reported: !!reported }
 }
-module.exports = { declaredSpecs, modelSpecs, specFields, specLine, compactNumber, usageContext }
+module.exports = { declaredSpecs, modelSpecs, specFields, specLine, compactNumber, usageContext, compactAt }

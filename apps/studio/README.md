@@ -51,7 +51,7 @@ The inbox groups running work, approvals and unread replies. Use `/closed` and `
 
 **Review.** In Changes, choose All changes, Staged or Unstaged. Expand individual patches or all patches in lists of up to 24 files. In a focused patch, J and K step through hunks, [ and ] move between files, V changes view, F toggles the expanded panel and R toggles review status. Use U and D to scroll half a page. `/editor` opens the inspected text file with the Mac’s default text editor.
 
-**Model controls.** `/presets` stores nine model and effort combinations. Recall them with ⌥⌘1–9. `/speed` offers an opt-in priority tier for OpenKey and compatible direct Chat Completions and Responses APIs. It can cost more. `/usage` shows reported tokens, actions, failures and durations from saved turns. Counts are not a billing statement. Automatic compaction is off by default. Enabling it adds a summarization request after eight remembered turns before the next message. `/auto` can preapprove direct edits for the next reply. Commands and external tools still prompt.
+**Model controls.** Star the selected model beside Effort to move it to the top of the picker. F2 cycles through your favorites. `/presets` stores nine model and effort combinations. Recall them with ⌥⌘1–9. `/speed` offers an opt-in priority tier for OpenKey and compatible direct Chat Completions and Responses APIs. It can cost more. `/usage` shows reported tokens, actions, failures and durations from saved turns. Counts are not a billing statement. `/auto` can preapprove direct edits for the next reply. Commands and external tools still prompt.
 
 **Delivery.** Ask for a text artifact or bundle a project folder. Use `/artifacts` to inspect source, save files in a fresh folder, share a version locally or remove it. The agent can list, read and update bundles. Updates create new versions. The limit is 32 UTF-8 files and 512 KB. Links display source as plain text on this Mac for one hour. Removing a version revokes its link. File contents remain inert in Studio. Check generated code before running it. `/share` creates a text-only snapshot accessible to anyone on this Mac who has the link. Links expire after one hour, on `/unshare`, on removal or when Studio quits. They are served on loopback only. `/diagnostics` saves and opens JSON captures containing event types, timestamps and counts.
 
@@ -77,7 +77,9 @@ Choose **Buy** to allocate existing wallet credit to a new prepaid model key wit
 
 ## Voice drafts
 
-Select the microphone beside Send, speak for up to three minutes, then select the checkmark to insert the transcript at the cursor. Escape or **Cancel dictation** discards the recording. Review the draft before sending. The microphone uses the installed macOS 26 dictation language on this Mac. Audio stays in memory and is discarded after transcription.
+Select the microphone beside Send or press ⇧⌘D to dictate for up to three minutes. Use the checkmark, Enter or the same shortcut to insert the transcript at the cursor. Remap it under **Settings → Keyboard shortcuts → Dictation**. Escape, **Cancel dictation** or locking the Mac discards the recording. Review the draft before sending. The microphone uses the installed macOS 26 dictation language on this Mac. Audio stays in memory and is discarded after transcription.
+
+The waveform button beside the microphone reads the latest reply aloud in your Mac’s voice. Select it again to stop. You can also use the speaker under an individual reply. Starting dictation stops playback.
 
 To use a provider instead, configure a transcription model in **Settings → Chat & voice** and use `/dictate`. Studio asks before sending the recording. This option also works on earlier macOS versions.
 
@@ -114,7 +116,9 @@ Choose **Settings → Account → Sign in with ChatGPT**. Finish in your browser
 
 Look under a model name in the picker, in **Settings → Model providers** or in the marketplace. Select **More info** for exact token counts, published total and active parameters, input and output formats, and supported settings. **More sorts** compares window size, parameters or output limit. **Filters** accepts minimum context and output in tokens and minimum total parameters in billions.
 
-The ring beside the microphone shows how much of the model’s context window the last request used. Select it for exact token counts, **Chat status**, **Compact conversation** and **New chat**. It compares the latest request’s token count with the reported window or, when labeled as an estimate, the listed model capacity. A multi-step turn may resend history, so its total usage can exceed a single window. Chat status keeps those counts separate.
+Select the ring beside the voice controls to see the percentage of context used, tokens remaining, the 80% marker, **Compact now** and **New chat**. Select **Context** to open Chat status and see exact counts. It compares the latest request’s token count with the reported window or, when labeled as an estimate, the listed model capacity. A multi-step turn may resend history, so its total usage can exceed a single window. Chat status keeps those counts separate.
+
+In **Settings → Chats & storage**, enable **Automatic compaction** to summarize after eight turns or at 80% of the model’s context. Automatic compaction is off by default. Each summary uses one extra model request before you send the next message, keeps the two most recent turns and preserves the transcript on your Mac. The 80% option needs a measured request for the selected model and a known window size. Both modes need chat memory and at least three turns.
 
 Studio prefers numeric metadata from the selected service. It also uses published model cards, sizes in model IDs and an offline [Models.dev](https://models.dev/) reference under the [MIT license](main/shared/models-dev-LICENSE.txt). Availability, request limits and settings may vary by route or plan. A range from other providers is for comparison only. Undisclosed values read **Not reported**. Listing a setting means the model advertises it. Studio exposes a subset of settings in the composer.
 

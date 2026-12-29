@@ -1,3 +1,19 @@
+.toolbar .dictate,
+.toolbar .readLatest {
+  border-radius: 50%;
+}
+.toolbar .icon:is(.dictate, .readLatest) svg {
+  width: 17px;
+  height: 17px;
+}
+.toolbar .readLatest[aria-pressed='true'] {
+  background: var(--fg);
+  color: var(--composer-bg);
+}
+.toolbar .readLatest[aria-pressed='true'] svg {
+  width: 12px;
+  height: 12px;
+}
 .voiceDraft {
   flex: none;
   gap: 4px;
@@ -28,6 +44,7 @@
   width: 16px;
   height: 16px;
 }
+.toolbar:has(.voiceDraft) .readLatest,
 .toolbar:has(.voiceDraft) [title='Send message'],
 .toolbar:has(.voiceDraft) [title='Steer current reply'],
 .toolbar:has(.voiceDraft) [title='Queue message'] {
