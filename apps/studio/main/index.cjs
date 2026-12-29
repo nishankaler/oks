@@ -39,6 +39,9 @@ const {
 
 const { Vault } = require('./openkey.cjs')
 const { AccountSync, SessionStore } = require('./account-sync.cjs')
+const claude = new (require('./claude-account.cjs').ClaudeAccount)({
+  emit: (params) => broadcast({ method: 'claude/status', params }),
+})
 let accountSync, chatgpt, chatgptApps, appDirectoryRequest, appDirectoryError
 async function refreshChatGPTApps() {
   if (!chatgpt?.account) return []
@@ -1104,6 +1107,29 @@ const handlers = {
     }
     return chatgpt.status()
   },
+  claudeStatus: () => claude.status(),
+  connectClaude() {
+    const owner = window
+    return claude.connect(() => {
+      if (!owner || owner.isDestroyed()) return
+      if (owner.isMinimized()) owner.restore()
+      owner.show()
+      owner.focus()
+    })
+  },
+  cancelClaude: () => claude.cancel(),
+  async disconnectClaude() {
+    if (agent.active.size) throw Error('Finish active chats before signing out.')
+    if (
+      await ask(
+        'Sign out of Claude Code?',
+        'Studio shares this sign-in with Claude Code in your terminal. Signing out here signs you out there too.',
+        'Sign out'
+      )
+    )
+      return claude.disconnect()
+    return claude.status()
+  },
   accountStatus: () => accountSync.status(),
   paygBalance: (id) => vault.balance(id),
   async marketplace(model) {
@@ -2168,6 +2194,7 @@ else {
     running.clear()
     applySleepPolicy()
     chatgpt?.shutdown()
+    claude.cancel()
     for (const id of agent?.active.keys() || []) agent.stop(id)
     for (const c of agent?.consults.values() || []) c.abort()
     extra?.shutdown()

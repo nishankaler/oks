@@ -13,6 +13,7 @@ import {
 import { MembershipBadge } from './membership-badge'
 import './account.css'
 import { ChatGPTPanel } from './chatgpt-account'
+import { ClaudePanel } from './claude-account'
 import { ModelIcon } from './model-icon'
 import { call, Icon, Modal, Link, Spinner } from './ui'
 import { modelLabel } from '../main/model-label.cjs'
@@ -248,7 +249,7 @@ function PrepaidBalance({ models, useAccountModel, notice, sync, syncing }) {
   )
 }
 
-export function Keys({ keys: models, updateKeys, addKey, notice, browse, useAccountModel }) {
+export function Keys({ keys: models, updateKeys, addKey, notice, browse, useAccountModel, modal, project }) {
   const [unlocking, setUnlocking] = useState(null)
   async function unlock(id) {
     if (unlocking) return
@@ -274,6 +275,7 @@ export function Keys({ keys: models, updateKeys, addKey, notice, browse, useAcco
   return (
     <>
       <ChatGPTPanel onChoose={useAccountModel} />
+      <ClaudePanel ready={!!project && !project.noFolder} onChoose={() => modal('claude')} />
       <h3>Details</h3>
       <div className="row entry syncRow">
         <div className="grow">
