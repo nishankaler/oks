@@ -102,6 +102,10 @@ export function Compare({ models, preferred, project, initial, update, close, li
   )
   const [busy, setBusy] = useState(false),
     [error, fail] = useState('')
+  const first = models.length > 1 && ids[0]
+  useEffect(() => {
+    if (first) call('prepareOpenKey', project.id, first).catch(() => {})
+  }, [project.id, first])
   const rows = library.chats.filter((c) => c.comparison?.batch && !c.archived)
   const batches = [
     ...new Set(
