@@ -294,9 +294,18 @@
 .studio-options {
   display: flex;
   flex: none;
+  align-items: center;
+  flex-wrap: wrap;
   margin: 7px auto auto;
   width: min(760px, calc(100% - 70px));
   gap: 4px;
+}
+
+.studio-options [role='status'] {
+  margin-inline-start: auto;
+  padding-inline: 9px;
+  color: var(--studio-secondary);
+  font: 400 12.5px/1.4 var(--studio-font);
 }
 
 .studio-options button {

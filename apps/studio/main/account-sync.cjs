@@ -144,10 +144,15 @@ class AccountSync {
   marketplace(model) {
     return marketplace(model, this.rateToken, this.catalog.signal)
   }
-  async purchase({ modelId, amountCents, lastSync }, ask) {
+  async purchase({ modelId, amountCents, lastSync, payAsYouGo = false, slippageBps }, ask) {
     if (this.busy || !this.canApply()) throw Error('Finish active chats or sync first.')
     if (typeof modelId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,199}$/.test(modelId))
       throw Error('Choose a marketplace model.')
+    if (
+      typeof payAsYouGo !== 'boolean' ||
+      (payAsYouGo ? ![0, 500, 1000, 2000].includes(slippageBps) : slippageBps !== undefined)
+    )
+      throw Error('Choose a valid key type and price tolerance.')
     const token = this.walletToken
     const profile = this.profile
     if (!token || !profile?.policyVersion || !this.store.exists())
@@ -164,8 +169,17 @@ class AccountSync {
     this.purchasing = true
     try {
       const approved = await ask(
-        'Buy ' + usd(amountCents) + ' of credit for ' + modelId + '?',
-        'This creates a new prepaid key. Your OpenKey wallet will go from ' +
+        payAsYouGo
+          ? 'Buy ' + usd(amountCents) + ' of OpenKey™ credit?'
+          : 'Buy ' + usd(amountCents) + ' of credit for ' + modelId + '?',
+        (payAsYouGo
+          ? 'One balance for eligible models, starting with ' +
+            modelId +
+            '. Each model’s price limit is set at first use with ' +
+            slippageBps / 100 +
+            '% tolerance. '
+          : 'This creates a new prepaid key. ') +
+          'Your OpenKey wallet will go from ' +
           usd(profile.walletCents) +
           ' to ' +
           usd(profile.walletCents - amountCents) +
@@ -179,6 +193,7 @@ class AccountSync {
         requestId,
         modelId,
         amountCents,
+        ...(payAsYouGo ? { payAsYouGo, slippageBps } : {}),
         acceptedTermsVersion: profile.policyVersion,
       })
       // Key issuance can finish after the wallet is debited. Only poll reads.

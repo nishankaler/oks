@@ -11,10 +11,12 @@ const { asStream } = require('./protocols.cjs')
 
 function catalog(models) {
   const rows = models.list().filter((row) => /^(key|cli)-/.test(row.id) && !row.needsSync)
+  const counts = new Map()
+  for (const row of rows) counts.set(row.model, (counts.get(row.model) || 0) + 1)
   return rows.flatMap((row) => {
     const spec = modelSpecs(row)
     if (spec.type !== 'Text' || (spec.outputs.length && !spec.outputs.includes('text'))) return []
-    const duplicate = rows.some((other) => other !== row && other.model === row.model)
+    const duplicate = counts.get(row.model) > 1
     const name = modelLabel(row.model) + (duplicate ? ' · ' + row.label : '')
     return [
       {
@@ -32,10 +34,13 @@ function catalog(models) {
 // resolves the selected saved row and sends its key to the fixed OpenKey origin.
 async function openBotModels(models) {
   const token = randomBytes(32).toString('base64url')
+  // The provider catalog changes on sync. Resolve the selected credential
+  // live at dispatch, without rebuilding every model and its specs per step.
+  let rows = catalog(models)
+  let ids = new Set(rows.map((row) => row.id))
   const server = createServer(async (req, res) => {
     if (req.headers.origin || req.headers.authorization !== 'Bearer ' + token)
       return res.writeHead(403).end()
-    const rows = catalog(models)
     if (req.url === '/v1/models' && req.method === 'GET') {
       res.setHeader('Content-Type', 'application/json')
       return res.end(
@@ -49,7 +54,7 @@ async function openBotModels(models) {
     let message = 'Select an available OpenKey model in Studio.'
     try {
       const body = await read(req)
-      if (!rows.some((row) => row.id === body.model) || !Array.isArray(body.messages)) throw Error(message)
+      if (!ids.has(body.model) || !Array.isArray(body.messages)) throw Error(message)
       message = 'Sync or unlock this model in Studio’s OpenKey settings.'
       const pair = await models.forRequest(body.model, signal)
       if (pair.base || !keyPattern.test(pair.key)) throw Error(message)
@@ -85,7 +90,6 @@ async function openBotModels(models) {
     server.listen(0, '127.0.0.1', resolve)
   })
   const baseUrl = 'http://127.0.0.1:' + server.address().port + '/v1'
-  let rows = catalog(models)
   let refresh
   return {
     provider: () =>
@@ -105,6 +109,7 @@ async function openBotModels(models) {
       const next = catalog(models)
       if (JSON.stringify(rows) === JSON.stringify(next)) return
       rows = next
+      ids = new Set(rows.map((row) => row.id))
       await refresh?.()
     },
     close() {

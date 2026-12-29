@@ -1100,6 +1100,7 @@ const handlers = {
     return chatgpt.status()
   },
   accountStatus: () => accountSync.status(),
+  paygBalance: (id) => vault.balance(id),
   async marketplace(model) {
     const data = await accountSync.marketplace(model)
     if (model === undefined && vault.rememberCatalog(data?.models))
@@ -1420,7 +1421,7 @@ const handlers = {
       await tools.context(tags, contextRoot(options.project), options.mode)
     }
     // Wait for a pass already being refreshed on launch, without delaying other models.
-    if (!options.shell && vault.list().some((k) => k.id === options.model && k.needsSync)) {
+    if (!options.shell && vault.needsSync(options.model)) {
       if (accountSync.pending) await accountSync.pending.catch(() => {})
       else if (!accountSync.needsSignIn && !accountSync.busy && !agent.active.size && !agent.consults.size)
         await accountSync.sync().catch(() => {})
@@ -1966,6 +1967,12 @@ else {
       if (process.platform === 'darwin') app.dock.setIcon(path.join(__dirname, '../build/icon.png'))
       for (const arg of process.argv.filter((s) => s.startsWith('--project='))) library.open(arg.slice(10))
       library.ensureSelection()
+      // Let local engine startup overlap the first window and account sync.
+      // No prompt, model discovery, key decryption or paid request is needed.
+      if (vault.keys.some((row) => !row.hidden)) {
+        agent.engine.warm(library.project(library.data.current).root).catch(() => {})
+        require('./openkey.cjs').preconnect()
+      }
       extra = desktop({
         parent: () => window,
         signingIn: () => accountSync.busy,

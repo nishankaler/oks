@@ -14,6 +14,8 @@ const errors = {
   denied: 'Wallet access was denied. Check your membership and account status.',
   expired: 'Your session expired. Sign in again.',
   unavailable: 'This model or amount is no longer available.',
+  paused: 'New OpenKey™ purchases are paused. Try again later.',
+  starter: 'No supplier fits this price limit. Choose a different starting model or try again later.',
 }
 
 export function WalletPurchase({ model, account, close, useModel, notice }) {
@@ -22,6 +24,8 @@ export function WalletPurchase({ model, account, close, useModel, notice }) {
   const [result, setResult] = useState(null)
   const [error, setError] = useState('')
   const [amount, edit] = useState(null)
+  const [payAsYouGo, setPayAsYouGo] = useState(false)
+  const [slippageBps, setTolerance] = useState(500)
   const { profile } = account
   const available = profile?.walletCents
   const value = amount ?? (Math.min(2000, available || 2000) / 100).toFixed(2)
@@ -71,6 +75,7 @@ export function WalletPurchase({ model, account, close, useModel, notice }) {
         modelId: model.id,
         amountCents: cents,
         lastSync: account.lastSync,
+        ...(payAsYouGo ? { payAsYouGo, slippageBps } : {}),
       })
       if (errors[purchase.status]) setError(errors[purchase.status])
       else if (purchase.status !== 'cancelled') setResult({ ...purchase, cents })
@@ -110,7 +115,7 @@ export function WalletPurchase({ model, account, close, useModel, notice }) {
         </button>
       </div>
       <p>
-        New prepaid key · Automatic routing
+        {payAsYouGo ? 'OpenKey™ · Starting model' : 'New prepaid key · Automatic routing'}
         <ModelSummary model={model} />
       </p>
       {available != null && (
@@ -128,7 +133,10 @@ export function WalletPurchase({ model, account, close, useModel, notice }) {
                 <CheckCircle2 /> Your key is ready
               </h3>
               <p>
-                {balance(result.cents)} of prepaid credit is available for {name}.
+                {balance(result.cents)}{' '}
+                {payAsYouGo
+                  ? 'is shared across your eligible chat models.'
+                  : 'of prepaid credit is available for ' + name + '.'}
               </p>
               <button className="button primary" onClick={() => useModel(result.key)}>
                 Use in chat
@@ -188,7 +196,48 @@ export function WalletPurchase({ model, account, close, useModel, notice }) {
         </section>
       ) : (
         <>
-          <label htmlFor="walletAmount">Model credit (USD)</label>
+          {model.type === 'Text' && (
+            <div className="walletKeyType">
+              <label className="row">
+                <span className="grow">Key type</span>
+                <select
+                  value={payAsYouGo ? 'payg' : 'fixed'}
+                  onChange={(event) => {
+                    setPayAsYouGo(event.target.value === 'payg')
+                    setError('')
+                  }}
+                >
+                  <option value="fixed">This model only</option>
+                  <option value="payg">OpenKey™</option>
+                </select>
+              </label>
+              {payAsYouGo && (
+                <>
+                  <label className="row">
+                    <span className="grow">Price tolerance</span>
+                    <select
+                      value={slippageBps}
+                      onChange={(event) => {
+                        setTolerance(Number(event.target.value))
+                        setError('')
+                      }}
+                    >
+                      {[0, 500, 1000, 2000].map((n) => (
+                        <option key={n} value={n}>
+                          {n / 100}%
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <small>
+                    Eligible models share one balance. Each model’s rates are capped at its first-use prices
+                    plus {slippageBps / 100}%.
+                  </small>
+                </>
+              )}
+            </div>
+          )}
+          <label htmlFor="walletAmount">{payAsYouGo ? 'Shared credit (USD)' : 'Model credit (USD)'}</label>
           <div className="row walletAmount">
             <span>$</span>
             <input

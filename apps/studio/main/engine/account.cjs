@@ -15,22 +15,41 @@ async function controlReply(run, body, res, signal) {
     return { role: 'assistant', content: JSON.stringify(message.tool_calls.map((call) => call.function)) }
   })
   const summary = publicSummary(run)
+  // The OpenKey stream filters split secrets and possible control envelopes.
+  // Forward plain text now, but only translate a complete validated action.
+  const stream = !run.pair.base
+  let sent = ''
+  function publish(content) {
+    if (generation !== run.steering.generation) return
+    if (!res.headersSent)
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
+    const delta = sent ? { content } : { role: 'assistant', content }
+    sent += content
+    res.write('data: ' + JSON.stringify({ choices: [{ index: 0, delta, finish_reason: null }] }) + '\n\n')
+  }
   const text = await complete(
     run.pair,
     {
       model: body.model,
       messages,
+      ...(stream ? { stream: true, stream_options: { include_usage: true } } : {}),
       reasoning_effort: body.reasoning_effort,
       service_tier: body.service_tier,
     },
     signal,
-    undefined,
+    stream ? publish : undefined,
     (value) => {
       run.usage = value
     },
     summary.write
   )
   summary.finish()
+  if (sent) {
+    if (generation !== run.steering.generation) return respond(res, run, {})
+    if (hasStudioAction(text) || !text.startsWith(sent))
+      throw Error('The model returned an invalid control reply. No action was taken.')
+    return respond(res, run, { content: text.slice(sent.length) })
+  }
   if (generation !== run.steering.generation)
     return respond(res, run, { role: 'assistant', content: 'Pending action canceled after your update.' })
   if (!hasStudioAction(text)) return respond(res, run, { role: 'assistant', content: text })
@@ -127,7 +146,7 @@ function respond(res, run, delta) {
     choices: [{ index: 0, delta, finish_reason: delta.tool_calls ? 'tool_calls' : 'stop' }],
     usage: run.usage,
   }
-  res.writeHead(200, { 'content-type': 'text/event-stream' })
+  if (!res.headersSent) res.writeHead(200, { 'content-type': 'text/event-stream' })
   res.end('data: ' + JSON.stringify(data) + '\n\ndata: [DONE]\n\n')
 }
 module.exports = { accountReply, controlReply }

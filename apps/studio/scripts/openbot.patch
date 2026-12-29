@@ -1261,16 +1261,17 @@ index 62778a9..9111391 100644
    edge: "right",
    autoHide: false,
 diff --git a/src/renderer/src/features/agents/WorkspaceAgentSetup.tsx b/src/renderer/src/features/agents/WorkspaceAgentSetup.tsx
-index 810102b..7882b11 100644
+index 810102b..1bc80e9 100644
 --- a/src/renderer/src/features/agents/WorkspaceAgentSetup.tsx
 +++ b/src/renderer/src/features/agents/WorkspaceAgentSetup.tsx
-@@ -1,12 +1,14 @@
+@@ -1,12 +1,15 @@
  import { TEAM_AGENT_CREATE_MODEL_CAPABILITY } from "@openbot/contracts/team-protocol/current";
  import { PROVIDER_ACCOUNTS_CAPABILITY } from "@openbot/contracts/team-protocol/provider-accounts-v1";
 +import { ChevronDown } from "@openbot/ui";
  import { resolveCreationModel } from "@openbot/ui/features/agents/agent-creation-model";
  import {
    FIRST_AGENT_SUGGESTIONS,
++  type FirstAgentDraft,
    type FirstAgentHost,
    FirstAgentSetup,
  } from "@openbot/ui/features/agents/FirstAgentSetup";
@@ -1280,7 +1281,7 @@ index 810102b..7882b11 100644
  import { usePlatform } from "../../platform";
  import { useProviders } from "../../providers";
  import { useAuth } from "../account/account-context";
-@@ -81,7 +83,19 @@ export function WorkspaceAgentSetup() {
+@@ -81,7 +84,19 @@ export function WorkspaceAgentSetup() {
      }),
      ({ touched, setup, options, status, development, draft }) => {
        if (touched) return;
@@ -1301,24 +1302,63 @@ index 810102b..7882b11 100644
        if (!resolved) return;
        if (
          draft.provider === resolved.provider &&
-@@ -98,7 +112,8 @@ export function WorkspaceAgentSetup() {
+@@ -98,15 +113,40 @@ export function WorkspaceAgentSetup() {
      },
    );
  
 -  return (
 +  const [option, setOption] = createSignal<"templates" | "appearance" | null>(null);
++  // The saved Studio model can arrive before the local OpenCode provider connects.
++  // Keep a single explicit submission here, before any agent or billed request exists.
++  const [pending, setPending] = createSignal<{ draft: FirstAgentDraft; server: string } | null>(null);
++  const connecting = createMemo(() => {
++    const draft = pending()?.draft ?? agentSetupDraft();
++    if (!studioMember || activeServer()?.kind !== "local" || draft.provider !== "opencode") return false;
++    if (!draft.model?.startsWith("openkey-studio/")) return false;
++    const provider = agentStatus().providers?.find((item) => item.id === "opencode");
++    if (!provider) return true;
++    if (provider.off) return false;
++    if (provider.state === "checking" || provider.state === "not-started") return true;
++    // The list is published separately, after the connection becomes available.
++    return provider.state === "available" && !modelOptions().some(
++      (item) => item.provider === "opencode" && item.listing !== "kept",
++    );
++  });
++  createEffect(
++    () => ({ request: pending(), waiting: connecting(), server: activeServer()?.id }),
++    ({ request, waiting, server }) => {
++      if (!request || (waiting && request.server === server)) return;
++      setPending(null);
++      if (request.server === server) void createAgent(request.draft);
++    },
++  );
 +  const editor = (
      <FirstAgentSetup
        value={agentSetupDraft()}
        host={host()}
-@@ -127,10 +142,36 @@ export function WorkspaceAgentSetup() {
+       suggestions={FIRST_AGENT_SUGGESTIONS}
+       mode={agentList().length === 0 ? "first" : "additional"}
+-      submitting={creatingAgent()}
++      submitting={creatingAgent() || !!pending()}
+       error={agentSetupError()}
+-      modelOptions={createModelSupported() ? modelOptions() : undefined}
++      modelOptions={createModelSupported() && !connecting() ? modelOptions() : undefined}
+       agentStatus={agentStatus()}
+       accountChoice={accountChoice()}
+       accountUsage={accountChoice() ? withHostAccountUsage(auth.accountUsage(), hostAccountLimits()) : undefined}
+@@ -127,10 +167,42 @@ export function WorkspaceAgentSetup() {
            next.providerAccountId !== current.providerAccountId
          )
            setAgentSetupModelTouched(true);
 +        if (next.suggestionId && option() === "templates") setOption(null);
          setAgentSetupDraft(next);
        }}
-       onSubmit={createAgent}
+-      onSubmit={createAgent}
++      onSubmit={(draft) => {
++        const server = activeServer();
++        if (!server || !connecting()) return createAgent(draft);
++        setPending({ draft, server: server.id });
++      }}
        onCancel={agentList().length > 0 ? cancelAgentSetup : undefined}
      />
    );
@@ -1344,6 +1384,8 @@ index 810102b..7882b11 100644
 +        >
 +          Appearance <ChevronDown aria-hidden="true" />
 +        </button>
++        {connecting() && <span role="status">Connecting to OpenKey…</span>}
++        {pending() && <button type="button" onClick={() => setPending(null)}>Cancel</button>}
 +      </div>
 +    </section>
 +  );

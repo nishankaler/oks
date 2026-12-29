@@ -48,10 +48,17 @@ const errors = {
   401: 'Key rejected. Sign in to OpenKey again to refresh your models.',
   402: 'This key is out of credit. Choose another purchased key.',
   403: 'This key cannot access that model.',
+  404: 'This model is no longer available. Sync your OpenKey models or choose another model.',
+  409: 'No provider fits this key’s price limit right now. Choose another model or try again later.',
   429: 'Rate limit reached. Wait before sending another message.',
+  503: 'OpenKey is temporarily unavailable. Try again shortly.',
+  504: 'OpenKey timed out. Check usage before sending another message.',
 }
 function requestError(status) {
-  return Error(errors[status] || 'OpenKey rejected the request. Check model access and quota.')
+  return Object.assign(
+    Error(errors[status] || 'OpenKey rejected the request. Check model access and quota.'),
+    { status }
+  )
 }
 async function request(key, chat, signal, delta, usage, summary, metadata) {
   if (!keyPattern.test(key)) throw Error('OpenKey did not return a complete prepaid key.')
@@ -76,11 +83,15 @@ async function request(key, chat, signal, delta, usage, summary, metadata) {
     } else if (response.ok) body = await response.json()
   } catch {
     signal?.throwIfAborted()
-    throw Error(
-      'Could not reach OpenKey.' +
-        (chat ? ' Submitted messages can still consume quota.' : ' Check your network.')
+    throw Object.assign(
+      Error(
+        'Could not reach OpenKey.' +
+          (chat ? ' Submitted messages can still consume quota.' : ' Check your network.')
+      ),
+      { status: 0 }
     )
   }
+  if (!response.ok) await response.body?.cancel()
   if (!response.ok || !body || body.error) throw requestError(response.status)
   if (chat) {
     const answer = body.choices?.[0]?.message?.content
@@ -132,16 +143,29 @@ class Vault {
     return this.list()
   }
   list() {
+    const allocations = new Map()
+    for (const row of this.keys) {
+      if (!row.hidden && row.payAsYouGo && !allocations.has(row.purchase))
+        allocations.set(row.purchase, row.id)
+    }
     return this.keys
       .filter((k) => !k.hidden)
       .map((row) => ({
         id: row.id,
         model: row.model,
         label: row.label,
-        ...((row.sessionOnly || !row.secret) && !this.credentials.ready(row) ? { needsSync: true } : {}),
+        ...(row.payAsYouGo ? { payAsYouGo: true, allocation: allocations.get(row.purchase) } : {}),
+        ...(this.pending(row) ? { needsSync: true } : {}),
         ...this.specsFor(row),
         ...(this.configured.matches(row, this.keys) ? { configured: true } : {}),
       }))
+  }
+  pending(row) {
+    return (row.sessionOnly || !row.secret) && !this.credentials.ready(row)
+  }
+  needsSync(id) {
+    const selected = this.keys.find((row) => row.id === id && !row.hidden)
+    return !!selected && this.pending(selected)
   }
   rememberCatalog(models) {
     if (!Array.isArray(models)) return false
@@ -203,7 +227,7 @@ class Vault {
     this.configured.remember(row, this.keys)
     return { ...pair, ...this.specsFor(row) }
   }
-  purchase(purchase, key, model) {
+  purchase(purchase, key, model, shared) {
     if (!keyPattern.test(key) || !modelPattern.test(model)) throw Error('Invalid OpenKey purchase.')
     const row = {
       id: 'key-' + randomUUID(),
@@ -211,6 +235,10 @@ class Vault {
       model,
       label: 'OpenKey •••• ' + key.slice(-4),
     }
+    if (shared && shared.purchase === purchase)
+      return shared.sessionOnly
+        ? { ...row, sessionOnly: true, secret: null }
+        : { ...row, secret: shared.secret }
     // A validated purchase can be fetched again using the Keychain session.
     // If this build cannot use Electron's encryption entry, persist only its
     // model metadata. Manual imports still require secure storage.
@@ -224,6 +252,36 @@ class Vault {
       }
     } catch {}
     return { ...row, sessionOnly: true, secret: null }
+  }
+  async balance(id) {
+    const row = this.keys.find((k) => k.id === id && !k.hidden && k.payAsYouGo)
+    if (!row) throw Error('Choose an OpenKey™ shared-balance key.')
+    const { key } = this.read(id)
+    if (!keyPattern.test(key)) throw Error('Sync your OpenKey models first.')
+    const response = await apiFetch(base + '/balance', {
+      headers: { Authorization: 'Bearer ' + key },
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(15000),
+    })
+    if (!response.ok) {
+      await response.body?.cancel()
+      throw requestError(response.status)
+    }
+    const data = await response.json()
+    const total = data?.total_micros
+    const remaining = data?.remaining_micros
+    if (
+      !this.keys.includes(row) ||
+      row.hidden ||
+      data?.currency !== 'USD' ||
+      !Number.isSafeInteger(total) ||
+      !Number.isSafeInteger(remaining) ||
+      remaining < 0 ||
+      remaining > total
+    )
+      throw Error('Refresh this key’s balance.')
+    return { total, remaining }
   }
   async add(raw, label, model) {
     const key = raw.trim()

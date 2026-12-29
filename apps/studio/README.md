@@ -14,7 +14,7 @@ Studio brings the OpenCode engine in this repository to [OpenKey](https://openke
 
 ## Desktop architecture
 
-The React interface and Electron host come from OpenKey Studio. Studio starts the [OpenCode CLI](../../packages/cli) when a project and model are ready in the focused window, using the [session runner](../../packages/core/src/session/runner) from this checkout. OpenCode handles model steps, tools, streaming, steering and interruption. Its native tools read, search and change code and run shell commands. The [Studio bridge](bridge/index.js) adds app connections, desktop actions and project tools to the current session.
+The React interface and Electron host come from OpenKey Studio. With a saved OpenKey model, Studio starts the [OpenCode CLI](../../packages/cli) for your last project while the first window opens. It uses the [session runner](../../packages/core/src/session/runner) from this checkout. OpenCode handles model steps, tools, streaming, steering and interruption. Its native tools read, search and change code and run shell commands. The [Studio bridge](bridge/index.js) adds app connections, desktop actions and project tools to the current session.
 
 The [local gateway](main/engine/gateway.cjs) sends model requests using the account, model and destination selected in Studio. Credentials stay in the desktop host. The engine and gateway listen on loopback ports with separate per-launch credentials. Studio filters the tool list for each turn and presents approvals in the conversation. Only use Full access with projects and tools you trust.
 
@@ -74,6 +74,10 @@ Studio sends chats and inline edits straight to `POST /v1/chat/completions` usin
 Choose **Marketplace** under **Plugins**, or **Get more models** in Settings or the chat model picker. Search, compare supplier rates and performance, or star favorites on this Mac. Choose **Use** to select a connected model in chat.
 
 Choose **Buy** to allocate existing wallet credit to a new prepaid model key with automatic routing. For an existing model, open its details and choose **Buy another key**. The first time, choose **Connect wallet** and allow purchases on openkey.site for the current 30-day session. Return to Studio, choose an amount, review the remaining balance and confirm the purchase on your Mac. Studio syncs the new key automatically. If delivery takes longer, choose **Sync models** before buying again. Standard accounts can spend $5 or more, or their entire remaining balance below $5. Top-ups happen on the web.
+
+For one balance across eligible chat models, choose **OpenKey™** in the purchase dialog. Pick the price tolerance and review it before confirming. OpenKey sets each model’s maximum rates at first use. If no supplier fits those rates, try a different model. **This model only** remains the default.
+
+Choose a model marked **OpenKey™** in chat or select the key in Agents. **Settings → Account → OpenKey models** groups the models by purchase. Choose **Check balance** for the remaining prepaid credit or **Use in chat** to switch models. Balance checks run on demand. A temporary discovery outage keeps your last synced list for the same active purchase. The gateway still checks payment status, limits and revocations on every request.
 
 ## Voice drafts
 

@@ -186,7 +186,7 @@ async function spendWallet(token, order) {
         method: 'POST',
         cache: 'no-store',
         redirect: 'error',
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(order.payAsYouGo ? 60000 : 20000),
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body,
       })
@@ -196,6 +196,8 @@ async function spendWallet(token, order) {
     }
     if (response.ok && result?.checkoutId === 'reload:' + order.requestId) return 'received'
     // A rejection on a retry cannot rule out an earlier successful purchase.
+    if (!attempt && result?.error?.code === 'payg_paused') return 'paused'
+    if (!attempt && result?.error?.code === 'starter_unavailable') return 'starter'
     if (attempt || response.status >= 500 || response.ok) break
     if (response.status === 401) return 'expired'
     if (response.status === 402) return 'balance'
@@ -235,10 +237,11 @@ async function syncPurchases(vault, token, signal, canApply = () => true) {
       p.livemode === true &&
       Number(p.amount_micros) > 0 &&
       Number(p.refunded_micros) === 0 &&
-      (p.model_id === null ||
+      (p.payAsYouGo === true ||
+        p.model_id === null ||
         (typeof p.model_id === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,199}$/.test(p.model_id)))
     )
-      paid.set(p.checkout_id, p.model_id)
+      paid.set(p.checkout_id, p)
   }
   const rows = []
   const temporary = new Map()
@@ -255,7 +258,9 @@ async function syncPurchases(vault, token, signal, canApply = () => true) {
       unavailable++
       continue
     }
-    const model = paid.get(id)
+    const payment = paid.get(id)
+    const payg = payment.payAsYouGo === true
+    const model = payg ? null : payment.model_id
     paid.delete(id)
     // A pass is restricted to this Studio session. Keep the same model IDs
     // when the user renews their login, without replacing a permanent key.
@@ -267,7 +272,7 @@ async function syncPurchases(vault, token, signal, canApply = () => true) {
         ? purchase.access
         : null
     const sessionTag = access && createHash('sha256').update(token).digest('hex')
-    const cached = original.filter((k) => {
+    const matches = (k) => {
       if (
         k.sessionOnly ||
         typeof k.secret !== 'string' ||
@@ -280,7 +285,7 @@ async function syncPurchases(vault, token, signal, canApply = () => true) {
       // An old encrypted session pass may still match its tag after the
       // Keychain item becomes inaccessible. Renew it from the same purchase.
       if (k.purchase === id && k.purchaseTag === purchaseTag(prefix, k)) {
-        if (k.studioSession && access) {
+        if (!payg && k.studioSession && access) {
           try {
             vault.credentials.read(k, vault.storage)
           } catch {
@@ -297,25 +302,40 @@ async function syncPurchases(vault, token, signal, canApply = () => true) {
         // A different locked key must not prevent the rest of the sync.
         return false
       }
-    })
+    }
+    // A PAYG purchase has a changing catalog but only one credential. On
+    // sync, read a single bound copy, even for a key with hundreds of models.
+    const cached = payg ? [] : original.filter(matches)
     if (cached.length) {
       for (const item of cached)
         rows.push({ ...item, purchase: id, purchaseTag: purchaseTag(prefix, item) })
       continue
     }
-    if (!access && purchase.delivery_state !== 'ready') {
+    const saved = payg && original.find(matches)
+    let shared, key
+    if (saved) {
+      try {
+        key = vault.credentials.read(saved, vault.storage)
+        shared = saved
+      } catch {
+        // An inaccessible key can still be renewed from the signed-in purchase.
+      }
+    }
+    if (!key && !access && purchase.delivery_state !== 'ready') {
       unavailable++
       continue
     }
     // Never acknowledge or revoke a purchase. The website erases acknowledged deliveries.
-    const delivery = access
-      ? { state: 'ready', key: access }
+    const usingPass = shared ? !!shared.studioSession : !!access
+    const credential = key || access
+    const delivery = credential
+      ? { state: 'ready', key: credential }
       : await openkey('prepaid-delivery', token, id, signal).catch(() => null)
     signal.throwIfAborted()
     if (
       delivery?.state !== 'ready' ||
       typeof delivery.key !== 'string' ||
-      (!access && !delivery.key.startsWith(prefix))
+      (!usingPass && !delivery.key.startsWith(prefix))
     ) {
       unavailable++
       continue
@@ -326,32 +346,55 @@ async function syncPurchases(vault, token, signal, canApply = () => true) {
       model === null
         ? await require('./openkey.cjs')
             .request(delivery.key, null, signal, null, null, null, metadata)
-            .catch(() => [])
+            .catch((error) => {
+              // The account just confirmed this purchase. A temporary discovery
+              // outage must not remove the models already bound to it.
+              if (payg && (error.status === 0 || error.status === 429 || error.status >= 500)) {
+                for (const row of original) {
+                  if (row.hidden || !row.payAsYouGo || row.purchase !== id) continue
+                  if (row.sessionOnly && usingPass && row.studioSession === sessionTag) {
+                    temporary.set(row.id, delivery.key)
+                    rows.push(row)
+                  } else if (shared && row.secret === shared.secret) rows.push(row)
+                }
+              }
+              return []
+            })
         : [model]
     signal.throwIfAborted()
     if (!models.length) {
       unavailable++
       continue
     }
-    for (const allowed of models) {
-      const row = withoutPrompt(() => vault.purchase(id, delivery.key, allowed))
-      if (metadata.has(allowed)) row.specs = metadata.get(allowed)
-      const previous = original.find(
-        (k) => k.purchase === id && k.model === allowed && (k.studioSession || k.sessionOnly)
-      )
-      if (previous) row.id = previous.id
-      if (row.sessionOnly) temporary.set(row.id, delivery.key)
-      if (access) {
-        row.studioSession = sessionTag
-        row.label = 'OpenKey • ' + prefix.slice(-6)
+    const previous = new Map(
+      original
+        .filter((k) => k.purchase === id && (k.studioSession || k.sessionOnly || (payg && shared)))
+        .map((k) => [k.model, k.id])
+    )
+    withoutPrompt(() => {
+      for (const allowed of models) {
+        const row = vault.purchase(id, delivery.key, allowed, shared)
+        if (metadata.has(allowed)) row.specs = metadata.get(allowed)
+        if (previous.has(allowed)) row.id = previous.get(allowed)
+        if (row.sessionOnly) temporary.set(row.id, delivery.key)
+        if (usingPass) {
+          row.studioSession = sessionTag
+          row.label = 'OpenKey • ' + prefix.slice(-6)
+        }
+        if (payg) {
+          row.payAsYouGo = true
+          row.label = 'OpenKey™ · ' + prefix.slice(-6)
+          shared ||= row
+        }
+        rows.push(row.sessionOnly ? row : { ...row, purchaseTag: purchaseTag(prefix, row) })
       }
-      rows.push(row.sessionOnly ? row : { ...row, purchaseTag: purchaseTag(prefix, row) })
-    }
+    })
   }
   signal.throwIfAborted()
   if (original !== vault.keys) throw Error('Saved models changed. Try syncing again.')
   // Retain encrypted copies from other sign-ins. Never mix their models into this account.
-  const other = vault.keys.filter((k) => !rows.some((r) => r.id === k.id))
+  const visible = new Set(rows.map((row) => row.id))
+  const other = vault.keys.filter((k) => !visible.has(k.id))
   const next = [
     ...rows.map((r) => ({ ...r, hidden: false })),
     ...other.map((r) => ({ ...r, hidden: true })),

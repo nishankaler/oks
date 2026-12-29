@@ -213,6 +213,34 @@
   border-radius: 10px;
   background: var(--soft);
 }
+.walletKeyType {
+  display: grid;
+  gap: 9px;
+}
+.walletKeyType .row {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.walletKeyType select {
+  max-width: 100%;
+  width: 160px;
+  font: inherit;
+  background: var(--soft);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  padding: 6px 9px;
+  border-radius: 8px;
+}
+.walletKeyType small {
+  color: var(--secondary);
+  line-height: 1.45;
+}
+@media (max-height: 680px) {
+  .walletPurchase[open] {
+    gap: 12px;
+    padding: 18px 22px;
+  }
+}
 .walletAmount {
   border-radius: 10px;
   border: 1px solid var(--line);

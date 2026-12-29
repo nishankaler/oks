@@ -342,6 +342,24 @@ function Approval({ request, resolve }) {
     </div>
   )
 }
+const PickerOptions = memo(function PickerOptions({ options, hint }) {
+  return options.map(([id, name, icon, detail, model]) => (
+    <option key={id} value={id}>
+      {icon}
+      <span>
+        {name}
+        {hint && id === 'full' && <small className="accessHint">Hold for 1.5s · Mouse or Enter</small>}
+        {detail && <small> · {detail}</small>}
+        {model && (
+          <>
+            {' '}
+            <SpecLine model={model} />
+          </>
+        )}
+      </span>
+    </option>
+  ))
+})
 function Picker({ label, value, change, children, options, disabled, permissions }) {
   return (
     <select
@@ -357,24 +375,7 @@ function Picker({ label, value, change, children, options, disabled, permissions
         {children}
         <ChevronDown />
       </button>
-      {options.map(([id, name, icon, detail, model]) => (
-        <option key={id} value={id}>
-          {icon}
-          <span>
-            {name}
-            {permissions && id === 'full' && value !== 'full' && (
-              <small className="accessHint">Hold for 1.5s · Mouse or Enter</small>
-            )}
-            {detail && <small> · {detail}</small>}
-            {model && (
-              <>
-                {' '}
-                <SpecLine model={model} />
-              </>
-            )}
-          </span>
-        </option>
-      ))}
+      <PickerOptions options={options} hint={!!permissions && value !== 'full'} />
     </select>
   )
 }
@@ -494,8 +495,9 @@ export function Chat({
     stick = useRef(true)
   const narration = useReadAloud(scroll)
   const [favorites, favorite] = useState(() => JSON.parse(localStorage.getItem('modelFavorites') || '[]'))
-  const options = models.toSorted(
-    (a, b) => Number(favorites.includes(b.id)) - Number(favorites.includes(a.id))
+  const options = useMemo(
+    () => models.toSorted((a, b) => Number(favorites.includes(b.id)) - Number(favorites.includes(a.id))),
+    [models, favorites]
   )
   const toggleFavorite = (id) => {
     const list = favorites.includes(id) ? favorites.filter((k) => k !== id) : [...favorites, id]
@@ -503,6 +505,24 @@ export function Chat({
     localStorage.setItem('modelFavorites', JSON.stringify(list))
   }
   const selected = modelId ? models.find((m) => m.id === modelId) : models.find((m) => !m.base)
+  // A single pay-as-you-go key can list hundreds of models. Keep the native
+  // select and its rich options stable while typing and streaming replies.
+  const missing = !selected
+  const modelOptions = useMemo(
+    () => [
+      ...(missing ? [['', 'Choose model']] : []),
+      ...options.map((m) => [m.id, m.label, <ModelIcon model={m.model} />, m.keyLabel, m]),
+      ['market', 'Get more models', <Store />],
+      [
+        'chatgpt',
+        options.some((m) => m.protocol === 'chatgpt') ? 'ChatGPT account…' : 'Sign in with ChatGPT…',
+        <ModelIcon model="gpt" />,
+      ],
+      ['add', 'Sync OpenKey models…', <RefreshCw />],
+      ['provider', 'Connect model…', <Plus />],
+    ],
+    [options, missing]
+  )
   const favoriteModel = favorites.includes(selected?.id)
   const accountModel = selected?.protocol === 'chatgpt'
   const allowedEfforts = accountModel
@@ -1998,25 +2018,16 @@ export function Chat({
                     model(v)
                     chooseModel(v)
                   }}
-                  options={[
-                    ...(!selected ? [['', 'Choose model']] : []),
-                    ...options.map((m) => [m.id, m.label, <ModelIcon model={m.model} />, m.keyLabel, m]),
-                    ['market', 'Get more models', <Store />],
-                    [
-                      'chatgpt',
-                      models.some((m) => m.protocol === 'chatgpt')
-                        ? 'ChatGPT account…'
-                        : 'Sign in with ChatGPT…',
-                      <ModelIcon model="gpt" />,
-                    ],
-                    ['add', 'Sync OpenKey models…', <RefreshCw />],
-                    ['provider', 'Connect model…', <Plus />],
-                  ]}
+                  options={modelOptions}
                 >
                   {selected && <ModelIcon model={selected.model} />}
                   <span className="modelName">
                     {selected?.label || 'Choose model'}
-                    {duplicate || selected?.base ? ' · ' + selected.keyLabel : ''}
+                    {duplicate || selected?.base
+                      ? ' · ' + selected.keyLabel
+                      : selected?.payAsYouGo
+                        ? ' · OpenKey™'
+                        : ''}
                   </span>
                 </Picker>
               ) : (

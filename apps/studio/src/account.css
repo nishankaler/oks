@@ -15,3 +15,16 @@
   letter-spacing: -0.4px;
   font-variant-numeric: tabular-nums;
 }
+.accountModels .paygKey {
+  flex-wrap: wrap;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.accountModels .paygKey .grow {
+  min-width: min(190px, 100%);
+}
+.settingsContent .accountModels .paygKey select:not(.picker, [multiple]) {
+  width: 120px;
+  max-width: 100%;
+  cursor: pointer;
+}

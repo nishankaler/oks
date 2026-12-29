@@ -134,7 +134,13 @@ async function gateway(active) {
       }
       res.writeHead(404).end()
     } catch (error) {
-      if (res.headersSent) return res.destroy()
+      if (res.headersSent) {
+        if (model && run && !run.failure) {
+          run.failure = error.message
+          run.finish.reject(error)
+        }
+        return res.destroy()
+      }
       if (model) {
         if (run) run.failure = error.message
         // Non-retryable, so a failed delivery can never replay a billed request.

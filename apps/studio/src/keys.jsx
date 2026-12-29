@@ -1,6 +1,15 @@
 import { ModelInfo } from './model-specs'
 import { useState, useEffect } from 'react'
-import { UserRoundCog, LogIn, LogOut, RefreshCw, LockKeyholeOpen, ArrowUpRight, Store } from 'lucide-react'
+import {
+  UserRoundCog,
+  LogIn,
+  LogOut,
+  RefreshCw,
+  LockKeyholeOpen,
+  ArrowUpRight,
+  Store,
+  Wallet,
+} from 'lucide-react'
 import { MembershipBadge } from './membership-badge'
 import './account.css'
 import { ChatGPTPanel } from './chatgpt-account'
@@ -183,6 +192,62 @@ export function KeyDialog({ close, done, switchAccount, browse }) {
     </Modal>
   )
 }
+function PrepaidBalance({ models, useAccountModel, notice, sync, syncing }) {
+  const [credit, setCredit] = useState(null)
+  const [reading, setReading] = useState(false)
+  const first = models[0]
+  async function check() {
+    setReading(true)
+    try {
+      setCredit(await call('paygBalance', first.id))
+    } catch (e) {
+      setCredit(null)
+      notice(e.message)
+    } finally {
+      setReading(false)
+    }
+  }
+  const amount = (micros) => (micros > 0 && micros < 10000 ? '<$0.01' : usd.format(micros / 1000000))
+  return (
+    <div className="row entry paygKey">
+      <Wallet size={18} />
+      <div className="grow">
+        <strong>{first.label}</strong>
+        <small role="status">
+          {credit ? amount(credit.remaining) + ' left of ' + amount(credit.total) : 'One balance'} ·{' '}
+          {models.length} {models.length === 1 ? 'model' : 'models'}
+        </small>
+      </div>
+      {first.needsSync ? (
+        <button className="button" disabled={syncing} onClick={sync}>
+          Sync
+        </button>
+      ) : (
+        <>
+          <button className="button" onClick={check} disabled={reading || syncing}>
+            {reading ? <Spinner /> : credit ? <RefreshCw size={14} /> : null}
+            {credit ? 'Refresh' : 'Check balance'}
+          </button>
+          <select
+            aria-label={'Use a model from ' + first.label}
+            value=""
+            onChange={(event) => useAccountModel(event.target.value)}
+          >
+            <option value="" disabled>
+              Use in chat
+            </option>
+            {models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {modelLabel(m.model)}
+              </option>
+            ))}
+          </select>
+        </>
+      )}
+    </div>
+  )
+}
+
 export function Keys({ keys: models, updateKeys, addKey, notice, browse, useAccountModel }) {
   const [unlocking, setUnlocking] = useState(null)
   async function unlock(id) {
@@ -201,6 +266,10 @@ export function Keys({ keys: models, updateKeys, addKey, notice, browse, useAcco
   }
   const account = useAccount(models)
   const keys = models.filter((key) => !key.base)
+  const shared = Map.groupBy(
+    keys.filter((key) => key.payAsYouGo),
+    (key) => key.allocation
+  )
   const syncing = account.state === 'syncing' || account.state === 'signin'
   return (
     <>
@@ -255,32 +324,44 @@ export function Keys({ keys: models, updateKeys, addKey, notice, browse, useAcco
         </button>
       </div>
       <div className="listing accountModels">
+        {[...shared].map(([id, group]) => (
+          <PrepaidBalance
+            key={id}
+            models={group}
+            useAccountModel={useAccountModel}
+            notice={notice}
+            sync={() => addKey(account.needsSignIn)}
+            syncing={syncing}
+          />
+        ))}
         {keys.length ? (
-          keys.map((k) => (
-            <div className="entry row" key={k.id}>
-              <ModelIcon model={k.model} />
-              <div className="grow">
-                <strong>{modelLabel(k.model)}</strong>
-                <ModelInfo model={k} />
+          keys
+            .filter((k) => !k.payAsYouGo)
+            .map((k) => (
+              <div className="entry row" key={k.id}>
+                <ModelIcon model={k.model} />
+                <div className="grow">
+                  <strong>{modelLabel(k.model)}</strong>
+                  <ModelInfo model={k} />
+                </div>
+                <small>{k.label}</small>
+                {k.cli ? (
+                  <button className="button" disabled={!!unlocking} onClick={() => unlock(k.id)}>
+                    {unlocking === k.id ? 'Checking…' : 'Test connection'}
+                  </button>
+                ) : k.needsSync ? (
+                  <button className="button" disabled={syncing} onClick={() => addKey(account.needsSignIn)}>
+                    {account.needsSignIn ? 'Reconnect' : 'Sync'}
+                  </button>
+                ) : k.configured ? (
+                  <small title="Uses OPENKEY_API_KEY for this model">Connected automatically</small>
+                ) : (
+                  <Icon title="Unlock model" disabled={!!unlocking} onClick={() => unlock(k.id)}>
+                    {unlocking === k.id ? <Spinner /> : <LockKeyholeOpen />}
+                  </Icon>
+                )}
               </div>
-              <small>{k.label}</small>
-              {k.cli ? (
-                <button className="button" disabled={!!unlocking} onClick={() => unlock(k.id)}>
-                  {unlocking === k.id ? 'Checking…' : 'Test connection'}
-                </button>
-              ) : k.needsSync ? (
-                <button className="button" disabled={syncing} onClick={() => addKey(account.needsSignIn)}>
-                  {account.needsSignIn ? 'Reconnect' : 'Sync'}
-                </button>
-              ) : k.configured ? (
-                <small title="Uses OPENKEY_API_KEY for this model">Connected automatically</small>
-              ) : (
-                <Icon title="Unlock model" disabled={!!unlocking} onClick={() => unlock(k.id)}>
-                  {unlocking === k.id ? <Spinner /> : <LockKeyholeOpen />}
-                </Icon>
-              )}
-            </div>
-          ))
+            ))
         ) : (
           <p className="sub">
             {account.needsSignIn

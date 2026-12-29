@@ -42,7 +42,7 @@ import {
 } from './studio'
 import { Provider, QuickOpen, Automations, Branches } from './workflows'
 import { createRoot } from 'react-dom/client'
-import { useRef, useEffect, useReducer, useState } from 'react'
+import { useRef, useEffect, useMemo, useReducer, useState } from 'react'
 import {
   ArrowRight,
   Bot,
@@ -560,18 +560,15 @@ function App() {
     const i = opened.findIndex((c) => c.id === id)
     selectChat(opened[(i + direction + opened.length) % opened.length])
   }
-  const models = keys.map((k) => ({
-    id: k.id,
-    model: k.model,
-    label: modelLabel(k.model),
-    keyLabel: k.label,
-    cli: k.cli,
-    needsSync: k.needsSync,
-    base: k.base,
-    protocol: k.protocol,
-    specs: k.specs,
-    efforts: k.efforts,
-  }))
+  const models = useMemo(
+    () =>
+      keys.map((k) => ({
+        ...k,
+        label: modelLabel(k.model),
+        keyLabel: k.label,
+      })),
+    [keys]
+  )
   const setDraft = (value) => write((prev) => ({ ...prev, [current]: value }))
   const setMention = (value) => tag((prev) => ({ ...prev, [current]: value }))
   const addRefs = (value) => attach((prev) => ({ ...prev, [current]: value }))
