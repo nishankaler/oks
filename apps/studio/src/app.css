@@ -852,7 +852,7 @@ form select {
   flex: 1;
   color: var(--secondary);
 }
-input:not([type='checkbox']),
+input:not([type='checkbox'], [type='color'], [type='range']),
 form select {
   padding: 0 10px;
   width: 100%;
