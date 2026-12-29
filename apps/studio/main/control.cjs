@@ -13,6 +13,10 @@ function computer(op, signal) {
       { signal, timeout: 20000, maxBuffer: 8 * 1024 * 1024 },
       (err, out) => {
         if (signal?.aborted) return reject(signal.reason)
+        if (['ENOENT', 'ENOEXEC', 'EACCES'].includes(err?.code))
+          return reject(
+            Error('Studio’s Mac control helper is missing or can’t run. Reinstall the app for this Mac.')
+          )
         if (err)
           return reject(
             Error(
@@ -23,10 +27,12 @@ function computer(op, signal) {
           )
         try {
           const result = JSON.parse(out)
-          if (result.error) throw Error(result.error)
+          if (result.error) return reject(Error(result.error))
           resolve(result)
-        } catch (e) {
-          reject(e)
+        } catch {
+          reject(
+            Error('The Mac control helper didn’t respond correctly. Reopen Studio and check permissions.')
+          )
         }
       }
     )
@@ -252,6 +258,33 @@ function createSurface(url, internet, staticPage, embedded = false) {
   })
   return tab
 }
+// Run the same Chromium inspection and input path as chat on a throwaway
+// document. This check never opens a website or requests Mac permissions.
+async function checkBrowser() {
+  const url = new URL('data:text/html,' + encodeURIComponent('<label><input type="checkbox">Check</label>'))
+  const { win } = createSurface(url, false, true)
+  const signal = AbortSignal.timeout(8000)
+  const close = () => {
+    if (!win.isDestroyed()) win.destroy()
+  }
+  signal.addEventListener('abort', close, { once: true })
+  try {
+    const wc = win.webContents
+    await wc.loadURL(url.href)
+    const input = new BrowserInput(wc)
+    const page = await input.inspect(signal)
+    const ref = page.controls.find((row) => row.name === 'Check')?.ref
+    if (!ref) throw Error('Missing control')
+    await input.perform({ action: 'click', ref }, signal)
+    await input.perform({ action: 'waitFor', selector: 'input:checked' }, signal)
+    return true
+  } catch {
+    throw Error('Studio couldn’t control its test page. Restart Studio and run the check again.')
+  } finally {
+    signal.removeEventListener('abort', close)
+    close()
+  }
+}
 class Browsers {
   constructor() {
     this.windows = new Map()
@@ -476,6 +509,7 @@ module.exports = {
   emulate,
   fitDevice,
   createSurface,
+  checkBrowser,
   sizes,
   browserURL,
   loopback,

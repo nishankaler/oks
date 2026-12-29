@@ -936,3 +936,23 @@ test('saved-model replies have no model-list round trip or implicit provider ret
   )
   assert.ok(!JSON.stringify(ctx.events).includes(keyB))
 })
+
+test('writing repair gives a direct answer without replaying invalid tools', async t => {
+  const ctx = await harness(t, ['[{"studio":"list"}]', 'Draft ready.'])
+  const {turn} = await ctx.send({text:'Write a short note'})
+  assert.equal(turn.status,'completed')
+  assert.equal(ctx.actions.length,2)
+  assert.match(ctx.actions[1].messages[0].content,/No tools are available/)
+  assert.equal(ctx.actions[1].messages.at(-1).content,'Write a short note')
+  assert.equal(turn.items.at(-1).text,'Draft ready.')
+})
+
+for (const explicit of [true,false]) test('writing fallback never runs returned commands '+explicit,async t=>{
+  const command={studio:'create',path:'forbidden.txt',content:'bad'}
+  const ctx=await harness(t,explicit?[command]:['[{"studio":"list"}]',command])
+  const {turn}=await ctx.send({text:(explicit?'Text only: ':'')+'Write an announcement'})
+  assert.equal(turn.status,'failed')
+  assert.equal(ctx.actions.length,explicit?1:2)
+  assert.ok(!fs.existsSync(path.join(ctx.root,'forbidden.txt')))
+  assert.deepEqual(turn.items.map(i=>i.type),['userMessage'])
+})

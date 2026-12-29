@@ -18,6 +18,7 @@ import { ModelIcon } from './model-icon'
 import { call, Modal, Load, useLoad, Spinner, Icon } from './ui'
 import { useStored } from './studio'
 import { StudioGuide } from './studio-guide'
+import { version } from '../package.json'
 import './extra.css'
 
 const titles = {
@@ -149,6 +150,7 @@ export function Extra(props) {
       {['console', 'scrap', 'guide', 'apps'].includes(dialog) && <Utility {...options} />}
       {dialog === 'updates' && (
         <>
+          <strong>Installed version · OpenKey Studio {version}</strong>
           <p>
             Choose a newer OpenKey Studio app from a trusted source. Studio checks the version, bundle ID
             and local signature before asking to replace this copy. Your projects and settings stay in

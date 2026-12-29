@@ -101,9 +101,14 @@ module.exports = async ({
     await wait(el('.studioAppChoices [title="Connect GitHub"]'))
     await press('All apps', '.studioApps')
     await wait(el('[aria-label="Plugin status"]') + '?.value==="apps"')
+    // Installed controls and bundled instructions can fill the first page.
+    // Find the connector explicitly, then restore the initial grid checks.
+    await set('Airtable', search)
     await wait(el('.marketRow[data-provider="Airtable"] img') + '?.naturalWidth > 0')
+    await set('', search)
     await set('', '[aria-label="Plugin status"]')
     await wait(el('.studioApps'))
+    await wait(el('.marketRow .pluginIdentity') + '?.title.startsWith("Web browser")')
     await run('document.querySelector(".scroll.page").scrollTop=0')
     await run('document.querySelector(\'.toast[role="alert"] button\')?.click()')
     await wait('!' + el('.toast[role="alert"]'))
@@ -145,6 +150,7 @@ module.exports = async ({
     await wait(el('.marketRow[data-provider="Airtable"] img') + '?.naturalWidth > 0')
     await set('', '[aria-label="Plugin status"]')
     await wait(el('.studioApps'))
+    await wait(el('.marketRow .pluginIdentity') + '?.title.startsWith("Web browser")')
     console.log(
       'Passed renderer decoding for ' +
         assets.length +

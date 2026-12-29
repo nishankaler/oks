@@ -76,6 +76,18 @@ async function main() {
       env: { HOME: stage, CI: '1', VERCEL_TELEMETRY_DISABLED: '1' },
     })
     fs.accessSync(path.join(app, 'Contents/Resources/app.asar.unpacked/main/debug-bootstrap.mjs'))
+    const control = path.join(app, 'Contents/Resources/app.asar.unpacked/build/StudioControl')
+    fs.accessSync(control, fs.constants.X_OK)
+    // Check the actual packaged helper. Status never prompts for permissions.
+    const permissions = JSON.parse(
+      execFileSync(control, [], {
+        input: JSON.stringify({ action: 'status' }),
+        encoding: 'utf8',
+        timeout: 10000,
+      })
+    )
+    if (typeof permissions.trusted !== 'boolean' || typeof permissions.screen !== 'boolean')
+      throw Error('The packaged Mac control helper did not report permission status.')
     const runtime = path.join(app, 'Contents/Resources/app.asar.unpacked/build/runtime')
     const engineVersion = execFileSync(engine, ['--version'], { encoding: 'utf8' }).trim()
     if (engineVersion !== 'opencode v' + pkg.openCodeVersion)

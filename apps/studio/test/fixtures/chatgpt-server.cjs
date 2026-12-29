@@ -6,20 +6,43 @@ module.exports = function runFixture() {
     assert = require('node:assert/strict')
   const home = process.env.CODEX_HOME
   assert.equal(home, process.env.HOME)
-  assert.equal(path.basename(home), 'chatgpt-profile')
+  const temporary = path.basename(home) === 'chatgpt-session'
+  assert.ok(temporary || path.basename(home) === 'chatgpt-profile')
   assert.equal(process.env.OPENKEY_API_KEY, undefined)
   assert.equal(process.env.OPENAI_API_KEY, undefined)
   const args = process.argv.slice(2)
   const apps = args.includes('features.apps=true')
-  assert.deepEqual(args.slice(0, 2), ['app-server', '--stdio'])
-  assert.ok(args.includes('cli_auth_credentials_store="keyring"'))
+  assert.deepEqual(args.slice(0, 3), ['app-server', '--listen', 'stdio://'])
+  assert.ok(args.includes('cli_auth_credentials_store="' + (temporary ? 'ephemeral' : 'keyring') + '"'))
   assert.ok(args.includes('features.shell_tool=false'))
   const out = (frame) => console.log(JSON.stringify(frame))
   const send = (method, params) => out({ method, params })
   const loggedIn = path.join(home, 'fixture-login')
   const trace = path.join(home, 'trace.log')
   const connector = 'fixture-studio-notes'
-  let threads = 0,
+  function controls(text, tool) {
+    const last = text.startsWith('[') ? JSON.parse(text).at(-1) : null
+    if (last?.role !== 'tool') return { studio: 'tools', query: tool }
+    const result = JSON.parse(last.content)
+    if (result[0]?.builtin) {
+      assert.equal(result[0].tool, tool)
+      if (tool === 'browser') {
+        const url = text.match(/http:\/\/127\.0\.0\.1:\d+/)[0]
+        return { studio: tool, action: 'open', url }
+      }
+      return { studio: tool, action: 'inspect', app: 'site.openkey.fixture' }
+    }
+    if (tool === 'browser') {
+      if (result.text.includes('The page changed')) return 'Browser click verified.'
+      const { ref } = result.controls.find((row) => row.name === 'Confirm')
+      return { studio: tool, action: 'click', ref }
+    }
+    if (result.completed) return 'Mac control verified.'
+    return { studio: tool, action: 'press', app: 'site.openkey.fixture', ref: result[0].ref }
+  }
+  let transientReads = 0,
+    inMemory = false,
+    threads = 0,
     started = false
   require('node:readline')
     .createInterface({ input: process.stdin })
@@ -30,15 +53,19 @@ module.exports = function runFixture() {
       switch (method) {
         case 'initialize':
           assert.equal(p.clientInfo.name, 'openkey_studio')
-          return reply({ userAgent: 'fixture' })
+          return reply({ userAgent: 'openkey_studio/0.180.0 (fixture-private)' })
         case 'initialized':
           started = true
           return
         case 'account/read':
           assert.ok(started)
           assert.equal(p.refreshToken, false)
+          if (transientReads > 0) {
+            transientReads--
+            return reply({ account: null })
+          }
           return reply(
-            fs.existsSync(loggedIn)
+            inMemory || fs.existsSync(loggedIn)
               ? {
                   account: {
                     type: 'chatgpt',
@@ -52,19 +79,33 @@ module.exports = function runFixture() {
               : { account: null }
           )
         case 'account/login/start':
-          assert.equal(p.type, 'chatgpt')
+          assert.deepEqual(p, { type: 'chatgpt' })
           reply({
             type: 'chatgpt',
             loginId: 'demo-login',
             authUrl: 'https://auth.openai.com/oauth/authorize?state=fixture',
           })
           setTimeout(() => {
-            fs.writeFileSync(loggedIn, '1')
+            if (!temporary && fs.existsSync(path.join(home, 'deny-save'))) {
+              send('account/login/completed', {
+                success: false,
+                loginId: 'demo-login',
+                error:
+                  'Login server error: Sign-in completed but credentials could not be saved locally. fixture-private',
+              })
+              return
+            }
+            if (temporary) inMemory = true
+            else fs.writeFileSync(loggedIn, '1')
+            transientReads = 2
             send('account/login/completed', { success: true, loginId: 'demo-login' })
             send('account/updated', { authMode: 'chatgpt', planType: 'plus' })
           }, 400)
           return
+        case 'account/login/cancel':
+          return reply({ status: 'notFound' })
         case 'account/logout':
+          inMemory = false
           fs.rmSync(loggedIn, { force: true })
           reply({})
           return send('account/updated', { authMode: null, planType: null })
@@ -175,6 +216,13 @@ module.exports = function runFixture() {
                 tool: 'find_notes',
                 arguments: { query: 'Launch' },
               }),
+            }
+          } else if (text.includes('Check the fixture app') || text.includes('Check the fixture site')) {
+            const result = controls(text, text.includes('Check the fixture app') ? 'computer' : 'browser')
+            if (typeof result === 'string') answer = result
+            else {
+              const { studio, ...args } = result
+              answer = { name: 'studio_' + studio, update: '', payload: JSON.stringify(args) }
             }
           } else if (text.includes('One more example')) {
             assert.ok(text.includes('A loop repeats an action.'))

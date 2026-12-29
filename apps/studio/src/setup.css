@@ -1,0 +1,52 @@
+.modal:has(.studioSetup) {
+  width: min(580px, 94vw);
+}
+.studioSetup {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.studioSetup > * {
+  min-width: 0;
+}
+.studioSetup > nav,
+.studioSetup > footer {
+  display: flex;
+  gap: 8px;
+}
+.studioSetup > nav button {
+  flex: 1;
+  padding: 9px 4px;
+  color: var(--muted);
+  border-bottom: 2px solid var(--line);
+}
+.studioSetup > nav button[aria-current] {
+  color: inherit;
+  border-color: currentColor;
+  font-weight: 600;
+}
+.studioSetup > p,
+.studioSetup > h3 {
+  margin: 0;
+}
+.studioSetup > h3 {
+  font-size: 14px;
+}
+.studioSetup small {
+  display: block;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.studioSetup > .entry {
+  flex-wrap: wrap;
+  padding: 8px 0;
+}
+.studioSetup .grow {
+  min-width: 140px;
+}
+.studioSetup > footer {
+  justify-content: space-between;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}

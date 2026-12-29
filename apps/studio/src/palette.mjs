@@ -26,7 +26,7 @@ export const projectName = (name) => (/^openkey\s*-\s*studio$/i.test(name) ? 'Op
 export const folderCommands = new Set([
   'acp', 'claude', 'terminal', 'new-terminal', 'terminal-title', 'suspend', 'shell', 'actions',
   'quick', 'open', 'find', 'path', 'git', 'files', 'ide-context', 'diff', 'repositories',
-  'review', 'init', 'worktree', 'worktrees', 'branch', 'preview', 'editor', 'auto', 'auto-accept',
+  'review', 'init', 'worktree', 'worktrees', 'branch', 'preview', 'editor', 'auto',
   'automations', 'codebase', 'workflows', 'knowledge', 'tasks', 'symbols', 'tests', 'problems',
   'review-notes', 'project-tools', 'project-defaults', 'replace', 'debug', 'language', 'explore', 'undo', 'redo',
 ])

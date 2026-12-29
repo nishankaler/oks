@@ -149,6 +149,28 @@ export function Connect({ target, close, done }) {
 }
 export function ControlStatus({ notice }) {
   const status = useLoad(() => call('computerStatus'))
+  const [browser, setBrowser] = useState('idle')
+  const [requesting, setRequesting] = useState('')
+  async function checkBrowser() {
+    setBrowser('checking')
+    try {
+      await call('checkBrowser')
+      setBrowser('ready')
+    } catch {
+      setBrowser('error')
+    }
+  }
+  async function allow(field, request) {
+    setRequesting(field)
+    try {
+      await call('computerStatus', request)
+      status.refresh()
+    } catch (error) {
+      notice(error.message)
+    } finally {
+      setRequesting('')
+    }
+  }
   useEffect(() => {
     window.addEventListener('focus', status.refresh)
     return () => window.removeEventListener('focus', status.refresh)
@@ -164,43 +186,76 @@ export function ControlStatus({ notice }) {
   ]
   return (
     <>
+      <h3>Web browser</h3>
+      <div className="entry row">
+        <Globe />
+        <div className="grow" role="status">
+          <strong>{browser === 'ready' ? 'Browser check passed' : 'Isolated browser'}</strong>
+          {browser === 'error' ? (
+            <small className="error">
+              Couldn’t interact with a test page. Restart Studio and check again.
+            </small>
+          ) : (
+            <small>
+              {browser === 'ready'
+                ? 'Studio opened a local page and clicked a control. Type /browser to use it in chat.'
+                : 'Type /browser in chat. Browsing works without Mac permissions. This check stays on your Mac.'}
+            </small>
+          )}
+        </div>
+        <button className="button" disabled={browser === 'checking'} onClick={checkBrowser}>
+          {browser === 'checking' ? (
+            <>
+              <Spinner /> Checking…
+            </>
+          ) : (
+            'Test browser'
+          )}
+        </button>
+      </div>
+      <h3>Mac permissions</h3>
       <div className="entry row">
         <Monitor />
         <div className="grow">
           <strong>Permission status</strong>
-          <small>Reopen Studio if macOS asks, then check again.</small>
+          <small>Allow OpenKey Studio in System Settings. Reopen Studio if macOS asks.</small>
+          {status.error && (
+            <small className="error" role="alert">
+              {status.error}
+            </small>
+          )}
         </div>
         {status.loading && <Spinner />}
-        {status.error && <small className="error">{status.error}</small>}
         <Icon title="Check computer permissions" onClick={status.refresh}>
           <RefreshCw />
         </Icon>
       </div>
-      {status.data &&
-        permissions.map(([field, title, hint, request]) => (
-          <div key={field} className="entry row">
-            <ShieldCheck />
-            <div className="grow">
-              <strong>{title}</strong>
-              <small>{hint}</small>
-            </div>
-            {status.data[field] ? (
-              <span className="good">Allowed</span>
-            ) : (
-              <button
-                className="button"
-                aria-label={'Request ' + title}
-                onClick={() =>
-                  call('computerStatus', request)
-                    .then(status.refresh)
-                    .catch((e) => notice(e.message))
-                }
-              >
-                Allow access
-              </button>
-            )}
+      {permissions.map(([field, title, hint, request]) => (
+        <div key={field} className="entry row">
+          <ShieldCheck />
+          <div className="grow">
+            <strong>{title}</strong>
+            <small>{hint}</small>
           </div>
-        ))}
+          {!status.data ? (
+            <small>{status.loading ? 'Checking…' : 'Unavailable'}</small>
+          ) : field === 'screen' && status.data.screenSupported === false ? (
+            <small>Requires macOS 14 or later</small>
+          ) : status.data[field] ? (
+            <span className="good">Allowed</span>
+          ) : (
+            <button
+              className="button"
+              aria-label={'Request ' + title}
+              disabled={!!requesting}
+              onClick={() => allow(field, request)}
+            >
+              {requesting === field && <Spinner />}
+              Allow access
+            </button>
+          )}
+        </div>
+      ))}
     </>
   )
 }

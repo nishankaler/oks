@@ -1,11 +1,11 @@
 // Exercise real Chromium input using only disposable, loopback fixture pages.
-const { app } = require('electron')
+const { app, BrowserWindow } = require('electron')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const http = require('node:http')
 const assert = require('node:assert/strict')
-const { Browsers } = require((process.env.STUDIO_TEST_ASAR || '..') + '/main/control.cjs')
+const { Browsers, checkBrowser } = require((process.env.STUDIO_TEST_ASAR || '..') + '/main/control.cjs')
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-web-controls-'))
 app.setPath('userData', profile)
 app.commandLine.appendSwitch('site-per-process')
@@ -29,6 +29,9 @@ const site = http.createServer((req, res) => {
     <div id="drag" style="height:60px;background:gray" onpointermove="if(event.buttons) out.innerText='dragged'"></div>
     <iframe src="/frameLocal"></iframe>
     <iframe src="http://localhost:${site.address().port}/frameOther"></iframe>
+    <div style="line-height:60px">
+      <a href="#wrapped" onclick="event.preventDefault();out.innerText=event.isTrusted?'wrapped click':'untrusted'">Two lines<br>of text</a>
+    </div>
     <script>onmessage=e=>out.innerText=e.data</script>`)
 })
 async function test() {
@@ -46,6 +49,9 @@ async function test() {
   }
   try {
     let page = await run('open', { url })
+    const windows = BrowserWindow.getAllWindows().length
+    assert.equal(await checkBrowser(), true)
+    assert.equal(BrowserWindow.getAllWindows().length, windows)
     const initial = page.tab
     assert.doesNotMatch(JSON.stringify(page), /protected text|#secret|#file/)
     page = await run('hover', ref(page, 'Confirm'))
@@ -73,6 +79,13 @@ async function test() {
       "setTimeout(()=>document.body.insertAdjacentHTML('beforeend','<button id=late>Late</button>'),250); void 0"
     )
     page = await run('waitFor', { selector: '#late' })
+    page = await run('click', { selector: 'a[href="#wrapped"]' })
+    assert.match(page.text, /wrapped click/)
+    await web().executeJavaScript(
+      "document.body.insertAdjacentHTML('beforeend','<div id=cover style=\"position:fixed;inset:0;z-index:20\"></div>')"
+    )
+    await assert.rejects(run('click', { selector: 'a[href="#wrapped"]' }), /covered/)
+    await web().executeJavaScript('cover.remove()')
     const previous = ref(page, 'Late')
     const next = await run('open', { url: url + 'second', newTab: true })
     assert.equal((await run('tabs')).length, 2)

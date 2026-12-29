@@ -183,3 +183,33 @@ test('browser and computer capabilities are available through OpenKey alone', as
       /declined/
     )
 })
+
+test('tool discovery shows only the selected built-ins and their allowed actions', async (t) => {
+  const toolkit = new Toolkit('.')
+  const browser = { kind: 'builtin', id: 'browser' }
+  const computer = { kind: 'builtin', id: 'computer' }
+  const list = async (tags, query = '', mode = 'edit') =>
+    JSON.parse(await toolkit.list(query, tags, mode, t.signal, assert.fail))
+  assert.deepEqual(await list([]), [])
+  assert.deepEqual(await list([browser, computer], '', 'read'), [])
+  assert.deepEqual(
+    (await list([browser])).map((row) => row.tool),
+    ['browser']
+  )
+  assert.deepEqual(await list([browser], 'computer'), [])
+  for (const tags of [[computer], [computer, browser]]) {
+    assert.deepEqual((await list(tags)).map((row) => row.tool).sort(), ['browser', 'computer'])
+    const [page] = await list(tags, 'web browser')
+    assert.match(page.description, /open.*url/)
+    assert.match(page.description, /newTab/)
+    for (const mode of ['edit', 'full']) {
+      for (const query of ['computer use inspect app', 'computer', 'computer_use.inspect']) {
+        assert.equal((await list(tags, query, mode))[0].tool, 'computer')
+      }
+    }
+    const [mac] = await list(tags, 'computer use')
+    assert.match(mac.description, /inspect/)
+    assert.match(mac.description, /press/)
+  }
+  assert.doesNotMatch(await toolkit.context([computer], '.', 'read'), /windowClick|newTab/)
+})

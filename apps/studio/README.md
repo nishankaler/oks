@@ -6,6 +6,12 @@ Studio brings the OpenCode engine in this repository to [OpenKey](https://openke
 
 ![OpenKey Studio workspace](docs/home.png)
 
+## Account and computer setup
+
+- **Sign in with ChatGPT** returns to Studio after browser approval. Studio verifies your account before it loads models. If the model list is unavailable, choose **Refresh** to retry without another sign-in.
+- **Settings → Computer use → Test browser** opens an isolated page and checks that Studio can find and click a control. The check runs locally without a model, website or Mac permissions. The two Mac permission controls open the relevant System Settings pages when access is denied.
+- **Studio updates** shows the installed version. The ChatGPT panel shows both Studio and the Codex version reported during connection.
+
 ## Desktop architecture
 
 The React interface and Electron host come from OpenKey Studio. Studio starts the [OpenCode CLI](../../packages/cli) when a project and model are ready in the focused window, using the [session runner](../../packages/core/src/session/runner) from this checkout. OpenCode handles model steps, tools, streaming, steering and interruption. Its native tools read, search and change code and run shell commands. The [Studio bridge](bridge/index.js) adds app connections, desktop actions and project tools to the current session.
@@ -69,21 +75,31 @@ Choose **Marketplace** under **Plugins**, or **Get more models** in Settings or 
 
 Choose **Buy** to allocate existing wallet credit to a new prepaid model key with automatic routing. For an existing model, open its details and choose **Buy another key**. The first time, choose **Connect wallet** and allow purchases on openkey.site for the current 30-day session. Return to Studio, choose an amount, review the remaining balance and confirm the purchase on your Mac. Studio syncs the new key automatically. If delivery takes longer, choose **Sync models** before buying again. Standard accounts can spend $5 or more, or their entire remaining balance below $5. Top-ups happen on the web.
 
+## Chat controls
+
+Choose **Browser**, **Computer use** or **Plugins** above the message to select tools. The shield opens the browser test and Mac permission checks. Explicit selections stay in the current chat. Asking directly to use the browser or Mac can select it for one message. Read Only disables both. Requests for a hosted computer do not select the local Mac.
+
+Interactive tasks run until they finish or you press **Stop**. Each model request can use credit. To set a limit, put `Max model calls: 4` on the last line of a message. This also disables delegation and media generation for the request. Delegated and scheduled tasks keep a six-call limit. **Draft continuation** prepares a follow-up after a previous step limit. Review it before sending.
+
+Start a message with `Text only: ` to turn tools off for that reply. When a writing request starts with an invalid printed action, Studio can make one tool-free recovery request within the budget. You can also draft a text-only retry from the error.
+
 ## Full access
 
-Choose a model and **Build** or another agent that can edit. Open the permissions menu, then press and hold **Full Access** for 1.5 seconds. You can also highlight it with the arrow keys and hold **Enter**. Release early to cancel. The first completed hold shows a one-time warning for this Studio profile. **Cancel** keeps your current permissions. Each later hold enables Full Access directly. The dots turn red and form a warning triangle before resuming their usual motion. The permissions label stays red while access is on.
+Choose a model and **Build** or another agent that can edit. Use the shortcut above the message or open the permissions menu. Press and hold **Full Access** for 1.5 seconds. You can also highlight it with the arrow keys and hold **Enter**. Release early to cancel. The first completed hold shows a one-time warning for this Studio profile. **Cancel** keeps your current permissions. Each later hold enables Full Access directly. The dots turn red and form a warning triangle before resuming their usual motion. The permissions label stays red while access is on.
 
 **This can permanently delete files, damage your Mac’s setup or expose private data.** The agent can act without individual approvals, including running commands outside the project, controlling Mac apps, browsing the internet and using connections you select. A file or web page can contain misleading instructions. Use this mode only with trusted tasks, models and sources.
 
+- Without a folder, Full Access covers Mac controls, browser and selected connections. Direct file tools and shell commands remain unavailable. Mac apps can still access your data.
 - Commands run as your macOS user. macOS privacy and Accessibility permissions still apply. Direct file tools stay project-relative. The agent can use commands for other paths.
 - Computer use and an isolated HTTP/HTTPS browser are included automatically. The internet browser closes at the end of the reply. The regular local preview remains separate.
 - Choose **Default permissions** or **Read only** to turn it off. This stops the active reply and removes full access from queued messages. It cannot undo previous actions. Switching models or agents, or quitting Studio, also ends access. New chats, forks, read-only helpers and scheduled tasks never inherit it.
 
 ## ChatGPT account
 
-Choose **Settings → Account → Sign in with ChatGPT**. Finish in your browser, choose a model, then select **Use in chat**. You can also open sign-in from the model picker. Studio looks for the [official Codex CLI](https://developers.openai.com/codex/cli/) in `~/.local/bin`, Homebrew, `/usr/local/bin` or the installed Codex app. A recent build with the [app server](https://developers.openai.com/codex/app-server/) is required for this optional provider.
+Choose **Settings → Account → Sign in with ChatGPT**. Finish in your browser, choose a model, then select **Use in chat**. You can also open sign-in from the model picker. Studio looks for the [official Codex CLI](https://developers.openai.com/codex/cli/) in `~/.local/bin`, Homebrew, `/usr/local/bin`, `/opt/codex/bin`, the installed Codex app and common Node installation paths. Use a current [app server](https://developers.openai.com/codex/app-server/). Codex 0.107 and earlier lack information Studio needs to verify the chat sandbox.
 
 - Studio uses a separate Codex profile and the Mac Keychain. Your terminal login, other apps’ sessions and OpenKey account stay separate. Studio does not import ChatGPT conversations or cookies.
+- If Keychain blocks your first sign-in, unlock it and retry or choose **Sign in for this session**. Codex keeps that login in memory until you sign out, close Studio or the connection ends. ChatGPT apps require a saved login.
 - ChatGPT models use the signed-in account’s Codex allowance and applicable credits. OpenAI receives your messages, relevant history, attachments and approved tool results. The account flow never falls back to a paid API key. A request can involve several model steps.
 - **Account**, **Model usage** and **Chat status** display the available account limits, reset times and activity totals when reported. Refresh in Account to check for changes. Account-wide numbers include other Codex activity.
 - In **Plugins**, refresh apps and choose **Use account** for an available ChatGPT app. Review the link and each proposed action. **Set up** opens ChatGPT for apps that need a connection. Linked tools are local to this Studio session. Sign out in Account to disconnect ChatGPT from Studio.
@@ -162,7 +178,7 @@ Open **Build and run project** in the chat toolbar or type `/actions`. Select a 
 
 ## Computer use and web browsing
 
-Choose **+ → Computer use** or type `/computer`. In **Settings → Computer use**, allow **Accessibility** for mouse, keyboard and app controls. Allow **Screen Recording** for desktop screenshots on macOS 14 or later. Reopen Studio if macOS asks and check both indicators again. The isolated browser works without either permission.
+Choose **+ → Computer use** or type `/computer`. In **Settings → Computer use**, allow **Accessibility** for mouse, keyboard and app controls. Allow **Screen Recording** for desktop screenshots on macOS 14 or later. Reopen Studio if macOS asks and check both indicators again. The isolated browser works without either permission. **Test browser** checks page inspection and clicks without sharing the page or using your account. Choose Web browser or Computer use for each new request that needs it.
 
 Try “Open TextEdit, create a blank document, type a short checklist, then select the first line.” Studio’s Swift helper can launch and focus apps by bundle ID, inspect windows, raise a window, press a control and replace text. It checks the process and control path after approval. Studio can also move the pointer, click up to three times with the left, right or middle button, drag between displays, scroll in both directions, type Unicode text and use keyboard shortcuts. It checks the target app before typing and refuses fields identified as secure. Handle passwords and system prompts yourself.
 

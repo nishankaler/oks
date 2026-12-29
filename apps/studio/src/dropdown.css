@@ -162,7 +162,8 @@ select:not([multiple]) option::checkmark {
   display: inline;
   font-weight: 400;
 }
-.picker[data-permissions] option[value='full'] {
+.picker[data-permissions] option[value='full'],
+.fullToggle[data-grant] {
   position: relative;
   overflow: hidden;
   user-select: none;
@@ -172,7 +173,8 @@ select:not([multiple]) option::checkmark {
   color: var(--secondary);
   font-size: 12px;
 }
-.picker[data-permissions] option[data-holding]::after {
+.picker[data-permissions] option[data-holding]::after,
+.fullToggle[data-holding]::after {
   content: '';
   position: absolute;
   inset: auto 0 0;

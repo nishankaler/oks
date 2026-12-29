@@ -213,9 +213,9 @@ const browser = tool(
 )
 const computer = tool(
   'computer',
-  'Control the Mac using current refs, windows or display coordinates.',
+  'Control the Mac. Inspect the target app first. Prefer current accessibility refs and window actions. Reinspect after changes to verify results. Stop on unexpected focus changes or user intervention.',
   {
-    action: str,
+    action: { type: 'string', enum: require('./mac-input.cjs').computerActions },
     app: str,
     menu: str,
     ref: str,
@@ -243,10 +243,9 @@ const computer = tool(
 function agentTools(mode, child, tags) {
   if (child) return project
   const tools = [...project, ...interactive]
-  if (tags.some((t) => t.kind === 'connection')) {
-    tools.push(discover)
-    if (mode !== 'read') tools.push(...connections)
-  }
+  const connected = tags.some(t => t.kind === 'connection')
+  if (connected || mode !== 'read') tools.push(discover)
+  if (connected && mode !== 'read') tools.push(...connections)
   if (mode === 'read') return tools
   tools.push(...writable)
   if (tags.some((t) => t.kind === 'web')) tools.push(web)

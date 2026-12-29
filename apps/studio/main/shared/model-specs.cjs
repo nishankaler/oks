@@ -72,6 +72,13 @@ function declaredSpecs(m = {}) {
     1e15
   )
   const active = amount(m.active_parameters ?? m.activeParameters ?? m.activated_parameters, 1e15)
+  // Some compatible providers publish named flags instead of a parameter array.
+  const capabilities = m.capabilities
+  const optionsList = words(m.options ?? m.supported_parameters ?? m.supportedParameters ?? capabilities, options)
+  if (capabilities && typeof capabilities === 'object' && !Array.isArray(capabilities)) {
+    for (const key of ['tools', 'function_calling', 'tool_choice'])
+      if (capabilities[key] === true && !optionsList.includes(key)) optionsList.push(key)
+  }
   const values = {
     parameters,
     activeParameters: !parameters || active <= parameters ? active : undefined,
@@ -116,7 +123,7 @@ function declaredSpecs(m = {}) {
         m.modalities?.output,
       modes
     ),
-    options: words(m.options ?? m.supported_parameters ?? m.supportedParameters ?? m.capabilities, options),
+    options: optionsList,
   }
   return Object.fromEntries(Object.entries(values).filter(([, v]) => (Array.isArray(v) ? v.length : v)))
 }

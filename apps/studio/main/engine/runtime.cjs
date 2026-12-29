@@ -81,7 +81,6 @@ function configuration(origin, token, tools) {
     update: 'disable',
     share: 'disabled',
     automations: false,
-    agents: { build: { steps: 24 }, plan: { steps: 12 } },
     permissions: [{ action: '*', resource: '*', effect: 'deny' }],
   }
 }

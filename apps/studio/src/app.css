@@ -418,6 +418,10 @@ header {
 header.noSide {
   padding-left: 88px;
 }
+:root[data-fullscreen] .traffic,
+:root[data-fullscreen] header.noSide {
+  padding-left: 10px;
+}
 header b {
   max-width: 60%;
   white-space: nowrap;

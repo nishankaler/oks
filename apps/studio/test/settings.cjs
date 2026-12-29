@@ -8,6 +8,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const root = process.env.STUDIO_TEST_ASAR || path.resolve(__dirname, '..')
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-settings-'))
 process.env.STUDIO_DATA_DIR = data
+process.env.STUDIO_TEST_SETUP = 'fixture-install'
 process.env.HOME = data
 const project = path.join(data, 'Design')
 fs.mkdirSync(project)
@@ -26,7 +27,12 @@ SessionStore.prototype.save = (_token, replace) => {
   assert.equal(replace, true)
   blocked = false
 }
+const privacy = []
 shell.openExternal = async (url) => {
+  if (url.startsWith('x-apple.systempreferences:')) {
+    privacy.push(url.split('?')[1])
+    return
+  }
   const link = new URL(url)
   assert.equal(link.origin + link.pathname, 'https://openkey.site/studio-login')
   const params = new URLSearchParams(link.hash.slice(1))
@@ -64,8 +70,8 @@ global.fetch = async (url) => {
 }
 require(root + '/main/library.cjs').gh = async () => 'fixture'
 require(root + '/main/control.cjs').computer = async ({ action }) => {
-  assert.equal(action, 'status')
-  return { trusted: true, screen: false }
+  assert.ok(['status', 'authorize', 'authorizeScreen'].includes(action))
+  return { trusted: false, screen: false }
 }
 const errors = []
 dialog.showErrorBox = (title, message) => {
@@ -129,6 +135,13 @@ async function run() {
   nativeTheme.themeSource = 'dark'
   win.setSize(1120, 850)
   await wait('!!' + find(draft))
+  await wait('!!' + find('.studioSetup .gptPanel'))
+  await click('.studioSetup footer .primary')
+  await wait('!!' + find('.studioSetup [aria-label="Request Accessibility"]'))
+  assert.deepEqual(privacy, [])
+  await click('.studioSetup footer .primary')
+  await wait('!' + find('.studioSetup'))
+  assert.equal(await evaluate('localStorage.getItem("studio.setup")'), 'fixture-install')
   const background = (selector) => 'getComputedStyle(' + find(selector) + ').backgroundColor'
   const charcoal = '"rgb(41, 36, 31)"'
   const white = '"rgb(255, 255, 255)"'
@@ -140,6 +153,9 @@ async function run() {
   const readyAgain = new Promise((resolve) => win.webContents.once('did-finish-load', resolve))
   win.webContents.reload()
   await readyAgain
+  await wait('!!' + find(draft))
+  assert.equal(await evaluate('!!' + find('.studioSetup')), false)
+  console.log('Passed first-launch setup, optional permissions and reload.')
   await wait('!!' + find(draft))
   await wait(
     background('html') + '===' + charcoal + ' && document.documentElement.dataset.theme==="system"'
@@ -205,6 +221,25 @@ async function run() {
   await key('Enter')
   await wait('document.body.innerText.includes("Accessibility")')
   assert.equal(await selected(), 'computer')
+  await evaluate('[...document.querySelectorAll(".settingsDetail button")].find(b=>b.innerText==="Run setup again").click()')
+  await click('.studioSetup footer button:first-child')
+  await wait('!' + find('.studioSetup'))
+  const testBrowser =
+    '[...document.querySelectorAll(".settingsDetail button")].find(b=>b.innerText==="Test browser")'
+  await wait('!!' + testBrowser)
+  await evaluate(testBrowser + '.click()')
+  await wait('document.body.innerText.includes("Browser check passed")')
+  assert.deepEqual(privacy, [])
+  const ax = '[aria-label="Request Accessibility"]'
+  const screen = '[aria-label="Request Screen Recording"]'
+  await click(ax)
+  await wait(find(ax) + '?.disabled === false')
+  assert.deepEqual(privacy, ['Privacy_Accessibility'])
+  if (await evaluate('!!' + find(screen))) {
+    await click(screen)
+    await wait(find(screen) + '?.disabled === false')
+    assert.deepEqual(privacy, ['Privacy_Accessibility', 'Privacy_ScreenCapture'])
+  }
   await shot('Computer')
   await key('f', true, 'KeyF')
   await wait('document.activeElement===' + find(search))

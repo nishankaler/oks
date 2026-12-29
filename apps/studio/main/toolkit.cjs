@@ -5,6 +5,9 @@ const { redact } = require('./stream.cjs')
 function selected(tags, kind, id) {
   return tags.some((tag) => tag.kind === kind && tag.id === id)
 }
+function selectedControl(tags, id) {
+  return selected(tags, 'builtin', id) || (id === 'browser' && selected(tags, 'builtin', 'computer'))
+}
 class Toolkit extends WorkspaceTools {
   constructor(dir, connections, integrations) {
     super(dir)
@@ -16,14 +19,28 @@ class Toolkit extends WorkspaceTools {
   async context(tags, root, mode, strict = false, native = false) {
     const fullAccess = mode === 'full'
     const notes = []
-    if (selected(tags, 'builtin', 'computer') && !selected(tags, 'builtin', 'browser'))
+    if (selectedControl(tags, 'browser') && !selected(tags, 'builtin', 'browser'))
       tags = [...tags, { kind: 'builtin', id: 'browser' }]
     for (const { kind, id } of tags) {
       if (kind === 'builtin' && Object.hasOwn(descriptions, id)) {
+        if (mode !== 'edit' && !fullAccess) {
+          notes.push(
+            id + ' is unavailable in read-only mode. Ask the user to switch to default permissions.'
+          )
+          continue
+        }
         const instruction = native
           ? 'Use the studio_' + id + ' function. '
           : 'Use {"studio":"' + id + '","action":"..."} with action fields at top level. '
         notes.push(instruction + descriptions[id])
+        if (id === 'computer' && !native) notes.push(
+          'Use the same computer tool regardless of model name. For a known target, start with ' +
+          '{"studio":"computer","action":"inspect","app":"BUNDLE_ID"}. ' +
+          'For a requested button press, wait for inspection, then use ' +
+          '{"studio":"computer","action":"press","app":"BUNDLE_ID","ref":"CURRENT_REF"}. ' +
+          'Replace placeholders with actual values. Send one JSON action at a time. ' +
+          'Use accessibility text for verification. Only request screenshots if needed and supported.'
+        )
         if (!fullAccess) notes.push('Each action requires approval.')
       } else if (kind === 'web') {
         const search = native
@@ -84,8 +101,21 @@ class Toolkit extends WorkspaceTools {
   }
   async list(query, tags, mode, signal, approve) {
     const rows = []
-    const q = query.toLowerCase()
-    for (const row of this.connections.list()) {
+    const q = query.trim().toLowerCase()
+    // The text adapter asks for selected tools before acting. Include native
+    // controls here as well as in the prompt, without requiring an MCP server.
+    if (mode === 'edit' || mode === 'full') {
+      for (const [tool, description] of Object.entries(descriptions)) {
+        if (!selectedControl(tags, tool)) continue
+        const name = tool === 'browser' ? 'web browser' : 'computer use'
+        const words = q.split(/[^a-z0-9]+/).filter(Boolean)
+        const aliases = tool === 'computer' ? ['computer', 'mac', 'desktop'] : ['browser']
+        const named = words.some(word => aliases.includes(word))
+        if (q && !named && !name.includes(q) && !description.toLowerCase().includes(q)) continue
+        rows.push({ tool, builtin: true, description })
+      }
+    }
+    for (const row of this.connections?.list() || []) {
       if (row.disabled || !selected(tags, 'connection', row.id)) continue
       const all = !q || [row.id, row.name].some((s) => s.toLowerCase().includes(q))
       // Recheck live clients on each iteration. Another connection can close
@@ -169,9 +199,7 @@ class Toolkit extends WorkspaceTools {
       signal.throwIfAborted()
       return this.connections.call(row.id, op.tool, op.arguments, signal, progress)
     }
-    const enabled =
-      selected(tags, 'builtin', key) || (key === 'browser' && selected(tags, 'builtin', 'computer'))
-    if (!Object.hasOwn(descriptions, key) || !enabled)
+    if (!Object.hasOwn(descriptions, key) || !selectedControl(tags, key))
       throw Error('Select this tool in the composer first.')
     const reviewControl = async (details) => {
       await review(details)

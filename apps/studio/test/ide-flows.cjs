@@ -340,7 +340,11 @@ module.exports = async ({
   )
 
   const mockServer = require('./fixtures/language-server.cjs')
-  write('fixture-server', '#!/usr/bin/env node\n(' + mockServer.toString() + ')()')
+  // The helper has a restricted PATH. Use the test runner's actual Node,
+  // including when a version manager installed it outside the system paths.
+  const nodePath = process.env.npm_node_execpath ||
+    execFileSync('/usr/bin/which', ['node'], { encoding: 'utf8' }).trim()
+  write('fixture-server', '#!' + nodePath + '\n(' + mockServer.toString() + ')()')
   const server = path.join(dir, 'fixture-server')
   fs.chmodSync(server, 0o700)
   choose(server)

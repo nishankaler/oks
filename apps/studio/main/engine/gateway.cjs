@@ -1,4 +1,4 @@
-const { accountReply } = require('./account.cjs')
+const { accountReply, controlReply } = require('./account.cjs')
 const http = require('node:http')
 const { chatStream } = require('./chat-stream.cjs')
 const { responseSummaries } = require('./summary.cjs')
@@ -16,12 +16,13 @@ const { redact } = require('../stream.cjs')
 async function forward(run, body, res) {
   const { pair, chat, signal } = run
   if (run.failure) throw Error(run.failure)
+  if ((run.step || 0) >= run.callLimit) throw Error('Model call limit reached for this turn.')
   run.usage = undefined
   // The provider can spend seconds on a step before OpenCode receives its
   // first token. Start the indicator at dispatch, even on a silent stream.
   run.step = (run.step || 0) + 1
   run.emit('studio/progress', { message: 'Thinking', step: run.step })
-  const protocol = pair.protocol || 'chat'
+  const protocol = run.textControls ? 'chat' : pair.protocol || 'chat'
   const generation = run.steering.generation
   // Screenshots go to just the next request. They never enter either session history.
   for (const url of run.observations.splice(0)) {
@@ -65,6 +66,7 @@ async function forward(run, body, res) {
     }
   }
   if (protocol === 'chatgpt') return accountReply(run, body, res, signal)
+  if (run.textControls) return controlReply(run, body, res, signal)
   if (pair.base ? /(?:openkey_p1|ok_live_p1)\./.test(pair.key) : !keyPattern.test(pair.key))
     throw Error('Reconnect the selected model in Settings.')
   const target = (pair.base ? endpoint(pair.base) : base) + route(protocol, pair.model, true)

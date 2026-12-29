@@ -25,8 +25,9 @@ const catalog = agentTools('edit', false, [
   { kind: 'builtin', id: 'computer' },
 ]).filter((tool) => !builtin.has(tool.name))
 
-function rules({ noFolder, mode, child }) {
+function rules({ noFolder, mode, child, textOnly }) {
   const rule = (action, effect = 'allow', resource = '*') => ({ action, effect, resource })
+  if (textOnly) return [rule('*', 'deny')]
   const list = [rule('*', 'deny'), rule('studio_*')]
   if (noFolder) return list
   list.push(rule('read'), rule('glob'), rule('grep'))
@@ -124,18 +125,24 @@ class Engine {
     const { chat, root, pair, turn, signal, profile, noFolder, history, text, images, steering, mode } =
       options
     signal.throwIfAborted()
-    const model = modelRef(pair, modelSpecs({ ...pair, id: chat.model }).context)
+    const model = modelRef(
+      options.textControls ? {} : pair,
+      modelSpecs({ ...pair, id: chat.model }).context
+    )
     const permissions = rules(options)
     const agent = profile.id === 'plan' ? 'plan' : 'build'
     const previous = this.sessions.get(chat.id)
     const reuse =
+      !options.textOnly &&
       previous &&
+      !previous.textOnly &&
       !chat.memoryOff &&
       previous.root === root &&
       previous.turn === options.last &&
       previous.agent === agent &&
       previous.model === chat.model &&
-      previous.mode === mode
+      previous.mode === mode &&
+      previous.textControls === options.textControls
     if (!reuse) this.forget(chat.id)
     const session = reuse
       ? previous
@@ -173,28 +180,35 @@ class Engine {
           role: item.role,
           content: [{ type: 'text', text: item.content }],
         }))
-    const available = () => options.tools().filter((tool) => !builtin.has(tool.name))
+    const available = () =>
+      options.textOnly ? [] : options.tools().filter((tool) => !builtin.has(tool.name))
     const run = {
       pair,
       chat,
       signal,
       finish,
       steering,
+      callLimit: options.callLimit,
+      textControls: options.textControls,
+      textOnly: options.textOnly,
       updates: options.updates,
       append: options.append,
       emit: options.emit,
       observations: [],
       receive: receiveEvents({ ...options, available, api, sessionID, finish, reported: () => run.usage }),
       context: () => ({
-        instructions: options.instructions,
+        instructions: options.textOnly
+          ? 'Answer the user directly in Markdown. No tools are available for this response. Never simulate a tool request.'
+          : options.instructions,
         history: restore,
-        folderless: !!noFolder,
+        folderless: !!noFolder || options.textOnly,
         allowed:
-          pair.protocol === 'chatgpt' && noFolder && !options.selected
+          options.textOnly || (pair.protocol === 'chatgpt' && noFolder && !options.selected)
             ? []
             : [
                 ...(!noFolder ? ['read', 'glob', 'grep'] : []),
-                ...(!noFolder && mode !== 'read' ? ['edit', 'write', 'patch', 'shell'] : []),
+                ...(!noFolder && mode !== 'read' ? ['edit', 'write', 'patch'] : []),
+                ...(!noFolder && mode !== 'read' && !options.cloudOnly ? ['shell'] : []),
                 ...available().map((t) => 'studio_' + t.name),
               ],
       }),
@@ -238,6 +252,8 @@ class Engine {
         turn: turn.id,
         agent,
         model: chat.model,
+        textOnly: options.textOnly,
+        textControls: options.textControls,
         mode,
         restore,
       })
@@ -245,6 +261,20 @@ class Engine {
     } catch (error) {
       this.sessions.delete(chat.id)
       if (!signal.aborted) await api(route + '/interrupt', {}).catch(() => {})
+      // A writing request can recover once, before any action, in a fresh
+      // session with no tools. Never repeat work or exceed the user's budget.
+      if (
+        options.writing &&
+        !options.textOnly &&
+        !signal.aborted &&
+        !steering.generation &&
+        run.step === 1 &&
+        options.callLimit > 1 &&
+        run.invalidAction
+      ) {
+        options.emit('studio/progress', { message: 'Retrying the written answer without tools' })
+        return this.prompt(api, { ...options, textOnly: true, callLimit: 1 })
+      }
       if (run.failure) throw Error(run.failure)
       throw error
     } finally {

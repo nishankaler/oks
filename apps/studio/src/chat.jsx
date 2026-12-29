@@ -1,3 +1,4 @@
+import { ControlStrip } from './control-strip'
 import { ChatModelDetails, ContextLabel, SpecLine } from './model-specs'
 import { PluginIcon } from './plugin-icon'
 import { Markup } from './markup'
@@ -805,7 +806,6 @@ export function Chat({
   }, [grant, fullAccess, threadId])
   async function choosePermission(nextMode) {
     if (changing || !project || nextMode === accessMode) return
-    if (project.noFolder && nextMode === 'full') return notice('Attach a folder for full access.')
     if (nextMode !== 'full' && !grant) {
       if (nextMode === 'read') allow(false)
       return permission(nextMode)
@@ -1047,7 +1047,6 @@ export function Chat({
       }
       case 'auto-accept':
         if (fullAccess) return choosePermission('edit')
-        if (project.noFolder) return notice('Attach a folder for full access.')
         if (accessUnavailable) return notice(accessUnavailable)
         permissions.current.showPicker()
         permissions.current.querySelector('option[value="full"]').focus()
@@ -1330,7 +1329,32 @@ export function Chat({
             )}
             {rows.map(renderRow)}
             {pending && !session.busy && <div className="userMsg">{pending}</div>}
-            {session.error && <div className="error">{session.error}</div>}
+            {session.error && (/^(Step|Action) limit reached\./.test(session.error) && !active?.memoryOff && !active?.parent ? (
+              <div className="stepResume">
+                <span>The previous turn reached its limit. You can now continue without a step limit. Paid calls still use credit.</span>
+                <button className="button" disabled={running || !!draft.trim() || shell} onClick={() => {
+                  const recent = session.items.slice(session.items.findLastIndex(i => i.type === 'userMessage') + 1)
+                  const actions = recent.filter(i => i.status === 'completed' && ['browser', 'computer'].includes(i.operation || i.type))
+                    .map(i => (i.title || i.command)?.match(/^(browser|computer) [a-zA-Z]+\b/)?.[0] || i.operation).filter(Boolean)
+                  const summary = actions.length ? ' Completed actions in order: ' + actions.slice(-48).join(', ') + '.' : ''
+                  const start = actions.some(a => a.startsWith('computer ')) ? 'Use computer use to continue' :
+                    actions.length ? 'Use the browser to continue' : 'Continue'
+                  setDraft(start + ' the previous task from where it stopped.' + summary +
+                    ' Check the current state before acting. Do not repeat completed changes. Ask me if the prior state is unclear.')
+                  textarea.current?.focus()
+                }}>Draft continuation</button>
+              </div>
+            ) : /unclear tool request|printed a command as plain text|invalid structured reply|invalid or duplicate tool request/i.test(session.error) ? (
+              <div className="stepResume">
+                <span>The model returned an invalid tool request. Studio skipped it. For a written answer, retry with tools disabled.</span>
+                <button className="button" disabled={running || !!draft.trim() || shell} onClick={() => {
+                  const previous = session.items.findLast(i => i.type === 'userMessage')?.text
+                  if (!previous) return notice('Enter your question starting with Text only:')
+                  setDraft('Text only: ' + previous.replace(/^text only:\s*/i, ''))
+                  textarea.current?.focus()
+                }}>Draft text-only retry</button>
+              </div>
+            ) : <div className="error">{session.error}</div>)}
             {session.interrupted && <small>Stopped</small>}
             {running && !request && !thinking && !inline && <Activity session={session} />}
           </div>
@@ -1422,6 +1446,16 @@ export function Chat({
               }
             }}
           >
+            {!shell && (
+              <ControlStrip
+                {...{ fullAccess, changing, accessUnavailable, choosePermission, tags, setTags, notice }}
+                readOnly={accessMode === 'read'}
+                unlimited={!running && !active?.parent && !/Max model calls:\s*\d+\s*$/i.test(draft)}
+                controlling={!!session.controlStop && running}
+                stop={() => call('stop', threadId).catch(e => notice(e.message))}
+                manage={() => go('Plugins')}
+              />
+            )}
             {!home && warning && (
               <WelcomeMark idle={false} warning={warning} onWarningEnd={showWarning} transient />
             )}
@@ -1870,7 +1904,7 @@ export function Chat({
                 options={[
                   ['read', permissionNames.read, <Eye />],
                   ['edit', permissionNames.edit, <ShieldCheck />],
-                  ...(project.noFolder ? [] : [['full', permissionNames.full, <TriangleAlert />]]),
+                  ['full', permissionNames.full, <TriangleAlert />],
                 ]}
               >
                 {fullAccess ? <TriangleAlert /> : accessMode === 'edit' ? <ShieldCheck /> : <Eye />}

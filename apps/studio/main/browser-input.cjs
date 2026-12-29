@@ -124,15 +124,24 @@ function interact({ action, selector, x, y, text, direction, identity }) {
     return
   }
   if (selector || identity) el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
-  const rect = el.getBoundingClientRect()
-  const px = x ?? (Math.max(0, rect.left) + Math.min(innerWidth, rect.right)) / 2
-  const py = y ?? (Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2
-  const hit = el.getRootNode().elementFromPoint(px, py)
-  if (!hit || !el.contains(hit) || hit.closest(forbidden))
-    throw Error('Control is covered. Inspect the page again.')
-  const link = el.closest('a[href]')
-  if (action === 'click' && link?.target === '_blank') link.target = '_self'
-  return { x: px, y: py }
+  // A wrapped inline link has one rectangle per line. The midpoint of its
+  // combined bounds can be empty space or even belong to a different link.
+  const root = el.getRootNode()
+  for (const rect of el.getClientRects()) {
+    const left = Math.max(0, rect.left),
+      right = Math.min(innerWidth, rect.right)
+    const top = Math.max(0, rect.top),
+      bottom = Math.min(innerHeight, rect.bottom)
+    if (left >= right || top >= bottom) continue
+    const px = x ?? (left + right) / 2
+    const py = y ?? (top + bottom) / 2
+    const hit = root.elementFromPoint(px, py)
+    if (!hit || !el.contains(hit) || hit.closest(forbidden)) continue
+    const link = el.closest('a[href]')
+    if (action === 'click' && link?.target === '_blank') link.target = '_self'
+    return { x: px, y: py }
+  }
+  throw Error('Control is covered. Inspect the page again.')
 }
 
 class BrowserInput {

@@ -226,6 +226,157 @@ test('Login cancellation ends the pending OAuth flow and leaves the normal CLI a
   assert.deepEqual(server.calls.at(-1), ['account/login/cancel', { loginId: 'one' }])
   assert.ok(!server.calls.some(([m]) => m === 'account/logout'))
 })
+test('After browser approval Studio waits for the matching ChatGPT account to become readable', async (t) => {
+  const { server, service, events } = setup(t, () => {
+    server.send('account/login/completed', { loginId: 'one', success: true })
+    server.send('account/updated', { authMode: 'chatgpt' })
+  })
+  const request = server.request.bind(server)
+  let reads = 0
+  server.request = async (method, ...args) => {
+    if (method === 'account/read') {
+      reads++
+      if (reads < 3) return { account: null }
+      if (reads === 3) return { account: { type: 'chatgpt', email: null }, userId: null }
+    }
+    return request(method, ...args)
+  }
+  const result = await service.refresh(true)
+  assert.equal(result.state, 'ready')
+  assert.equal(result.email, auth.account.email)
+  assert.equal(result.models.length, 1)
+  assert.equal(reads, 4)
+  assert.deepEqual(
+    server.calls.filter(([m]) => m === 'account/login/start'),
+    [['account/login/start', { type: 'chatgpt' }]]
+  )
+  assert.ok(events.some((e) => e.state === 'verifying' && !e.connected))
+  assert.ok(!events.some((e) => e.state === 'error'))
+})
+test('Codex versions missing isolation metadata are detected before browser sign-in', async (t) => {
+  const { server, service } = setup(t)
+  server.version = '0.107.0'
+  server.auth = null
+  await assert.rejects(service.refresh(true), /Update the Codex CLI/)
+  assert.equal(service.status().codexVersion, server.version)
+  assert.equal(server.calls.length, 0)
+  assert.equal(service.status().enabled, false)
+})
+test('An unrelated, rejected or non-ChatGPT sign-in never enables models', async (t) => {
+  const { server, service } = setup(t, () => {
+    server.send('account/login/completed', { loginId: 'different', success: true })
+    server.auth = { account: { type: 'apiKey' } }
+    server.send('account/login/completed', { loginId: 'one', success: true })
+  })
+  server.auth = null
+  await assert.rejects(service.refresh(true), /couldn’t verify/)
+  assert.equal(service.status().enabled, false)
+  assert.equal(service.list().length, 0)
+  assert.ok(!server.calls.some(([m]) => m === 'model/list'))
+  await assert.rejects(service.refresh(true, { sessionOnly: true }), /Try signing in/)
+})
+test('A temporary login belongs to one managed process and disappears if Codex stops', async (t) => {
+  let rpc
+  const dir = tmp(t)
+  const service = new ChatGPTAccount({
+    dir,
+    executable: () => '/fixture',
+    createServer: ({ sessionOnly }) => {
+      rpc = new Fake()
+      rpc.sessionOnly = sessionOnly
+      rpc.auth = null
+      return rpc
+    },
+    openExternal: () => {
+      if (rpc.sessionOnly) rpc.auth = auth
+      rpc.send('account/login/completed', { loginId: 'one', success: rpc.sessionOnly, error: 'keyring' })
+    },
+  })
+  t.after(() => service.shutdown())
+  await assert.rejects(service.refresh(true), /Keychain/)
+  assert.ok(service.status().offerSession)
+  const status = await service.refresh(true, { sessionOnly: true })
+  assert.equal(status.connected, true)
+  assert.equal(status.enabled, false)
+  assert.equal(fs.existsSync(path.join(dir, 'chatgpt-enabled')), false)
+  assert.equal((await service.refresh()).models.length, 1)
+  await assert.rejects(service.appServer(), /Keychain/)
+  rpc.close()
+  assert.equal(service.status().sessionOnly, false)
+  assert.equal(service.status().connected, false)
+  assert.equal(service.list().length, 0)
+})
+test('A delayed account check can be cancelled without connecting or saving a preference', async (t) => {
+  const { server, service, dir } = setup(t, () => {
+    server.send('account/login/completed', { loginId: 'one', success: true })
+    setImmediate(() => service.cancel())
+  })
+  server.auth = null
+  const status = await service.refresh(true)
+  assert.equal(status.state, 'idle')
+  assert.equal(status.connected, false)
+  assert.ok(!fs.existsSync(path.join(dir, 'chatgpt-enabled')))
+  assert.ok(!server.calls.some(([m]) => m === 'model/list'))
+})
+test('Codex login failures give specific advice without echoing callback details', async (t) => {
+  for (const [reason, expected] of [
+    ['Sign-in completed but credentials could not be saved locally.', /Keychain/],
+    ['Codex is not enabled for your workspace.', /workspace administrator/],
+    ['Token exchange failed', /connection/],
+    ['Login timed out', /expired/],
+    ['Login cancelled', /cancelled/],
+    ['Something else', /could not finish/],
+  ]) {
+    const { server, service, events } = setup(t, () => {
+      server.send('account/login/completed', {
+        loginId: 'one',
+        success: false,
+        error: 'Login server error: ' + reason + ' https://localhost/callback?code=fixture-private',
+      })
+    })
+    server.auth = null
+    await assert.rejects(service.refresh(true), expected)
+    assert.equal(service.status().connected, false)
+    assert.equal(service.status().enabled, false)
+    assert.doesNotMatch(JSON.stringify(events), /fixture-private|localhost/)
+  }
+})
+test('Model discovery can recover after login without repeating the browser flow', async (t) => {
+  let opens = 0
+  const { server, service } = setup(t, () => {
+    opens++
+    server.auth = auth
+    server.send('account/login/completed', { loginId: 'one', success: true })
+  })
+  server.auth = null
+  const request = server.request.bind(server)
+  let offline = true
+  server.request = async (method, ...args) => {
+    if (method === 'model/list' && offline) throw Error('timed out')
+    return request(method, ...args)
+  }
+  const signedIn = await service.refresh(true)
+  assert.equal(signedIn.connected, true)
+  assert.equal(signedIn.models.length, 0)
+  assert.match(signedIn.message, /signed in.*Refresh/i)
+  offline = false
+  const refreshed = await service.refresh()
+  assert.equal(refreshed.models.length, 1)
+  assert.equal(refreshed.message, '')
+  assert.equal(opens, 1)
+})
+test('An authorization refusal during model discovery never leaves stale models enabled', async (t) => {
+  const { server, service } = setup(t)
+  await service.refresh(true)
+  const request = server.request.bind(server)
+  server.request = async (method, ...args) => {
+    if (method === 'model/list') throw Object.assign(Error('unavailable'), { kind: 'auth' })
+    return request(method, ...args)
+  }
+  await assert.rejects(service.refresh(), /session changed/i)
+  assert.equal(service.status().connected, false)
+  assert.deepEqual(service.list(), [])
+})
 test('Only secure browser addresses for managed sign-in are accepted', () => {
   assert.equal(authAddress(address), address)
   assert.equal(authAddress('https://chatgpt.com/login'), 'https://chatgpt.com/login')
@@ -366,6 +517,7 @@ test('Server failures never expose private failure payloads and invalid tools al
 test('The managed CLI uses an isolated profile, Keychain and a minimal environment', (t) => {
   const dir = tmp(t)
   const { args, options } = launchOptions(dir, dir, false)
+  assert.deepEqual(args.slice(0, 3), ['app-server', '--listen', 'stdio://'])
   assert.equal(options.env.CODEX_HOME, path.join(dir, 'chatgpt-profile'))
   assert.deepEqual(Object.keys(options.env).sort(), ['CODEX_HOME', 'HOME', 'LANG', 'PATH'])
   assert.ok(args.includes('cli_auth_credentials_store="keyring"'))
@@ -385,6 +537,12 @@ test('The managed CLI uses an isolated profile, Keychain and a minimal environme
   const binary = path.join(local, 'codex')
   fs.writeFileSync(binary, 'fixture', { mode: 0o700 })
   assert.equal(findCodex(dir), binary)
+  const nodeBin = path.join(dir, '.nvm/versions/node/v24.1.0/bin')
+  const temporary = launchOptions(dir, dir, false, path.join(nodeBin, 'codex'), true)
+  assert.equal(temporary.options.env.PATH.split(path.delimiter)[0], nodeBin)
+  assert.equal(temporary.options.env.CODEX_HOME, path.join(dir, 'chatgpt-session'))
+  assert.ok(temporary.args.includes('cli_auth_credentials_store="ephemeral"'))
+  assert.ok(!temporary.args.includes('cli_auth_credentials_store="file"'))
 })
 test('JSONL dispatch handles split unicode, declines server requests and rejects malformed messages', async (t) => {
   const dir = tmp(t),

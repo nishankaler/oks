@@ -174,6 +174,8 @@ function ChatRow({ chat, select, active, session, manage, unread }) {
 import { Extra, extraDialogs } from './extra'
 const viewId = new URLSearchParams(location.search).get('view')
 const workspaceKey = viewId ? 'workspace.' + viewId : 'workspace'
+import { StudioSetup } from './setup'
+const installation = new URLSearchParams(location.search).get('setup')
 function App() {
   useEditorPalette()
   const [library, setLibrary] = useState({ projects: [], chats: [], servers: [] })
@@ -213,7 +215,7 @@ function App() {
   const back = () => setPages((path) => (path.length > 1 ? path.slice(0, -1) : path))
   const browse = () => go('Marketplace')
   const [toast, notice] = useState(''),
-    [dialog, modal] = useState(''),
+    [dialog, modal] = useState(() => installation && localStorage.getItem('studio.setup') !== installation ? 'studio-setup' : ''),
     [collapsed, fold] = useState([]),
     [adding, menu] = useState(false)
   const [dock, showDock] = useState(false),
@@ -925,11 +927,14 @@ function App() {
     sendPending((prev) => ({ ...prev, [current]: options.text }))
     setDraft('')
     addImages([])
-    setMention([])
+    // Leave selected controls visible for follow-ups, scoped to this conversation.
+    const pinned = (options.tags || []).filter(t => t.kind === 'builtin')
+    setMention(advance ? [] : pinned)
     addRefs([])
     try {
       const chat = await call('send', { ...options, autoCompact: !!prefs.autoCompact })
       composerChoices.current.delete(current)
+      if (advance && pinned.length) tag(prev => ({...prev, [chat.id]: pinned}))
       // A new chat starts under the project key until the host assigns its ID.
       if (chat.id !== current && !advance) {
         for (const set of [write, attach, tag, setPictures]) {
@@ -2255,6 +2260,22 @@ function App() {
           open={(key) => runCommand('child', key)}
         />
       )}
+      {(dialog === 'studio-setup' || dialog === 'setup-controls') && (
+        <StudioSetup start={dialog === 'setup-controls' ? 1 : 0}
+          notice={notice}
+          saved={keys.length > 0}
+          choose={key => { chooseModel(key); setMarketChoice(key) }}
+          finish={action => {
+            if (action === 'key') {
+              modal('setup-key')
+            } else {
+              if (installation) localStorage.setItem('studio.setup', installation)
+              modal('')
+              if (action === 'done') go('Chat')
+            }
+          }}
+        />
+      )}
       {dialog === 'provider' && (
         <Provider
           keys={keys}
@@ -2269,11 +2290,11 @@ function App() {
       {dialog === 'quick' && project && (
         <QuickOpen project={project.id} close={() => modal('')} open={navigateToFile} />
       )}
-      {(dialog === 'key' || dialog === 'switch-account') && (
+      {(dialog === 'key' || dialog === 'switch-account' || dialog === 'setup-key') && (
         <KeyDialog
           switchAccount={dialog === 'switch-account'}
           browse={page === 'Marketplace' ? undefined : browse}
-          close={() => modal('')}
+          close={() => modal(dialog === 'setup-key' ? 'setup-controls' : '')}
           done={(next) => {
             saveKeys(next)
             const key = next.some((k) => !k.base && k.id === preferred)

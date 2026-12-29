@@ -6,13 +6,26 @@ const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
 
-function findCodex(home = os.homedir()) {
+function findCodex(home = os.homedir(), search = process.env.PATH || '') {
+  // GUI launches often have a minimal PATH. Prefer the regular package
+  // locations, then consider Node installations within the user's home.
+  const nodeBins = search.split(path.delimiter).filter((dir) => {
+    const relative = path.relative(home, dir)
+    return (
+      path.isAbsolute(dir) &&
+      /^(?:\.nvm\/versions\/node\/v[\d.]+|\.local\/share\/mise\/installs\/node\/[\d.]+|\.npm-global)\/bin$/.test(
+        relative
+      )
+    )
+  })
   for (const file of [
     path.join(home, '.local/bin/codex'),
     '/opt/homebrew/bin/codex',
     '/usr/local/bin/codex',
+    '/opt/codex/bin/codex',
     path.join(home, 'Applications/Codex.app/Contents/Resources/codex'),
     '/Applications/Codex.app/Contents/Resources/codex',
+    ...nodeBins.map((dir) => path.join(dir, 'codex')),
   ]) {
     try {
       fs.accessSync(file, fs.constants.X_OK)
@@ -24,12 +37,12 @@ function findCodex(home = os.homedir()) {
 // Use a separate profile even if another CLI already has an API key, account,
 // custom endpoint, MCP servers, third-party plugins or hooks. The model process
 // never receives the project directory. Tools stay in Studio's approval loop.
-function launchOptions(dir, cwd, apps) {
-  const profile = path.join(dir, 'chatgpt-profile')
+function launchOptions(dir, cwd, apps, program, sessionOnly = false) {
+  const profile = path.join(dir, sessionOnly ? 'chatgpt-session' : 'chatgpt-profile')
   fs.mkdirSync(profile, { mode: 0o700, recursive: true })
   if (!fs.lstatSync(profile).isDirectory()) throw Error('Invalid Studio sign-in directory.')
   const settings = {
-    cli_auth_credentials_store: 'keyring',
+    cli_auth_credentials_store: sessionOnly ? 'ephemeral' : 'keyring',
     forced_login_method: 'chatgpt',
     model_provider: 'openai',
     approval_policy: 'never',
@@ -65,7 +78,9 @@ function launchOptions(dir, cwd, apps) {
     settings['features.' + feature] = false
   const args = [
     'app-server',
-    '--stdio',
+    // Versions before the --stdio alias also support this explicit transport.
+    '--listen',
+    'stdio://',
     ...Object.entries(settings).flatMap(([key, value]) => ['-c', key + '=' + JSON.stringify(value)]),
   ]
   const options = {
@@ -74,7 +89,17 @@ function launchOptions(dir, cwd, apps) {
     env: {
       HOME: profile,
       CODEX_HOME: profile,
-      PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin',
+      // npm's Codex executable uses /usr/bin/env node. Only add the selected
+      // executable's own bin directory, never the caller's entire PATH.
+      PATH: [
+        ...(program && path.isAbsolute(program) ? [path.dirname(program)] : []),
+        '/opt/homebrew/bin',
+        '/usr/local/bin',
+        '/usr/bin',
+        '/bin',
+        '/usr/sbin',
+        '/sbin',
+      ].join(path.delimiter),
       LANG: 'en_US.UTF-8',
     },
   }
@@ -83,16 +108,48 @@ function launchOptions(dir, cwd, apps) {
 
 const stopped = 'ChatGPT disconnected. Reconnect in Settings → Account.'
 const invalid = 'Could not read a response from Codex. Update the Codex CLI and retry.'
+// Codex's callback errors can contain private URLs or provider messages.
+// Only a fixed explanation, never the original text, may reach the renderer.
+function loginFailure(detail) {
+  const reason = typeof detail === 'string' ? detail : ''
+  if (/keyring|keychain|credentials could not be saved|persist_failed/i.test(reason))
+    return Object.assign(
+      Error('Codex couldn’t access the Mac Keychain. Unlock it and allow access, then try again.'),
+      { kind: 'keychain' }
+    )
+  if (
+    /missing_codex_entitlement|codex is not enabled|workspace restriction|workspace_restriction/i.test(
+      reason
+    )
+  )
+    return Error(
+      'Ask your workspace administrator to enable Codex, or choose a workspace with Codex access.'
+    )
+  if (/timed out|expired/i.test(reason))
+    return Error('ChatGPT sign-in expired. Start again and use the new browser tab.')
+  if (/cancelled|canceled|access_denied/i.test(reason))
+    return Error('ChatGPT sign-in was cancelled. Start again when you’re ready.')
+  if (/token exchange|token_exchange_failed|connect|network|dns/i.test(reason))
+    return Error('Codex couldn’t complete sign-in with OpenAI. Check your connection and try again.')
+  if (/account changed/i.test(reason))
+    return Error('Your Codex account changed during sign-in. Start again with one account.')
+  return Error('Codex could not finish ChatGPT sign-in. Update Codex and try again in a new browser tab.')
+}
 function rpcError(method, error) {
   // Raw server errors can include headers, requests or callback addresses.
   const detail = String(error?.message || '')
   if (error?.code === -32601) return Error('Update the Codex CLI to use this feature.')
   if (
+    ['initialize', 'account/read', 'account/login/start'].includes(method) &&
+    /keyring|keychain/i.test(detail)
+  )
+    return loginFailure(detail)
+  if (
     /(?:usage limit|rate.limit|quota) (?:reached|exceeded)|exceeded.*limit|too many requests/i.test(detail)
   )
     return Error('ChatGPT usage limit reached. Check your plan in Settings → Account.')
   if (/unauthorized|sign in|unauthenticated|refresh token/i.test(detail))
-    return Error('Sign in to ChatGPT again in Settings → Account.')
+    return Object.assign(Error('Sign in to ChatGPT again in Settings → Account.'), { kind: 'auth' })
   if (method === 'account/login/start')
     return Error('Could not start ChatGPT sign-in. Close any other sign-in and retry.')
   if (method === 'account/logout')
@@ -105,7 +162,7 @@ function rpcError(method, error) {
 }
 
 class ChatGPTServer extends EventEmitter {
-  constructor({ dir, apps = false, program = findCodex(), launch = spawn }) {
+  constructor({ dir, apps = false, program = findCodex(), launch = spawn, sessionOnly = false }) {
     super()
     if (!program) throw Error('Install the Codex CLI to sign in with ChatGPT.')
     this.apps = apps
@@ -115,7 +172,7 @@ class ChatGPTServer extends EventEmitter {
     this.cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-chatgpt-'))
     this.setMaxListeners(0)
     try {
-      const { args, options } = launchOptions(dir, this.cwd, apps)
+      const { args, options } = launchOptions(dir, this.cwd, apps, program, sessionOnly)
       const child = (this.child = launch(program, args, options))
       const stop = () => this.close()
       child.once('error', stop)
@@ -161,7 +218,7 @@ class ChatGPTServer extends EventEmitter {
   }
   async start() {
     try {
-      await this.request('initialize', {
+      const initialized = await this.request('initialize', {
         clientInfo: {
           name: 'openkey_studio',
           title: 'OpenKey Studio',
@@ -169,6 +226,10 @@ class ChatGPTServer extends EventEmitter {
         },
         capabilities: { experimentalApi: false },
       })
+      // Only surface the version, never the rest of the host's user agent.
+      this.version = /^openkey_studio\/(\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?)(?:\s|$)/.exec(
+        initialized?.userAgent
+      )?.[1]
       this.send({ method: 'initialized' })
       return this
     } catch (error) {
@@ -281,4 +342,4 @@ class ChatGPTServer extends EventEmitter {
   }
 }
 
-module.exports = { ChatGPTServer, findCodex, launchOptions }
+module.exports = { ChatGPTServer, findCodex, launchOptions, loginFailure }

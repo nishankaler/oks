@@ -6,6 +6,7 @@ const path = require('node:path')
 const os = require('node:os')
 const assert = require('node:assert/strict')
 const { setTimeout: delay } = require('node:timers/promises')
+const http = require('node:http')
 const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'studio-plan-')))
 process.env.STUDIO_DATA_DIR = dir
 process.env.HOME = dir
@@ -23,6 +24,17 @@ fs.writeFileSync(
 )
 require(path.join(source, 'main/chatgpt-rpc.cjs')).findCodex = () => executable
 require(path.join(source, 'main/library.cjs')).gh = async () => null
+const macActions = []
+require(path.join(source, 'main/control.cjs')).computer = async (op) => {
+  if (op.action === 'status') return { trusted: true, screen: false }
+  assert.equal(op.app, 'site.openkey.fixture')
+  macActions.push(op.action)
+  if (op.action === 'inspect') return { pid: 42, controls: [{ label: 'OK', path: '0' }] }
+  assert.equal(op.action, 'press')
+  assert.equal(op.pid, 42)
+  assert.deepEqual(op.lineage, ['OK'])
+  return { completed: true }
+}
 const requests = [],
   opened = [],
   confirmations = []
@@ -105,6 +117,52 @@ const send = async (text) => {
   await set(text)
   await click('[aria-label="Send message"]')
 }
+async function checkControls() {
+  const choose = async (name) => {
+    await click('[title="Add context"]')
+    const button =
+      '[...document.querySelectorAll(".toolbar .menu button")].find(b=>b.innerText.trim()===' +
+      JSON.stringify(name) +
+      ')'
+    await wait(button)
+    await run(button + '.click()')
+    await wait(el('.chips') + '?.innerText.includes(' + JSON.stringify(name) + ')')
+  }
+  const review = (action) => wait(el('.approval') + '?.innerText.includes(' + JSON.stringify(action) + ')')
+  let visits = 0
+  const site = http.createServer((_req, res) => {
+    visits++
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end('<button onclick="this.textContent=\'The page changed\'">Confirm</button>')
+  })
+  await new Promise((resolve) => site.listen(0, '127.0.0.1', resolve))
+  try {
+    await choose('Web browser')
+    await send('Check the fixture site http://127.0.0.1:' + site.address().port)
+    await review('open')
+    assert.equal(visits, 0)
+    await click('.approval .primary')
+    await review('click')
+    assert.ok(visits > 0)
+    await click('.approval .primary')
+    await wait(has('Browser click verified.'))
+    await choose('Computer use')
+    await send('Check the fixture app')
+    await review('inspect')
+    assert.deepEqual(macActions, [])
+    await click('.approval .primary')
+    await review('press')
+    assert.deepEqual(macActions, ['inspect'])
+    await click('.approval .primary')
+    await wait(has('Mac control verified.'))
+    assert.deepEqual(macActions, ['inspect', 'press'])
+    console.log(
+      'Passed tool discovery, real Chromium clicks and simulated Mac controls through chat approvals.'
+    )
+  } finally {
+    site.close()
+  }
+}
 async function test() {
   await ready.promise
   nativeTheme.themeSource = 'dark'
@@ -123,8 +181,10 @@ async function test() {
   await wait(el('.modal .gptSignIn'))
   await click('.gptSignIn')
   await wait(has('Finish in your browser'))
+  await wait(has('Verifying account'))
   await wait(el('.gptChoose') + ' && !' + el('.gptChoose') + '.disabled')
   assert.deepEqual(opened, ['https://auth.openai.com/oauth/authorize?state=fixture'])
+  await wait(el('.planWindows progress'))
   assert.equal(await run('document.querySelectorAll(".planWindows progress").length'), 2)
   assert.equal(await run(el('.planWindows progress') + '.value'), 76)
   assert.match(await run(el(plan) + '.innerText'), /61% left/)
@@ -133,7 +193,14 @@ async function test() {
     ['gpt-5.4', 'gpt-5.3-codex']
   )
   const account = await studio('chatGPTStatus')
-  assert.doesNotMatch(JSON.stringify(account), /authUrl|fixture-login|demo-private|demo-user-id/)
+  assert.equal(account.codexVersion, '0.180.0')
+  assert.ok(
+    await run(has('Studio ' + require(path.join(source, 'package.json')).version + ' · Codex 0.180.0'))
+  )
+  assert.doesNotMatch(
+    JSON.stringify(account),
+    /authUrl|fixture-login|demo-private|demo-user-id|fixture-private/
+  )
   assert.equal(account.summary.lifetime, 1084200)
   await click('.gptChoose')
   await wait(el(model) + '?.value.startsWith("chatgpt-")')
@@ -158,6 +225,7 @@ async function test() {
   await click('.modal [title=Close]')
   await wait('!' + el('.modal'))
   await screenshot('ChatGPT-chat')
+  await checkControls()
   console.log(
     'Passed browser sign-in fixture, model discovery, retained no-folder draft, streamed answer, follow-up and usage.'
   )
@@ -225,6 +293,25 @@ async function test() {
   assert.deepEqual((await studio('connections')).rows, localApps)
   assert.ok(!fs.existsSync(path.join(dir, 'chatgpt-enabled')))
   assert.ok(!fs.existsSync(path.join(dir, 'chatgpt-profile', 'fixture-login')))
+  fs.writeFileSync(path.join(dir, 'chatgpt-profile', 'deny-save'), 'fixture')
+  await click('.gptSignIn')
+  await wait(el('.gptSession'))
+  assert.match(await run(el('.gptAlert') + '.innerText'), /Keychain/)
+  assert.ok(!(await run(has('fixture-private'))))
+  await screenshot('ChatGPT-keychain')
+  await click('.gptSession')
+  await wait(el('.gptRefresh'))
+  const temporary = await studio('chatGPTStatus')
+  assert.equal(temporary.sessionOnly, true)
+  assert.equal(temporary.connected, true)
+  assert.equal(temporary.models.length, 2)
+  assert.ok(!fs.existsSync(path.join(dir, 'chatgpt-enabled')))
+  assert.ok(!fs.existsSync(path.join(dir, 'chatgpt-session', 'fixture-login')))
+  await click('.gptSignOut')
+  await wait(el('.gptSignIn'))
+  assert.equal((await studio('chatGPTStatus')).sessionOnly, false)
+  assert.deepEqual(await studio('keys'), [])
+  console.log('Passed delayed account verification, Keychain refusal and explicit session-only sign-in.')
   assert.equal((await studio('library')).chats.length, 1)
   assert.equal(requests.length, 0)
   assert.deepEqual(errors, [])

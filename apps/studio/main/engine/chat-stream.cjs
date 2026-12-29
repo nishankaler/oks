@@ -22,7 +22,15 @@ async function* chatStream(stream, run, generation) {
     const frame = JSON.parse(data)
     if (frame.usage) run.usage = frame.usage
     const choice = frame.choices?.[0]
-    const delta = choice?.delta || {}
+    const delta =
+      choice?.delta ||
+      (!text &&
+      !calls.size &&
+      choice?.finish_reason === 'stop' &&
+      !choice.message?.tool_calls &&
+      typeof choice.message?.content === 'string'
+        ? { content: choice.message.content }
+        : {})
     if (frame.error || choice?.error || delta.error) throw Error('Model request failed.')
     if (!choice) return frame
     if (finished) throw Error('Unexpected data after completion.')
@@ -73,8 +81,10 @@ async function* chatStream(stream, run, generation) {
     if (!choice.finish_reason && !frame.usage && !Object.keys(delta).length) return
     if (choice.finish_reason) {
       finished = true
-      if (hasStudioAction(text))
+      if (hasStudioAction(text) || (run.textOnly && calls.size)) {
+        run.invalidAction = true
         throw Error('The model printed a command as plain text. No action was taken.')
+      }
       if (choice.finish_reason === 'length') throw Error('The reply reached its output limit.')
       summary.finish()
       if (calls.size && run.steering.generation === generation) {

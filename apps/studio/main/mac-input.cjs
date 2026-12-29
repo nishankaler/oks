@@ -160,4 +160,4 @@ class ControlStop {
     if (this.turns.delete(signal) && !this.turns.size) this.shortcuts.unregister(this.key)
   }
 }
-module.exports = { request, desktopInvoker, ControlStop }
+module.exports = { computerActions: [...allowed], request, desktopInvoker, ControlStop }

@@ -4,9 +4,10 @@ import { RefreshCw, LogOut, ArrowUpRight } from 'lucide-react'
 import { ModelIcon } from './model-icon'
 import { call, Link, Spinner } from './ui'
 import { modelLabel } from '../main/model-label.cjs'
+import { version } from '../package.json'
 import './chatgpt-account.css'
 
-function useChatGPT() {
+function useChatGPT(attempt) {
   const [account, set] = useState(null)
   useEffect(() => {
     let initial = true
@@ -19,12 +20,14 @@ function useChatGPT() {
       .then((data) => {
         if (initial) set(data)
       })
-      .catch(() => {})
+      .catch(() => {
+        if (initial) set({ unavailable: true })
+      })
     return () => {
       initial = false
       stop()
     }
-  }, [])
+  }, [attempt])
   return account
 }
 function duration(minutes, index) {
@@ -77,27 +80,66 @@ function Windows({ group }) {
     </div>
   )
 }
+const progress = {
+  connecting: 'Checking Codex…',
+  browser: 'Finish in your browser',
+  verifying: 'Verifying account…',
+  loadingModels: 'Loading models…',
+  refreshing: 'Updating usage…',
+  disconnecting: 'Signing out…',
+}
 export function ChatGPTPanel({ usageOnly = false, onChoose }) {
-  const account = useChatGPT()
+  const [attempt, retry] = useState(0)
+  const account = useChatGPT(attempt)
   const [selected, pick] = useState('')
   const [error, fail] = useState('')
   const [pending, request] = useState('')
   const connected = account?.connected
-  async function run(method) {
+  async function run(method, ...args) {
     fail('')
     request(method)
     try {
-      await call(method)
+      await call(method, ...args)
     } catch (e) {
       fail(e.message)
     } finally {
       request('')
     }
   }
-  if (!account || (usageOnly && !connected)) return null
-  const { state, plan, email, workspace, installed, models, limits, summary, message, updated, enabled } =
-    account
-  const busy = !!pending || ['browser', 'connecting', 'refreshing', 'disconnecting'].includes(state)
+  if (usageOnly && !connected) return null
+  if (!account)
+    return (
+      <div role="status">
+        <Spinner /> Checking ChatGPT…
+      </div>
+    )
+  if (account.unavailable)
+    return (
+      <section className="gptPanel" aria-label="ChatGPT account">
+        <p className="gptAlert" role="alert">
+          Couldn’t check the ChatGPT connection.
+        </p>
+        <button className="button" onClick={() => retry(attempt + 1)}>
+          Retry
+        </button>
+      </section>
+    )
+  const {
+    state,
+    plan,
+    email,
+    workspace,
+    installed,
+    models,
+    limits,
+    summary,
+    message,
+    updated,
+    enabled,
+    sessionOnly,
+    offerSession,
+  } = account
+  const busy = !!pending || !!progress[state]
   const choice = models.find((m) => m.id === selected) || models[0]
   return (
     <section className="gptPanel" aria-label={usageOnly ? 'ChatGPT usage' : 'ChatGPT account'}>
@@ -114,12 +156,8 @@ export function ChatGPTPanel({ usageOnly = false, onChoose }) {
         {busy ? (
           <div className="row gptBusy" role="status">
             <Spinner />
-            {state === 'browser'
-              ? 'Finish in your browser'
-              : state === 'disconnecting'
-                ? 'Signing out…'
-                : 'Updating…'}
-            {state === 'browser' && (
+            {progress[state] || 'Updating…'}
+            {['browser', 'verifying'].includes(state) && (
               <button
                 className="button"
                 onClick={() => call('cancelChatGPT').catch((e) => fail(e.message))}
@@ -143,17 +181,40 @@ export function ChatGPTPanel({ usageOnly = false, onChoose }) {
           </Link>
         )}
       </div>
-      {!usageOnly && !connected && (
+      {!usageOnly && (
         <small className="gptNote">
-          {installed
-            ? 'Sign in through your browser. Studio uses a separate Codex profile and saves this sign-in in your Mac Keychain.'
-            : 'Install or update the official Codex CLI, then reopen Account. Studio checks the standard Codex and Homebrew locations.'}
+          Studio {version}
+          {account.codexVersion && ' · Codex ' + account.codexVersion}
         </small>
+      )}
+      {!usageOnly && sessionOnly ? (
+        <small className="gptNote">
+          Session only. Quitting Studio signs you out. ChatGPT apps need a saved sign-in.
+        </small>
+      ) : (
+        !usageOnly &&
+        !connected && (
+          <small className="gptNote">
+            {installed
+              ? 'Sign in through your browser. Studio uses a separate Codex profile and saves this sign-in in your Mac Keychain.'
+              : 'Install or update the official Codex CLI, then reopen Account. Studio checks the standard Codex and Homebrew locations.'}
+          </small>
+        )
       )}
       {(error || message) && (
         <p className="gptAlert" role="alert">
           {error || message}
         </p>
+      )}
+      {!usageOnly && installed && !busy && !connected && offerSession && (
+        <div className="row gptActions">
+          <small className="grow">
+            Skip Keychain and use ChatGPT until Studio quits. ChatGPT apps require a saved login.
+          </small>
+          <button className="button gptSession" onClick={() => run('connectChatGPT', 'session')}>
+            Sign in for this session
+          </button>
+        </div>
       )}
       {connected && (
         <>
@@ -201,7 +262,7 @@ export function ChatGPTPanel({ usageOnly = false, onChoose }) {
                 </select>
                 <button
                   className="button primary gptChoose"
-                  disabled={busy}
+                  disabled={busy && state !== 'refreshing'}
                   onClick={() => onChoose(choice.id)}
                 >
                   Use in chat
@@ -212,7 +273,7 @@ export function ChatGPTPanel({ usageOnly = false, onChoose }) {
           )}
         </>
       )}
-      {!usageOnly && enabled && (
+      {!usageOnly && (enabled || (sessionOnly && connected)) && (
         <div className="row gptActions">
           <small className="grow">
             ChatGPT models use your plan’s Codex limits and applicable credits. Messages, attachments and

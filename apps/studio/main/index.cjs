@@ -65,7 +65,7 @@ const { Toolkit } = require('./toolkit.cjs')
 const { Connections, providers } = require('./connections.cjs')
 const { countThreadSearchOccurrences, findThreadSearchOccurrences } = require('./shared/threadSearch.mjs')
 const { findFiles } = require('./workspace-tools.cjs')
-const { computer } = require('./control.cjs')
+const { computer, checkBrowser } = require('./control.cjs')
 const { desktopInvoker, ControlStop } = require('./mac-input.cjs')
 const { command } = require('./commands.cjs')
 const { Schedules } = require('./schedules.cjs')
@@ -903,14 +903,22 @@ const handlers = {
     if (filePath) fs.writeFileSync(filePath, text, { mode: 0o600 })
     return !!filePath
   },
+  checkBrowser,
   computerStatus: async (request = false) => {
     const action = request === 'screen' ? 'authorizeScreen' : request === true ? 'authorize' : 'status'
     const result = await computer({ action })
+    if (request === true && !result.trusted)
+      await shell.openExternal(
+        'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'
+      )
     if (request === 'screen' && !result.screen)
       await shell.openExternal(
         'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'
       )
-    return result
+    return {
+      ...result,
+      screenSupported: process.platform !== 'darwin' || parseInt(process.getSystemVersion(), 10) >= 14,
+    }
   },
   async revealFolder(folder) {
     if (!['prompts', 'skills', 'agents'].includes(folder)) throw Error('Unknown folder.')
@@ -1026,13 +1034,17 @@ const handlers = {
     return models.list()
   },
   chatGPTStatus: () => chatgpt.status(),
-  async connectChatGPT() {
-    const status = await chatgpt.refresh(true)
-    if (status.connected && window && !window.isDestroyed()) {
-      window.show()
-      window.focus()
-    }
-    return status
+  connectChatGPT(mode) {
+    const owner = window
+    return chatgpt.refresh(true, {
+      sessionOnly: mode === 'session',
+      onReturn() {
+        if (!owner || owner.isDestroyed()) return
+        if (owner.isMinimized()) owner.restore()
+        owner.show()
+        owner.focus()
+      },
+    })
   },
   refreshChatGPT: () => chatgpt.refresh(),
   cancelChatGPT: () => chatgpt.cancel(),
@@ -1331,7 +1343,9 @@ const handlers = {
           message: 'Enable full access for this chat?',
           detail:
             'This can damage your Mac or permanently delete files.\n\n' +
-            'The agent can run commands, change files anywhere your account can access, control the mouse and keyboard, send screenshots to the selected model, use selected connections and access the internet without asking again.\n\n' +
+          (library.project(scope.project).noFolder
+            ? 'The agent can control Mac apps, type, click, send screenshots to this model, browse and use selected connections without asking again. Direct shell and project tools remain unavailable. Mac apps can still change files.\n\n'
+            : 'The agent can run commands, change files anywhere your account can access, control the mouse and keyboard, send screenshots to the selected model, use selected connections and access the internet without asking again.\n\n') +
             'A malicious file or website could trick it into sharing private data with the model or other sites. Only proceed if you trust the task and its sources.\n\n' +
             'Access ends when you turn it off, switch models or agents, or quit Studio.\n\n' +
             'This warning appears once. Future holds enable Full Access immediately.\n\n' +
@@ -1539,6 +1553,10 @@ function createWindow(view = { key: '', current: library.data.current }) {
   win.webContents.on('will-navigate', (event) => event.preventDefault())
   win.webContents.on('will-attach-webview', (event) => event.preventDefault())
   win.once('ready-to-show', () => win.show())
+  const syncFullscreen = () => win.webContents.send('studio:fullscreen', win.isFullScreen())
+  win.on('enter-full-screen', syncFullscreen)
+  win.on('leave-full-screen', syncFullscreen)
+  win.webContents.on('did-finish-load', syncFullscreen)
   win.webContents.on('render-process-gone', () => panes.forget(win))
   win.webContents.on('did-start-navigation', (event) => {
     if (event.isMainFrame && !event.isSameDocument) panes.forget(win)
@@ -1594,7 +1612,15 @@ function createWindow(view = { key: '', current: library.data.current }) {
       service().catch((e) => log('service', e.message))
   })
   win.loadFile(path.join(__dirname, '../build/index.html'), {
-    query: { view: view.key, chat: view.chat || '' },
+    query: {
+      view: view.key, chat: view.chat || '',
+      // A downloaded bundle can require fresh TCC grants even at the same version.
+      setup: !view.key && !view.chat && !process.argv.includes('--studio-service')
+        ? process.env.STUDIO_DATA_DIR
+          ? process.env.STUDIO_TEST_SETUP || ''
+          : app.isPackaged ? app.getVersion() + '-' + fs.statSync(process.execPath).birthtimeMs : ''
+        : '',
+    },
   })
 }
 app.setName('OpenKey Studio')
@@ -1756,7 +1782,13 @@ else {
       tools.computer.invoke = desktopInvoker(computer, windows)
       chatgpt = new (require('./chatgpt-account.cjs').ChatGPTAccount)({
         dir: data,
-        openExternal: (url) => shell.openExternal(url),
+        openExternal: (url) => {
+          if (!app.isPackaged || process.platform !== 'darwin' || process.env.STUDIO_DATA_DIR)
+            return shell.openExternal(url)
+          return require('node:util').promisify(require('node:child_process').execFile)(
+            '/usr/bin/open', ['-a', 'Safari', url]
+          ).catch(() => shell.openExternal(url))
+        },
         clearApps: () => {
           appDirectoryError = ''
           chatgptApps?.clear()

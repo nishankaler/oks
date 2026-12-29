@@ -767,15 +767,15 @@ function SettingsContent({
     case 'computer':
       return (
         <>
-          <h3>Mac permissions</h3>
+          <button className="button" onClick={() => modal('studio-setup')}>Run setup again</button>
           <ControlStatus notice={notice} />
           <h3>Using computer control</h3>
           <div className="row entry">
             <div className="grow">
               <strong>Start a control session</strong>
               <small>
-                Choose Computer use in the chat tools menu or type /computer. Review the action before
-                approving it.
+                Type /computer in chat for Mac controls and browsing. Use Build with Default Permissions
+                and review each action before approving it.
               </small>
             </div>
           </div>

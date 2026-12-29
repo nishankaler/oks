@@ -1,7 +1,8 @@
 const { createHash } = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
-const { ChatGPTServer, findCodex } = require('./chatgpt-rpc.cjs')
+const { setTimeout: delay } = require('node:timers/promises')
+const { ChatGPTServer, findCodex, loginFailure } = require('./chatgpt-rpc.cjs')
 const { completeChatGPT } = require('./chatgpt-turn.cjs')
 const { declaredSpecs } = require('./shared/model-specs.cjs')
 const { redact } = require('./stream.cjs')
@@ -42,11 +43,12 @@ function summaryFrom(data) {
     peak = count(data?.summary?.peakDailyTokens)
   return lifetime === null && peak === null ? null : { lifetime, peak }
 }
-function identify({ account, userId } = {}) {
+function identify({ account, userId } = {}, pending = false) {
   if (account?.type !== 'chatgpt') return null
   const email = clean(account.email, 240),
     workspace = clean(account.workspaceName)
   const key = clean(userId, 300) || email
+  if (!key && pending) return null
   if (!key) throw Error('Could not identify this ChatGPT account. Update Codex and retry.')
   // Model ids are account-bound so saved chats and schedules cannot silently
   // switch to another user or workspace after a new login.
@@ -58,6 +60,19 @@ function identify({ account, userId } = {}) {
     .replaceAll('_', ' ')
     .replace(/\b\w/g, (c) => c.toUpperCase())
   return { id, email, workspace, plan: plan === 'Unknown' ? '' : plan }
+}
+async function readAfterLogin(server, signal) {
+  // A matching completion and a readable profile are separate events. Only
+  // retry missing account data, never a refusal or a different login method.
+  for (const ms of [0, 100, 250, 500, 1000, 1500]) {
+    if (ms) await delay(ms, undefined, { signal })
+    signal.throwIfAborted()
+    const result = await server.request('account/read', { refreshToken: false }, { signal })
+    if (result?.account && result.account.type !== 'chatgpt') break
+    const account = identify(result, true)
+    if (account) return account
+  }
+  throw Error('Codex finished sign-in but Studio couldn’t verify the account. Try again or update Codex.')
 }
 async function modelsFor(server, account, signal) {
   const rows = new Map()
@@ -128,12 +143,11 @@ function authAddress(address) {
   }
 }
 async function login(server, open, signal) {
-  const result = await server.request('account/login/start', {
-    type: 'chatgpt',
-    appBrand: 'chatgpt',
-    useHostedLoginSuccessPage: true,
-  })
-  if (!result?.loginId || result.type !== 'chatgpt') throw Error('Could not start browser sign-in.')
+  // Use Codex's standard browser callback. The hosted success page is a
+  // handoff to another desktop app and cannot return the user to Studio.
+  const result = await server.request('account/login/start', { type: 'chatgpt' })
+  if (typeof result?.loginId !== 'string' || !result.loginId || result.type !== 'chatgpt')
+    throw Error('Could not start browser sign-in.')
   const loginId = result.loginId
   try {
     signal.throwIfAborted()
@@ -142,12 +156,8 @@ async function login(server, open, signal) {
       const stop = () => finish(Error('ChatGPT sign-in stopped.'))
       const abort = () => finish(signal.reason)
       const notice = (method, p) => {
-        if (method === 'account/login/completed' && p.loginId === loginId)
-          finish(
-            p.success
-              ? null
-              : Error('ChatGPT sign-in did not finish. Check your browser and Keychain access, then retry.')
-          )
+        if (method === 'account/login/completed' && p?.loginId === loginId)
+          finish(p.success === true ? null : loginFailure(p.error))
       }
       function finish(error) {
         signal.removeEventListener('abort', abort)
@@ -191,6 +201,8 @@ class ChatGPTAccount {
     this.executable = executable
     this.create = createServer
     this.enabled = fs.existsSync(this.file)
+    this.sessionOnly = false
+    this.offerSession = !this.enabled
     this.rows = []
     this.servers = new Map()
     this.limits = []
@@ -204,9 +216,12 @@ class ChatGPTAccount {
     const { email, workspace, plan } = this.account || {}
     return {
       installed: !!this.executable(),
+      codexVersion: this.codexVersion,
       state: this.state,
       connected: !!this.account,
       enabled: this.enabled,
+      sessionOnly: this.sessionOnly,
+      offerSession: this.offerSession,
       email,
       workspace,
       plan,
@@ -229,13 +244,20 @@ class ChatGPTAccount {
     this.notify(this.status(), modelsChanged)
   }
   server(apps = false) {
+    if (apps && this.sessionOnly) throw Error('ChatGPT apps require a sign-in saved in Keychain.')
     let task = this.servers.get(apps)
     if (!task) {
-      const rpc = this.create({ dir: this.dir, program: this.executable(), apps })
+      const rpc = this.create({
+        dir: this.dir,
+        program: this.executable(),
+        apps,
+        sessionOnly: this.sessionOnly,
+      })
       rpc.once('stopped', () => {
         if (this.servers.get(apps) !== task) return
         this.servers.delete(apps)
         if (apps) this.clearApps()
+        else if (this.sessionOnly && this.account && this.state !== 'disconnecting') this.invalidate()
       })
       if (!apps)
         rpc.on('notification', (method, params) => {
@@ -279,6 +301,8 @@ class ChatGPTAccount {
   clear() {
     this.epoch++
     this.account = null
+    this.sessionOnly = false
+    this.offerSession = !this.enabled
     this.rows = []
     this.limits = []
     this.updated = null
@@ -334,9 +358,18 @@ class ChatGPTAccount {
   start() {
     if (this.enabled) return this.refresh().catch(() => {})
   }
-  async refresh(interactive = false) {
+  async refresh(interactive = false, { sessionOnly = false, onReturn } = {}) {
     if (this.busy) throw Error('ChatGPT is already updating.')
-    if (!interactive && !this.enabled) return this.status()
+    if (!interactive && !this.enabled && !this.sessionOnly) return this.status()
+    if (sessionOnly) {
+      if (!interactive || !this.offerSession || this.account || this.enabled)
+        throw Error('Try signing in with ChatGPT first.')
+      // Only after an explicit choice following a Keychain error. This
+      // process owns the entire session, including its in-memory login.
+      this.shutdown()
+      this.sessionOnly = true
+    }
+    this.offerSession = false
     const controller = (this.busy = new AbortController())
     const signal = controller.signal
     const epoch = this.epoch
@@ -344,14 +377,25 @@ class ChatGPTAccount {
     try {
       const rpc = await this.server()
       signal.throwIfAborted()
-      const read = async () =>
-        identify(await rpc.request('account/read', { refreshToken: false }, { signal }))
-      let account = await read()
+      this.codexVersion = rpc.version
+      // Older servers cannot report the read-only sandbox's network policy.
+      // Reject known incompatible clients before asking for a browser grant.
+      const legacy = /^0\.(\d+)\./.exec(rpc.version)
+      if (legacy && Number(legacy[1]) < 108)
+        throw Error(
+          'This version of Codex can’t verify chat isolation. Update the Codex CLI or Codex app, then retry.'
+        )
+      let account = identify(await rpc.request('account/read', { refreshToken: false }, { signal }))
       if (!account && interactive) {
         this.emit('browser', '')
-        await login(rpc, this.open, signal)
-        this.emit('connecting', '')
-        account = await read()
+        try {
+          await login(rpc, this.open, signal)
+        } finally {
+          if (!signal.aborted) onReturn?.()
+        }
+        signal.throwIfAborted()
+        this.emit('verifying', '')
+        account = await readAfterLogin(rpc, signal)
       }
       if (!account) {
         if (this.account) this.invalidate()
@@ -362,12 +406,30 @@ class ChatGPTAccount {
         throw Error('Your ChatGPT session changed. Sign in again.')
       }
       signal.throwIfAborted()
-      if (!this.enabled) {
+      if (!this.enabled && !this.sessionOnly) {
         fs.writeFileSync(this.file, 'enabled\n', { mode: 0o600 })
         this.enabled = true
       }
       this.account = account
-      const models = await modelsFor(rpc, account, signal)
+      this.emit('loadingModels', '')
+      let models
+      try {
+        models = await modelsFor(rpc, account, signal)
+      } catch (error) {
+        // Keep the confirmed identity. Refresh retries discovery without
+        // requiring another OAuth grant. Never substitute another provider.
+        signal.throwIfAborted()
+        if (error.kind === 'auth') {
+          this.invalidate()
+          throw error
+        }
+        this.emit(
+          'ready',
+          'You’re signed in, but Studio couldn’t load your ChatGPT models. Select Refresh to try again.',
+          true
+        )
+        return this.status()
+      }
       signal.throwIfAborted()
       // A limit measured for this account is more useful than the public API
       // maximum when model/list omits the current plan's actual context.
@@ -391,6 +453,10 @@ class ChatGPTAccount {
       return this.status()
     } catch (error) {
       if (this.epoch !== epoch) throw Error('ChatGPT session changed. Sign in again.')
+      if (!this.account) {
+        this.offerSession = !this.enabled && (error.kind === 'keychain' || this.sessionOnly)
+        this.sessionOnly = false
+      }
       if (signal.aborted) {
         this.emit(this.account ? 'ready' : 'idle', '')
         return this.status()
@@ -400,7 +466,9 @@ class ChatGPTAccount {
       throw Error(safe)
     } finally {
       if (this.busy === controller) this.busy = null
-      if (!this.enabled && !this.account) this.shutdown()
+      // A failed first connection must not pin an outdated or failed CLI
+      // while the user upgrades it and tries again.
+      if (!this.account) this.shutdown()
     }
   }
   cancel() {
@@ -411,11 +479,11 @@ class ChatGPTAccount {
     const controller = (this.busy = new AbortController())
     this.emit('disconnecting', '')
     try {
-      if (this.enabled) {
+      if (this.enabled || this.sessionOnly) {
         const rpc = await this.server()
         await rpc.request('account/logout')
       }
-      fs.rmSync(this.file, { force: true })
+      if (this.enabled) fs.rmSync(this.file, { force: true })
       this.enabled = false
       this.clear()
       this.emit('idle', '', true)

@@ -44,7 +44,7 @@ function prepare(chat, row) {
   }
   if (!history.length) throw Error('Send a message to start a ChatGPT turn.')
   const instructions = [
-    'You are the text model inside OpenKey Studio. Respond only to the current request. Studio handles tools. Never invoke native tools or run commands yourself. Follow the Studio tool format when supplied.',
+    'You are the text model inside OpenKey Studio. Respond only to the current request. Studio executes approved actions. For a requested Studio tool call, return only the single Studio JSON object as your final answer for that step. Never invoke Codex tools directly. Do not describe an action as complete until Studio returns its result.',
     typeof system === 'string' ? redact(system) : '',
     chat.toolInstructions,
     history.length > 1

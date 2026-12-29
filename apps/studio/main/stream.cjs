@@ -128,9 +128,13 @@ async function streamText(response, delta, usage, summary) {
     }
     if (packet.usage) usage?.(packet.usage)
     if (choice?.finish_reason) finished = true
-    if (typeof choice?.delta?.content === 'string') {
-      answer += choice.delta.content
-      display(choice.delta.content)
+    // Compatible servers can return a complete chat message in a single event.
+    // Only accept this on an otherwise empty stream and never use partial tool data.
+    const content = choice?.delta?.content ?? (!answer && choice?.finish_reason === 'stop'
+      && !choice?.message?.tool_calls ? choice?.message?.content : undefined)
+    if (typeof content === 'string') {
+      answer += content
+      display(content)
     }
     return false
   }

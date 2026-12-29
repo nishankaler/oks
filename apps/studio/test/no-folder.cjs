@@ -122,8 +122,20 @@ async function test() {
   await wait(has('Studio Test'))
   await wait(el('textarea[aria-label=Message]'))
   await wait(has('No folder'))
+  await click('.controlStrip button:nth-child(3)')
+  await wait(el('.quickPlugins input'))
+  await set('zzzunknownplugin', '.quickPlugins input')
+  await wait(has('No matching tools'))
+  await click('.quickPlugins .primary')
+  await click('.controlStrip button:nth-child(2)')
+  await wait(el('.controlStrip button:nth-child(2)[aria-pressed=true]'))
+  await click('.controlStrip button:nth-child(2)')
+  await click('.controlStrip [aria-label="Check Mac permissions"]')
+  await wait(has('Test browser'))
+  await run("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
   const initial = await studio('library')
   const group = initial.projects.find((p) => p.id === initial.current)
+  await wait(has('Unlimited steps'))
   assert.equal(group.noFolder, true)
   assert.equal(initial.projects.length, 1)
   const privateText = 'UNSENT_FILE_CONTENT_8a19'
@@ -137,6 +149,24 @@ async function test() {
     { accessToken: 'test' },
   ])
     await assert.rejects(studio('send', { ...input, ...bad }), /Open a project folder/)
+  const confirmAccess = dialog.showMessageBox
+  let declined = false
+  dialog.showMessageBox = async () => { declined = true; return { response: 0 } }
+  async function holdAccess() {
+    await run(el('.fullToggle') + '.focus()')
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' })
+    await wait(el('.fullToggle[data-holding]'))
+    await wait('!' + el('.fullToggle[data-holding]') + ' && ' + el('.fullToggle:enabled'))
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' })
+  }
+  await holdAccess()
+  await wait(el('.fullToggle[aria-pressed=false]:enabled'))
+  assert.ok(declined)
+  dialog.showMessageBox = confirmAccess
+  await holdAccess()
+  await wait(el('.fullToggle[aria-pressed=true]'))
+  await click('.fullToggle')
+  await wait(el('.fullToggle[aria-pressed=false]'))
   for (const op of ['branch', 'repoGroup', 'launchers', 'previewOptions', 'projectTools', 'projectDebug'])
     await assert.rejects(studio(op, group.id, 'list'), /Open a project folder/)
   await assert.rejects(studio('codeContext', group.id, 'main.js'), /Open a project folder/)
@@ -260,6 +290,23 @@ async function test() {
   )
   assert.match(JSON.stringify(prompts.at(-1)), /Hello without files/)
   assert.equal(folderPrompts, 0)
+  const priorCalls = prompts.length
+  const report = message => win.webContents.send('studio:event', {
+    method: 'error', params: {threadId: chat.id, error: {message}},
+  })
+  report('Step limit reached. Send a follow-up to continue.')
+  await click('.stepResume button')
+  await wait(el('textarea[aria-label=Message]') + '.value.includes("previous task")')
+  assert.equal(prompts.length, priorCalls)
+  await set('')
+  report('Studio stopped before running an unclear tool request. No part of that request ran.')
+  await wait(has('Draft text-only retry'))
+  await click('.stepResume button')
+  await wait(message + '.value.startsWith("Text only: ")')
+  assert.equal(prompts.length, priorCalls)
+  await set('')
+  report('')
+  await wait('!' + el('.stepResume'))
   await command('side')
   await wait(has('Main chat'))
   const mainChat =
