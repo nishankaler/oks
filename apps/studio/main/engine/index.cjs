@@ -53,23 +53,37 @@ class Engine {
     }
   }
   async start() {
-    const bridge = await gateway(this.active)
+    // A close during launch must not revive the old server or replace a
+    // newer start. The subprocess may report readiness after the window exits.
+    const startup = Symbol()
+    this.startup = startup
+    let bridge
     try {
+      bridge = await gateway(this.active)
+      if (this.startup !== startup) throw Error('OpenCode startup cancelled.')
       const server = await launch(this.dir, bridge.origin, bridge.token, catalog, () => {
         bridge.close()
         if (this.bridge === bridge) this.close()
       })
+      if (this.startup !== startup) {
+        server.close()
+        throw Error('OpenCode startup cancelled.')
+      }
       this.bridge = bridge
       this.server = server
       const stream = await server.api('event')
+      if (this.startup !== startup) {
+        stream.cancel().catch(() => {})
+        throw Error('OpenCode startup cancelled.')
+      }
       const lost = () => {
         if (this.server === server) this.close()
       }
       events(stream, this.active).then(lost, lost)
       return server
     } catch (error) {
-      bridge.close()
-      this.close()
+      if (bridge && this.bridge !== bridge) bridge.close()
+      if (this.startup === startup) this.close()
       throw error
     }
   }
@@ -78,7 +92,7 @@ class Engine {
       run.finish.reject(Error('OpenCode disconnected. Send your message again.'))
     this.server?.close()
     this.bridge?.close()
-    this.server = this.bridge = this.pending = null
+    this.server = this.bridge = this.pending = this.startup = null
     this.sessions.clear()
     clearTimeout(this.timer)
   }
