@@ -1,3 +1,4 @@
+import { AgentBar, AgentList } from './agents'
 import { useWorkspaceStyle } from './studio-settings'
 import { useEditorPalette } from './plugin-packs'
 import { ProjectHub, isProjectTool } from './project-hub'
@@ -44,6 +45,7 @@ import { createRoot } from 'react-dom/client'
 import { useRef, useEffect, useReducer, useState } from 'react'
 import {
   ArrowRight,
+  Bot,
   Inbox,
   ChevronLeft,
   ChevronRight,
@@ -85,6 +87,7 @@ import { folderCommands, projectName } from './palette.mjs'
 import { modelLabel } from '../main/model-label.cjs'
 import { Dock } from './terminal'
 import './app.css'
+import './openbot.css'
 import './workspace.css'
 import './appearance.css'
 import './dropdown.css'
@@ -180,6 +183,28 @@ function App() {
     [panel, toggle] = useState(false)
   const page = pages.at(-1)
   const inSettings = page === 'Settings'
+  const [openBot, setOpenBot] = useState(null)
+  const openBotSurface = useRef()
+  const [small, narrow] = useState(() => innerWidth < 768)
+  const [drawer, pull] = useState(false)
+  const inOpenBot = !!openBot
+  const localSidebar = openBot?.nav.ownSidebar
+  const covered = small && drawer && !localSidebar
+  const agentAction = (action, id) => {
+    pull(false)
+    call('openBot', 'go', action, id).catch((error) => notice(error.message))
+  }
+  useEffect(() => {
+    if (!inOpenBot) return
+    const surface = openBotSurface.current
+    const resize = new ResizeObserver(() => {
+      const bounds = surface.getBoundingClientRect()
+      const drawerWidth = covered ? document.querySelector('.shell > .side').getBoundingClientRect().width : 0
+      call('openBot', 'layout', bounds.x, bounds.y, drawerWidth).catch((error) => notice(error.message))
+    })
+    resize.observe(surface)
+    return () => resize.disconnect()
+  }, [inOpenBot, covered])
   const [section, setSection] = useState('account')
   // Settings can open a catalog and can itself be entered from one. Avoid loops on Back.
   function go(next) {
@@ -226,6 +251,31 @@ function App() {
   const [prefs, setPrefs] = usePreferences()
   useWorkspaceStyle(prefs)
   useEffect(() => {
+    if (!inOpenBot) return
+    const root = document.documentElement
+    const style = getComputedStyle(root)
+    // Resolve light-dark() and custom backgrounds in the owning Studio window.
+    const probe = document.createElement('span')
+    root.append(probe)
+    const colors = [
+      'bg', 'side', 'fg', 'secondary', 'faint', 'soft', 'border', 'line', 'hover', 'selected', 'red', 'green', 'composer',
+    ]
+    const theme = Object.fromEntries(
+      colors.map((key) => {
+        probe.style.color = 'var(--' + (key === 'composer' ? 'composer-bg' : key) + ')'
+        return [key, getComputedStyle(probe).color]
+      })
+    )
+    probe.remove()
+    call('openBot', 'theme', {
+      ...theme,
+      scheme: style.colorScheme,
+      font: style.fontFamily,
+      code: style.getPropertyValue('--studio-code-font'),
+      accent: style.getPropertyValue('--studio-accent'),
+    }).catch((error) => notice(error.message))
+  }, [inOpenBot, appearance.color, appearance.mode, prefs.accent, prefs.uiFont, prefs.codeFont])
+  useEffect(() => {
     call('behavior', {
       awake: prefs.awake,
       browsing: prefs.browsing,
@@ -233,8 +283,6 @@ function App() {
       memoryOff: prefs.memoryOff,
     }).catch((e) => notice(e.message))
   }, [prefs.awake, prefs.browsing, prefs.blockedSites, prefs.memoryOff])
-  const [small, narrow] = useState(() => innerWidth < 768)
-  const [drawer, pull] = useState(false)
   const [card, previewTab] = useState(null)
   const hover = useRef({ last: 0 })
   function leaveTab() {
@@ -656,6 +704,10 @@ function App() {
         .catch((e) => notice(e.message))
     if (!viewId) receiveLink()
     const stop = window.studio.listen((event) => {
+      if (event.method === 'openbot/dismiss') return pull(false)
+      if (event.method === 'openbot/sidebar') return (innerWidth < 768 ? pull : show)((value) => !value)
+      if (event.method === 'openbot/status')
+        return setOpenBot(event.params.state === 'closed' ? null : event.params)
       if (event.method === 'chat/new') return showComposer()
       if (event.method === 'settings/open') return go('Settings')
       if (event.method === 'pr/changed') return event.params.message && notice(event.params.message)
@@ -741,6 +793,10 @@ function App() {
   }, [id, session.loaded])
   useEffect(() => {
     const key = (e) => {
+      if (document.querySelector('.openBotWorkspace')) {
+        if (e.key === 'Escape') pull(false)
+        return
+      }
       if (e.defaultPrevented || e.target.closest?.('select:open')) return
       if (inSettings && (e.key === 'Escape' || (e.metaKey && ['b', ','].includes(e.key)))) return
       if (e.key === 'Escape') {
@@ -921,6 +977,7 @@ function App() {
   }
   async function runCommand(name, messageId, target = active) {
     try {
+      if (name === 'agents') return await call('openBot')
       if (name === 'chat') {
         if (project?.noFolder) return id ? fresh() : go('Chat')
         const result = await call('command', 'chat', null, project.id)
@@ -1183,12 +1240,13 @@ function App() {
     toggle(false)
     setBeside(chat.id)
   }
-  const visibleSide = small ? drawer : sidebar
+  const agentsHome = inOpenBot && (!openBot.nav.selected || openBot.nav.page)
+  const visibleSide = !localSidebar && (small ? drawer : sidebar)
   const toggleSide = () => (small ? pull(!drawer) : show(!sidebar))
   useEffect(() => {
     pull(false)
     leaveTab()
-  }, [page, id, dialog, library.current])
+  }, [page, id, dialog, library.current, inOpenBot])
   const sideButton = (
     <Icon title="Toggle sidebar (⌘B)" onClick={toggleSide}>
       <PanelLeft />
@@ -1201,7 +1259,7 @@ function App() {
       data-render={prefs.render}
       data-scroll={prefs.hideScroll ? 'hidden' : 'visible'}
     >
-      {inSettings && (
+      {inSettings && !inOpenBot && (
         <Settings
           {...{ section, setSection, back, go, modal, browse, notice }}
           {...{ library, project, org, forget, open, keys, addKey }}
@@ -1216,11 +1274,15 @@ function App() {
           blocked={!!(dialog || org.dialog)}
         />
       )}
-      {!inSettings && drawer && small && (
+      {(!inSettings || inOpenBot) && covered && (
         <button className="drawerShade" aria-label="Close sidebar" onClick={() => pull(false)} />
       )}
-      {!inSettings && visibleSide && (
+      {(!inSettings || inOpenBot) && visibleSide && (
         <aside
+          onClickCapture={(event) => {
+            if (!inOpenBot || event.target.closest('.traffic, .openBotLink, .agentList, .sideResize, .agentControl')) return
+            if (event.target.closest('button, a')) call('openBot', 'close')
+          }}
           className="side"
           style={small ? undefined : { flexBasis: Math.min(org.width, innerWidth * 0.48) }}
         >
@@ -1233,16 +1295,29 @@ function App() {
                 go('Settings')
               }}
             />
-            <Icon
-              title="Sidebar Views"
-              active={Object.values(org.view).some(Boolean)}
-              onClick={() => org.open({ filters: true })}
-            >
-              <ListFilter />
-            </Icon>
-            <Icon title="Search chats (⌘K)" onClick={() => modal('search')}>
-              <Search />
-            </Icon>
+            {openBot ? (
+              <div className="row agentControl">
+                <Icon title="Organize agents" disabled={!openBot.nav.agents} onClick={() => agentAction('organize')}>
+                  <ListFilter />
+                </Icon>
+                <Icon title="Search agents" disabled={!openBot.nav.agents} onClick={() => agentAction('search')}>
+                  <Search />
+                </Icon>
+              </div>
+            ) : (
+              <>
+                <Icon
+                  title="Sidebar Views"
+                  active={Object.values(org.view).some(Boolean)}
+                  onClick={() => org.open({ filters: true })}
+                >
+                  <ListFilter />
+                </Icon>
+                <Icon title="Search chats (⌘K)" onClick={() => modal('search')}>
+                  <Search />
+                </Icon>
+              </>
+            )}
           </div>
           <nav>
             <button onClick={fresh}>
@@ -1258,6 +1333,15 @@ function App() {
             <button onClick={() => modal('inbox')}>
               <Inbox />
               Inbox{inbox.length ? <kbd>{inbox.length}</kbd> : null}
+            </button>
+            <button
+              className={'openBotLink' + (agentsHome ? ' chosen' : '')}
+              aria-current={agentsHome ? 'page' : undefined}
+              title={openBot?.nav.page ? 'Back to agents' : inOpenBot ? 'Back to chat' : 'Open Agents'}
+              onClick={() => openBot?.nav.page ? agentAction('home') : runCommand('agents')}
+            >
+              <Bot />
+              Agents<kbd>⌥⌘O</kbd>
             </button>
             {remote.running && (
               <button onClick={() => modal('companion')}>
@@ -1277,19 +1361,20 @@ function App() {
                 Project tools
               </button>
             )}
-            <button className={page === 'Plugins' ? 'chosen' : ''} onClick={() => go('Plugins')}>
+            <button className={!inOpenBot && page === 'Plugins' ? 'chosen' : ''} onClick={() => go('Plugins')}>
               <Puzzle />
               Plugins
             </button>
             <button
-              className={page === 'Marketplace' ? 'chosen' : ''}
-              aria-current={page === 'Marketplace' ? 'page' : undefined}
+              className={!inOpenBot && page === 'Marketplace' ? 'chosen' : ''}
+              aria-current={!inOpenBot && page === 'Marketplace' ? 'page' : undefined}
               onClick={browse}
             >
               <Store />
               Marketplace
             </button>
           </nav>
+          {openBot && <AgentList nav={openBot.nav} go={agentAction} />}
           <div className="relative row sideTitle">
             <span className="grow">Projects</span>
             <Icon title="Add project" onClick={() => menu(!adding)}>
@@ -1318,7 +1403,7 @@ function App() {
           </div>
           <Folders
             {...{ org, library, collapsed, fold, project, switchTo, open }}
-            active={isChat ? id : undefined}
+            active={!inOpenBot && isChat ? id : undefined}
             renderChat={(chat) => (
               <ChatRow
                 key={chat.id}
@@ -1326,7 +1411,7 @@ function App() {
                 session={sessions[chat.id]}
                 unread={unread.includes(chat.id)}
                 select={selectChat}
-                active={isChat && id === chat.id}
+                active={!inOpenBot && isChat && id === chat.id}
                 manage={modal}
               />
             )}
@@ -1339,7 +1424,34 @@ function App() {
           </nav>
         </aside>
       )}
-      <main hidden={inSettings}>
+      {openBot && (
+        <section className="openBotWorkspace" aria-label="Agents">
+          <AgentBar
+            workspace={openBot}
+            go={agentAction}
+            back={() => runCommand('agents')}
+            sidebar={!visibleSide && !localSidebar && sideButton}
+            small={small}
+            appearance={appearance}
+            connect={async () => {
+              await call('openBot', 'close')
+              setSection('account')
+              go('Settings')
+            }}
+          />
+          <div className="openBotSurface" ref={openBotSurface}>
+            {openBot.state !== 'open' && (
+              <div className="openBotProgress" role="status">
+                <Bot size={30} />
+                {openBot.state === 'failed'
+                  ? 'Agents could not start. Restart Studio to try again.'
+                  : 'Opening Agents…'}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+      <main hidden={inSettings || inOpenBot}>
         <header className={'row ' + (visibleSide ? '' : 'noSide')}>
           {!visibleSide && !inSettings && (
             <>
@@ -1560,7 +1672,7 @@ function App() {
             <PreviewPane
               key={live.page.key}
               page={live.page}
-              hidden={!isChat || !!panelOpen || !!beside || !!drawer}
+              hidden={inOpenBot || !isChat || !!panelOpen || !!beside || !!drawer}
               options={() => runCommand('preview', live.page.url)}
               close={live.close}
               notice={notice}

@@ -39,6 +39,7 @@ export function commands({ active, plan, noFolder = false }) {
     cmd('import-t3','Select and import conversations from a local T3 database'),
     cmd('repositories','Link Git repositories or open a multi-repository worktree group'),
     cmd('companion', 'Pair a phone or browser and manage background activity'),
+    cmd('agents', 'Open Agents to manage teams, channels and tasks'),
     cmd('triage', 'Troubleshoot Studio and draft an issue with optional diagnostics'),
     cmd('help', 'View shortcuts and commands'),
     cmd('login', 'Sync models with your saved OpenKey account or sign in'),

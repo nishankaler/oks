@@ -4,6 +4,13 @@ const buildSync = (options) => require('esbuild').buildSync({ tsconfig: 'tsconfi
 const { Resvg } = require('@resvg/resvg-js')
 fs.mkdirSync('build', { recursive: true })
 fs.copyFileSync('src/index.html', 'build/index.html')
+const dots = require('../src/logo/motion.mjs')
+  .resting.map((d) => `<circle cx="${d.x}" cy="${d.y}" r="${d.r}" opacity="${d.opacity}"/>`)
+  .join('')
+fs.writeFileSync(
+  'build/agents-mark.svg',
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-312 -312 624 624">${dots}</svg>`
+)
 // Client code can select only a bundled filename from this index. Do not load
 // arbitrary logo URLs, contact analytics hosts or include plugin assets in HTML.
 fs.mkdirSync('build/connectors', { recursive: true })

@@ -157,4 +157,4 @@ async function gateway(active) {
     },
   }
 }
-module.exports = { gateway }
+module.exports = { gateway, read }

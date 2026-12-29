@@ -1,0 +1,1838 @@
+diff --git a/src/main/account-service-access.ts b/src/main/account-service-access.ts
+index ecd1c74..d38836b 100644
+--- a/src/main/account-service-access.ts
++++ b/src/main/account-service-access.ts
+@@ -1,6 +1,7 @@
++import { app } from "./studio-host";
+ import { join } from "node:path";
+ import { sourceText } from "@openbot/i18n/source";
+-import { app } from "electron";
++
+ import { CentralAuthManager, readCentralAuthApiUrl, readMobileConnectApiUrl } from "./central-auth-manager";
+ import type { CompanySignInBrowser } from "./company-sign-in-browser";
+ import {
+diff --git a/src/main/application-services.ts b/src/main/application-services.ts
+index e5154b5..172f47b 100644
+--- a/src/main/application-services.ts
++++ b/src/main/application-services.ts
+@@ -1,3 +1,4 @@
++import { studio, resourcesPath, app, session } from "./studio-host";
+ import { execFile } from "node:child_process";
+ import { randomBytes } from "node:crypto";
+ import { EventEmitter } from "node:events";
+@@ -87,7 +88,6 @@ import { ANALYTICS_GENERATIONS, openPanelTransport, ReportQueue } from "@openbot
+ import { fileReportStorage } from "@openbot/telemetry/node";
+ import { Effect, Fiber, ManagedRuntime, Schema } from "effect";
+ import {
+-  app,
+   autoUpdater,
+   BrowserWindow,
+   clipboard,
+@@ -99,7 +99,6 @@ import {
+   nativeImage,
+   powerMonitor,
+   screen,
+-  session,
+   shell,
+   systemPreferences,
+   webContents,
+@@ -1451,7 +1450,7 @@ export async function createApplicationServices({
+         windowKind,
+         desktopIgnoresWindowShape: hyprlandWorkAreas !== null,
+         preferencePath: join(app.getPath("userData"), DYNAMIC_ISLAND_PREFERENCE_FILE),
+-        ...(process.env.ELECTRON_RENDERER_URL
++        ...(studio || process.env.ELECTRON_RENDERER_URL
+           ? { defaultPreference: { ...DEFAULT_DYNAMIC_ISLAND_PREFERENCE, enabled: false } }
+           : {}),
+         createWindow: (bounds) => createDynamicIslandWindow(bounds, language.translate),
+@@ -1718,7 +1717,7 @@ export async function createApplicationServices({
+   });
+   teardown.push(TEARDOWN_ORDER.centralAuth, "the account runtime", () => Effect.runPromise(centralAuth.dispose()));
+   centralAuth.on("changed", forwardCentralAuth);
+-  const humanCheck = new HumanCheckWindow({ parent: () => windows.getMainWindow(), locale: () => language.locale });
++  const humanCheck = new HumanCheckWindow({ parent: studio?.parent ?? windows.getMainWindow, locale: () => language.locale });
+   const localServerMarketplace = new LocalServerMarketplace(
+     (line) => process.stdout.write(line),
+     (path) => centralAuth.resolveApiUrl(path),
+@@ -1787,7 +1786,7 @@ export async function createApplicationServices({
+   const bundledPluginServers = Effect.runPromise(
+     loadCatalogPluginServers(
+       app.isPackaged
+-        ? join(process.resourcesPath, "plugin-catalog")
++        ? join(resourcesPath, "plugin-catalog")
+         : resolve(__dirname, "../../resources/plugin-catalog"),
+     ),
+   );
+@@ -1866,7 +1865,7 @@ export async function createApplicationServices({
+   teardown.push(TEARDOWN_ORDER.database, "the database", closeDatabase, { afterAbandonedSteps: true });
+   const managedSkills = managedSkillsAt(
+     app.isPackaged
+-      ? join(process.resourcesPath, "managed-skills")
++      ? join(resourcesPath, "managed-skills")
+       : resolve(__dirname, "../../resources/managed-skills"),
+   );
+   const agentsAtStartup = store.list();
+@@ -2038,7 +2037,7 @@ export async function createApplicationServices({
+         })
+       : null;
+   const agentRuntimeDirectory = app.isPackaged
+-    ? join(process.resourcesPath, "agent-runtime")
++    ? join(resourcesPath, "agent-runtime")
+     : resolve(__dirname, "../../resources/agent-runtime");
+   const cpuLimitModule = join(agentRuntimeDirectory, "cpu-limit.cjs");
+   const serverEnvironment = {
+@@ -2739,7 +2738,7 @@ export async function createApplicationServices({
+     const localAppDataDirectory = process.env.LOCALAPPDATA;
+     return resolveCuaDriver({
+       isPackaged: app.isPackaged,
+-      resourcesPath: process.resourcesPath,
++      resourcesPath,
+       sourceRoot: resolve(__dirname, "../.."),
+       platform: process.platform,
+       architecture: process.arch,
+@@ -3209,8 +3208,8 @@ export async function createApplicationServices({
+               ),
+             )
+         : Effect.void,
+-    preferredProvider: setupState.preferredProvider ?? "codex",
+-    bundledExecutables: providerRuntimes.bundledExecutables(),
++    preferredProvider: setupState.preferredProvider ?? (studio?.provider() ? "opencode" : "codex"),
++    bundledExecutables: { ...providerRuntimes.bundledExecutables(), ...(studio?.cli ? { opencode: studio.cli } : {}) },
+     prepareAgentWorkspace: (agent) =>
+       Effect.forEach(managedSkills, (skill) => skill.syncAgent(agent), { discard: true }),
+     installNewAgentSkills: (agentId) => skills.installForNewAgent(agentId),
+@@ -3539,7 +3538,7 @@ export async function createApplicationServices({
+     agents: service,
+     mailbox,
+     ...turnHistory,
+-    cli: join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(), "resources"), "cli", "openbot-mcp.mjs"),
++    cli: join(app.isPackaged ? resourcesPath : join(app.getAppPath(), "resources"), "cli", "openbot-mcp.mjs"),
+     publicOrigin: process.env.OPENBOT_MCP_PUBLIC_ORIGIN,
+     publicAddress: {
+       owner: () => (process.env.OPENBOT_HOSTED_SERVER === "1" ? CLOUD_SERVER_OWNER : webhookPrincipal()),
+@@ -4301,7 +4300,7 @@ export async function createApplicationServices({
+   const remoteDesktopRuntime = await Effect.runPromise(
+     resolveRemoteDesktopRuntime({
+       isPackaged: app.isPackaged,
+-      resourcesPath: process.resourcesPath,
++      resourcesPath,
+       sourceRoot: resolve(__dirname, "../.."),
+       platform: process.platform === "darwin" || process.platform === "win32" ? process.platform : "linux",
+       architecture: process.arch,
+@@ -4336,6 +4335,7 @@ export async function createApplicationServices({
+   agentBrowserProfiles = browserProfiles;
+   browserEgress.on("connected", (memberId) => browser.forgetComputerFailures(memberId));
+   browserEgress.on("changed", () => service.notifyBrowserProfilesChanged());
++  studio?.onModelsChanged(() => runCauseEffect(service.reloadCustomProviderConfig("opencode")));
+   const customProviderChanges = createCustomProviderChanges({
+     service,
+     customProviders,
+@@ -5382,7 +5382,7 @@ export async function createApplicationServices({
+     throw new Error(`Unsupported analytics platform: ${analyticsPlatform}`);
+   }
+   performance.mark("openbot:services.remote-desktop");
+-  const analyticsEnabled = (app.isPackaged && appVariant === "production") || analyticsCaptureUrl !== null;
++  const analyticsEnabled = !studio && ((app.isPackaged && appVariant === "production") || analyticsCaptureUrl !== null);
+   const analyticsInstallIdFile = join(app.getPath("userData"), ANALYTICS_INSTALL_ID_FILE);
+   const readInstallId = () =>
+     analyticsEnabled ? readAnalyticsInstallId(analyticsInstallIdFile, Date.now()) : Effect.succeed(null);
+@@ -5998,7 +5998,7 @@ export async function createApplicationServices({
+     cipher: secretCipher,
+   });
+   const currentVersion = app.getVersion();
+-  const updateMetadataAvailable = app.isPackaged && existsSync(join(process.resourcesPath, "app-update.yml"));
++  const updateMetadataAvailable = app.isPackaged && existsSync(join(resourcesPath, "app-update.yml"));
+   const packagedLinux = process.platform === "linux" && app.isPackaged;
+   const containerInstaller = packagedLinux && installationMode === "container" && existsSync(CONTAINER_UPDATE_TRIGGER);
+   const selfManaged = installationMode === "self" && serverModeEnvironment !== null;
+@@ -6024,7 +6024,7 @@ export async function createApplicationServices({
+   const voiceModelFetch = (input: string | URL | Request, init?: RequestInit) =>
+     electronFetch(input instanceof URL ? input.href : input, init);
+   const voice = new VoiceTranscriptionService({
+-    resourcesRoot: app.isPackaged ? join(process.resourcesPath, "voice") : resolve(".openbot-build/voice"),
++    resourcesRoot: app.isPackaged ? join(resourcesPath, "voice") : resolve(".openbot-build/voice"),
+     modelDirectories: {
+       "parakeet-tdt-0.6b-v3": voiceModelDirectory(PARAKEET_MODEL_DIRECTORY, "model"),
+       "parakeet-unified-en-0.6b": voiceModelDirectory(PARAKEET_UNIFIED_MODEL_DIRECTORY),
+@@ -6056,7 +6056,7 @@ export async function createApplicationServices({
+   voice.on("modelStatus", forwardVoiceModelStatus);
+   voice.on("streamTranscript", forwardVoiceStreamTranscript);
+   const speech = new VoiceSpeechService({
+-    resourcesRoot: app.isPackaged ? join(process.resourcesPath, "voice") : resolve(".openbot-build/voice"),
++    resourcesRoot: app.isPackaged ? join(resourcesPath, "voice") : resolve(".openbot-build/voice"),
+     modelDirectory: voiceModelDirectory(SUPERTONIC_MODEL_DIRECTORY),
+     preferences: speechPreferences,
+     spawnHost: () => spawnVoiceHost("voice-speech-host.js", "OpenBot speech"),
+diff --git a/src/main/custom-provider-store.ts b/src/main/custom-provider-store.ts
+index 090b0b6..7a64677 100644
+--- a/src/main/custom-provider-store.ts
++++ b/src/main/custom-provider-store.ts
+@@ -1,3 +1,4 @@
++import { studio } from "./studio-host";
+ import { randomUUID } from "node:crypto";
+ import { readFile, rename } from "node:fs/promises";
+ import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
+@@ -192,8 +193,19 @@ export class CustomProviderStore {
+     if (this.#lock) throw new Error(LOCK_MESSAGES[this.#lock]);
+   }
+ 
++  // Studio owns this endpoint and rotates its local authorization on each launch.
++  // It must never enter the encrypted, user-editable list or a settings export.
++  #available(): Entry[] {
++    const provider = studio?.provider();
++    if (!provider) return this.#entries;
++    return [{
++      stored: { id: provider.id, name: provider.name, baseUrl: provider.baseUrl, models: provider.models, harness: "opencode" },
++      secret: { apiKey: provider.apiKey, headers: [] },
++    }, ...this.#entries];
++  }
++
+   list(): CustomProviderSummary[] {
+-    return this.#entries.map(({ stored, secret }) => ({
++    return this.#available().map(({ stored, secret }) => ({
+       id: stored.id,
+       name: stored.name,
+       baseUrl: stored.baseUrl,
+@@ -205,7 +217,7 @@ export class CustomProviderStore {
+   }
+ 
+   configs(): readonly CustomProviderConfig[] {
+-    return this.#entries.map(({ stored, secret }) => ({
++    return this.#available().map(({ stored, secret }) => ({
+       id: stored.id,
+       name: stored.name,
+       baseUrl: stored.baseUrl,
+@@ -219,6 +231,7 @@ export class CustomProviderStore {
+   save(input: SaveCustomProviderInput): Effect.Effect<CustomProviderSummary[], CustomProviderFailure> {
+     return this.#mutate(() => {
+       if (
++        (studio && input.id === "openkey-studio") ||
+         this.#entries.some((entry) => entry.stored.id === input.id) ||
+         this.#unreadable.some((entry) => entry.id === input.id)
+       )
+diff --git a/src/main/feedback.ts b/src/main/feedback.ts
+index 3cfe2fe..513151c 100644
+--- a/src/main/feedback.ts
++++ b/src/main/feedback.ts
+@@ -1,3 +1,4 @@
++import { app } from "./studio-host";
+ import {
+   bugReportPlatform,
+   FEEDBACK_QUESTIONS,
+@@ -9,7 +10,7 @@ import {
+ import { decodeRecord, requiredNumber, requiredString } from "@openbot/contracts/ipc-decoding";
+ import { isDynamicRecord, isOneOf } from "@openbot/contracts/runtime-values";
+ import { Effect } from "effect";
+-import { app } from "electron";
++
+ import { version as developmentVersion } from "../../package.json";
+ import type { AgentFeedback, FeedbackSendResult, FeedbackWithdrawResult } from "../backend/agent/openbot-tool-router";
+ import { type ToolOperationFailed, toToolOperationFailed } from "../backend/agent/tool-operation";
+diff --git a/src/main/game-studio-host.ts b/src/main/game-studio-host.ts
+index 89c8904..4f75527 100644
+--- a/src/main/game-studio-host.ts
++++ b/src/main/game-studio-host.ts
+@@ -1,7 +1,8 @@
++import { resourcesPath, app } from "./studio-host";
+ import { join } from "node:path";
+ import { type GameEngineStatus, IDLE_GAME_ENGINE, type SaveGameAppResult } from "@openbot/contracts/game-studio";
+ import type { AppTranslate } from "@openbot/i18n";
+-import { app, net, shell } from "electron";
++import { net, shell } from "electron";
+ import type { GameBuildHost, GameProject } from "../backend/agent/game-build";
+ import { runCauseEffect } from "../backend/effect-boundary";
+ import { GameBuilder } from "./game-builder";
+@@ -26,7 +27,7 @@ export function createGameStudioHost(headless: boolean, threeLibrary: string, tr
+       })
+     : undefined;
+   const licenses = app.isPackaged
+-    ? join(process.resourcesPath, "licenses")
++    ? join(resourcesPath, "licenses")
+     : join(app.getAppPath(), "build", "licenses");
+   const godot =
+     engine && new GameBuilder({ engine, engineLicense: join(licenses, "Godot-LICENSE"), threeLibrary, translate });
+diff --git a/src/main/host-service.ts b/src/main/host-service.ts
+index d82dac2..6fe6c24 100644
+--- a/src/main/host-service.ts
++++ b/src/main/host-service.ts
+@@ -1,3 +1,4 @@
++import { studio } from "./studio-host";
+ import { randomBytes, randomUUID } from "node:crypto";
+ import { EventEmitter } from "node:events";
+ import { readFile } from "node:fs/promises";
+@@ -2540,6 +2541,8 @@ export class HostService extends EventEmitter<HostEvents> {
+   }
+ 
+   #currentAgentReaderId(): string {
++    // Unshared Studio workspaces use the existing local channel member for reads.
++    if (studio && !this.#options.store.configured) return SIGNED_OUT_CHANNEL_MEMBER_ID;
+     const accountReaderId = `local-user:${this.#options.getSignedInUser().id}`;
+     const memberId = this.#findCurrentMemberId();
+     this.#adoptReadsOnce(accountReaderId, memberId);
+diff --git a/src/main/index.ts b/src/main/index.ts
+index ad42816..e751354 100644
+--- a/src/main/index.ts
++++ b/src/main/index.ts
+@@ -1,3 +1,4 @@
++import { studio, resourcesPath, app, session } from "./studio-host";
+ import { existsSync } from "node:fs";
+ import { homedir, uptime } from "node:os";
+ import { join, resolve } from "node:path";
+@@ -23,7 +24,6 @@ import { createRemoteDirectoryRefresh, REMOTE_ACCOUNT_CHECK_INTERVAL_MS } from "
+ import { classifyUserError } from "@openbot/user-errors";
+ import { Effect, Fiber, Semaphore } from "effect";
+ import {
+-  app,
+   BrowserWindow,
+   clipboard,
+   crashReporter,
+@@ -36,7 +36,6 @@ import {
+   powerSaveBlocker,
+   protocol,
+   screen,
+-  session,
+   shell,
+   systemPreferences,
+ } from "electron";
+@@ -218,7 +217,7 @@ process.on("uncaughtExceptionMonitor", (error, origin) => reportMainProcessFailu
+ let exceptionErrorBoxHidden = false;
+ 
+ function hideExceptionErrorBox(): void {
+-  if (exceptionErrorBoxHidden) return;
++  if (studio || exceptionErrorBoxHidden) return;
+   exceptionErrorBoxHidden = true;
+   process.on("uncaughtException", () => {});
+ }
+@@ -268,7 +267,7 @@ try {
+ }
+ performance.mark("openbot:system-certificates");
+ 
+-const commandLineUserDataDirectory = app.commandLine.getSwitchValue("user-data-dir").trim();
++const commandLineUserDataDirectory = studio ? "" : app.commandLine.getSwitchValue("user-data-dir").trim();
+ const developmentProfile = !app.isPackaged ? readDevelopmentProfile(process.env.OPENBOT_DEV_PROFILE) : null;
+ const developmentRemoteRole =
+   !app.isPackaged &&
+@@ -313,7 +312,7 @@ const disabledChromiumFeatures = [
+   "WebRtcAllowInputVolumeAdjustment",
+   ...(process.platform === "darwin" ? ["RWHVMacHasFocusReturnsFalseForNonKeyWindow"] : []),
+ ];
+-app.commandLine.appendSwitch("disable-features", disabledChromiumFeatures.join(","));
++if (!studio) app.commandLine.appendSwitch("disable-features", disabledChromiumFeatures.join(","));
+ if (developmentRemoteDebuggingPort) {
+   app.commandLine.appendSwitch("remote-debugging-port", developmentRemoteDebuggingPort);
+   app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
+@@ -352,12 +351,12 @@ if (launchWorkingDirectory === "moved") {
+ }
+ if (launchWorkingDirectory === "unusable")
+   logger.warn("OpenBot could not open its start folder, the home folder or the temporary folder.");
+-app.setName("OpenBot");
++if (!studio) app.setName("OpenBot");
+ const systemTimezone =
+   serverMode || hostedServer || localServerChild
+     ? applyServerTimezone(join(app.getPath("userData"), SERVER_TIMEZONE_PREFERENCE_FILE), process.env)
+     : localTimezone;
+-app.enableSandbox();
++if (!studio) app.enableSandbox();
+ const WINDOWS_APP_USER_MODEL_ID = app.isPackaged ? "app.openbot.desktop" : "app.openbot.desktop.dev";
+ if (process.platform === "win32") app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
+ if (
+@@ -392,6 +391,7 @@ if (
+   process.platform === "darwin" &&
+   app.isPackaged &&
+   !(serverMode || hostedServer || localServerChildEnvironment) &&
++  !studio &&
+   Effect.runSync(
+     shipItInstallInProgress({
+       userDataPath: app.getPath("userData"),
+@@ -402,10 +402,10 @@ if (
+   )
+ )
+   process.exit(0);
+-const hasSingleInstanceLock = app.requestSingleInstanceLock();
++const hasSingleInstanceLock = !!studio || app.requestSingleInstanceLock();
+ if (hasSingleInstanceLock) {
+   startMainLog(join(app.getPath("userData"), "logs"));
+-  crashReporter.start({ uploadToServer: false });
++  if (!studio) crashReporter.start({ uploadToServer: false });
+   const run = RunMarker.start({
+     userDataPath: app.getPath("userData"),
+     crashDumpsPath: app.getPath("crashDumps"),
+@@ -478,10 +478,10 @@ const appIconPath = resolveAppIconPath({
+   variant: appVariant,
+   platform: process.platform,
+   isPackaged: app.isPackaged,
+-  resourcesPath: process.resourcesPath,
++  resourcesPath,
+   sourceRoot: resolve(__dirname, "../.."),
+ });
+-protocol.registerSchemesAsPrivileged([
++if (!studio) protocol.registerSchemesAsPrivileged([
+   {
+     scheme: "openbot-app",
+     privileges: { standard: true, secure: true, supportFetchAPI: true },
+@@ -699,7 +699,7 @@ function logoColorIconPath(color: AppLogoColor): string {
+     color,
+     platform: process.platform,
+     isPackaged: app.isPackaged,
+-    resourcesPath: process.resourcesPath,
++    resourcesPath,
+     sourceRoot: resolve(__dirname, "../.."),
+   });
+ }
+@@ -753,7 +753,7 @@ function showWindowsTaskbarIdentity(iconPath: string | null, defaultIcon: boolea
+     });
+   const identity = { appId: WINDOWS_APP_USER_MODEL_ID, executablePath: process.execPath, iconPath };
+   windowsTaskbarIdentity = identity;
+-  for (const window of BrowserWindow.getAllWindows()) setWindowTaskbarIdentity(window, identity);
++  for (const window of (studio?.windows() ?? BrowserWindow.getAllWindows())) setWindowTaskbarIdentity(window, identity);
+ }
+ 
+ let developmentIcon: NativeImage | null | undefined;
+@@ -766,6 +766,7 @@ function developmentWorktreeIcon(): NativeImage | null {
+ }
+ 
+ function showAppIcon(icon: NativeImage): void {
++  if (studio) return;
+   if (process.platform === "darwin") {
+     setDockIcon(icon);
+     return;
+@@ -773,7 +774,7 @@ function showAppIcon(icon: NativeImage): void {
+   if (!appIconColorImage)
+     app.on("browser-window-created", (_event, window) => window.setIcon(appIconColorImage ?? icon));
+   appIconColorImage = icon;
+-  for (const window of BrowserWindow.getAllWindows()) window.setIcon(icon);
++  for (const window of (studio?.windows() ?? BrowserWindow.getAllWindows())) window.setIcon(icon);
+   backgroundTray?.setIcon(icon);
+ }
+ 
+@@ -1087,7 +1088,7 @@ async function registerIpcHandlers({
+     workflowIpcHandlers,
+   } = await import("./ipc/all-ipc-handlers");
+   const getDialogParent = () =>
+-    windows.getSecondaryWindows().find((window) => window.isFocused()) ?? windowHolder.current;
++    windows.getSecondaryWindows().find((window) => window.isFocused()) ?? (studio ? studio.parent() : windowHolder.current);
+ 
+   setLocalServerAvailable(() => !localServers?.defaultServerDeleted);
+   registerIpcGroups({
+@@ -1267,7 +1268,7 @@ async function registerIpcHandlers({
+       getMainWindow: getDialogParent,
+       translate: language.translate,
+       exportSkillDirectory: app.isPackaged
+-        ? join(process.resourcesPath, "agent-import")
++        ? join(resourcesPath, "agent-import")
+         : resolve(__dirname, "../../resources/agent-import"),
+     }),
+     ...t3CodeIpcHandlers({ remoteServers }),
+@@ -1855,7 +1856,7 @@ if (!hasSingleInstanceLock) {
+   logger.warn(singleInstanceExitMessage(singleInstanceOwnerPid(app.getPath("userData"))));
+   process.exit(0);
+ } else {
+-  app.on("second-instance", (_event, argv) => {
++  if (!studio) app.on("second-instance", (_event, argv) => {
+     const deepLink = findDeepLink(argv, inviteLinkOptions);
+     if (deepLink) acceptDeepLink(deepLink);
+     if (openStartRecovery) {
+@@ -1896,7 +1897,7 @@ if (!hasSingleInstanceLock) {
+         runMarker?.osShutdown();
+         startAttempts?.osShutdown();
+       });
+-      if (process.platform === "darwin" && !localServerChild && !dockShowsBundleIcon)
++      if (!studio && process.platform === "darwin" && !localServerChild && !dockShowsBundleIcon)
+         setDockIcon(developmentWorktreeIcon() ?? appIconPath);
+       if (!(await runCauseEffect(hostAllowsTenantLaunch()))) {
+         app.quit();
+@@ -1910,7 +1911,7 @@ if (!hasSingleInstanceLock) {
+           now: Date.now(),
+         });
+         if (automaticUpdateStart.window) startQuietly(automaticUpdateStart.window);
+-        await presentApplication();
++        if (!studio) await presentApplication();
+       }
+       const recovery = await recoverFromStartLoop();
+       if (recovery === "quit") {
+@@ -2021,9 +2022,9 @@ if (!hasSingleInstanceLock) {
+         },
+       });
+       performance.mark("openbot:services-built");
+-      if (!runsAsServer) placeWindowButtons(BrowserWindow.getAllWindows());
++      if (!studio && !runsAsServer) placeWindowButtons(BrowserWindow.getAllWindows());
+       if (app.isPackaged && !serverMode && !hostedServer && !localServerChild) {
+-        teardown.push(0, "app archive watch", watchAppArchive(process.resourcesPath, built.language.translate));
++        teardown.push(0, "app archive watch", watchAppArchive(resourcesPath, built.language.translate));
+       }
+       const appliedAccount = built.appliedAccount;
+       activeAnalyticsPrincipalId = centralAuthPrincipalId(appliedAccount);
+@@ -2178,17 +2179,17 @@ if (!hasSingleInstanceLock) {
+             forwardAgentEvent("local", { type: "sidebar-pins-changed", ...built.sidebarPins.snapshot(OWNER_PIN_KEY) });
+         });
+         built.approvalAutomation.subscribe((preference) => {
+-          for (const window of BrowserWindow.getAllWindows()) {
++          for (const window of (studio?.windows() ?? BrowserWindow.getAllWindows())) {
+             sendToRenderer(window, IPC_ENDPOINTS.app.approvalAutomation, preference);
+           }
+         });
+         built.agentMemoryLimit.subscribe((preference) => {
+-          for (const window of BrowserWindow.getAllWindows()) {
++          for (const window of (studio?.windows() ?? BrowserWindow.getAllWindows())) {
+             sendToRenderer(window, IPC_ENDPOINTS.app.agentMemoryLimitPreference, preference);
+           }
+         });
+         const forwardRemoteChatContent = (serverId: string, enabled: boolean) => {
+-          for (const window of BrowserWindow.getAllWindows()) {
++          for (const window of (studio?.windows() ?? BrowserWindow.getAllWindows())) {
+             sendToRenderer(window, IPC_ENDPOINTS.hostAdmin.remoteChatContent, { serverId, enabled });
+           }
+         };
+@@ -2352,6 +2353,7 @@ if (!hasSingleInstanceLock) {
+           askScreen,
+         );
+       applyMenu();
++      studio?.ready();
+       backgroundTray = createBackgroundTray({
+         icon: appIconColorImage ?? nativeImage.createFromPath(appIconPath),
+         menuBar:
+@@ -2392,8 +2394,8 @@ if (!hasSingleInstanceLock) {
+       });
+       const tray = backgroundTray;
+       const syncBackground = () => {
+-        tray.sync(appBehavior.keepRunningInBackground);
+-        hideMacDockWithoutWindow(appBehavior.hidesDockWithoutWindow);
++        tray.sync(!studio && appBehavior.keepRunningInBackground);
++        if (!studio) hideMacDockWithoutWindow(appBehavior.hidesDockWithoutWindow);
+       };
+       syncBackground();
+       const unsubscribeScreenShortcut =
+@@ -2426,15 +2428,15 @@ if (!hasSingleInstanceLock) {
+       language.subscribe((preference) => {
+         applyMenu();
+         tray.relabel();
+-        for (const window of BrowserWindow.getAllWindows()) {
++        for (const window of (studio?.windows() ?? BrowserWindow.getAllWindows())) {
+           sendToRenderer(window, IPC_ENDPOINTS.app.appLanguagePreference, preference);
+         }
+-        placeWindowButtons(BrowserWindow.getAllWindows());
++        if (!studio) placeWindowButtons(BrowserWindow.getAllWindows());
+       });
+       applyAppIconColor(logoColor.preference.color, logoColor.chosen);
+       logoColor.subscribe((preference) => {
+         applyAppIconColor(preference.color, logoColor.chosen);
+-        for (const window of BrowserWindow.getAllWindows()) {
++        for (const window of (studio?.windows() ?? BrowserWindow.getAllWindows())) {
+           sendToRenderer(window, IPC_ENDPOINTS.app.appLogoColorPreference, preference);
+         }
+       });
+@@ -2444,7 +2446,7 @@ if (!hasSingleInstanceLock) {
+       const pendingAppearance = new WeakSet<BrowserWindow>();
+       appearance.subscribe((preference) => {
+         setWindowAppearance(preference);
+-        for (const window of BrowserWindow.getAllWindows()) {
++        for (const window of (studio?.windows() ?? BrowserWindow.getAllWindows())) {
+           if (sendToRenderer(window, IPC_ENDPOINTS.app.appAppearancePreference, preference)) continue;
+           if (!isAppWindow(window) || pendingAppearance.has(window) || window.isDestroyed()) continue;
+           if (window.webContents.isDestroyed() || !window.webContents.isLoadingMainFrame()) continue;
+@@ -2457,7 +2459,7 @@ if (!hasSingleInstanceLock) {
+       });
+       interfaceSize.subscribe((preference) => {
+         windows.applyInterfaceSize(interfaceSize.zoomFactor);
+-        for (const window of BrowserWindow.getAllWindows()) {
++        for (const window of (studio?.windows() ?? BrowserWindow.getAllWindows())) {
+           sendToRenderer(window, IPC_ENDPOINTS.app.appInterfaceSizePreference, preference);
+         }
+       });
+@@ -2595,7 +2597,7 @@ if (!hasSingleInstanceLock) {
+         });
+       }
+ 
+-      app.on("activate", () => {
++      if (!studio) app.on("activate", () => {
+         const window = windowHolder.current;
+         if (window && !window.isDestroyed()) {
+           showMainWindow(window);
+@@ -2616,6 +2618,10 @@ if (!hasSingleInstanceLock) {
+       }
+       const message = (error instanceof Error ? error.message : String(error)).replace(/[^\P{Cc}\n\t]/gu, "�");
+       logger.error("OpenBot failed to start:", toLogValue(error));
++      if (studio) {
++        studio.failed(error);
++        return;
++      }
+       const damagedDatabase = isDamagedDatabaseFailure(error);
+       if (!(error instanceof NewerDatabaseError)) startAttempts?.failed("error", damagedDatabase);
+       if (serverStartGuard) {
+@@ -2700,7 +2706,7 @@ function loadMenuBarIcon(): NativeImage | null {
+   const icon = nativeImage.createFromPath(
+     resolveMenuBarIconPath({
+       isPackaged: app.isPackaged,
+-      resourcesPath: process.resourcesPath,
++      resourcesPath,
+       sourceRoot: resolve(__dirname, "../.."),
+     }),
+   );
+diff --git a/src/main/ipc/app-handlers.ts b/src/main/ipc/app-handlers.ts
+index 1ac6eee..17f6f09 100644
+--- a/src/main/ipc/app-handlers.ts
++++ b/src/main/ipc/app-handlers.ts
+@@ -1,3 +1,4 @@
++import { app } from "../studio-host";
+ import { CHROME_EXTENSION_URL } from "@openbot/contracts/browser-extension";
+ import { bugReportFormUrl } from "@openbot/contracts/feedback";
+ import { HOSTED_SERVER_CONTACT_URL } from "@openbot/contracts/hosted-servers";
+@@ -19,7 +20,7 @@ import type { AppTranslate } from "@openbot/i18n";
+ import { appLanguageOption } from "@openbot/i18n/languages";
+ import { analyticsOnByDefault } from "@openbot/telemetry";
+ import { Effect } from "effect";
+-import { app, type BrowserWindow, type OpenDialogOptions, type WebContents } from "electron";
++import { type BrowserWindow, type OpenDialogOptions, type WebContents } from "electron";
+ import { version as developmentVersion } from "../../../package.json";
+ import type { AgentService } from "../../backend/agent-service";
+ import type { BrowserHost } from "../../backend/browser-host";
+diff --git a/src/main/ipc/attachment-handlers.ts b/src/main/ipc/attachment-handlers.ts
+index e2e978a..3248866 100644
+--- a/src/main/ipc/attachment-handlers.ts
++++ b/src/main/ipc/attachment-handlers.ts
+@@ -1,3 +1,4 @@
++import { app } from "../studio-host";
+ import { createHash, randomUUID } from "node:crypto";
+ import { constants, existsSync } from "node:fs";
+ import { chmod, copyFile, type FileHandle, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+@@ -53,7 +54,7 @@ import type { AppTranslate } from "@openbot/i18n";
+ import { sourceText } from "@openbot/i18n/source";
+ import { createOpenBotLogger, toLogValue } from "@openbot/logging";
+ import { Effect, Schema } from "effect";
+-import { app, BrowserWindow, type OpenDialogOptions, shell } from "electron";
++import { BrowserWindow, type OpenDialogOptions, shell } from "electron";
+ import { type Zippable, zip } from "fflate";
+ import type { AgentService } from "../../backend/agent-service";
+ import { uniqueDownloadPath } from "../../backend/download-path";
+diff --git a/src/main/linux-renderer-downloads.ts b/src/main/linux-renderer-downloads.ts
+index 64c1a5b..0433473 100644
+--- a/src/main/linux-renderer-downloads.ts
++++ b/src/main/linux-renderer-downloads.ts
+@@ -1,4 +1,5 @@
+-import { session, shell } from "electron";
++import { session } from "./studio-host";
++import { shell } from "electron";
+ import { downloadFileName, uniqueDownloadPath } from "../backend/download-path";
+ import { downloadsFolder } from "./downloads-folder";
+ import { fileWindowsConfirmed } from "./linux-file-window";
+diff --git a/src/main/local-storage-save.ts b/src/main/local-storage-save.ts
+index be8c580..eab8b58 100644
+--- a/src/main/local-storage-save.ts
++++ b/src/main/local-storage-save.ts
+@@ -1,4 +1,5 @@
+-import { session } from "electron";
++import { session } from "./studio-host";
++
+ 
+ const SAVE_DELAY_MS = 1_000;
+ 
+diff --git a/src/main/main-window.ts b/src/main/main-window.ts
+index bcd8bb4..094bff7 100644
+--- a/src/main/main-window.ts
++++ b/src/main/main-window.ts
+@@ -1,3 +1,4 @@
++import { studio, session } from "./studio-host";
+ import { join } from "node:path";
+ import {
+   type AgentSummary,
+@@ -32,7 +33,6 @@ import {
+   type Rectangle,
+   type RenderProcessGoneDetails,
+   screen,
+-  session,
+   type WebContents,
+   webContents,
+ } from "electron";
+@@ -369,7 +369,8 @@ export function createMainWindowController({
+       { width: 1200, height: 820 },
+       { width: minimumSize.minWidth, height: minimumSize.minHeight },
+     );
+-    const window = new BrowserWindow({
++    const create = studio?.createWindow ?? ((options: Electron.BrowserWindowConstructorOptions) => new BrowserWindow(options));
++    const window = create({
+       ...bounds,
+       ...minimumSize,
+       show: false,
+@@ -383,6 +384,7 @@ export function createMainWindowController({
+         ? { titleBarStyle: "hidden" as const, trafficLightPosition: WINDOW_BUTTON_INSET }
+         : {}),
+       webPreferences: {
++        session: session.defaultSession,
+         preload: join(__dirname, "../preload/index.cjs"),
+         contextIsolation: true,
+         devTools: true,
+@@ -393,9 +395,9 @@ export function createMainWindowController({
+       },
+     });
+     hideMenuBar(window);
+-    followWindowGlass(window, MAIN_WINDOW_DARK_BACKGROUND);
++    if (!studio) followWindowGlass(window, MAIN_WINDOW_DARK_BACKGROUND);
+ 
+-    window.once("ready-to-show", async () => {
++    if (!studio) window.once("ready-to-show", async () => {
+       await earlyEntryHold?.released;
+       if (window.isDestroyed()) return;
+       performance.mark("openbot:window-ready");
+@@ -427,7 +429,7 @@ export function createMainWindowController({
+     });
+     window.on("show", () => onHiddenWhileWorking(false));
+     onMainWindowCreated(window);
+-    keepDockWhileWindowShows(window);
++    if (!studio) keepDockWhileWindowShows(window);
+     window.on("closed", () => {
+       if (holder.current === window) holder.current = null;
+       for (const chat of chatWindows.values()) chat.window.close();
+@@ -467,7 +469,7 @@ export function createMainWindowController({
+     attachAppInput(window, getServices, getTranslate, { closesBrowserTabs: true, quitShortcut });
+     if (process.platform === "darwin") followNavigationSwipes(window);
+     allowPinchZoom(window.webContents);
+-    followWindowButtonSide(window, getLayoutDirection);
++    if (!studio) followWindowButtonSide(window, getLayoutDirection);
+     window.webContents.on("will-navigate", (event, targetUrl) => {
+       if (!isTrustedRendererUrl(targetUrl)) event.preventDefault();
+     });
+@@ -571,6 +573,7 @@ export function createMainWindowController({
+         ? { titleBarStyle: "hidden" as const, trafficLightPosition: WINDOW_BUTTON_INSET }
+         : {}),
+       webPreferences: {
++        session: session.defaultSession,
+         preload: join(__dirname, "../preload/index.cjs"),
+         contextIsolation: true,
+         devTools: true,
+@@ -580,10 +583,10 @@ export function createMainWindowController({
+       },
+     });
+     hideMenuBar(window);
+-    followWindowGlass(window, MAIN_WINDOW_DARK_BACKGROUND);
++    if (!studio) followWindowGlass(window, MAIN_WINDOW_DARK_BACKGROUND);
+     window.once("ready-to-show", () => window.show());
+     window.on("closed", options.onClosed);
+-    keepDockWhileWindowShows(window);
++    if (!studio) keepDockWhileWindowShows(window);
+     window.webContents.on("render-process-gone", () => {
+       if (!window.isDestroyed()) window.destroy();
+     });
+@@ -597,7 +600,7 @@ export function createMainWindowController({
+     });
+     attachAppInput(window, getServices, getTranslate, { closesBrowserTabs: false, quitShortcut });
+     allowPinchZoom(window.webContents);
+-    followWindowButtonSide(window, getLayoutDirection);
++    if (!studio) followWindowButtonSide(window, getLayoutDirection);
+     return window;
+   }
+ 
+@@ -967,6 +970,7 @@ export function createDynamicIslandWindow(bounds: Rectangle, translate: AppTrans
+     type: process.platform === "darwin" ? "panel" : x11 ? x11AboveAppsWindowType() : "toolbar",
+     backgroundColor: "#00000000",
+     webPreferences: {
++      session: session.defaultSession,
+       preload: join(__dirname, "../preload/index.cjs"),
+       contextIsolation: true,
+       devTools: true,
+@@ -1013,6 +1017,7 @@ function createAgentPanel(bounds: Rectangle, kind: "dock" | "screen" | "speech",
+     type: process.platform === "darwin" ? "panel" : x11 ? x11AboveAppsWindowType() : "toolbar",
+     backgroundColor: "#00000000",
+     webPreferences: {
++      session: session.defaultSession,
+       preload: join(__dirname, "../preload/index.cjs"),
+       contextIsolation: true,
+       devTools: true,
+@@ -1078,6 +1083,7 @@ export function createComputerUseHighlightWindow(bounds: Rectangle): BrowserWind
+     type: process.platform === "linux" ? "notification" : "panel",
+     backgroundColor: "#00000000",
+     webPreferences: {
++      session: session.defaultSession,
+       preload: join(__dirname, "../preload/index.cjs"),
+       contextIsolation: true,
+       devTools: true,
+@@ -1213,6 +1219,7 @@ export function createComputerUsePermissionHelpWindow(translate: AppTranslate):
+     backgroundColor: "#00000000",
+     title: translate("window.computerUsePermissionTitle"),
+     webPreferences: {
++      session: session.defaultSession,
+       preload: join(__dirname, "../preload/index.cjs"),
+       contextIsolation: true,
+       devTools: true,
+@@ -1231,7 +1238,9 @@ export function createComputerUsePermissionHelpWindow(translate: AppTranslate):
+ }
+ 
+ function appRendererUrl(developmentUrl: string | undefined): URL {
+-  return developmentUrl ? new URL(developmentUrl) : new URL("openbot-app://app/index.html");
++  const url = developmentUrl ? new URL(developmentUrl) : new URL("openbot-app://app/index.html");
++  if (studio) url.searchParams.set("studio", "1");
++  return url;
+ }
+ 
+ function chatWindowKey(target: ChatWindowTarget): string {
+@@ -1503,7 +1512,7 @@ function macQuitItem(
+   quit: (source: MenuQuitSource) => void,
+ ): MenuItemConstructorOptions {
+   return {
+-    label: translate("menu.quit"),
++    label: studio ? "Quit OpenKey Studio" : translate("menu.quit"),
+     accelerator: "Command+Q",
+     click: (_item, _window, event) => {
+       if (!event.triggeredByAccelerator) return quit("menu");
+@@ -1513,8 +1522,8 @@ function macQuitItem(
+       void dialog
+         .showMessageBox({
+           type: "question",
+-          message: translate("menu.quitConfirmTitle"),
+-          detail: translate("menu.quitConfirmBody"),
++          message: studio ? "Quit OpenKey Studio?" : translate("menu.quitConfirmTitle"),
++          detail: studio ? "Agents and routines stop until you reopen Studio." : translate("menu.quitConfirmBody"),
+           buttons: [translate("menu.quitConfirm"), translate("common.cancel")],
+           defaultId: 0,
+           cancelId: 1,
+@@ -1540,7 +1549,8 @@ export function configureApplicationMenu(
+   quit: (source: MenuQuitSource) => void,
+   askScreen: (() => void) | null,
+ ): void {
+-  Menu.setApplicationMenu(
++  const setMenu = studio?.setMenu ?? ((menu: Electron.Menu) => Menu.setApplicationMenu(menu));
++  setMenu(
+     Menu.buildFromTemplate([
+       {
+         role: "appMenu",
+@@ -1555,6 +1565,7 @@ export function configureApplicationMenu(
+           { type: "separator" },
+           {
+             label: translate("menu.checkForUpdates"),
++            visible: !studio,
+             click: (_item, focusedWindow) => {
+               const focused = focusedWindow ?? BrowserWindow.getFocusedWindow();
+               const target = focused instanceof BrowserWindow ? focused : getMainWindow();
+@@ -1570,6 +1581,7 @@ export function configureApplicationMenu(
+             label: translate("menu.preferences"),
+             accelerator: "CommandOrControl+,",
+             click: (_item, focusedWindow) => {
++              if (studio) return studio.settings();
+               const candidate = focusedWindow ?? BrowserWindow.getFocusedWindow();
+               if (!(candidate instanceof BrowserWindow)) return;
+               sendToRenderer(candidate, IPC_ENDPOINTS.app.openSettings);
+@@ -1596,6 +1608,15 @@ export function configureApplicationMenu(
+       {
+         role: "viewMenu",
+         submenu: [
++          ...(studio ? [{
++            label: "Back to Chat",
++            accelerator: "CommandOrControl+Alt+O",
++            click: studio.back,
++          }, {
++            label: "Toggle Studio Sidebar",
++            accelerator: "CommandOrControl+B",
++            click: studio.sidebar,
++          }] : []),
+           ...(askScreen
+             ? [{ label: translate("agent.screenAsk.title"), click: askScreen }, { type: "separator" as const }]
+             : []),
+diff --git a/src/main/maintenance-service.ts b/src/main/maintenance-service.ts
+index 4ae1c6e..7501f10 100644
+--- a/src/main/maintenance-service.ts
++++ b/src/main/maintenance-service.ts
+@@ -1,3 +1,4 @@
++import { app } from "./studio-host";
+ import { execFile } from "node:child_process";
+ import { randomUUID } from "node:crypto";
+ import { copyFile, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+@@ -7,7 +8,7 @@ import { promisify } from "node:util";
+ import type { AgentSummary, ExportResult } from "@openbot/contracts/ipc";
+ import type { AppTranslate } from "@openbot/i18n";
+ import { Effect } from "effect";
+-import { app, type BrowserWindow } from "electron";
++import { type BrowserWindow } from "electron";
+ import type { AgentService } from "../backend/agent-service";
+ import type { BrowserHost } from "../backend/browser-host";
+ import type { MailboxStore } from "../backend/mailbox-store";
+diff --git a/src/main/newer-database-recovery.ts b/src/main/newer-database-recovery.ts
+index 30884a5..7e9ecb4 100644
+--- a/src/main/newer-database-recovery.ts
++++ b/src/main/newer-database-recovery.ts
+@@ -1,3 +1,4 @@
++import { resourcesPath, app } from "./studio-host";
+ import { existsSync } from "node:fs";
+ import { join } from "node:path";
+ import type { UpdateStatus } from "@openbot/contracts/ipc";
+@@ -5,7 +6,7 @@ import { isNewerRelease, isValidSemver } from "@openbot/contracts/release-versio
+ import type { AppTextKey, AppTranslate } from "@openbot/i18n";
+ import { createOpenBotLogger, toLogValue } from "@openbot/logging";
+ import { Effect } from "effect";
+-import { app, type BrowserWindow, dialog, shell } from "electron";
++import { type BrowserWindow, dialog, shell } from "electron";
+ import { runCauseEffect } from "../backend/effect-boundary";
+ import { DOWNLOAD_URL, RELEASES_URL } from "./download-url";
+ import { UPDATE_HANDOVER_FILE } from "./update-install-guard";
+@@ -92,7 +93,7 @@ async function createRecoveryUpdater(
+     !app.isPackaged ||
+     isNixStoreInstall() ||
+     !supportsInstalledUpdates(process.platform) ||
+-    !existsSync(join(process.resourcesPath, "app-update.yml")) ||
++    !existsSync(join(resourcesPath, "app-update.yml")) ||
+     !isValidSemver(currentVersion)
+   ) {
+     return null;
+diff --git a/src/main/screen-ask-window.ts b/src/main/screen-ask-window.ts
+index b4988bc..0f02bcb 100644
+--- a/src/main/screen-ask-window.ts
++++ b/src/main/screen-ask-window.ts
+@@ -1,3 +1,4 @@
++import { studio } from "./studio-host";
+ import {
+   type ChatWindowTarget,
+   type GlobalShortcutKey,
+@@ -252,6 +253,8 @@ export class ScreenAskWindowController {
+   }
+ 
+   #scheduleStandby(): void {
++    // Studio creates the capture helper on demand when the shortcut is used.
++    if (studio) return;
+     if (this.#standby !== undefined || !this.#wantsStandby()) return;
+     this.#standby = setTimeout(() => {
+       this.#standby = undefined;
+diff --git a/src/main/session-configuration.ts b/src/main/session-configuration.ts
+index ff6f6da..9b41d01 100644
+--- a/src/main/session-configuration.ts
++++ b/src/main/session-configuration.ts
+@@ -1,3 +1,4 @@
++import { session } from "./studio-host";
+ import { readFile, stat } from "node:fs/promises";
+ import { isAbsolute, relative, resolve } from "node:path";
+ import { playableMediaKind } from "@openbot/contracts/attachment-files";
+@@ -5,7 +6,7 @@ import { CHAT_VISUAL_PAGE_LIMIT, isChatVisualMimeType } from "@openbot/contracts
+ import { LOCAL_SERVER_ID } from "@openbot/contracts/ipc";
+ import type { AppTranslate } from "@openbot/i18n";
+ import { createOpenBotLogger, toLogValue } from "@openbot/logging";
+-import { app, session } from "electron";
++import { app } from "electron";
+ import type { AgentService } from "../backend/agent-service";
+ import { runCauseEffect } from "../backend/effect-boundary";
+ import { isMissingFileError } from "../backend/file-errors";
+diff --git a/src/main/setup-store.ts b/src/main/setup-store.ts
+index 0ee6f92..c498955 100644
+--- a/src/main/setup-store.ts
++++ b/src/main/setup-store.ts
+@@ -13,6 +13,7 @@ import { isDynamicRecord, isNumber, isString } from "@openbot/contracts/runtime-
+ import { Effect } from "effect";
+ import { isMissingFileError } from "../backend/file-errors";
+ import { type PreferenceFileFailure, readPreferenceFile, writePreferenceFile } from "./preference-file";
++import { studio } from "./studio-host";
+ 
+ interface StoredSetup {
+   version: 2;
+@@ -22,7 +23,16 @@ interface StoredSetup {
+   completedAt: string;
+ }
+ 
+-const EMPTY_SETUP: AppSetupState = { completed: false, preferredProvider: null, preferredModel: null };
++function initialSetup(): AppSetupState {
++  if (!studio) return { completed: false, preferredProvider: null, preferredModel: null };
++  const provider = studio.provider();
++  const model = provider?.models[0];
++  return {
++    completed: true,
++    preferredProvider: "opencode",
++    preferredModel: provider && model ? `${provider.id}/${model.id}` : null,
++  };
++}
+ 
+ export const startupDatabaseState = Effect.fn("startupDatabaseState")(function* (path: string) {
+   return yield* Effect.tryPromise({
+@@ -45,7 +55,7 @@ export function readSetupState(path: string): Effect.Effect<AppSetupState, Prefe
+       !isAgentProvider(parsed.preferredProvider) ||
+       !isString(parsed.completedAt)
+     ) {
+-      return { ...EMPTY_SETUP };
++      return initialSetup();
+     }
+     const preferredModel = isAgentModel(parsed.preferredModel) ? parsed.preferredModel : null;
+     return {
+@@ -59,7 +69,7 @@ export function readSetupState(path: string): Effect.Effect<AppSetupState, Prefe
+   }).pipe(
+     Effect.catch((failure) => {
+       const error = failure.cause;
+-      if (isMissingFileError(error) || error instanceof SyntaxError) return Effect.succeed({ ...EMPTY_SETUP });
++      if (isMissingFileError(error) || error instanceof SyntaxError) return Effect.succeed(initialSetup());
+       return Effect.fail(failure);
+     }),
+   );
+diff --git a/src/main/start-recovery-window.ts b/src/main/start-recovery-window.ts
+index fc2e751..dc82ac8 100644
+--- a/src/main/start-recovery-window.ts
++++ b/src/main/start-recovery-window.ts
+@@ -1,7 +1,8 @@
++import { app } from "./studio-host";
+ import type { AppTextKey, AppTranslate, TranslatedLocale } from "@openbot/i18n";
+ import { localeDirection } from "@openbot/i18n";
+ import { createOpenBotLogger, toLogValue } from "@openbot/logging";
+-import { app, BrowserWindow, dialog, nativeTheme, shell } from "electron";
++import { BrowserWindow, dialog, nativeTheme, shell } from "electron";
+ import { runCauseEffect } from "../backend/effect-boundary";
+ import { escapeHtml } from "../backend/html-text";
+ import { DOWNLOAD_URL, RELEASES_URL } from "./download-url";
+diff --git a/src/main/studio-host.ts b/src/main/studio-host.ts
+new file mode 100644
+index 0000000..b43dbce
+--- /dev/null
++++ b/src/main/studio-host.ts
+@@ -0,0 +1,26 @@
++import electron from "electron";
++import type { CustomProviderModel } from "@openbot/contracts/ipc";
++
++// Set only by Studio's main process before loading this module. No renderer bridge.
++interface StudioHost {
++  app: Electron.App;
++  session: typeof electron.session;
++  resourcesPath: string;
++  cli?: string;
++  createWindow(options: Electron.BrowserWindowConstructorOptions): Electron.BrowserWindow;
++  windows(): Electron.BrowserWindow[];
++  setMenu(menu: Electron.Menu): void;
++  parent(): Electron.BrowserWindow | null;
++  sidebar(): void;
++  settings(): void;
++  back(): void;
++  failed(error: unknown): void;
++  ready(): void;
++  provider(): { id: string; name: string; baseUrl: string; apiKey: string; models: CustomProviderModel[] } | null;
++  onModelsChanged(handler: () => Promise<unknown>): void;
++}
++
++export const studio = (globalThis as { openKeyStudio?: StudioHost }).openKeyStudio;
++export const app = studio?.app ?? electron.app;
++export const session = studio?.session ?? electron.session;
++export const resourcesPath = studio?.resourcesPath ?? process.resourcesPath;
+diff --git a/src/renderer/src/AppView.tsx b/src/renderer/src/AppView.tsx
+index 4fd5bb1..a1ae414 100644
+--- a/src/renderer/src/AppView.tsx
++++ b/src/renderer/src/AppView.tsx
+@@ -16,6 +16,7 @@ import { useServers } from "./features/servers/servers-context";
+ import { LicenseReminder } from "./features/settings/LicenseReminder";
+ import { useSettings } from "./features/settings/settings-context";
+ import { useUpdates } from "./features/updates/updates-context";
++import { studioMember } from "./studio";
+ import { WhatsNewOverlay } from "./features/updates/WhatsNewOverlay";
+ import { QuitShortcutHint } from "./features/window/QuitShortcutHint";
+ import { startsAfterRestart } from "./features/window/restarted-start";
+@@ -57,7 +58,7 @@ export function AppAccessGate() {
+     return target?.action === "resuming" &&
+       !setup.pendingInviteUrl().trim() &&
+       target.serverId === activeServerId() &&
+-      target.accountId === auth.visibleSignedInAccount()?.id
++      target.accountId === auth.workspaceAccount()?.id
+       ? target
+       : undefined;
+   });
+@@ -71,7 +72,7 @@ export function AppAccessGate() {
+   const updateRequired = () => updates.status().requiredVersion !== undefined && !requiredUpdateDismissed();
+   const languageLoaded = createMemo<boolean>((was) => was === true || i18n.ready());
+   const started = () => setup.setupLoaded() && platform.appInfo() !== null && languageLoaded();
+-  const splashShownAtMount = !startupSplashPlayed && !platform.landingPreview && !startsAfterRestart();
++  const splashShownAtMount = !studioMember && !startupSplashPlayed && !platform.landingPreview && !startsAfterRestart();
+   if (!splashShownAtMount) startupSplashPlayed = true;
+   const [splashShown, setSplashShown] = createSignal(splashShownAtMount);
+   createEffect(
+@@ -104,7 +105,7 @@ export function AppAccessGate() {
+     </Loading>
+   );
+   const workspaceShown = () =>
+-    !!auth.visibleSignedInAccount() && (setup.setupState()?.completed === true || !scope.connection.hasContent);
++    !!auth.workspaceAccount() && (setup.setupState()?.completed === true || !scope.connection.hasContent);
+   const splashReady = () =>
+     started() && auth.centralAuth().status !== "loading" && (!workspaceShown() || workspaceReady() || updateRequired());
+   const languageStep = createLanguageStep();
+@@ -137,7 +138,7 @@ export function AppAccessGate() {
+     },
+   );
+   createEffect(
+-    () => started() && !auth.visibleSignedInAccount(),
++    () => started() && !auth.workspaceAccount(),
+     (signingIn) => {
+       if (signingIn) void WorkspaceFirstRun.preload();
+     },
+@@ -159,7 +160,7 @@ export function AppAccessGate() {
+       </Show>
+       <Show when={started() && !updateRequired()}>
+         <Show
+-          when={auth.visibleSignedInAccount()}
++          when={auth.workspaceAccount()}
+           fallback={
+             <Loading fallback={<LoadingScreen />}>
+               <Show
+@@ -237,10 +238,11 @@ export function AppAccessGate() {
+       </Show>
+       <WhatsNewOverlay
+         ready={
++          !studioMember &&
+           !platform.secondaryWindow &&
+           !updateRequired() &&
+           !splashShown() &&
+-          !!auth.visibleSignedInAccount() &&
++          !!auth.workspaceAccount() &&
+           (setup.setupState()?.completed === true || !scope.connection.hasContent)
+         }
+       />
+@@ -252,7 +254,7 @@ export function AppAccessGate() {
+           !splashShown() &&
+           workspaceReady() &&
+           setup.setupState()?.completed &&
+-          auth.visibleSignedInAccount()
++          auth.workspaceAccount()
+         }
+       >
+         {(account) => (
+diff --git a/src/renderer/src/WorkspaceOverlays.tsx b/src/renderer/src/WorkspaceOverlays.tsx
+index 6c5a0f7..30c7528 100644
+--- a/src/renderer/src/WorkspaceOverlays.tsx
++++ b/src/renderer/src/WorkspaceOverlays.tsx
+@@ -139,6 +139,7 @@ interface AccountProps {
+ }
+ 
+ export function WorkspaceOverlays(props: AccountProps) {
++  const { signedInAccount } = useAuth();
+   const { skillsMarketplaceOpen } = useSettings();
+   const connectors = useConnectors();
+   createEffect(skillsMarketplaceOpen, (open) => {
+@@ -162,8 +163,10 @@ export function WorkspaceOverlays(props: AccountProps) {
+       <GlobalMessageSearch proactivity={props.followUpSettings !== undefined} />
+       <RemoteDesktop />
+       <ChannelCreateOverlay />
+-      <OwnerTransfers />
+-      <ExtensionSignIns account={props.account} />
++      <Show when={signedInAccount()}>
++        <OwnerTransfers />
++        <ExtensionSignIns account={props.account} />
++      </Show>
+       <WrappedRecap />
+     </>
+   );
+@@ -1347,8 +1350,8 @@ function AppSettings(props: AccountProps) {
+           onSetRemoteNetworkRoute={(route) => settingsPort().setRemoteNetworkRoute({ route })}
+           onListAccountSessions={auth.listAccountSessions}
+           onRevokeAccountSession={auth.revokeAccountSession}
+-          accountDeletion={platform.landingPreview ? undefined : accountDeletion}
+-          onSignOut={platform.landingPreview ? undefined : auth.logoutCentralAccount}
++          accountDeletion={platform.landingPreview || !auth.signedInAccount() ? undefined : accountDeletion}
++          onSignOut={platform.landingPreview || !auth.signedInAccount() ? undefined : auth.logoutCentralAccount}
+           extensionSignIn={EXTENSION_SIGN_IN_SNOOZE_CALLS}
+           extensionSignInReloadKey={extensionSignInChanges()}
+           billingApi={appPort().billing}
+@@ -1360,7 +1363,7 @@ function AppSettings(props: AccountProps) {
+           onBuyCredits={(serverId) => windowPage.openCredits(serverId)}
+           creditServerPictures={windowPage.creditServerPictures}
+           onContactUs={() => void appPort().openExternal("hosted-server-contact")}
+-          hostedServersApi={appPort().hostedServers}
++          hostedServersApi={auth.signedInAccount() ? appPort().hostedServers : undefined}
+           onAddHostedServer={() => {
+             setAppSettingsOpen(false);
+             setAddServerOpen(true, "settings_billing");
+diff --git a/src/renderer/src/WorkspaceShell.tsx b/src/renderer/src/WorkspaceShell.tsx
+index c9e4b05..e076d52 100644
+--- a/src/renderer/src/WorkspaceShell.tsx
++++ b/src/renderer/src/WorkspaceShell.tsx
+@@ -1,3 +1,4 @@
++import { studioMember } from "./studio";
+ import type { CentralAuthUser } from "@openbot/contracts/ipc";
+ import { AGENT_TASKS_CAPABILITY } from "@openbot/contracts/team-protocol/agent-tasks-v1";
+ import { CRM_CAPABILITY } from "@openbot/contracts/team-protocol/crm-v1";
+@@ -239,7 +240,7 @@ export function WorkspaceShell(props: {
+   const sidebarShown = () => !secondaryWindow && !fullScreenServer();
+   const topRowControls = () => {
+     const server = activeServer();
+-    const topRowShown = sidebarShown() && !layout.narrowWindow();
++    const topRowShown = !studioMember && sidebarShown() && !layout.narrowWindow();
+     return {
+       history: topRowShown,
+       toggle: topRowShown,
+@@ -346,6 +347,7 @@ export function WorkspaceShell(props: {
+       activeServer()?.state === "connecting" ||
+       (activeServer()?.state === "offline" && !activeServer()?.issue));
+   const frameNarrowPane = () => {
++    if (studioMember) return "conversation";
+     if (secondaryWindow) return undefined;
+     return windowPage.page() === "agents" ? layout.narrowPane() : "conversation";
+   };
+@@ -384,6 +386,7 @@ export function WorkspaceShell(props: {
+   const chatHeld = () => !!props.behindSplash?.() || (loadingCover() !== null && !coverOpen());
+   createEffect(
+     () =>
++      !studioMember &&
+       !platform.landingPreview &&
+       !startsAfterRestart() &&
+       fullWindowLoading() &&
+@@ -547,7 +550,7 @@ export function WorkspaceShell(props: {
+         <WorkspaceFrame
+           class={frameClass()}
+           empty={emptyWorkspace() ? <WorkspaceServerChoices /> : undefined}
+-          compact={layout.leftPanelCompact()}
++          compact={!studioMember && layout.leftPanelCompact()}
+           narrowPane={frameNarrowPane()}
+           narrowEdge={!secondaryWindow}
+           pageLoading={conversationMissing()}
+@@ -555,7 +558,7 @@ export function WorkspaceShell(props: {
+           initialLoading={!serversLoaded() || (!scope.connection.synced && !savedWorkspaceShown())}
+           connection={
+             <>
+-              <Show when={!secondaryWindow && !platform.landingPreview}>
++              <Show when={!secondaryWindow && !platform.landingPreview && auth.signedInAccount()}>
+                 <PaymentDueBanner accountId={props.account().id} paymentDue={paymentDue} />
+               </Show>
+               <Show when={connectionShown() && !fullWindowLoading()}>{connectionNotice()}</Show>
+@@ -589,7 +592,9 @@ export function WorkspaceShell(props: {
+           topRowControls={topRowControls()}
+           left={
+             <Show when={!secondaryWindow}>
+-              <WorkspaceServerRail />
++              <Show when={!studioMember}>
++                <WorkspaceServerRail />
++              </Show>
+               <Show when={!fullScreenServer() && !noServers()}>
+                 <WorkspaceSidebar
+                   peopleEnabled={activePeopleEnabled()}
+diff --git a/src/renderer/src/app-bootstrap.tsx b/src/renderer/src/app-bootstrap.tsx
+index 9a103a7..2236dff 100644
+--- a/src/renderer/src/app-bootstrap.tsx
++++ b/src/renderer/src/app-bootstrap.tsx
+@@ -9,7 +9,7 @@ import { useSettings } from "./features/settings/settings-context";
+ import { SelectionSpeechHost } from "./features/speech/SelectionSpeechHost";
+ 
+ export function AppBootstrap() {
+-  const { centralAuth, visibleSignedInAccount } = useAuth();
++  const { centralAuth, workspaceAccount } = useAuth();
+   const { setupState, pendingInviteUrl, setPendingInviteUrl } = useSetup();
+   const { setJoinServerOpen } = useServers();
+   const {
+@@ -94,7 +94,7 @@ export function AppBootstrap() {
+   );
+ 
+   return (
+-    <Show when={visibleSignedInAccount() && setupState()?.completed}>
++    <Show when={workspaceAccount() && setupState()?.completed}>
+       <SelectionSpeechHost
+         onOpenSettings={() => openAppSettingRow("read-aloud", "settings.shortcuts.command.readSelection")}
+       />
+diff --git a/src/renderer/src/features/account/account-context.tsx b/src/renderer/src/features/account/account-context.tsx
+index d095ba7..99d45fe 100644
+--- a/src/renderer/src/features/account/account-context.tsx
++++ b/src/renderer/src/features/account/account-context.tsx
+@@ -11,6 +11,7 @@ import {
+ import { currentText } from "@openbot/ui/text";
+ import { createMemo, createSignal, createStore, flush, onCleanup, onSettled } from "solid-js";
+ import { type DesktopAnalyticsProperties, desktopAnalytics } from "../../analytics";
++import { studioMember } from "../../studio";
+ import { createSimpleContext } from "../../simple-context";
+ import { clearSavedSends } from "../conversation/stores/pending-send-storage";
+ import { forgetFirstRun } from "../first-morning/first-morning-store";
+@@ -288,12 +289,12 @@ const Auth = createSimpleContext({
+       const state = centralAuth();
+       return state.status === "signed_in" ? state.user : null;
+     });
+-    const visibleSignedInAccount = createMemo(() => (authSuccessVisible() ? null : signedInAccount()));
++    const workspaceAccount = createMemo(() => (authSuccessVisible() ? null : signedInAccount() ?? studioMember));
+ 
+     return {
+       centralAuth,
+       signedInAccount,
+-      visibleSignedInAccount,
++      workspaceAccount,
+       accountUsage,
+       accountUsageTargetKey,
+       selectAccountUsageTarget,
+diff --git a/src/renderer/src/features/agent-dock/agent-dock-preference.ts b/src/renderer/src/features/agent-dock/agent-dock-preference.ts
+index 62778a9..9111391 100644
+--- a/src/renderer/src/features/agent-dock/agent-dock-preference.ts
++++ b/src/renderer/src/features/agent-dock/agent-dock-preference.ts
+@@ -12,6 +12,7 @@ import {
+ import { agentDockSeatKey } from "@openbot/ui/features/agent-dock/AgentDock";
+ import { createSignal } from "solid-js";
+ import { z } from "zod";
++import { studioMember } from "../../studio";
+ 
+ export type AgentDockPlacement = "screen" | "window";
+ 
+@@ -29,8 +30,8 @@ export interface AgentDockPreference {
+ }
+ 
+ const DEFAULT_PREFERENCE: AgentDockPreference = {
+-  shown: !import.meta.env.DEV,
+-  placement: "screen",
++  shown: !studioMember && !import.meta.env.DEV,
++  placement: studioMember ? "window" : "screen",
+   display: { kind: "window" },
+   edge: "right",
+   autoHide: false,
+diff --git a/src/renderer/src/features/agents/WorkspaceAgentSetup.tsx b/src/renderer/src/features/agents/WorkspaceAgentSetup.tsx
+index 810102b..7882b11 100644
+--- a/src/renderer/src/features/agents/WorkspaceAgentSetup.tsx
++++ b/src/renderer/src/features/agents/WorkspaceAgentSetup.tsx
+@@ -1,12 +1,14 @@
+ import { TEAM_AGENT_CREATE_MODEL_CAPABILITY } from "@openbot/contracts/team-protocol/current";
+ import { PROVIDER_ACCOUNTS_CAPABILITY } from "@openbot/contracts/team-protocol/provider-accounts-v1";
++import { ChevronDown } from "@openbot/ui";
+ import { resolveCreationModel } from "@openbot/ui/features/agents/agent-creation-model";
+ import {
+   FIRST_AGENT_SUGGESTIONS,
+   type FirstAgentHost,
+   FirstAgentSetup,
+ } from "@openbot/ui/features/agents/FirstAgentSetup";
+-import { createEffect, createMemo } from "solid-js";
++import { createEffect, createMemo, createSignal } from "solid-js";
++import { studioMember } from "../../studio";
+ import { usePlatform } from "../../platform";
+ import { useProviders } from "../../providers";
+ import { useAuth } from "../account/account-context";
+@@ -81,7 +83,19 @@ export function WorkspaceAgentSetup() {
+     }),
+     ({ touched, setup, options, status, development, draft }) => {
+       if (touched) return;
+-      const resolved = resolveCreationModel(setup, options, status, development);
++      // Keep local agents on OpenKey while the OpenCode model list loads or refreshes.
++      const preferred = setup?.preferredModel;
++      const managed =
++        studioMember &&
++        activeServer()?.kind === "local" &&
++        setup?.preferredProvider === "opencode" &&
++        (!preferred || preferred.startsWith("openkey-studio/"));
++      const models = managed ? options.filter((item) => item.id.startsWith("openkey-studio/")) : [];
++      const model = models.find((item) => item.id === preferred)?.id ?? models[0]?.id ?? preferred;
++      const resolved =
++        managed && model
++          ? { provider: "opencode" as const, model, reasoningEffort: setup?.preferredReasoningEffort }
++          : resolveCreationModel(setup, options, status, development);
+       if (!resolved) return;
+       if (
+         draft.provider === resolved.provider &&
+@@ -98,7 +112,8 @@ export function WorkspaceAgentSetup() {
+     },
+   );
+ 
+-  return (
++  const [option, setOption] = createSignal<"templates" | "appearance" | null>(null);
++  const editor = (
+     <FirstAgentSetup
+       value={agentSetupDraft()}
+       host={host()}
+@@ -127,10 +142,36 @@ export function WorkspaceAgentSetup() {
+           next.providerAccountId !== current.providerAccountId
+         )
+           setAgentSetupModelTouched(true);
++        if (next.suggestionId && option() === "templates") setOption(null);
+         setAgentSetupDraft(next);
+       }}
+       onSubmit={createAgent}
+       onCancel={agentList().length > 0 ? cancelAgentSetup : undefined}
+     />
+   );
++  if (!studioMember) return editor;
++  return (
++    <section class="studio-setup" data-option={option()}>
++      <div class="studio-welcome">
++        <h1>Create an agent</h1>
++      </div>
++      {editor}
++      <div class="studio-options">
++        <button
++          type="button"
++          aria-expanded={option() === "templates"}
++          onClick={() => setOption(option() === "templates" ? null : "templates")}
++        >
++          Templates <ChevronDown aria-hidden="true" />
++        </button>
++        <button
++          type="button"
++          aria-expanded={option() === "appearance"}
++          onClick={() => setOption(option() === "appearance" ? null : "appearance")}
++        >
++          Appearance <ChevronDown aria-hidden="true" />
++        </button>
++      </div>
++    </section>
++  );
+ }
+diff --git a/src/renderer/src/features/conversation/ConversationView.tsx b/src/renderer/src/features/conversation/ConversationView.tsx
+index 16c65f9..f3e7156 100644
+--- a/src/renderer/src/features/conversation/ConversationView.tsx
++++ b/src/renderer/src/features/conversation/ConversationView.tsx
+@@ -7,7 +7,7 @@ import { MessageSelectionActions } from "@openbot/ui/features/conversation/Selec
+ import { CoveredVoiceRecording } from "@openbot/ui/features/conversation/VoiceRecordingMorph";
+ import { useText } from "@openbot/ui/text";
+ import { Portal } from "@solidjs/web";
+-import { createEffect, Show } from "solid-js";
++import { createEffect, onCleanup, Show } from "solid-js";
+ import { actionToast } from "../../action-toast";
+ import { deviceQuoteShortcut } from "../../send-shortcut-preference";
+ import { agentFolderCalls } from "./agent-folders-port";
+@@ -61,6 +61,21 @@ export function ConversationView(props: ConversationProps) {
+     stopVoiceRecording,
+     cancelVoiceRecording,
+   } = scope;
++  const nav = window.studioNavigation;
++  if (nav) {
++    createEffect(
++      () => (props.channel?.readOnly() ? null : sidePanelOpen()),
++      (panel) => nav.update({ panel }),
++    );
++    onCleanup(
++      nav.listen((action) => {
++        if (props.channel?.readOnly()) return;
++        if (action === "panel") toggleSidePanel();
++        if (action === "details") scope.setActiveRightPanel("settings");
++      }),
++    );
++    onCleanup(() => nav.update({ panel: null }));
++  }
+   const { t } = useText();
+   const sidePanelUsesBrowserWidth = () => {
+     const mode = activeRightPanel();
+diff --git a/src/renderer/src/features/servers/servers-context.tsx b/src/renderer/src/features/servers/servers-context.tsx
+index 2a390e6..3175c7c 100644
+--- a/src/renderer/src/features/servers/servers-context.tsx
++++ b/src/renderer/src/features/servers/servers-context.tsx
+@@ -16,6 +16,8 @@ import { actionToast } from "../../action-toast";
+ import { FALLBACK_HOST_STATUS } from "../../app-defaults";
+ import { usePlatform } from "../../platform";
+ import { createSimpleContext } from "../../simple-context";
++import { studioMember } from "../../studio";
++import { useAuth } from "../account/account-context";
+ import { sameData } from "../agents/agent-runtime-snapshot";
+ import { refreshEndedPlansOnFocus, refreshMissingPlanDates } from "./ServerPlanReminder";
+ import {
+@@ -51,6 +53,7 @@ const Servers = createSimpleContext({
+   name: "Servers",
+   init: () => {
+     const { secondaryWindow } = usePlatform();
++    const auth = studioMember ? useAuth() : null;
+     const [serversLoaded, setServersLoaded] = createSignal(false);
+     const [serversLoadFailed, setServersLoadFailed] = createSignal(false);
+     const [servers, writeServers] = createSignal<ServerSummary[]>([]);
+@@ -353,6 +356,7 @@ const Servers = createSimpleContext({
+ 
+     let hostedListRequest = 0;
+     async function refreshHostedServersAvailable(): Promise<boolean> {
++      if (auth && !auth.signedInAccount()) return false;
+       const request = ++hostedListRequest;
+       const list = await serversPort()
+         .hostedServers.list()
+diff --git a/src/renderer/src/features/settings/SettingsAgentDockTab.tsx b/src/renderer/src/features/settings/SettingsAgentDockTab.tsx
+index 5a4e6ae..80574f8 100644
+--- a/src/renderer/src/features/settings/SettingsAgentDockTab.tsx
++++ b/src/renderer/src/features/settings/SettingsAgentDockTab.tsx
+@@ -1,3 +1,4 @@
++import { studioMember } from "../../studio";
+ import {
+   AGENT_DOCK_SIZE_LIMITS,
+   type AgentDockDisplay,
+@@ -101,9 +102,9 @@ export function SettingsAgentDockTab(props: { model: AgentDockSettingsModel; sel
+               <ChoiceSelect
+                 value={preference().placement}
+                 text={(placement) => i18n.t(PLACEMENT_LABEL[placement])}
+-                choices={["screen", "window"]}
++                choices={studioMember ? ["window"] : ["screen", "window"]}
+                 label={i18n.t("settings.agentDock.placement.title")}
+-                disabled={!preference().shown}
++                disabled={!!studioMember || !preference().shown}
+                 mount={props.selectMount}
+                 onChange={(placement) => setAgentDockPreference({ placement })}
+               />
+diff --git a/src/renderer/src/features/settings/SettingsGeneralTab.tsx b/src/renderer/src/features/settings/SettingsGeneralTab.tsx
+index 2ea2e72..a43bf72 100644
+--- a/src/renderer/src/features/settings/SettingsGeneralTab.tsx
++++ b/src/renderer/src/features/settings/SettingsGeneralTab.tsx
+@@ -1,3 +1,4 @@
++import { studioMember } from "../../studio";
+ import {
+   APP_INTERFACE_SIZES,
+   type AppInterfaceSize,
+@@ -155,19 +156,23 @@ export function SettingsGeneralTab(props: SettingsGeneralTabProps) {
+                 />
+               </ItemActions>
+             </Item>
+-            <SwitchField
+-              data-settings-row="settings.linkSource.title"
+-              checked={linkSourceShown()}
+-              onChange={setLinkSourceShown}
+-              label={i18n.t("settings.linkSource.title")}
+-              description={i18n.t("settings.linkSource.description")}
+-            />
++            <Show when={!studioMember}>
++              <SwitchField
++                data-settings-row="settings.linkSource.title"
++                checked={linkSourceShown()}
++                onChange={setLinkSourceShown}
++                label={i18n.t("settings.linkSource.title")}
++                description={i18n.t("settings.linkSource.description")}
++              />
++            </Show>
+           </ItemGroup>
+         </SettingsSection>
+ 
+-        <SettingsSection title={i18n.t("settings.permissions.title")}>
+-          <PermissionRows {...props} />
+-        </SettingsSection>
++        <Show when={!studioMember}>
++          <SettingsSection title={i18n.t("settings.permissions.title")}>
++            <PermissionRows {...props} />
++          </SettingsSection>
++        </Show>
+       </Show>
+ 
+       <Show when={props.part === "app-behavior"}>
+diff --git a/src/renderer/src/features/settings/settings-tabs.ts b/src/renderer/src/features/settings/settings-tabs.ts
+index 825a71f..066be7c 100644
+--- a/src/renderer/src/features/settings/settings-tabs.ts
++++ b/src/renderer/src/features/settings/settings-tabs.ts
+@@ -1,3 +1,4 @@
++import { studioMember } from "../../studio";
+ import type { AppInfo, ServerSummary } from "@openbot/contracts/ipc";
+ import type { AppTextKey } from "@openbot/i18n";
+ import {
+@@ -381,6 +382,7 @@ export function settingsTabShown(
+   tab: SettingsTab,
+   window: { platform: AppInfo["platform"] | undefined; chatWindow: boolean; proactivity?: boolean },
+ ): boolean {
++  if (studioMember && ["profile", "referral", "mobile-connect", "updates"].includes(tab)) return false;
+   if (tab === "hosted-servers") return false;
+   if (tab === "proactivity") return window.proactivity === true;
+   if (tab === "dynamic-island") return dynamicIslandSettingsShown(window.platform, window.chatWindow);
+diff --git a/src/renderer/src/features/sidebar/WorkspaceSidebar.tsx b/src/renderer/src/features/sidebar/WorkspaceSidebar.tsx
+index 953cfcb..3f8a462 100644
+--- a/src/renderer/src/features/sidebar/WorkspaceSidebar.tsx
++++ b/src/renderer/src/features/sidebar/WorkspaceSidebar.tsx
+@@ -17,7 +17,7 @@ import type { SidebarPrimaryAgent } from "@openbot/ui/features/sidebar/sidebar-t
+ import { teamMemberName } from "@openbot/ui/features/team/TeamPersonAvatar";
+ import { WrappedPromoCard } from "@openbot/ui/features/wrapped/WrappedEntry";
+ import { useText } from "@openbot/ui/text";
+-import { createMemo, createSignal, onSettled, Show } from "solid-js";
++import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from "solid-js";
+ import { actionToast } from "../../action-toast";
+ import { appPort } from "../../app-port";
+ import { type ChatHistoryEntry, chatHistoryKeys } from "../../chat-history";
+@@ -66,6 +66,7 @@ import { SidebarUpdateIsland } from "../updates/SidebarUpdateIsland";
+ import { useWindowPage } from "../window/window-page-context";
+ import { createNeighborAgentShortcuts, createNumberedShortcuts } from "../window/workspace-shortcuts";
+ import { useWrapped } from "../wrapped/wrapped-context";
++import { studioMember } from "../../studio";
+ import { createCardVisibility, createCommunityCardVisibility } from "./community-card";
+ import { DevWorktreeLabel } from "./DevWorktreeLabel";
+ import { createOpenRequests, type OpenAnswerDrafts } from "./open-requests";
+@@ -115,6 +116,8 @@ export function WorkspaceSidebar(props: {
+     agentListSettled,
+     activeAgent,
+     agentSetupDraft,
++    agentSetupOpen,
++    cancelAgentSetup,
+     duplicatingAgentIds,
+     openAgentSetup,
+     userHiddenAgents,
+@@ -140,7 +143,8 @@ export function WorkspaceSidebar(props: {
+   const { agentUnreadReplies, markAgentChatRead, markAgentChatUnread, markAllAgentMessagesRead } = useConversation();
+   const { directPeople, teamPresence } = usePresence();
+   const { activeDirectMember, activeDirectMemberId, directThreads } = useDirectMessages();
+-  const { selectAgent, selectDirectMember, openSearchFromSidebar, chatHistory } = useNavigation();
++  const { selectAgent, selectDirectMember, openSearchFromSidebar, setGlobalSearchVisibility, chatHistory } =
++    useNavigation();
+   const agentTasks = useAgentTasks();
+   const agentThreads = useAgentThreads();
+   const conversationController = useConversationController();
+@@ -253,7 +257,7 @@ export function WorkspaceSidebar(props: {
+       return false;
+     return !agentListSettled() || agentList().some((agent) => agent.id === target.agentId);
+   };
+-  const promoted = () => !platform.landingPreview && !alertCards.shown() && !firstChatOpen();
++  const promoted = () => !studioMember && !platform.landingPreview && !alertCards.shown() && !firstChatOpen();
+   const promoCards = createMemo(() => [
+     ...(wrapped.promoShown() ? [wrappedPromoCard] : []),
+     ...(chromeExtensionCardShown() ? [chromeExtensionCard] : []),
+@@ -375,14 +379,77 @@ export function WorkspaceSidebar(props: {
+         }),
+   );
+ 
++  const [organizing, setOrganizing] = createSignal(false);
++  const nav = window.studioNavigation;
++  if (nav) {
++    createEffect(
++      () => ({
++        setup: agentSetupOpen(),
++        cancel: agentSetupOpen() && agentList().length > 0,
++        selected: agentSetupOpen() ? "" : channels.openChannelId() || activeAgentId(),
++        agents: orderedAgents().map((agent) => ({
++          id: agent.id,
++          name: agent.name,
++          unread: unreadAgentIds().has(agent.id),
++          state: sidebarAgentStates()[agent.id]?.kind,
++        })),
++        channels: visibleChannels().map((channel) => ({
++          id: channel.id,
++          name: channel.name,
++          unread: channel.unreadCount > 0,
++          state: channelWaits()[channel.id]?.kind,
++        })),
++        canChannel: channels.supported(),
++        canThread: !!newAgentThread(),
++      }),
++      (data) => nav.update(data),
++    );
++    onCleanup(
++      nav.listen((action, id) => {
++        if (["organize", "search", "create-channel", "edit", "edit-channel"].includes(action)) windowPage.showAgents();
++        setOrganizing(action === "organize");
++        if (action === "search") setGlobalSearchVisibility(true);
++        if (action === "cancel") cancelAgentSetup();
++        if (action === "new") {
++          channels.close();
++          openAgentSetup();
++        }
++        if (action === "create-channel" && channels.supported()) channels.create();
++        if (orderedAgents().some((agent) => agent.id === id)) {
++          if (action === "agent") openAgentFromRow(id);
++          if (action === "edit") editAgent(id);
++          if (action === "new-thread") newAgentThread()?.(id);
++        }
++        if (visibleChannels().some((channel) => channel.id === id)) {
++          if (action === "channel") openChannel(id);
++          if (action === "edit-channel") void channels.editChannel(id);
++        }
++      }),
++    );
++    createEffect(windowPage.page, (page) => {
++      if (page !== "agents") setOrganizing(false);
++    });
++    const escape = (event: KeyboardEvent) => {
++      if (event.key === "Escape" && !event.defaultPrevented) setOrganizing(false);
++    };
++    window.addEventListener("keydown", escape);
++    onCleanup(() => window.removeEventListener("keydown", escape));
++  }
++
+   return (
+     <>
++      <Show when={organizing()}>
++        <button class="studio-organizer-close" aria-label="Close organizer" onClick={() => setOrganizing(false)} />
++      </Show>
+       <Sidebar
+         providerHistoryDeleted={activeServerSupportsCapability(AGENT_DELETE_PROVIDER_HISTORY_CAPABILITY)}
+         channels={visibleChannels()}
+         deletedChannels={sidebarChannels().filter((channel) => channel.archived)}
+         activeChannelId={channels.openChannelId()}
+-        onSelectChannel={openChannel}
++        onSelectChannel={(id) => {
++          setOrganizing(false);
++          openChannel(id);
++        }}
+         onEditChannel={(id) => void channels.editChannel(id)}
+         onDeleteChannel={channels.deletionSupported() ? channels.remove : undefined}
+         onRestoreChannel={channels.deletionSupported() ? channels.restore : undefined}
+@@ -492,10 +559,17 @@ export function WorkspaceSidebar(props: {
+         onFolderUnpin={folderPinsSupported() ? unpinSidebarItemFromFolder : undefined}
+         onReorderPinned={reorderPinnedSidebarItems}
+         onReorderPeople={reorderSidebarPeople}
+-        onSelectAgent={openAgentFromRow}
+-        onSelectPerson={(memberId) => void selectDirectMember(memberId)}
++        onSelectAgent={(id) => {
++          setOrganizing(false);
++          openAgentFromRow(id);
++        }}
++        onSelectPerson={(memberId) => {
++          setOrganizing(false);
++          void selectDirectMember(memberId);
++        }}
+         onPreloadDirectConversation={props.peopleEnabled ? () => void DirectConversation.preload() : undefined}
+         onCreateAgent={() => {
++          setOrganizing(false);
+           channels.close();
+           openAgentSetup();
+         }}
+@@ -524,14 +598,14 @@ export function WorkspaceSidebar(props: {
+         channelThreads={channelThreads()}
+         chatLinks={platform.landingPreview ? undefined : chatLinks()}
+         onOpenAgentWindow={
+-          platform.landingPreview
++          studioMember || platform.landingPreview
+             ? undefined
+             : (agentId) => void appPort().openChatWindow({ serverId: activeServerId(), agentId })
+         }
+         windowAgentIds={windowAgentIds()}
+-        compact={layout.leftPanelCompact()}
++        compact={!studioMember && layout.leftPanelCompact()}
+         onExpand={layout.expandSidebar}
+-        onCollapse={() => layout.setSidebarClosed(true)}
++        onCollapse={() => (studioMember ? setOrganizing(false) : layout.setSidebarClosed(true))}
+         onOpenSearch={openSearchFromSidebar}
+         footer={
+           <>
+diff --git a/src/renderer/src/features/window/SettingsPage.tsx b/src/renderer/src/features/window/SettingsPage.tsx
+index e972a57..c59d052 100644
+--- a/src/renderer/src/features/window/SettingsPage.tsx
++++ b/src/renderer/src/features/window/SettingsPage.tsx
+@@ -6,6 +6,7 @@ import { waitForSettingRow } from "@openbot/ui/features/conversation/agent-setti
+ import { createEffect, createSignal, For, flush, onCleanup, Show } from "solid-js";
+ import { useI18n } from "../../i18n-context";
+ import { usePlatform } from "../../platform";
++import { studioMember } from "../../studio";
+ import { useAuth } from "../account/account-context";
+ import { useConnectors } from "../connectors/connectors-context";
+ import { canManageStorage, serverHasBackgroundProcesses } from "../files/storage-usage";
+@@ -174,6 +175,7 @@ export function SettingsPage(props: { kind: SettingsKind; followUps: FollowUpSea
+     const personal = SEARCH_ROWS.filter(
+       (row) =>
+         tabShown(row.tab) &&
++        !(studioMember && (row.anchor === "settings.analytics.title" || row.anchor === "settings.linkSource.title")) &&
+         (row.anchor !== "computerUse.browserProfileAccess.title" || !platform.secondaryWindow) &&
+         (row.anchor !== "followUps.primary" || props.followUps?.hasAssistance) &&
+         (row.anchor !== "settings.mobileConnect.route.title" || networkRouteSettingShown(servers())) &&
+diff --git a/src/renderer/src/features/window/WorkspacePageRail.tsx b/src/renderer/src/features/window/WorkspacePageRail.tsx
+index 9fa0d13..5cc05da 100644
+--- a/src/renderer/src/features/window/WorkspacePageRail.tsx
++++ b/src/renderer/src/features/window/WorkspacePageRail.tsx
+@@ -9,7 +9,7 @@ import { ServerMenu } from "@openbot/ui/features/servers/ServerMenu";
+ import { waitsForIdleInstall } from "@openbot/ui/features/updates/update-status";
+ import { PageRail, type PageRailPage } from "@openbot/ui/features/window/PageRail";
+ import { useText } from "@openbot/ui/text";
+-import { createEffect, createMemo, Show } from "solid-js";
++import { createEffect, createMemo, onCleanup, Show } from "solid-js";
+ import { appPort } from "../../app-port";
+ import { useLayout } from "../../layout";
+ import { AgentUsagePanel, LibraryPanel, WorkflowsPage } from "../../lazy-views";
+@@ -206,6 +206,45 @@ export function WorkspacePageRail(props: { hidden: boolean }) {
+     }
+     return page === "pricing" || page === "tables" ? null : page;
+   };
++  const nav = window.studioNavigation;
++  if (nav) {
++    // Use the same availability checks and actions as the desktop workspace.
++    const actions = createMemo<Record<string, (() => void) | undefined>>(() => ({
++      dashboard: dashboardRailAction() ? () => windowPage.openDashboard(null) : undefined,
++      workflows: () => windowPage.openWorkflows(null),
++      tasks: tasksAvailable() ? () => windowPage.openTasks(null) : undefined,
++      schedule: () => windowPage.openSchedule(null),
++      library: serverHasStorage(activeServer()) ? () => windowPage.openLibrary(null) : undefined,
++      "game-studio": usage.gameStudioAvailable() ? () => windowPage.openGameStudio(null) : undefined,
++      crm: crmRailAction() ? () => windowPage.openCrm(null) : undefined,
++      email: emailRailAction() ? () => windowPage.openEmail(null) : undefined,
++      usage: () => windowPage.openUsage(null),
++      credits: creditsRailAction(),
++      providers: openProviders() ? () => openProviders()?.(document.body) : undefined,
++      "server-settings": activeServer()
++        ? () => {
++            const server = activeServer();
++            if (server) openServerSettings(server.id, null);
++          }
++        : undefined,
++      marketplace: () => {
++        windowPage.leavePricing();
++        setSkillsMarketplaceOpen(true);
++      },
++      settings: () => windowPage.openSettings(null),
++    }));
++    createEffect(
++      () => ({ page: current() ?? windowPage.page(), tools: Object.keys(actions()).filter((key) => actions()[key]) }),
++      (data) => nav.update(data),
++    );
++    onCleanup(
++      nav.listen((action) => {
++        if (action === "home") windowPage.showAgents();
++        if (Object.hasOwn(actions(), action)) actions()[action]?.();
++      }),
++    );
++    return null;
++  }
+   return (
+     <PageRail
+       hidden={props.hidden}
+diff --git a/src/renderer/src/index.tsx b/src/renderer/src/index.tsx
+index ee9b0be..dc2943f 100644
+--- a/src/renderer/src/index.tsx
++++ b/src/renderer/src/index.tsx
+@@ -16,6 +16,7 @@ import { syncWindowButtonsScale } from "./interface-size";
+ import { syncLogoColor } from "./logo-color";
+ import { startRendererTiming } from "./renderer-timing";
+ import "./styles.css";
++import { studioMember } from "./studio";
+ 
+ const root = document.getElementById("root");
+ 
+@@ -29,7 +30,8 @@ if (__OPENBOT_PERF_PROBES__) {
+   installRendererPerfProbes();
+ }
+ installPointerFocusGuard();
+-syncAppearance({ windowGlass: true });
++if (studioMember) document.documentElement.dataset.studio = "true";
++syncAppearance({ windowGlass: !studioMember });
+ syncLogoColor();
+ syncWindowButtonsScale();
+ startActionSounds();
+diff --git a/src/renderer/src/link-source-preference.ts b/src/renderer/src/link-source-preference.ts
+index ec7d028..30e2ebb 100644
+--- a/src/renderer/src/link-source-preference.ts
++++ b/src/renderer/src/link-source-preference.ts
+@@ -1,4 +1,5 @@
+ import { withOpenBotSource } from "@openbot/contracts/ipc";
++import { studioMember } from "./studio";
+ import { createShortcutPreference } from "./send-shortcut-preference";
+ 
+ const preference = createShortcutPreference<boolean>(
+@@ -11,5 +12,5 @@ export const linkSourceShown = preference.mode;
+ export const setLinkSourceShown = preference.save;
+ 
+ export function chatLinkAddress(url: string): string {
+-  return linkSourceShown() ? withOpenBotSource(url) : url;
++  return !studioMember && linkSourceShown() ? withOpenBotSource(url) : url;
+ }
+diff --git a/src/renderer/src/studio.ts b/src/renderer/src/studio.ts
+new file mode 100644
+index 0000000..01ecdf6
+--- /dev/null
++++ b/src/renderer/src/studio.ts
+@@ -0,0 +1,53 @@
++import { type CentralAuthUser, SIGNED_OUT_CHANNEL_MEMBER_ID } from "@openbot/contracts/ipc";
++import { en } from "@openbot/i18n";
++
++// Presentation only. Hosted actions still use the actual central auth state.
++export const studioMember: CentralAuthUser | null =
++  typeof window !== "undefined" && new URLSearchParams(window.location.search).get("studio") === "1"
++    ? { id: SIGNED_OUT_CHANNEL_MEMBER_ID, name: "OpenKey Studio", email: "", avatarUrl: null }
++    : null;
++
++// Adapt local interface copy before translation. Leave provider, service and legal names intact.
++if (studioMember) {
++  Object.assign(en, {
++    "app.loading": "Opening Agents",
++    "agent.setup.purposePlaceholder": "What should this agent help you with?",
++    "provider.picker.custom": "Custom models",
++    "conversation.globalSearch.title": "Search Agents",
++    "app.settingsPage.title": "Agent settings",
++    "window.localClientTitle": "Agents",
++    "window.localHostTitle": "Agents",
++  });
++  for (const [key, value] of Object.entries(en)) {
++    if (!/^(settings|chat|composer|sidebar|conversation|app|window|agentSettings|agent)\./.test(key)) continue;
++    if (/account|billing|license|share|community|website|server|commit|socialFollow|githubStar|linkSource/i.test(key))
++      continue;
++    if (typeof value === "string" && value.includes("OpenBot")) {
++      Object.assign(en, { [key]: value.replace(/\bOpenBot\b/g, "OpenKey Studio") });
++    }
++  }
++}
++
++type StudioRow = { id: string; name: string; unread: boolean; state?: string | undefined };
++
++declare global {
++  interface Window {
++    studioNavigation?: {
++      update(
++        data:
++          | { page: string; tools: string[] }
++          | { panel: boolean | null }
++          | {
++              setup: boolean;
++              cancel: boolean;
++              selected: string;
++              agents: StudioRow[];
++              channels: StudioRow[];
++              canChannel: boolean;
++              canThread: boolean;
++            },
++      ): void;
++      listen(handler: (action: string, id: string) => void): () => void;
++    };
++  }
++}

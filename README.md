@@ -4,6 +4,8 @@
 
 [Get started](apps/studio/README.md#start-a-chat) · [Build for Mac](apps/studio/README.md#development) · [Editor guide](apps/studio/IDE-FEATURES.md) · [OpenCode documentation](README.opencode.md)
 
+Select [**Agents**](apps/studio/README.md#agents) or press **⌥⌘O** to manage agents, channels and workflows in the same window with your OpenKey models.
+
 ![OpenKey Studio on macOS](apps/studio/docs/home.png)
 
 ## Run locally
@@ -17,7 +19,7 @@ npm --prefix apps/studio run build:engine
 npm run dev:desktop
 ```
 
-Run `npm run build:studio` to package the app in `apps/studio/out`. The desktop app bundles the CLI built from this checkout. The upstream Rune desktop remains available with `bun run dev:rune`.
+Run `npm run build:studio` to package the app in `apps/studio/out`. The desktop app bundles the CLI built from this checkout and the separately licensed OpenBot runtime for Agents. The first launch from source or package build downloads the pinned OpenBot source and tools. The upstream Rune desktop remains available with `bun run dev:rune`.
 
 ## Connect OpenKey
 

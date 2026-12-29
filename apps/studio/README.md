@@ -16,6 +16,18 @@ Opening an OpenKey chat prepares the local project and opens one connection to o
 
 Studio maintains local chat history. The engine keeps up to 24 recent sessions in memory and exits after five idle minutes. After a restart Studio can supply the latest 16 user and assistant messages plus any saved summary. Turning memory off creates an isolated session for each turn.
 
+## Agents
+
+Choose **Agents** in the sidebar, press **⌥⌘O** or enter `/agents` in a chat. Agent conversations and channels appear above your projects in the same sidebar. Use the filter icon to organize them, the magnifying glass to search, or **⌘B** to toggle the sidebar. To return to chat, select a project chat or press **⌥⌘O** again. Studio keeps your draft and the agent workspace open.
+
+Name your agent and describe its job. **Templates** and **Appearance** are optional. Select the model in the composer, then choose **Create agent**. During a conversation, use the title for agent details, the panel button for files, browser and terminal, or **…** for workflows, schedules and other agent tools.
+
+Local agents use Studio’s OpenKey account and saved chat models without a second sign-in. Eligible OpenKey CLI profiles appear automatically. Use **Settings → Account** to manage your OpenKey models. Hosted services can require their own authorization.
+
+Agents use Studio’s bundled OpenCode runtime. Provider keys stay in Studio. A per-launch local connection forwards the selected model’s messages, attachments and tool results to OpenKey. Requests, including background work, can use your OpenKey credits.
+
+Agents keep their own chats, permissions and workspace files. Review permissions before starting work. Agents default to full access. **Ask first** and **Workspace only** depend on the provider. Studio’s chat approvals do not carry over. Switching away keeps agents running. Quitting Studio shuts down both runtimes.
+
 ## Workspace essentials
 
 **Settings** opens with ⌘, or `/settings`. Search the sidebar with ⌘F, use ↑ and ↓ to pick a result and press Return to open it. ⌘B toggles the settings sidebar without changing the workspace sidebar. Choose **Back to app** or press Esc to return. You can also open quick preferences with `/preferences` or use `/settings-window` to keep them open alongside a chat.
@@ -241,6 +253,12 @@ npm start
 ```
 
 The headless build skips Rune Web. Rebuild it after changes to the CLI or core. During interface development use `npm start` in this directory. Set `STUDIO_OPENCODE_BIN` to test a compatible local build. The packager always uses this checkout's compiled executable.
+
+`npm start`, `npm run bundle` and `npm run package` build [OpenBot](https://github.com/openbot-hub/openbot) from the `openBotRevision` commit in `package.json`. Use `npm run build:openbot` to prepare it separately. The first build needs network access and several GB of free space for Git, a temporary Node 24 and Bun toolchain, locked dependencies and native runtimes. Later builds reuse the signed app in `~/Library/Caches/OpenKey Studio`. Changing the revision, build script or `scripts/openbot.patch` rebuilds it.
+
+The packager copies the verified runtime and assets into `Contents/Resources/OpenBot`. Studio hosts OpenBot’s desktop renderer in an isolated Electron view and loads its main process code on first use. Studio owns the window, application menu and updates. The desktop patch adapts the host and interface for Agents, keeps local read state in Studio’s profile and registers a managed OpenKey provider in memory. The backend, preload, shared packages and lockfiles stay at the pinned revision. Workspace data lives in the `OpenBot` subfolder of Studio’s profile. Run `npm run build:openbot -- --verify` for the upstream runtime package and launch checks with a temporary profile.
+
+The `OpenBot` resource directory includes the revision and license notices. The [OpenBot license](https://github.com/openbot-hub/openbot/blob/main/LICENSE) is separate from OpenCode’s MIT license. Commercial distribution of this integration requires rights that cover embedding and redistribution.
 
 From this directory, use `npm test` for the Node tests. The Electron checks use isolated profiles and simulated account and model responses.
 

@@ -8,6 +8,7 @@ async function main() {
   const { packager } = await import('@electron/packager')
   const { compiled } = require('../main/engine/runtime.cjs')
   if (!fs.existsSync(compiled)) throw Error('Build OpenCode first with npm run build:engine.')
+  const workspace = require('./openbot.cjs').buildOpenBot()
   // Bundle and sign outside cloud-synced folders that inject Finder metadata.
   const stage = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'studio-package-'))
   try {
@@ -64,7 +65,12 @@ async function main() {
     const vercel = path.join(resources, 'vercel')
     fs.copyFileSync(require.resolve('@vercel/vc-native-darwin-' + process.arch + '/bin/vercel'), vercel)
     fs.chmodSync(vercel, 0o755)
+    // Ship one Electron app. Keep OpenBot's signed native runtimes intact.
     execFileSync('codesign', ['--deep', '--force', '--sign', '-', app])
+    const embedded = path.join(resources, 'OpenBot')
+    execFileSync('ditto', ['--norsrc', path.join(workspace, 'Contents/Resources'), embedded])
+    fs.rmSync(path.join(embedded, 'default_app.asar'), { force: true })
+    execFileSync('codesign', ['--force', '--sign', '-', app])
     execFileSync('codesign', ['--verify', '--deep', '--strict', app])
     execFileSync(vercel, ['--version'], {
       env: { HOME: stage, CI: '1', VERCEL_TELEMETRY_DISABLED: '1' },

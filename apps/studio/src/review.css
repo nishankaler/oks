@@ -60,7 +60,6 @@ pre.documentView {
 }
 .agentMsg .replyControls {
   display: inline-flex;
-  vertical-align: middle;
 }
 .agentMsg .icon:focus-visible,
 .agentMsg .icon.active {

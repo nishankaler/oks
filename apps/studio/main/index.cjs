@@ -76,7 +76,10 @@ const { archive, restore } = require('./archive.cjs')
 const { Terminals } = require('./runtime.cjs')
 const { launchers, approvedCommand, currentAction } = require('./launchers.cjs')
 const { Previews } = require('./previews.cjs')
+const { Workspace, schemes } = require('./openbot.cjs')
+const openBot = new Workspace()
 protocol.registerSchemesAsPrivileged([
+  ...schemes,
   {
     scheme: 'studio-site',
     privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
@@ -97,6 +100,7 @@ const windows = new Set(),
   microphones = new Set()
 const trusted = (wc) => [...windows].find((w) => !w.isDestroyed() && w.webContents === wc)
 const broadcast = (message) => {
+  if (message.method === 'keys/updated') openBot.sync()
   for (const win of windows) if (!win.isDestroyed()) win.webContents.send('studio:event', message)
 }
 function projectChanged(project, edits = true, built = false) {
@@ -1673,6 +1677,11 @@ else {
             label: 'View',
             submenu: [
               {
+                label: 'Agents',
+                accelerator: 'CmdOrCtrl+Alt+O',
+                click: () => window && openBot.toggle(window, models),
+              },
+              {
                 label: 'New Studio window',
                 accelerator: 'CmdOrCtrl+Shift+N',
                 click: () => handlers.newWindow(),
@@ -1907,10 +1916,19 @@ else {
         if (
           (!isPrefs && (!source || event.senderFrame !== source.webContents.mainFrame)) ||
           (!Object.hasOwn(handlers, key) &&
-            !['previewPane', 'editorAssist', 'projectDebug', 'languageTools'].includes(key))
+            !['openBot', 'previewPane', 'editorAssist', 'projectDebug', 'languageTools'].includes(key))
         )
           return { error: 'Unknown operation' }
         try {
+          if (key === 'openBot') {
+            if (args[0] === 'theme') return { value: await openBot.theme(source, args[1]) }
+            if (args[0] === 'layout') return { value: openBot.place(source, args[1], args[2], args[3]) }
+            if (args[0] === 'go') return { value: openBot.navigate(source, args[1], args[2]) }
+            if (args[0] === 'menu') return { value: openBot.actions(source, ...args.slice(1)) }
+            if (args[0] === 'close') return { value: openBot.owner === source && openBot.back() }
+            openBot.toggle(source, models)
+            return { value: true }
+          }
           if (key === 'languageTools') {
             const [id, action, value] = args
             if (action !== 'stop' && source.view.current !== id)
@@ -2042,6 +2060,7 @@ else {
     for (const c of agent?.consults.values() || []) c.abort()
     extra?.shutdown()
     cli?.close()
+    openBot.close()
     vault?.credentials.clear()
     vault?.configured.clear()
     models?.credentials.clear()

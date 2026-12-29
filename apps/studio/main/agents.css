@@ -1,0 +1,615 @@
+/* Studio provides the resolved colors and fonts of the owning window. */
+:root[data-studio][data-openbot-color-scheme] {
+  color-scheme: var(--studio-scheme);
+  --openbot-font-sans-default: var(--studio-font);
+  --openbot-font-mono-default: var(--studio-code);
+  --openbot-bg-canvas: var(--studio-bg);
+  --openbot-bg-native-canvas: var(--studio-bg);
+  --openbot-bg-sidebar: var(--studio-side);
+  --openbot-bg-native-sidebar: var(--studio-side);
+  --openbot-bg-frame: var(--studio-bg);
+  --openbot-bg-sheet: var(--studio-bg);
+  --openbot-bg-sheet-inset: var(--studio-side);
+  --openbot-bg-grouped: var(--studio-soft);
+  --openbot-bg-surface: var(--studio-soft);
+  --openbot-bg-surface-raised: var(--studio-soft);
+  --openbot-bg-control: var(--studio-soft);
+  --openbot-bg-control-hover: color-mix(in srgb, var(--studio-soft), var(--studio-fg) 5%);
+  --openbot-bg-control-active: color-mix(in srgb, var(--studio-soft), var(--studio-fg) 10%);
+  --openbot-bg-overlay: color-mix(in srgb, var(--studio-bg) 92%, transparent);
+  --openbot-bg-glass: color-mix(in srgb, var(--studio-soft) 85%, transparent);
+  --openbot-tabs-bar-bg: var(--studio-side);
+  --openbot-tabs-pill-bg: var(--studio-soft);
+  --openbot-text-primary: var(--studio-fg);
+  --openbot-text-secondary: var(--studio-fg);
+  --openbot-text-muted: var(--studio-secondary);
+  --openbot-text-dim: var(--studio-faint);
+  --openbot-text-placeholder: var(--studio-faint);
+  --openbot-text-readable: var(--studio-secondary);
+  --openbot-surface-light: var(--studio-fg);
+  --openbot-text-on-light: var(--studio-bg);
+  --openbot-border: var(--studio-border);
+  --openbot-border-strong: var(--studio-line);
+  --openbot-border-grouped: var(--studio-border);
+  --openbot-hover: var(--studio-hover);
+  --openbot-accent: var(--studio-accent);
+  --openbot-success: var(--studio-green);
+  --openbot-danger: var(--studio-red);
+  --openbot-tracking-text: 0;
+}
+
+.studio-drawer-shade {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  border: 0;
+  background: #0004;
+}
+
+:root[data-studio] body {
+  width: calc(100% + var(--studio-drawer, 0px));
+  margin-left: calc(-1 * var(--studio-drawer, 0px));
+}
+
+/* Studio owns window chrome and navigation. The engine still owns each page. */
+:root[data-studio] .app-window {
+  --window-edge: 0px;
+  display: block;
+}
+
+:root[data-studio] .app-window > .app-frame {
+  --left-panel-width: 0px !important;
+  --server-rail-width: 0px;
+  --top-row-tabs-start: 14px;
+  grid-template-columns: 0 0 minmax(0, 1fr);
+  padding: 0;
+  transition: none;
+}
+
+:root[data-studio] .app-frame::before,
+:root[data-studio] .app-frame > .left-panel-resizer,
+:root[data-studio] .app-frame > .sidebar,
+:root[data-studio] .first-agent-setup-header {
+  display: none;
+}
+
+:root[data-studio] .app-frame > .studio-organizer-close {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  background: #0003;
+  border: 0;
+}
+
+:root[data-studio] .app-frame > .studio-organizer-close ~ .sidebar {
+  --sidebar-row-selected: var(--studio-selected);
+  position: absolute;
+  inset: 16px auto 16px 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  z-index: 13;
+  width: min(390px, 94%);
+  height: auto;
+  max-height: 680px;
+  border: 1px solid var(--studio-line);
+  border-radius: 16px;
+  box-shadow: 0 12px 48px #0002;
+  background: var(--studio-bg);
+}
+
+:root[data-studio] .studio-setup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  overflow: auto;
+  padding: 20px 0 clamp(24px, 6vh, 80px);
+  color: var(--studio-fg);
+}
+
+.studio-welcome {
+  margin: auto 0 26px;
+  text-align: center;
+}
+
+.studio-welcome::before {
+  content: '';
+  display: block;
+  margin: 0 auto;
+  width: clamp(96px, 21vh, 196px);
+  aspect-ratio: 1;
+  background: currentColor;
+  mask: var(--studio-mark) center / contain no-repeat;
+}
+
+.studio-welcome h1 {
+  margin: 0;
+  color: inherit;
+  font: 500 28px/1.25 var(--studio-font);
+  letter-spacing: -0.85px;
+}
+
+.studio-setup .first-agent-setup-panel,
+.studio-setup .first-agent-setup-content,
+.studio-setup .first-agent-fields {
+  display: contents;
+}
+
+.studio-setup .first-agent-editor {
+  flex: none;
+  width: min(760px, calc(100% - 70px));
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  padding: 14px 12px 11px;
+  margin: 0;
+  border-radius: 20px;
+  border: 1px solid var(--studio-line);
+  background: var(--studio-composer, var(--studio-bg));
+  box-shadow:
+    0 3px 12px #0000000a,
+    0 1px 3px #00000008;
+}
+
+.studio-setup .first-agent-editor:focus-within {
+  border-color: light-dark(#cecece, #686868);
+}
+
+.studio-setup .first-agent-fields .ui-field,
+.studio-setup .first-agent-error,
+.studio-setup .first-agent-host,
+.studio-setup .first-agent-live-avatar,
+.studio-setup .first-agent-avatar-fieldset {
+  grid-column: 1 / -1;
+}
+
+.studio-setup:not([data-option='appearance']) :is(.first-agent-avatar-fieldset, .first-agent-live-avatar) {
+  display: none;
+}
+
+.studio-setup .first-agent-live-avatar {
+  translate: none;
+  margin: 0;
+}
+
+.studio-setup .first-agent-face-options {
+  flex-wrap: wrap;
+}
+
+.studio-setup .first-agent-fields .ui-field:first-child {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.studio-setup .ui-field:first-child > label {
+  flex: none;
+  margin-left: 5px;
+  color: var(--studio-faint);
+  font: 400 13px/1.4 var(--studio-font);
+}
+
+.studio-setup .ui-field-required,
+.studio-setup:not([data-option='templates']) .first-agent-suggestions {
+  display: none;
+}
+
+.studio-setup .first-agent-fields .ui-field:has(textarea) > label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.studio-setup .first-agent-fields :is(input, textarea, .provider-model-trigger-field) {
+  background: transparent;
+  border: 0;
+  outline: 0;
+  border-radius: 7px;
+  box-shadow: none;
+  color: var(--studio-fg);
+  padding: 0 5px;
+  font: 400 15px/1.5 var(--studio-font);
+}
+
+.studio-setup .first-agent-fields input {
+  height: 26px;
+  font-weight: 500;
+}
+
+.studio-setup .first-agent-fields textarea {
+  min-height: 64px;
+  resize: none;
+}
+
+.studio-setup .first-agent-fields .provider-model-trigger-field {
+  width: auto;
+  min-width: 0;
+  height: 32px;
+  max-width: 100%;
+  font-size: 13px;
+  color: var(--studio-secondary);
+}
+
+.studio-setup .first-agent-submit-actions {
+  margin: 0;
+  justify-self: end;
+}
+
+.studio-setup .ui-button.first-agent-submit {
+  min-width: 0;
+  height: 32px;
+  padding: 0 15px;
+  font: 500 13px/1.2 var(--studio-font);
+  color: var(--studio-bg);
+  background: var(--studio-fg);
+  border-radius: 99px;
+}
+
+.studio-setup .first-agent-suggestions {
+  flex: none;
+  padding: 14px 0 0;
+  width: min(760px, calc(100% - 48px));
+}
+
+.studio-setup .first-agent-suggestions h2,
+.studio-setup .first-agent-suggestion-viewport::before,
+.studio-setup .first-agent-suggestion-viewport::after,
+.studio-setup .first-agent-suggestion-card small,
+.studio-setup .first-agent-suggestion-card .agent-avatar {
+  display: none;
+}
+
+.studio-setup .first-agent-suggestion-list {
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px;
+  overflow: visible;
+  cursor: default;
+}
+
+.studio-setup .first-agent-suggestion-item {
+  flex: none;
+  width: auto;
+}
+
+.studio-setup .first-agent-suggestion-viewport .ui-button.first-agent-suggestion-card {
+  width: auto;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 99px;
+  gap: 0;
+  cursor: pointer;
+}
+
+.studio-setup .first-agent-suggestion-card strong {
+  color: var(--studio-secondary);
+  font: 400 12.5px/1.2 var(--studio-font);
+}
+
+.studio-options {
+  display: flex;
+  flex: none;
+  margin: 7px auto auto;
+  width: min(760px, calc(100% - 70px));
+  gap: 4px;
+}
+
+.studio-options button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--studio-secondary);
+  cursor: pointer;
+  font: 400 12.5px/1.4 var(--studio-font);
+}
+
+.studio-options svg {
+  width: 13px;
+  height: 13px;
+}
+
+.studio-options button[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.studio-options button:is(:hover, [aria-expanded='true']) {
+  background: var(--studio-hover);
+  color: var(--studio-fg);
+}
+
+.studio-setup .first-agent-fields .provider-model-field-label {
+  display: none;
+}
+
+.studio-setup .first-agent-fields .provider-model-trigger-value {
+  min-width: 0;
+  max-width: none;
+  flex: 0 1 auto;
+}
+
+.studio-setup .first-agent-fields .provider-model-trigger-name {
+  max-width: none;
+}
+
+@media (max-width: 650px) {
+  .studio-options,
+  .studio-setup .first-agent-editor {
+    width: calc(100% - 32px);
+  }
+
+  .studio-setup .first-agent-fields .provider-model-trigger-effort {
+    display: none;
+  }
+
+  .studio-setup .first-agent-suggestions {
+    width: calc(100% - 32px);
+  }
+}
+
+/* The workspace header becomes Studio's row of composer controls. */
+:root[data-studio] .conversation-panel > .conversation-header {
+  order: 10;
+  flex: none;
+  align-self: center;
+  justify-content: space-between;
+  width: min(760px, calc(100% - 70px));
+  min-width: 0;
+  max-width: none;
+  height: 34px;
+  margin: 5px auto 12px;
+  padding: 0 !important;
+  border: 0;
+  background: transparent;
+  -webkit-app-region: no-drag;
+}
+
+:root[data-studio] .conversation-panel > .conversation-header .tab-shape,
+:root[data-studio] .conversation-panel > .side-panel-toggle-slot,
+:root[data-studio] .conversation-heading-group .conversation-title:is([data-selected], :only-child),
+:root[data-studio] .conversation-heading-group .agent-avatar {
+  display: none !important;
+}
+
+:root[data-studio] .conversation-header .conversation-heading-group {
+  flex: 0 1 auto;
+  gap: 3px;
+  min-width: 0;
+  max-width: 58%;
+}
+
+:root[data-studio]
+  .conversation-heading-group
+  :is(.conversation-title, .agent-threads-tab, .agent-threads-switcher) {
+  border-radius: 7px;
+  color: var(--studio-secondary);
+  font: 400 12.5px/1.4 var(--studio-font);
+}
+
+:root[data-studio] .conversation-heading-group .agent-threads-tab[data-selected] {
+  background: var(--studio-selected) !important;
+  color: var(--studio-fg);
+}
+
+:root[data-studio] .conversation-header .conversation-header-actions {
+  order: -1;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+}
+
+:root[data-studio] .conversation-header .provider-model-trigger,
+:root[data-studio] .conversation-header .header-panel-toggle {
+  color: var(--studio-secondary);
+  font: 400 12.5px/1.4 var(--studio-font);
+  border-radius: 7px;
+}
+
+:root[data-studio] .conversation-panel > .conversation-scroll {
+  padding: 8px 0 24px;
+}
+
+:root[data-studio] .conversation-scroll > :is(.virtual-chat-list, .conversation-live),
+:root[data-studio] .conversation-panel > .composer-wrap {
+  width: min(760px, calc(100% - 70px));
+  margin-inline: auto;
+}
+
+:root[data-studio] .conversation-panel > .composer-wrap {
+  padding: 0;
+}
+
+:root[data-studio] .composer-wrap > .composer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: stretch;
+  border: 1px solid var(--studio-line);
+  background: var(--studio-composer, var(--studio-bg));
+  padding: 14px 12px 11px;
+  border-radius: 20px;
+  box-shadow:
+    0 3px 12px #0000000a,
+    0 1px 3px #00000008;
+  min-height: 124px;
+}
+
+:root[data-studio] .composer-wrap > .composer:focus-within {
+  border-color: light-dark(#cecece, #686868);
+}
+
+:root[data-studio] .composer .composer-toolbar {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+:root[data-studio] .composer :is(.composer-input-label, .composer-editor-root, .composer-editor-surface) {
+  min-height: 62px;
+}
+
+:root[data-studio] .composer .composer-editor-surface {
+  padding: 0 5px 5px;
+  font: 400 15px/1.5 var(--studio-font);
+}
+
+:root[data-studio] .composer .composer-editor-placeholder {
+  top: 0;
+  inset-inline-start: 5px;
+  color: var(--studio-faint);
+  font: 400 15px/1.5 var(--studio-font);
+}
+
+:root[data-studio] .composer :is(.composer-button, .dictation-button):not(:hover, [aria-pressed='true']) {
+  background: transparent;
+  color: var(--studio-secondary);
+}
+
+:root[data-studio] .conversation-scroll .message-entry-agent .ui-bubble-variant-muted {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+:root[data-studio]
+  .conversation-scroll
+  .message-entry-agent
+  .ui-bubble:not(.message-bubble-colored)
+  .ui-bubble-content {
+  padding-inline: 0;
+  background: transparent;
+}
+
+:root[data-studio] .conversation-scroll .message-copy {
+  font: 400 15px/1.65 var(--studio-font);
+}
+
+:root[data-studio] .conversation-scroll .message-entry-user .ui-bubble-content {
+  background: var(--studio-soft);
+  color: var(--studio-fg);
+  border-radius: 19px;
+  padding: 9px 16px;
+}
+
+@media (max-width: 650px) {
+  :root[data-studio] .conversation-panel > .conversation-header,
+  :root[data-studio] .conversation-scroll > :is(.virtual-chat-list, .conversation-live),
+  :root[data-studio] .conversation-panel > .composer-wrap {
+    width: calc(100% - 32px);
+  }
+}
+
+/* Pages with their own section list use the sidebar space while open. */
+:root[data-studio] :is(.settings-page, .skills-marketplace-page, .library-shell) {
+  grid-template-columns: min(240px, 32%) minmax(0, 1fr);
+}
+:root[data-studio] .app-window .app-frame :is(.settings-page, .skills-marketplace-page) {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+:root[data-studio] .app-frame :is(.settings-page-nav, .marketplace-nav, .library-side, .email-sidebar) {
+  grid-row: 1 / -1;
+  border-inline-end: 1px solid var(--studio-border);
+  background: var(--studio-side);
+  font-size: 13.5px;
+}
+
+:root[data-studio]
+  .app-frame
+  :is(
+    .settings-page-close,
+    .settings-page-title:not(.settings-page-server),
+    .marketplace-nav-title,
+    .skills-marketplace-topbar:empty,
+    .page-header:has(.page-header-identity:only-child),
+    .page-header > .page-header-identity,
+    .dashboard-window-button,
+    .email-open-window,
+    .email-title
+  ) {
+  display: none;
+}
+
+:root[data-studio] .app-frame .settings-page-path-row:empty {
+  display: none;
+}
+
+:root[data-studio] .app-frame .page-header {
+  background: transparent;
+  border: 0;
+  padding-inline: 20px;
+  -webkit-app-region: no-drag;
+}
+
+:root[data-studio] .app-frame :is(.settings-modal-nav-item, .marketplace-nav-item) {
+  min-height: 33px;
+  border-radius: 8px;
+  font-size: 13.5px;
+}
+
+:root[data-studio] .app-window > .app-frame .conversation-header .provider-model-trigger {
+  max-width: min(270px, 44vw);
+}
+
+@media (max-height: 730px) {
+  .studio-setup[data-option='appearance'] .studio-welcome::before {
+    display: none;
+  }
+}
+
+@media (max-width: 785px) {
+  .studio-setup .first-agent-suggestion-list {
+    max-width: 440px;
+    margin: auto;
+  }
+}
+
+:root[data-studio] .app-window > .app-frame > .window-page {
+  inset-inline: 0;
+}
+
+:root[data-studio] .app-window .app-frame .window-page :is(.settings-page-nav, .marketplace-nav) {
+  grid-area: 1 / 1 / -1 / 2;
+  border-bottom: 0;
+}
+
+:root[data-studio] .app-window .app-frame .window-page .settings-page-path-row {
+  grid-area: 1 / 2;
+}
+
+:root[data-studio]
+  .app-window
+  .app-frame
+  .window-page
+  :is(.settings-page-content, .skills-marketplace-body) {
+  grid-area: 2 / 2;
+}
+
+:root[data-studio] .app-frame :is(.settings-page-sections, .settings-page-results) {
+  max-height: none;
+}
+
+:root[data-studio] .app-frame :is(.settings-page-nav, .marketplace-nav) .settings-modal-nav {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  overflow: visible;
+}
+
+:root[data-studio] .app-frame :is(.settings-page-nav, .marketplace-nav) .settings-modal-nav-item {
+  width: 100%;
+  max-width: 100%;
+}
+
+:root[data-studio] .app-frame .settings-page-nav .settings-modal-nav-heading {
+  display: block;
+}

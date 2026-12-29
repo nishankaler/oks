@@ -8,7 +8,7 @@
   "main": "main/index.cjs",
   "scripts": {
     "build": "node scripts/build.cjs",
-    "start": "npm run build && electron .",
+    "start": "npm run build:openbot && npm run build && electron .",
     "test": "node --test test/*.test.cjs",
     "test:workbench": "npm run build && electron test/workbench.cjs",
     "test:marketplace": "npm run build && electron test/marketplace.cjs",
@@ -27,6 +27,7 @@
     "test:chatgpt": "npm run build && electron test/chatgpt.cjs",
     "test:workspace": "npm run build && electron test/workspace.cjs",
     "build:engine": "node scripts/engine.cjs",
+    "build:openbot": "node scripts/openbot.cjs",
     "bundle": "npm run build && node scripts/package.cjs --app"
   },
   "devDependencies": {
@@ -58,5 +59,6 @@
     "@vercel/vc-native-darwin-arm64": "69.10.0",
     "@vercel/vc-native-darwin-x64": "69.10.0"
   },
-  "openCodeVersion": "2.6.7"
+  "openCodeVersion": "2.6.7",
+  "openBotRevision": "82c531268e44297411fdf1de93b358c5b52d5bd2"
 }
