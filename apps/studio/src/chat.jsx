@@ -386,7 +386,8 @@ function Greeting({ idle }) {
   useEffect(() => {
     if (!idle) return
     const timer = setInterval(() => {
-      if (!document.hidden) show(readGreeting())
+      if (document.hidden || document.documentElement.hasAttribute('data-screen-locked')) return
+      show(readGreeting())
     }, 60000)
     return () => clearInterval(timer)
   }, [idle])

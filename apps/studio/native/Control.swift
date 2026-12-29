@@ -16,6 +16,10 @@ let input =
   (try? JSONSerialization.jsonObject(
     with: FileHandle.standardInput.readDataToEndOfFile()) as? [String: Any]) ?? [:]
 guard let action = input["action"] as? String else { fail("Missing action.") }
+if action == "lockStatus" {
+  let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+  finish(["locked": session?["CGSSessionScreenIsLocked"] as? Bool ?? false])
+}
 if ["status", "authorize", "authorizeScreen"].contains(action) {
   if action == "authorize" {
     let options =

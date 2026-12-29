@@ -13,6 +13,7 @@ function animate(svg, transient) {
     position = 0,
     last = null
   let visible = false,
+    paused = false,
     returning = false,
     animation = 0,
     preparation = 0
@@ -60,7 +61,7 @@ function animate(svg, transient) {
   }
 
   function schedule() {
-    if (!visible || document.hidden || reduced.matches) return
+    if (!visible || paused || reduced.matches) return
     if ((work || warmup) && !preparation) preparation = requestIdleCallback(prepare, { timeout: 50 })
     if ((current || next) && !animation) animation = requestAnimationFrame(tick)
   }
@@ -132,8 +133,14 @@ function animate(svg, transient) {
     else stop()
   })
   observer.observe(svg)
-  const visibility = () => (document.hidden ? stop() : schedule())
+  const visibility = () => {
+    paused = document.hidden || document.documentElement.hasAttribute('data-screen-locked')
+    if (paused) stop()
+    else schedule()
+  }
+  visibility()
   document.addEventListener('visibilitychange', visibility)
+  document.addEventListener('studio:lockchange', visibility)
   reduced.addEventListener('change', update)
   return {
     warn(done) {
@@ -171,6 +178,7 @@ function animate(svg, transient) {
       current = next = work = null
       observer.disconnect()
       document.removeEventListener('visibilitychange', visibility)
+      document.removeEventListener('studio:lockchange', visibility)
       reduced.removeEventListener('change', update)
     },
   }

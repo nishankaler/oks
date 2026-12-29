@@ -1,6 +1,7 @@
 const {
   app,
   nativeTheme,
+  powerMonitor,
   powerSaveBlocker,
   Notification,
   BrowserWindow,
@@ -93,6 +94,7 @@ const { trees, removeTree, transfer } = require('./workspaces.cjs')
 const { Shares, saveBundle, artifact } = require('./outputs.cjs')
 const { LocalCommands } = require('./cli.cjs')
 let cli, extra
+let screenLocked
 const { desktop, log } = require('./desktop.cjs')
 const windows = new Set(),
   closed = [],
@@ -102,6 +104,11 @@ const trusted = (wc) => [...windows].find((w) => !w.isDestroyed() && w.webConten
 const broadcast = (message) => {
   if (message.method === 'keys/updated') openBot.sync()
   for (const win of windows) if (!win.isDestroyed()) win.webContents.send('studio:event', message)
+}
+function setScreenLocked(locked) {
+  screenLocked = locked
+  for (const win of windows)
+    if (!win.isDestroyed()) win.webContents.send('studio:screen-locked', locked)
 }
 function projectChanged(project, edits = true, built = false) {
   if (!project) return
@@ -1579,11 +1586,23 @@ function createWindow(view = { key: '', current: library.data.current }) {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event) => event.preventDefault())
   win.webContents.on('will-attach-webview', (event) => event.preventDefault())
-  win.once('ready-to-show', () => win.show())
+  win.once('ready-to-show', () => {
+    win.show()
+    // When Studio starts on a locked Mac, Electron can report idle and omit the show event.
+    if (screenLocked !== undefined || !win.isVisible()) return
+    computer({ action: 'lockStatus' })
+      .then(({ locked }) => {
+        if (screenLocked === undefined) setScreenLocked(locked)
+      })
+      .catch(() => {})
+  })
   const syncFullscreen = () => win.webContents.send('studio:fullscreen', win.isFullScreen())
   win.on('enter-full-screen', syncFullscreen)
   win.on('leave-full-screen', syncFullscreen)
-  win.webContents.on('did-finish-load', syncFullscreen)
+  win.webContents.on('did-finish-load', () => {
+    syncFullscreen()
+    if (screenLocked) win.webContents.send('studio:screen-locked', true)
+  })
   win.webContents.on('render-process-gone', () => panes.forget(win))
   win.webContents.on('did-start-navigation', (event) => {
     if (event.isMainFrame && !event.isSameDocument) panes.forget(win)
@@ -1700,6 +1719,10 @@ else {
   app
     .whenReady()
     .then(() => {
+      const initial = powerMonitor.getSystemIdleState(1)
+      if (process.platform !== 'darwin' || initial !== 'idle') screenLocked = initial === 'locked'
+      powerMonitor.on('lock-screen', () => setScreenLocked(true))
+      powerMonitor.on('unlock-screen', () => setScreenLocked(false))
       const recording = (wc, p) => p === 'media' && microphones.has(trusted(wc))
       if (!process.env.STUDIO_DATA_DIR) {
         const network = session.fromPartition('openkey-api', { cache: false })

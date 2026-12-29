@@ -3,6 +3,11 @@ const { contextBridge, ipcRenderer } = require('electron')
 ipcRenderer.on('studio:fullscreen', (_, active) => {
   document.documentElement.toggleAttribute('data-fullscreen', active)
 })
+ipcRenderer.on('studio:screen-locked', (_, locked) => {
+  if (document.documentElement.hasAttribute('data-screen-locked') === locked) return
+  document.documentElement.toggleAttribute('data-screen-locked', locked)
+  document.dispatchEvent(new Event('studio:lockchange'))
+})
 
 // Full Access requires one continuous, trusted input on the open option.
 // Only its synchronous change event can request a grant through the bridge.
@@ -53,6 +58,7 @@ function hold(event) {
   option.setAttribute('data-holding', '')
   window.addEventListener('blur', cancel, { signal: controller.signal })
   document.addEventListener('visibilitychange', cancel, listen)
+  document.addEventListener('studio:lockchange', cancel, listen)
   window.addEventListener(
     'keydown',
     (e) => {
