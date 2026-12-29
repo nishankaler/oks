@@ -40,7 +40,7 @@ function current(model, context) {
 function percentage(used, size) {
   const n = (used * 100) / size
   if (n > 0 && n < 1) return '<1%'
-  return Math.floor(n) + '%'
+  return Math.min(100, Math.round(n)) + '%'
 }
 const count = (n) => n.toLocaleString('en-US')
 export function ContextMeter({ model, session, active, running, autoCompact, status, compact, fresh }) {
