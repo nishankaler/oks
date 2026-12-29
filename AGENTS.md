@@ -35,9 +35,12 @@
 
 ## Branch Names
 
-Use a short branch name of at most three words, separated by hyphens. Do not use slashes or type prefixes such as `feat/` or `fix/`.
+In `nishankaler/oks`, keep `dev` and `main` shared. Choose the working branch and any additional branch names by GitHub account.
 
-Examples: `session-recovery`, `fix-scroll-state`, `regenerate-sdk`.
+- `nishankaler` works on `nk`. Prefix additional branches with `nk-`, as in `nk-session-recovery`.
+- `21ar` works on `ar`. Prefix additional branches with `ar-`, as in `ar-browser-controls`.
+
+Keep branch names to three hyphen-separated words or fewer, including the prefix. Avoid slashes and type prefixes such as `feat/` or `fix/`.
 
 ## Commits and PR Titles
 
