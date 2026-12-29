@@ -61,7 +61,7 @@ export function ClaudePanel({ ready, onChoose }) {
             )}
           </div>
         ) : account?.connected ? (
-          <button className="button primary" disabled={!ready} onClick={onChoose}>
+          <button className="button primary gptChoose" disabled={!ready} onClick={onChoose}>
             Ask Claude Code
           </button>
         ) : account?.installed ? (
