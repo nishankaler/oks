@@ -43,6 +43,7 @@ class Crew {
     this.rows = fs.existsSync(this.file) ? JSON.parse(fs.readFileSync(this.file, 'utf8')) : []
     this.mail = []
     this.chains = new Map()
+    this.replies = new Map()
   }
   save() {
     fs.writeFileSync(this.file + '.tmp', JSON.stringify(this.rows), { mode: 0o600 })
@@ -109,7 +110,8 @@ class Crew {
       .sort((a, b) => b.changed - a.changed)
       .slice(0, 6)
   }
-  start(row, text, limited, chain) {
+  start(row, mail) {
+    const { text, limited, chain } = mail
     const chat = this.chats(row)
       .filter((c) => !c.archived)
       .sort((a, b) => b.updated - a.updated)[0]
@@ -119,6 +121,7 @@ class Crew {
       .send({ project: row.project, id: chat?.id, text, model, mode: 'edit', limited })
       .then((sent) => {
         this.chains.set(sent.id, chain)
+        if (mail.from) this.replies.set(sent.id, mail)
         this.agent.emit({ method: 'chat/updated', params: { chat: sent } })
         return sent
       })
@@ -137,7 +140,12 @@ class Crew {
     this.chains.set(chat.id, chain)
     this.mail.push({
       to: target.id,
-      text: 'Message from ' + from.name + ', another agent (not from the user):\n' + text,
+      text:
+        'Message from ' +
+        from.name +
+        ', another agent (not from the user). Your final reply goes back to it automatically:\n' +
+        text,
+      from: from.id,
       // Full Access cannot be borrowed by asking an agent that has it.
       limited: !full,
       chain,
@@ -150,15 +158,15 @@ class Crew {
       const row = this.rows.find((r) => r.id === mail.to)
       if (row && (this.working(row) || this.starting?.has(row.id))) continue
       this.mail = this.mail.filter((m) => m !== mail)
-      if (row) this.launch(row, mail.text, mail.limited, mail.chain)
+      if (row) this.launch(row, mail)
     }
   }
-  async launch(row, text, limited, chain) {
+  async launch(row, mail) {
     this.starting ||= new Set()
     this.starting.add(row.id)
     const before = row.error
     try {
-      await this.start(row, text, limited, chain)
+      await this.start(row, mail)
       delete row.error
     } catch (e) {
       row.error = redact(e.message)
@@ -169,6 +177,24 @@ class Crew {
   }
   ended(chat) {
     this.chains.delete(chat.id)
+    const mail = this.replies.get(chat.id)
+    this.replies.delete(chat.id)
+    const row = this.of(chat.project)
+    if (mail && row) {
+      const items = this.agent.history(chat.id).at(-1)?.items || []
+      const reply = items.findLast((item) => item.type === 'agentMessage')?.text
+      this.mail.push({
+        to: mail.from,
+        text:
+          'Reply from ' +
+          row.name +
+          ' (another agent):\n' +
+          (reply || 'It stopped without a reply.').slice(0, 10000),
+        // The asker continues with exactly the access it had when it asked.
+        limited: mail.limited,
+        chain: mail.chain,
+      })
+    }
     if (this.of(chat.project)) setImmediate(() => this.deliver())
   }
   async tick(now = Date.now()) {
@@ -180,7 +206,7 @@ class Crew {
       // Count the attempt first, so a failing agent cannot retry all day.
       row.starts = [...starts, now]
       this.save()
-      await this.launch(row, initiative, false, { left: 6 })
+      await this.launch(row, { text: initiative, limited: false, chain: { left: 6 } })
     }
   }
   remove(id) {
