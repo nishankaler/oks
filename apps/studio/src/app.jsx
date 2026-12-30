@@ -1,5 +1,5 @@
 import { AgentBar, AgentList } from './agents'
-import { CrewEditor, CrewList, useCrew } from './crew'
+import { CrewActivity, CrewEditor, CrewList, useCrew } from './crew'
 import { useWorkspaceStyle } from './studio-settings'
 import { useEditorPalette } from './plugin-packs'
 import { ProjectHub, isProjectTool } from './project-hub'
@@ -190,6 +190,7 @@ function App() {
   const [openBot, setOpenBot] = useState(null)
   const crew = useCrew()
   const [editingAgent, editAgent] = useState(null)
+  const [watching, watchAgents] = useState(false)
   const openBotSurface = useRef()
   const [small, narrow] = useState(() => innerWidth < 768)
   const [drawer, pull] = useState(false)
@@ -1418,6 +1419,7 @@ function App() {
               active={isChat ? project?.id : null}
               open={(agent, chat) => switchTo(agent.project, chat)}
               edit={editAgent}
+              watch={() => watchAgents(true)}
             />
           )}
           <div className="relative row sideTitle">
@@ -1468,6 +1470,19 @@ function App() {
             </button>
           </nav>
         </aside>
+      )}
+      {watching && !editingAgent && (
+        <CrewActivity
+          {...{ sessions }}
+          agents={crew}
+          chats={library.chats.filter((c) => !c.archived)}
+          open={(agent, chat) => {
+            watchAgents(false)
+            switchTo(agent.project, chat)
+          }}
+          edit={editAgent}
+          close={() => watchAgents(false)}
+        />
       )}
       {editingAgent && (
         <CrewEditor
