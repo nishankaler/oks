@@ -7,7 +7,7 @@ const { cwd } = require('./workspaces.cjs')
 const { manageArtifact } = require('./artifacts.cjs')
 const { complete } = require('./models.cjs')
 const { Engine } = require('./engine/index.cjs')
-const { controls, cloudRequest, controlStatus } = require('./turn-controls.cjs')
+const { controls, cloudRequest, builtinControls, controlStatus } = require('./turn-controls.cjs')
 const { checkKind, testCounts } = require('./shared/checks.cjs')
 const { modelLabel } = require('./model-label.cjs')
 const { profiles, builtin, questions } = require('./profiles.cjs')
@@ -142,6 +142,11 @@ class Agent {
     // A new draft is keyed by project until its first send creates a chat ID.
     this.setGrant(id || project, { project, model, profile, noFolder: !!noFolder, token: randomUUID() })
     return true
+  }
+  // Leaving Full Access applies to every chat that is not already working.
+  leaveFullAccess(threadId) {
+    for (const id of [...this.grants.keys()])
+      if (id === threadId || !this.active.has(id)) this.disableFullAccess(id)
   }
   disableFullAccess(threadId) {
     if (!this.grants.has(threadId)) return
@@ -432,7 +437,8 @@ class Agent {
       text.length > 100000
     )
       throw Error('Check the message and permissions.')
-    if (!['default', 'low', 'medium', 'high'].includes(effort)) throw Error('Choose a supported effort.')
+    if (!['default', 'low', 'medium', 'high', 'xhigh'].includes(effort))
+      throw Error('Choose a supported effort.')
     const profile =
       builtin.find((p) => p.id === profileId) ||
       (await profiles(this.home, noFolder ? null : root)).find((p) => p.id === profileId)
@@ -471,6 +477,7 @@ class Agent {
         throw Error('Use Build with default permissions for local commands.')
       if (redacted(text) !== text) throw Error('Keep credentials out of shell commands.')
     } else {
+      if (effort === 'xhigh' && access?.protocol !== 'chatgpt') throw Error('Choose a supported effort.')
       if (fast && access?.base && !['chat', 'responses'].includes(access.protocol || 'chat'))
         throw Error('Priority speed requires a compatible direct model.')
     }
@@ -683,12 +690,13 @@ class Agent {
         !pair.specs?.options?.some((key) => ['tools', 'function_calling', 'tool_choice'].includes(key))
       tags = selected
       if (fullAccess && !cloudOnly && !textOnly) {
-        tags = [
-          { kind: 'builtin', id: 'computer' },
-          { kind: 'builtin', id: 'browser' },
-          ...tags.filter((t) => t.kind !== 'builtin'),
-        ]
+        tags = [...builtinControls, ...tags.filter((t) => t.kind !== 'builtin')]
       }
+      // Offer both controls in every chat that can act, never in helpers or scheduled tasks. Only a chosen control adds
+      // its instructions to the prompt or changes how the model is called.
+      const automatic =
+        !child && !cloudOnly && !textOnly && mode === 'edit' && !tags.some((t) => t.kind === 'builtin')
+      const offered = () => (automatic ? [...tags, ...builtinControls] : tags)
       const budget = /(?:^|\n)Max model calls:\s*(\d+)\s*$/i.exec(text)
       const callLimit = Math.min(
         unattendedEdits ? 30 : child ? 6 : Infinity,
@@ -722,7 +730,7 @@ class Agent {
         writing ? 'Answer writing requests directly in Markdown unless external work is necessary.' : '',
         cloudOnly
           ? 'Studio has no hosted desktop attached. Explain this limit. Never substitute local commands, the local browser or this Mac.'
-          : controlStatus(tags, mode),
+          : controlStatus(offered(), mode, automatic),
         mode !== 'read' && tags.some((t) => t.kind === 'builtin')
           ? 'Use the selected controls for the requested action. They work without a folder. Explain any blocker and verify results before claiming success.'
           : '',
@@ -821,7 +829,7 @@ class Agent {
           this.tools.direct(
             threadId,
             operation,
-            tags,
+            offered(),
             mode,
             signal,
             approve,
@@ -1179,11 +1187,11 @@ class Agent {
               break
             }
             case 'tools':
-              result = await this.tools.list(String(op.query || ''), tags, mode, signal, approve, op)
+              result = await this.tools.list(String(op.query || ''), offered(), mode, signal, approve, op)
               if (!cloudOnly && result === '[]' && /\b(computer|desktop|mac|browser)\b/i.test(op.query)) {
                 result = JSON.stringify({
                   matches: [],
-                  status: controlStatus(tags, mode),
+                  status: controlStatus(offered(), mode, automatic),
                 })
               }
               break
@@ -1258,10 +1266,10 @@ class Agent {
         text: prompt,
         instructions,
         updates,
-        selected: tags.length > 0,
+        selected: offered().length > 0,
         last: previous.at(-1)?.id,
         tools: () =>
-          nativeTools.agentTools(mode, child, tags).filter((t) => !noFolder || chatTools.has(t.name)),
+          nativeTools.agentTools(mode, child, offered()).filter((t) => !noFolder || chatTools.has(t.name)),
         execute: async (name, input, tools, messageID) => {
           const outcome = await execute({ ...input, studio: name }, { name, input }, tools, messageID)
           const content = [{ type: 'text', text: outcome.result }]

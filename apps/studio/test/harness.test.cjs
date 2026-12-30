@@ -177,7 +177,7 @@ test('a full local agent turn reads, edits and runs only with approvals, then sw
   assert.equal(turn.status, 'completed')
   assert.equal(ctx.actions.length, 4)
   assert.equal(ctx.events.filter((e) => e.method === 'approval').length, 2)
-  assert.equal(turn.items.find(item => item.operation === 'shell').status, 'completed')
+  assert.equal(turn.items.find((item) => item.operation === 'shell').status, 'completed')
   assert.equal(fs.readFileSync(path.join(ctx.root, 'main.js'), 'utf8'), 'const x = 2')
   assert.ok(ctx.actions.every((a) => a.model === 'b' && a.auth === 'Bearer ' + keyB))
   await ctx.send({ id: chat.id, model: ctx.a.id, text: 'What next?' })
@@ -329,7 +329,7 @@ test('an interrupted turn never runs an action while approval is pending', async
   t.mock.method(global, 'fetch', async (url) =>
     url.endsWith('models')
       ? response({ data: ['a'] })
-      : nativeCompletion({studio:'create',path:'blocked',content:'x'})
+      : nativeCompletion({ studio: 'create', path: 'blocked', content: 'x' })
   )
   const model = (await vault.add(keyA, 'Test')).keys[0].id
   const { promise, resolve } = Promise.withResolvers()
@@ -350,19 +350,10 @@ test('an interrupted turn never runs an action while approval is pending', async
   assert.equal(fs.existsSync(path.join(dir, 'blocked')), false)
 })
 
-test('computer use is selected per turn and approved once per operation', async (t) => {
+test('computer use works without being selected, asks for each operation and stays off in read only', async (t) => {
   const inspect = { studio: 'computer', action: 'inspect', app: 'test.app' }
   const press = { ...inspect, action: 'press', path: '0.1', label: 'OK', pid: 999, lineage: ['wrong'] }
-  const ctx = await harness(t, [
-    inspect,
-    press,
-    press,
-    'Done',
-    inspect,
-    'Unavailable',
-    inspect,
-    'Read only',
-  ])
+  const ctx = await harness(t, [inspect, press, press, 'Done', inspect, 'Inspected', inspect, 'Read only'])
   const calls = []
   const kit = new Toolkit(ctx.dir)
   kit.computer = new Computer(async (op) => {
@@ -393,9 +384,12 @@ test('computer use is selected per turn and approved once per operation', async 
   assert.match(ctx.actions[3].messages.at(-1).content, /Inspect the app first/)
   await ctx.send({ id: chat.id })
   await ctx.send({ id: chat.id, mode: 'read', tags })
-  assert.equal(calls.length, 2)
+  assert.deepEqual(
+    calls.map((op) => op.action),
+    ['inspect', 'press', 'inspect']
+  )
   const approvals = ctx.events.filter((e) => e.method === 'approval')
-  assert.equal(approvals.length, 2)
+  assert.equal(approvals.length, 3)
   assert.equal(JSON.parse(approvals[1].params.command).window, 'Window')
 })
 
@@ -409,7 +403,7 @@ test('a declined action cannot invoke computer control', async (t) => {
   assert.equal(invoke.mock.callCount(), 0)
 })
 
-test('browser and MCP have no fallback when not selected, even after another turn', async (t) => {
+test('the browser stays available on later turns, while MCP needs selecting and read only blocks both', async (t) => {
   const browser = { studio: 'browser', action: 'inspect' }
   const mcp = { studio: 'mcp', server: 'example', tool: 'get' }
   const ctx = await harness(t, [browser, mcp, 'OK', browser, mcp, 'OK', browser, mcp, 'OK'])
@@ -428,8 +422,8 @@ test('browser and MCP have no fallback when not selected, even after another tur
   const { chat } = await ctx.send({ tags })
   await ctx.send({ id: chat.id })
   await ctx.send({ id: chat.id, plan: true, tags })
-  assert.deepEqual(calls, [chat.id, 'example'])
-  assert.equal(ctx.events.filter((e) => e.method === 'approval').length, 2)
+  assert.deepEqual(calls, [chat.id, 'example', chat.id])
+  assert.equal(ctx.events.filter((e) => e.method === 'approval').length, 3)
 })
 
 test('Full access is bound to one chat, model and writable agent and stays out of saved data', async (t) => {
@@ -490,6 +484,17 @@ test('Full access is bound to one chat, model and writable agent and stays out o
   assert.equal(fs.readFileSync(path.join(root, 'test.txt'), 'utf8'), 'first')
 })
 
+test('leaving Full access revokes idle chats and leaves other running replies alone', async (t) => {
+  const { agent, b } = await harness(t, [])
+  const stop = t.mock.method(agent, 'stop', () => {})
+  for (const id of ['here', 'idle', 'busy']) agent.setGrant(id, { model: b.id })
+  agent.active.set('busy', new AbortController())
+  agent.leaveFullAccess('here')
+  agent.active.clear()
+  assert.deepEqual([...agent.grants.keys()], ['busy'])
+  assert.ok(!stop.mock.calls.some((call) => call.arguments[0] === 'busy'))
+})
+
 test('turning off Full access stops the active reply and removes grants from queued messages', async (t) => {
   const { agent, dir, send, b } = await harness(t, ['Ready', 'Next'])
   agent.tools = new Toolkit(dir)
@@ -512,13 +517,17 @@ test('turning off Full access stops the active reply and removes grants from que
 })
 
 test('printed operations after a native call stop the turn without a paid retry or an edit', async (t) => {
-  const bad = '{"studio":"list","path":"."}{"studio":"create","path":"blocked","content":"x"}Opening preview.'
+  const bad =
+    '{"studio":"list","path":"."}{"studio":"create","path":"blocked","content":"x"}Opening preview.'
   const ctx = await harness(t, [{ studio: 'list', path: '.' }, bad])
   const { chat, turn } = await ctx.send()
   assert.equal(turn.status, 'failed')
   assert.match(turn.error.message, /plain text/)
   assert.equal(ctx.actions.length, 2)
-  assert.deepEqual(turn.items.filter((i) => i.operation).map((i) => i.operation), ['read'])
+  assert.deepEqual(
+    turn.items.filter((i) => i.operation).map((i) => i.operation),
+    ['read']
+  )
   assert.ok(!JSON.stringify(ctx.events).includes('blocked'))
   assert.ok(!JSON.stringify(ctx.agent.history(chat.id)).includes('blocked'))
   assert.ok(!fs.existsSync(path.join(ctx.root, 'blocked')))
@@ -587,14 +596,30 @@ test('a streamed action after prose cannot leak to the timeline or summaries', a
     if (url.endsWith('models')) return response({ data: ['b'] })
     if (n++) return completion('Recovered.')
     const chunks = ['Checking… ', '{', '"studio"', ':"run"}']
-    return new Response(chunks.map((content) => 'data: ' + JSON.stringify({ choices: [{delta: {content, reasoning_summary: '{"studio":"run"}'}}] }) + '\n\n').join('') + 'data: [DONE]\n\n', {headers: {'Content-Type':'text/event-stream'}})
+    return new Response(
+      chunks
+        .map(
+          (content) =>
+            'data: ' +
+            JSON.stringify({ choices: [{ delta: { content, reasoning_summary: '{"studio":"run"}' } }] }) +
+            '\n\n'
+        )
+        .join('') + 'data: [DONE]\n\n',
+      { headers: { 'Content-Type': 'text/event-stream' } }
+    )
   })
   const { chat } = await ctx.send()
   const state = ctx.events.reduce(timeline, {})[chat.id]
   assert.equal(n, 1)
-  assert.deepEqual(state.items.map((i) => i.text), ['Check my code'])
+  assert.deepEqual(
+    state.items.map((i) => i.text),
+    ['Check my code']
+  )
   // OpenCode may abort before flushing the benign prefix.
-  const visible = ctx.events.filter((e) => e.method.endsWith('/delta')).map((e) => e.params.delta).join('')
+  const visible = ctx.events
+    .filter((e) => e.method.endsWith('/delta'))
+    .map((e) => e.params.delta)
+    .join('')
   assert.ok('Checking… '.startsWith(visible))
   assert.ok(!JSON.stringify(ctx.events).includes('studio\\"'))
 })
@@ -644,8 +669,9 @@ test('only an explicit screenshot sends pixels once and never stores them in a t
   const kit = new Toolkit(ctx.dir)
   const pixels = Buffer.from('fixture desktop').toString('base64')
   const web = Buffer.from('fixture website').toString('base64')
-  kit.computer = new Computer(async (op) => op.action === 'screenshot'
-    ? { jpeg: pixels, imageWidth: 80, imageHeight: 50 } : [])
+  kit.computer = new Computer(async (op) =>
+    op.action === 'screenshot' ? { jpeg: pixels, imageWidth: 80, imageHeight: 50 } : []
+  )
   kit.browsers.run = async (id, op, signal, preview, internet) => {
     assert.equal(internet, true)
     kit.browsers.windows.set(id, { internet, origin: 'https://example.test' })
@@ -658,7 +684,10 @@ test('only an explicit screenshot sends pixels once and never stores them in a t
   assert.match(ctx.actions[0].messages.at(-1).content, /public internet/)
   const previews = ctx.events.filter((e) => e.method === 'studio/preview')
   assert.equal(previews.length, 3)
-  for (const [step, data] of [[1, pixels], [3, web]]) {
+  for (const [step, data] of [
+    [1, pixels],
+    [3, web],
+  ]) {
     const result = ctx.actions[step].messages.at(-1).content
     assert.match(result[0].text, /untrusted data/)
     assert.equal(result[1].image_url.url, 'data:image/jpeg;base64,' + data)
@@ -816,7 +845,12 @@ test('fragmented native calls are assembled once and stay separate from streamed
             delta: {
               tool_calls: [
                 { index: 0, id: 'call_1', type: 'function', function: { name: 'read', arguments: '{"pa' } },
-                { index: 1, id: 'call_2', type: 'function', function: { name: 'read', arguments: '{"path":"."' } },
+                {
+                  index: 1,
+                  id: 'call_2',
+                  type: 'function',
+                  function: { name: 'read', arguments: '{"path":"."' },
+                },
               ],
             },
           },
@@ -841,7 +875,9 @@ test('fragmented native calls are assembled once and stay separate from streamed
   const { turn } = await ctx.send({ mode: 'read' })
   assert.equal(turn.status, 'completed', turn.error?.message)
   assert.equal(turn.tokens, 150)
-  assert.ok(ctx.events.some((e) => e.method === 'studio/summary' && e.params.item.text === 'Inspecting files.'))
+  assert.ok(
+    ctx.events.some((e) => e.method === 'studio/summary' && e.params.item.text === 'Inspecting files.')
+  )
   assert.equal(turn.items.find((i) => i.type === 'summary').text, 'Inspecting files.')
   assert.equal(requests.length, 2)
   assert.ok(!requests[0].tools.some((t) => t.function.name === 'shell'))
@@ -929,7 +965,10 @@ test('saved-model replies have no model-list round trip or implicit provider ret
   const { turn } = await ctx.send({ id: chat.id })
   assert.match(turn.error.message, /Rate limit/)
   assert.equal(reads.mock.callCount(), 3)
-  assert.equal(ctx.events.some((e) => e.params?.message === 'Checking model access'), false)
+  assert.equal(
+    ctx.events.some((e) => e.params?.message === 'Checking model access'),
+    false
+  )
   assert.deepEqual(
     ctx.mock.mock.calls.slice(2).map((c) => c.arguments[0]),
     Array(3).fill('https://openkey.site/v1/chat/completions')

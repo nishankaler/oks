@@ -1,8 +1,7 @@
 import { useState } from 'react'
-import { Globe, Monitor, Plug, ShieldCheck, Square, TriangleAlert, Check } from 'lucide-react'
+import { Plug, Square, Check } from 'lucide-react'
 import { call, Modal, useLoad } from './ui'
-import { builtins } from './palette.mjs'
-import { ControlStatus, useConnections } from './services'
+import { useConnections } from './services'
 import './control-strip.css'
 
 function ChatPlugins({ tags, setTags, manage, close }) {
@@ -108,73 +107,21 @@ function ChatPlugins({ tags, setTags, manage, close }) {
   )
 }
 
-export function ControlStrip({
-  unlimited,
-  fullAccess,
-  changing,
-  accessUnavailable,
-  choosePermission,
-  tags,
-  setTags,
-  notice,
-  readOnly,
-  controlling,
-  stop,
-  manage,
-}) {
-  const [panel, open] = useState('')
-  const close = () => open('')
-  const desktop = tags.some((t) => t.kind === 'builtin' && t.id === 'computer')
+export function ControlStrip({ unlimited, tags, setTags, controlling, stop, manage, children }) {
+  const [open, setOpen] = useState(false)
   const count = tags.filter((t) => ['plugin', 'connection'].includes(t.kind)).length
   return (
     <>
       <div className="controlStrip" role="group" aria-label="Chat tools">
-        {builtins.map((item) => {
-          const selected = tags.some((t) => t.kind === 'builtin' && t.id === item.id)
-          const included = fullAccess || (desktop && item.id === 'browser')
-          const name = item.id === 'computer' ? 'Computer use' : 'Browser'
-          return (
-            <button
-              key={item.id}
-              type="button"
-              aria-label={name}
-              disabled={included || readOnly}
-              title={
-                readOnly
-                  ? 'Switch to Default Permissions'
-                  : included
-                    ? 'Already included'
-                    : item.description
-              }
-              aria-pressed={selected || included}
-              onClick={() =>
-                setTags(
-                  selected ? tags.filter((t) => t.kind !== 'builtin' || t.id !== item.id) : [...tags, item]
-                )
-              }
-            >
-              {item.id === 'computer' ? <Monitor /> : <Globe />}
-              <span className="controlLabel">{name}</span>
-            </button>
-          )
-        })}
         <button
           type="button"
           aria-label={count ? 'Plugins · ' + count : 'Plugins'}
           title="Plugins for this message"
-          onClick={() => open('plugins')}
+          onClick={() => setOpen(true)}
         >
           <Plug />
           <span className="controlLabel">Plugins</span>
           {count || null}
-        </button>
-        <button
-          type="button"
-          aria-label="Check Mac permissions"
-          title="Check Mac permissions and test browser"
-          onClick={() => open('permissions')}
-        >
-          <ShieldCheck />
         </button>
         {unlimited && (
           <small
@@ -184,23 +131,8 @@ export function ControlStrip({
             Unlimited steps · usage applies
           </small>
         )}
-        <button
-          key={String(fullAccess)}
-          type="button"
-          className="fullToggle"
-          aria-pressed={fullAccess}
-          data-grant={fullAccess ? undefined : ''}
-          disabled={changing || (!fullAccess && !!accessUnavailable)}
-          title={
-            fullAccess
-              ? 'Return to default permissions'
-              : accessUnavailable || 'Hold for 1.5s · Mouse or Enter'
-          }
-          onClick={fullAccess ? () => choosePermission('edit') : undefined}
-        >
-          <TriangleAlert />
-          {fullAccess ? 'Exit Full Access' : 'Full Access'}
-        </button>
+        <span className="grow" />
+        {children}
       </div>
       {controlling && (
         <div className="controlLive" role="status">
@@ -211,14 +143,7 @@ export function ControlStrip({
           </button>
         </div>
       )}
-      {panel === 'plugins' && <ChatPlugins {...{ tags, setTags, manage, close }} />}
-      {panel === 'permissions' && (
-        <Modal title="Computer use" close={close}>
-          <div className="studioSetup">
-            <ControlStatus notice={notice} />
-          </div>
-        </Modal>
-      )}
+      {open && <ChatPlugins {...{ tags, setTags, manage }} close={() => setOpen(false)} />}
     </>
   )
 }

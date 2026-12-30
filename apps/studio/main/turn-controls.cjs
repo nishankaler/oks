@@ -33,17 +33,24 @@ function controls(tags, text, mode, root) {
         : null
   return id ? [...tags, { kind: 'builtin', id }] : tags
 }
-function controlStatus(tags, mode) {
+const builtinControls = ['computer', 'browser'].map((id) => ({ kind: 'builtin', id }))
+function controlStatus(tags, mode, automatic = false) {
   if (mode === 'read') return 'Computer use and browser are disabled for this read-only turn.'
+  if (automatic)
+    return [
+      'Current turn controls supersede earlier tool availability reports.',
+      'Computer use and the browser are available. Use them only when the task needs a Mac app or a website, and prefer project tools for files and code.',
+      'Only report permission denial from an actual tool error.',
+    ].join(' ')
   const has = (id) => tags.some((t) => t.kind === 'builtin' && t.id === id)
   const computer = has('computer')
   return [
     'Current turn controls supersede earlier tool availability reports.',
     computer
       ? 'Computer use is selected. Use computer directly for requested local Mac actions. No plugin or tools lookup is needed. Verify the result.'
-      : 'Computer use is not selected for this turn. If needed, ask the user to click Computer use above the message box and resend.',
+      : 'Computer use is not selected for this turn. Do not substitute another tool.',
     computer || has('browser') ? 'Browser is selected.' : 'Browser is not selected.',
     'An empty tool search is not a macOS permission check. Only report permission denial from an actual tool error.',
   ].join(' ')
 }
-module.exports = { controls, cloudRequest, controlStatus }
+module.exports = { builtinControls, controls, cloudRequest, controlStatus }

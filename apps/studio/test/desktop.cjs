@@ -106,7 +106,7 @@ async function test() {
     'GPT 6.3 Astra · Fixture 1.05M context · 128K output'
   )
   // The menu and its options must render in Studio, including in a hidden test window.
-  const effort = 'document.querySelector(\'select[aria-label="Effort"]\')'
+  const effort = 'document.querySelector(\'input[aria-label="Effort"]\')'
   const key = (keyCode) => {
     for (const type of ['keyDown', 'keyUp']) main.webContents.sendInputEvent({ type, keyCode })
   }
@@ -146,30 +146,21 @@ async function test() {
   await wait(modelPicker + '.value === "key-test"')
   assert.equal(await evaluate(activeIcon), modelLogos[0])
   console.log('Passed model logos, fallback label and keyboard selection.')
-  const openEffort = async () => {
-    await main.webContents.executeJavaScript(effort + '.showPicker()', true)
-    await wait(effort + '.matches(":open") && ' + effort + '.options[0].getBoundingClientRect().height > 0')
-  }
-  await openEffort()
-  assert.deepEqual(await evaluate('Array.from(' + effort + '.options, o => [o.value, o.text.trim()])'), [
-    ['default', 'Default Effort'],
-    ['low', 'Low Effort'],
-    ['medium', 'Medium Effort'],
-    ['high', 'High Effort'],
-  ])
+  await click('.effortButton')
+  await wait('document.activeElement === ' + effort)
+  assert.deepEqual(
+    await evaluate('Array.from(document.querySelectorAll(".effortStops button"), b => b.textContent)'),
+    ['Default', 'Low', 'Medium', 'High']
+  )
+  const level = 'document.querySelector(".effortButton").textContent'
+  key('Right')
+  await wait(level + ' === "Low"')
   key('End')
-  key('Escape')
-  await wait('!' + effort + '.matches(":open")')
-  assert.equal(await evaluate(effort + '.value'), 'default')
-  await openEffort()
-  key('Down')
-  key('Enter')
-  await wait(effort + '.value === "low"')
-  assert.equal(await evaluate(effort + '.querySelector("button").textContent.trim()'), 'Low Effort')
-  await openEffort()
+  await wait(level + ' === "High"')
   key('Home')
-  key('Enter')
-  await wait(effort + '.value === "default"')
+  await wait(level + ' === "Default"')
+  key('Escape')
+  await wait('!document.querySelector(".effortPanel:popover-open")')
   await wait('document.querySelector(".side .sidebarBrand .studioWordmark")?.innerText === "OpenKey"')
   assert.equal(await evaluate('document.querySelectorAll(".studioWordmark").length'), 1)
   assert.equal(await evaluate('document.querySelector(".studioWordmark").childElementCount'), 0)
@@ -354,7 +345,7 @@ async function test() {
   assert.match(warnings[0].detail, /permanently delete files/)
   assert.match(warnings[0].detail, /internet/)
   assert.equal(warnings.length, 1)
-  assert.ok(fs.existsSync(path.join(data, 'full-access-warning-seen')))
+  assert.ok(fs.existsSync(path.join(data, 'saved-full-access-warning-seen')))
   assert.equal(await evaluate('window.studio.call("enableFullAccess", {})'), false)
   await openPermissions('End')
   mouse('mouseMove')
@@ -405,8 +396,9 @@ async function test() {
   await click('[title="Close website preview"]')
   assert.equal(await evaluate(mode), 'full')
   await wait('!!document.querySelector(".chatRow .accessMark")')
+  // A new chat keeps the saved choice.
   await click('button[title="New chat in fixture"]')
-  await wait(mode + ' === "edit"')
+  await wait(mode + ' === "full"')
   await click('.chatRow button.grow')
   await wait(mode + ' === "full"')
   await openPermissions('Up')
@@ -451,8 +443,10 @@ async function test() {
   await command('plan')
   await wait(permissions + '.disabled && !document.querySelector(".accessMark")')
   await command('build')
-  await wait('!' + permissions + '.disabled')
-  assert.equal(await evaluate(mode), 'edit')
+  await wait(mode + ' === "full"')
+  await command('permissions')
+  await wait(mode + ' === "edit"')
+  assert.ok(!fs.existsSync(path.join(data, 'full-access-saved')))
   assert.equal(warnings.length, 1)
   console.log(
     'Passed Full Access holds, cancellation, one-time confirmation, browser isolation, command and revocation.'
