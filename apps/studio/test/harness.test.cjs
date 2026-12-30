@@ -999,3 +999,42 @@ for (const explicit of [true, false])
       ['userMessage']
     )
   })
+
+test('an agent with Full Access never asks, and other agents and chats still do', async (t) => {
+  const { Crew } = require('../main/crew.cjs')
+  const { unattended } = require('../main/agent.cjs')
+  const steps = [
+    { studio: 'create', path: 'note.txt', content: 'done' },
+    { studio: 'question', question: 'Which color?', options: ['Red', 'Blue'] },
+    { studio: 'connect', app: 'context7' },
+    'Finished.',
+  ]
+  const ctx = await harness(t, [...steps, steps[0], steps[0]], false)
+  const confirmations = []
+  ctx.agent.tools = {
+    context: async () => '',
+    connections: {
+      active: new Map(),
+      link: async (name) => {
+        confirmations.push(unattended.getStore())
+        return { id: 'c', name }
+      },
+    },
+  }
+  const crew = (ctx.agent.crew = new Crew(ctx.dir, ctx.agent))
+  const trusted = crew.create({ name: 'Trusted' })
+  const careful = crew.create({ name: 'Careful' })
+  crew.update(trusted.id, { full: true })
+  const { turn } = await ctx.send({ project: trusted.project })
+  assert.equal(turn.status, 'completed', turn.error?.message)
+  assert.equal(ctx.events.filter((e) => e.method === 'approval').length, 0)
+  const { root } = ctx.agent.library.project(trusted.project)
+  assert.equal(fs.readFileSync(path.join(root, 'note.txt'), 'utf8'), 'done')
+  assert.deepEqual(confirmations, [true])
+  for (const project of [careful.project, undefined]) {
+    const before = ctx.events.filter((e) => e.method === 'approval').length
+    await ctx.send(project ? { project } : {})
+    assert.equal(ctx.events.filter((e) => e.method === 'approval').length, before + 1)
+  }
+  assert.equal(fs.existsSync(path.join(ctx.root, 'note.txt')), false)
+})

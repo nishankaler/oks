@@ -1,4 +1,5 @@
 import { AgentBar, AgentList } from './agents'
+import { CrewEditor, CrewList, useCrew } from './crew'
 import { useWorkspaceStyle } from './studio-settings'
 import { useEditorPalette } from './plugin-packs'
 import { ProjectHub, isProjectTool } from './project-hub'
@@ -188,6 +189,8 @@ function App() {
   const page = pages.at(-1)
   const inSettings = page === 'Settings'
   const [openBot, setOpenBot] = useState(null)
+  const crew = useCrew()
+  const [editingAgent, editAgent] = useState(null)
   const openBotSurface = useRef()
   const [small, narrow] = useState(() => innerWidth < 768)
   const [drawer, pull] = useState(false)
@@ -1384,7 +1387,7 @@ function App() {
               onClick={() => openBot?.nav.page ? agentAction('home') : runCommand('agents')}
             >
               <Bot />
-              Agents<kbd>⌥⌘O</kbd>
+              Classic Agents<kbd>⌥⌘O</kbd>
             </button>
             {remote.running && (
               <button onClick={() => modal('companion')}>
@@ -1418,6 +1421,16 @@ function App() {
             </button>
           </nav>
           {openBot && <AgentList nav={openBot.nav} go={agentAction} />}
+          {!openBot && (
+            <CrewList
+              {...{ sessions, unread }}
+              agents={crew}
+              chats={library.chats.filter((c) => !c.archived)}
+              active={isChat ? project?.id : null}
+              open={(agent, chat) => switchTo(agent.project, chat)}
+              edit={editAgent}
+            />
+          )}
           <div className="relative row sideTitle">
             <span className="grow">Projects</span>
             <Icon title="Add project" onClick={() => menu(!adding)}>
@@ -1466,6 +1479,14 @@ function App() {
             </button>
           </nav>
         </aside>
+      )}
+      {editingAgent && (
+        <CrewEditor
+          agent={editingAgent}
+          models={models}
+          close={() => editAgent(null)}
+          created={(agent) => switchTo(agent.project)}
+        />
       )}
       {openBot && (
         <section className="openBotWorkspace" aria-label="Agents">
@@ -1678,6 +1699,7 @@ function App() {
               stashed={savedDrafts[current] || []}
               stash={(next) => setSavedDrafts((rows) => ({ ...rows, [current]: next }))}
               project={project}
+              bot={crew.find((a) => a.project === project?.id)}
               projects={library.projects}
               chats={library.chats}
               switchTo={switchTo}

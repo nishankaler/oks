@@ -208,7 +208,7 @@ test('cold launches use the configured credential for chat without Keychain, cre
     const chat = await agent.send({ project, text: 'Check this code', mode: 'read', model: m.id })
     const turn = await end.promise
     agent.engine.close()
-    assert.equal(turn.status, 'completed',turn.error?.message)
+    assert.equal(turn.status, 'completed', turn.error?.message)
     assert.equal(JSON.stringify(agent.history(chat.id)).includes(key), false)
     assert.equal(fs.readFileSync(vault.configured.file, 'utf8').includes(key), false)
     assert.equal(fs.statSync(vault.configured.file).mode & 0o777, 0o600)
