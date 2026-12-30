@@ -440,7 +440,6 @@ main:has(.dock:not([hidden])) .conversation .paletteRows {
   overflow-x: auto;
 }
 .chatTabs .terminalTab button span,
-.agentChoice,
 .jumpList small {
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -452,12 +451,6 @@ main:has(.dock:not([hidden])) .conversation .paletteRows {
 }
 .jumpList .chosen {
   background: var(--selected);
-}
-.location .agentChoice {
-  max-width: 150px;
-}
-.location .agentChoice svg {
-  width: 13px;
 }
 .location .favoriteModel {
   flex: none;
@@ -478,9 +471,6 @@ main:has(.dock:not([hidden])) .conversation .paletteRows {
 @container chat (max-width:560px) {
   .permissionName {
     display: none;
-  }
-  .location .agentChoice {
-    max-width: 90px;
   }
   .location {
     flex-wrap: wrap;

@@ -1,3 +1,34 @@
+.browserTabs {
+  gap: 0;
+  background: var(--soft);
+  box-shadow: inset 0 0 0 1px var(--border);
+  border-radius: 8px;
+}
+.browserTab {
+  padding: 0 11px;
+  height: 30px;
+  font-size: 13px;
+  font-weight: 500;
+  gap: 6px;
+}
+.browserTab svg {
+  width: 15px;
+  height: 15px;
+}
+.browserTabs .icon {
+  width: 25px;
+  height: 30px;
+  border-left: 1px solid var(--border);
+  border-radius: 0 8px 8px 0;
+}
+.browserTabs:has([aria-pressed='true']),
+.slimTabs .browserTab[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--studio-accent) 13%, var(--bg));
+  box-shadow: inset 0 -2px var(--studio-accent);
+}
+.browserTab[aria-pressed='true'] svg {
+  color: var(--studio-accent);
+}
 main:has(.livePane:not([hidden])) {
   --preview-column: clamp(310px, var(--preview-width, 50%), 100% - 350px);
   --preview-terminal: clamp(175px, 31vh, 350px);
@@ -101,10 +132,10 @@ main:has(.livePane:not([hidden])) .dockBar .scroll {
 .liveTools {
   flex: none;
   gap: 3px;
-  padding-inline: 13px;
+  padding-inline: 8px;
 }
 .liveBar {
-  padding-block: 10px 8px;
+  padding-block: 6px 5px;
 }
 .livePane .icon {
   width: 27px;
@@ -139,7 +170,7 @@ main:has(.livePane:not([hidden])) .dockBar .scroll {
 }
 .liveSizes {
   gap: 8px;
-  padding-bottom: 10px;
+  padding-bottom: 6px;
 }
 .liveDevices {
   padding: 3px;
@@ -161,6 +192,14 @@ main:has(.livePane:not([hidden])) .dockBar .scroll {
     var(--shade),
     0 0 0 1px var(--border);
 }
+.liveSizes select.desktopViewport {
+  height: 28px;
+  padding-inline: 7px;
+  gap: 8px;
+  border-radius: 7px;
+  color: var(--secondary);
+  font-size: 12px;
+}
 .liveSizes small {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -170,19 +209,12 @@ main:has(.livePane:not([hidden])) .dockBar .scroll {
   flex: 1;
   display: flex;
   min-height: 0;
-  margin-inline: 12px;
-  padding: 14px;
-  border: 1px solid var(--border);
-  background:
-    radial-gradient(
-        circle at 1px 1px,
-        color-mix(in srgb, var(--secondary) 16%, transparent) 0.7px,
-        transparent 1px
-      )
-      center / 14px 14px,
-    light-dark(#f6f6f6, color-mix(in srgb, var(--side), black 17%));
-  border-radius: 12px;
+  padding: 9px;
+  background: var(--bg);
   overflow: hidden;
+}
+.livePane[data-device='desktop'] .liveStage {
+  padding: 0 8px;
 }
 .liveFrame {
   flex: 1;
@@ -205,9 +237,12 @@ main:has(.livePane:not([hidden])) .dockBar .scroll {
 }
 .livePane[data-device='desktop'] .liveCanvas {
   border-radius: 6px;
-  box-shadow:
-    0 0 0 1px var(--line),
-    0 4px 16px #0002;
+  box-shadow: 0 0 0 1px var(--border);
+}
+.livePane[data-fit='true'] .liveCanvas {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
 }
 .liveError {
   max-width: min(300px, 100cqw);
@@ -227,7 +262,7 @@ main:has(.livePane:not([hidden])) .dockBar .scroll {
   font-size: 12px;
 }
 .liveTools {
-  padding-block: 7px;
+  padding-block: 4px;
 }
 .liveState {
   padding-left: 4px;
@@ -269,7 +304,7 @@ main:has(.livePane:not([hidden])) .dockBar .scroll {
   font-size: 13px;
   height: 29px;
 }
-@container (max-width: 455px) {
+@container (max-width: 490px) {
   .liveDevices button {
     padding-inline: 7px;
   }
@@ -277,7 +312,7 @@ main:has(.livePane:not([hidden])) .dockBar .scroll {
     gap: 3px;
   }
 }
-@container (max-width: 406px) {
+@container (max-width: 435px) {
   .liveDevices button:not([aria-pressed='true']) span {
     display: none;
   }
@@ -286,10 +321,6 @@ main:has(.livePane:not([hidden])) .dockBar .scroll {
   .liveTools {
     gap: 1px;
     padding-inline: 9px;
-  }
-  .liveStage {
-    margin-inline: 8px;
-    padding: 9px;
   }
   .liveLocation {
     margin-inline: 2px;
@@ -304,15 +335,21 @@ main:has(.livePane:not([hidden])) .dockBar .scroll {
   }
 }
 
-@container chat (max-width: 444px) {
-  .toolbar .modelAdd.gptOpen span:last-child {
-    display: none;
+@container chat (max-width: 405px) {
+  .toolbar:has(.openKeySignIn) .icon {
+    width: 25px;
   }
+  .toolbar .button.primary.openKeySignIn,
   .toolbar .modelAdd {
     font-size: 12px;
-    padding-inline: 4px;
+    gap: 3px;
+    padding-inline: 5px 7px;
   }
-  .toolbar .modelAdd.gptOpen {
-    flex: none;
+  .toolbar .openKeyMark {
+    width: 19px;
+    height: 19px;
+  }
+  .toolbar:has(.openKeySignIn) .picker > button > svg:last-of-type {
+    display: none;
   }
 }

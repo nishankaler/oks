@@ -1,10 +1,13 @@
 import { Dictation } from './dictation'
+import { usePreemptive } from './preemptive'
 import { ControlStrip } from './control-strip'
 import { ModelControl } from './model-control'
 import { ChatModelDetails, ContextMeter, SpecLine } from './model-specs'
 import { PluginIcon } from './plugin-icon'
 import { Markup } from './markup'
 import { ChatGPTPanel } from './chatgpt-account'
+import { useLocalAgents } from './local-agents'
+import { OpenKeyAction, OpenKeyMark } from './keys'
 import { ActivityGroup, ToolActivity, elapsed, phase } from './chat-activity'
 import { ArtifactResult, GeneratedMedia } from './chat-picture'
 import { activityRows, pageStart, progressMessages } from './chat-progress.mjs'
@@ -18,7 +21,7 @@ import { cool, warm } from './cold.mjs'
 import { chatEffortNames, Presets, useChatDisplay, useStored } from './studio'
 import { WelcomeMark } from './logo/WelcomeMark'
 import { nextGreeting, timeOfDay } from './greetings.mjs'
-import { Agents, Jump, WebSearch, Help } from './workflows'
+import { Jump, WebSearch, Help } from './workflows'
 import { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo, memo } from 'react'
 import Markdown from 'react-markdown'
 import { localAddress } from './preview-url.mjs'
@@ -35,6 +38,7 @@ import {
   Blocks,
   CornerUpRight,
   ArrowUp,
+  Zap,
   Check,
   ChevronDown,
   Clipboard,
@@ -42,17 +46,17 @@ import {
   FileCode2,
   FolderOpen,
   Globe,
+  PanelRightOpen,
   Paperclip,
   Plug,
   Plus,
-  RefreshCw,
   ShieldCheck,
   TriangleAlert,
   Square,
   Terminal,
   X,
 } from 'lucide-react'
-import { call, useLoad, Icon, GitHubIcon, Spinner, Link, Modal } from './ui'
+import { call, Icon, GitHubIcon, Spinner, Link, Modal } from './ui'
 import { Palette } from './palette'
 import { AppIcon } from './app-icon'
 import { AppLink } from './app-link'
@@ -79,11 +83,11 @@ const markdown = {
     if (local)
       return (
         <button
-          className="link"
+          className="link previewLink"
           title="Preview beside chat"
           onClick={() => window.dispatchEvent(new CustomEvent('studio:preview', { detail: local }))}
         >
-          {children}
+          {children} <PanelRightOpen />
         </button>
       )
     return href?.startsWith('https://') ? <Link url={href}>{children}</Link> : <code>{children}</code>
@@ -456,6 +460,8 @@ export function Chat({
   addRefs,
   focus,
   addKey,
+  account,
+  connectModels,
   browse,
   preferred,
   defaults,
@@ -501,9 +507,14 @@ export function Chat({
     modal('')
     notice('Preset ' + (i + 1) + ' applied.')
   }
+  // Older read-only chats can have mode "edit" and rely on their saved role for the restriction.
+  const restricted = active?.profile && !['build', 'plan'].includes(active.profile)
   const [mode, permission] = useState(
-    !session.grant && (choices?.mode ?? active?.mode ?? prefs.permissions) === 'read' ? 'read' : 'edit'
+    !session.grant && (choices?.mode ?? (restricted ? 'read' : active?.mode) ?? prefs.permissions) === 'read'
+      ? 'read'
+      : 'edit'
   )
+  const [plan, setPlan] = useState(choices?.plan ?? !!(active?.plan || active?.profile === 'plan'))
   const [menu, toggle] = useState(false)
   const textarea = useRef(),
     scroll = useRef(),
@@ -519,7 +530,12 @@ export function Chat({
     favorite(list)
     localStorage.setItem('modelFavorites', JSON.stringify(list))
   }
-  const selected = modelId ? models.find((m) => m.id === modelId) : models.find((m) => !m.base)
+  const local = useLocalAgents()
+  const selected = modelId
+    ? models.find((m) => m.id === modelId)
+    : models.find((m) => !m.base) || models.find((m) => !active && m.protocol === 'chatgpt' && m.local)
+  const connections =
+    account.connected || local.rows.some((row) => row.connected) || models.some((m) => m.protocol === 'chatgpt')
   // A single pay-as-you-go key can list hundreds of models. Keep the native
   // select and its rich options stable while typing and streaming replies.
   const missing = !selected
@@ -527,16 +543,20 @@ export function Chat({
     () => [
       ...(missing ? [['', 'Choose model']] : []),
       ...options.map((m) => [m.id, m.label, <ModelIcon model={m.model} />, m.keyLabel, m]),
-      ['market', 'Get more models', <Store />],
       [
-        'chatgpt',
-        options.some((m) => m.protocol === 'chatgpt') ? 'ChatGPT account…' : 'Sign in with ChatGPT…',
-        <ModelIcon model="gpt" />,
+        'add',
+        account.needsSignIn
+          ? 'Reconnect OpenKey…'
+          : account.connected
+            ? 'Sync OpenKey models…'
+            : 'Sign in with OpenKey…',
+        <OpenKeyMark />,
       ],
-      ['add', 'Sync OpenKey models…', <RefreshCw />],
+      ...(connections ? [['connections', 'Manage connections…', <Plug />]] : []),
+      ['market', 'Get more models', <Store />],
       ['provider', 'Connect model…', <Plus />],
     ],
-    [options, missing]
+    [options, missing, connections, account.connected, account.needsSignIn]
   )
   const favoriteModel = favorites.includes(selected?.id)
   const accountModel = selected?.protocol === 'chatgpt'
@@ -544,15 +564,6 @@ export function Chat({
     ? effortLevels.filter((level) => level === 'default' || selected.efforts?.includes(level))
     : effortLevels.filter((level) => level !== 'xhigh')
   const [changing, change] = useState(false)
-  const list = useLoad(() => (project ? call('profiles', project.id) : []), [project?.id])
-  const agents = list.data || []
-  const [agent, setAgent] = useState(
-    session.grant?.profile ||
-      choices?.agent ||
-      active?.profile ||
-      (!active && defaults?.agent) ||
-      (active?.plan ? 'plan' : 'build')
-  )
   const [effort, setEffort] = useState(
     choices?.effort || active?.effort || (!active && defaults?.effort) || 'default'
   )
@@ -563,23 +574,27 @@ export function Chat({
     if (active || session.grant || draft || images.length || refs.length || tags.length) return
     if (prior?.model !== defaults?.model)
       model(models.find((m) => m.id === defaults?.model)?.id || preferred || '', false)
-    if (prior?.agent !== defaults?.agent) setAgent(defaults?.agent || 'build')
     if (prior?.effort !== defaults?.effort) setEffort(defaults?.effort || 'default')
   }, [defaults])
   useEffect(() => {
     if (selected && !allowedEfforts.includes(effort)) setEffort('default')
   }, [selected?.id, effort, selected?.efforts])
-  const currentAgent = agents.find((a) => a.id === agent)
-  const plan = agent === 'plan'
   const [shell, setShell] = useState(false)
   const prepared = useRef(null)
   function prepareOpenKey(value) {
     if (shell || !project || !selected || (value !== undefined && !/^[^/!\s]/.test(value))) return
     const now = performance.now()
     const last = prepared.current
-    if (last?.project === project.id && last.model === selected.id && now - last.time < 30000) return
-    prepared.current = { project: project.id, model: selected.id, time: now }
-    call('prepareOpenKey', project.id, selected.id).catch(() => {})
+    const composing = value !== undefined
+    if (
+      last?.project === project.id &&
+      last.model === selected.id &&
+      (!composing || last.composing) &&
+      now - last.time < 30000
+    )
+      return
+    prepared.current = { project: project.id, model: selected.id, time: now, composing }
+    call('prepareOpenKey', project.id, selected.id, composing).catch(() => {})
   }
   // Let the welcome screen paint first. Also cover paste-and-send and opening
   // a previously hidden window after the local server's idle timeout.
@@ -756,11 +771,9 @@ export function Chat({
     const action = (e) => (e.detail === 'presets' ? modal('presets') : stepMessage(e.detail))
     window.addEventListener('keydown', choose)
     window.addEventListener('chatShortcut', action)
-    window.addEventListener('refreshProfiles', list.refresh)
     return () => {
       window.removeEventListener('keydown', choose)
       window.removeEventListener('chatShortcut', action)
-      window.removeEventListener('refreshProfiles', list.refresh)
     }
   })
   function stop() {
@@ -836,14 +849,15 @@ export function Chat({
   }, [])
   const duplicate = selected?.keyLabel && options.filter((m) => m.label === selected.label).length > 1
   const grant = session.grant
-  const fullAccess = bot ? bot.full && !currentAgent?.readOnly :
-    !!grant && grant.model === selected?.id && grant.profile === agent && !currentAgent?.readOnly
-  const accessMode = fullAccess ? 'full' : currentAgent?.readOnly ? 'read' : mode
+  const fullAccess = bot
+    ? !!bot.full && !plan
+    : !!grant && grant.model === selected?.id && grant.profile === 'build' && !plan
+  const accessMode = fullAccess ? 'full' : plan ? 'read' : mode
   const accessUnavailable = !selected
     ? 'Choose a model first'
-    : !currentAgent || currentAgent.readOnly
-      ? 'Choose Build or an agent that can edit'
-      : running || session.queue?.length
+    : plan
+      ? 'Leave plan mode to enable full access'
+      : (pending && !active) || (!running && session.queue?.length)
         ? 'Finish pending replies first'
         : ''
   const [warning, showWarning] = useState(false)
@@ -856,14 +870,14 @@ export function Chat({
   }, [grant, fullAccess, threadId])
   // Full Access stays on for the next chat, model or launch once it is chosen.
   useEffect(() => {
-    if (bot || grant || !project || accessUnavailable || mode === 'read') return
+    if (bot || running || grant || !project || accessUnavailable || mode === 'read') return
     call('restoreFullAccess', {
       project: project.id,
       id: active?.id,
       model: selected.id,
-      profile: agent,
+      profile: 'build',
     }).catch(() => {})
-  }, [grant, threadId, selected?.id, agent, accessUnavailable, mode])
+  }, [grant, threadId, selected?.id, running, accessUnavailable, mode])
   async function choosePermission(nextMode) {
     if (changing || !project || nextMode === accessMode) return
     if (bot) {
@@ -897,7 +911,7 @@ export function Chat({
           project: project.id,
           id: active?.id,
           model: selected.id,
-          profile: agent,
+          profile: 'build',
         })
       ) {
         savePermissions('edit')
@@ -930,6 +944,25 @@ export function Chat({
     running && !shell && !tags.length && !refs.length && !images.length && !shareFile && !goal
   const steerOnEnter = canSteer && prefs.followUp === 'steer' && !session.queue?.length
   const directApp = !shell && !running && requestedApp(draft)
+  const message = {
+    id: active?.id,
+    project: project?.id,
+    model: selected?.id,
+    effort,
+    fast,
+    progressUpdates: updates,
+    mode,
+    plan,
+  }
+  const idle = !running && !session.compacting && !session.queue?.length && !historyLoading && !changing
+  const plain = !shell && !goal && !fullAccess && !refs.length && !images.length && !tags.length && !shareFile
+  const canStart =
+    !bot && project && selected && idle && plain && !suspended && !directApp && !appLink && (!dialog || dialog === 'compose')
+  const preemptive = usePreemptive(
+    prefs.preemptive,
+    draft,
+    canStart ? { ...message, autoCompact: !!prefs.autoCompact, compactWhen: prefs.compactWhen } : null
+  )
   useEffect(() => linkApp(null), [greetingKey])
   async function unlockModel() {
     if (!locked || unlocking) return
@@ -966,14 +999,14 @@ export function Chat({
     if (
       shell &&
       (mode === 'read' ||
-        currentAgent?.readOnly ||
+        plan ||
         refs.length ||
         images.length ||
         tags.length ||
         shareFile ||
         goal)
     )
-      return notice('Use Build with default permissions and remove attachments before running a command.')
+      return notice('Use default permissions outside plan mode and remove attachments before running a command.')
     if (delivery === 'auto' && steerOnEnter) return steer()
     textarea.current?.focus()
     historyIndex.current = -1
@@ -983,22 +1016,15 @@ export function Chat({
     const paths = shareFile && inspected ? [...new Set([...refs, inspected])] : refs
     const sent = await send(
       {
-        id: active?.id,
-        project: project.id,
+        ...message,
         text: draft.trim(),
         refs: paths,
         images,
-        model: selected?.id,
-        profile: agent,
-        effort,
-        fast,
-        progressUpdates: updates,
         accessToken: fullAccess && !bot ? grant.token : undefined,
-        autoEdit: !fullAccess && autoEdit && !shell && mode === 'edit' && !currentAgent?.readOnly,
+        autoEdit: !fullAccess && autoEdit && !shell && mode === 'edit' && !plan,
         shell,
-        mode: bot && fullAccess ? 'edit' : mode,
+        ...(bot && fullAccess && { mode: 'edit' }),
         tags,
-        plan,
         goal,
       },
       setLocked,
@@ -1022,27 +1048,27 @@ export function Chat({
     saved.set(threadId, {
       project: project.id,
       model: selected?.id || modelId,
-      agent,
+      plan,
       effort,
       fast,
       goal,
       mode: mode === 'read' ? 'read' : 'edit',
     })
-  }, [threadId, project?.id, selected?.id, modelId, agent, effort, fast, goal, mode, grant])
+  }, [threadId, project?.id, selected?.id, modelId, plan, effort, fast, goal, mode, grant])
   const available = commands({ active, plan, noFolder: project?.noFolder })
   function restore(options) {
     setDraft(options.text)
     setTags(options.tags || [])
     addImages(options.images || [])
     addRefs(project?.noFolder ? [] : options.refs || [])
-    if (options.profile) {
-      setAgent(options.profile)
+    if (options.profile || options.plan !== undefined) {
+      setPlan(options.plan ?? options.profile === 'plan')
       setEffort(options.effort || 'default')
       setShell(!project?.noFolder && !!options.shell)
     }
     if (options.model) {
       model(options.model)
-      permission(options.mode)
+      permission(options.profile && !['build', 'plan'].includes(options.profile) ? 'read' : options.mode)
       setGoal(options.goal)
     }
     textarea.current.focus()
@@ -1051,10 +1077,6 @@ export function Chat({
     if (draft || refs.length || images.length || tags.length)
       return notice('Clear your draft before reusing a prompt.')
     restore(item)
-  }
-  function cycle(step = 1) {
-    if (agents.length)
-      setAgent(agents[(agents.findIndex((a) => a.id === agent) + step + agents.length) % agents.length].id)
   }
   function addTag(tag) {
     if (!tags.some((t) => t.id === tag.id && t.kind === tag.kind)) setTags([...tags, tag])
@@ -1100,16 +1122,7 @@ export function Chat({
       chooseModel(row.id)
       return
     }
-    if (row.kind === 'agent') return setAgent(row.id)
-    if (row.kind === 'template')
-      return template({
-        row,
-        insert: (value, useAgent) => {
-          replace(value)
-          if (useAgent && agents.some((a) => a.id === row.agent)) setAgent(row.agent)
-          else if (useAgent) notice('This command’s agent is unavailable. Check the agent before sending.')
-        },
-      })
+    if (row.kind === 'template') return template({ row, insert: replace })
     if (['file', 'folder'].includes(row.kind)) return addRefs([...new Set([...refs, row.id])])
     if (row.kind === 'prompt')
       return call('prompt', row.id)
@@ -1153,8 +1166,6 @@ export function Chat({
         return command('quick')
       case 'stop':
         return stop()
-      case 'agent-back':
-        return cycle(-1)
       case 'next-message':
         return stepMessage('nextMessage')
       case 'previous-message':
@@ -1197,15 +1208,16 @@ export function Chat({
         return
       case 'web':
       case 'help':
-      case 'agent':
       case 'jump':
       case 'effort':
         return modal(row.id)
       case 'shell':
         return setShell(!shell)
       case 'build':
+        return setPlan(false)
       case 'explore':
-        return setAgent(row.id)
+        if (plan) return
+        return choosePermission('read')
       case 'stash': {
         const text = before + after
         if (!text.trim() && !refs.length && !tags.length && !images.length)
@@ -1248,7 +1260,7 @@ export function Chat({
       case 'btw':
         return selected ? modal(row.id) : addKey()
       case 'plan':
-        return setAgent(plan ? 'build' : 'plan')
+        return setPlan(!plan)
       case 'reasoning':
         showSummaries(!summaries)
         return notice(
@@ -1264,7 +1276,7 @@ export function Chat({
       case 'model':
         return modal('model')
       case 'review':
-        setAgent('review')
+        choosePermission('read')
         return replace(
           'Review my uncommitted changes for bugs and regressions. Report findings with file and line references. '
         )
@@ -1532,7 +1544,7 @@ export function Chat({
                 </button>
               )}
               {selected.needsSync ? (
-                <button className="button" type="button" onClick={() => modal('key')}>
+                <button className="button" type="button" onClick={() => addKey(account.needsSignIn)}>
                   Reconnect
                 </button>
               ) : (
@@ -1592,7 +1604,7 @@ export function Chat({
                   key={JSON.stringify([
                     project.id,
                     selected?.id,
-                    agent,
+                    plan,
                     accessMode,
                     accessUnavailable,
                     changing,
@@ -1600,7 +1612,7 @@ export function Chat({
                   permissions={permissions}
                   label="File permissions"
                   value={accessMode}
-                  disabled={!!currentAgent?.readOnly || changing}
+                  disabled={plan || changing}
                   change={choosePermission}
                   options={[
                     ['read', permissionNames.read, <Eye />],
@@ -1664,7 +1676,6 @@ export function Chat({
                 project={project.id}
                 noFolder={project.noFolder}
                 commands={available}
-                agents={agents}
                 models={shell ? [] : options}
                 chats={
                   shell
@@ -1708,7 +1719,7 @@ export function Chat({
                   </button>
                 )}
                 {plan && (
-                  <button className="modeChip" onClick={() => setAgent('build')}>
+                  <button className="modeChip" onClick={() => setPlan(false)}>
                     Plan only <X />
                   </button>
                 )}
@@ -1798,6 +1809,7 @@ export function Chat({
               onChange={(e) => {
                 historyIndex.current = -1
                 if (e.nativeEvent.inputType !== 'insertFromPaste') collapse(false)
+                preemptive.scoreEdit(e)
                 setDraft(e.target.value)
                 prepareOpenKey(e.target.value)
                 popup(trigger(e.target.value, e.target.selectionStart, shell, project.noFolder))
@@ -1844,11 +1856,6 @@ export function Chat({
                 if (!match && e.ctrlKey && e.key === 't') {
                   e.preventDefault()
                   setEffort(allowedEfforts[(allowedEfforts.indexOf(effort) + 1) % allowedEfforts.length])
-                  return
-                }
-                if (!match && e.key === 'Tab' && e.shiftKey) {
-                  e.preventDefault()
-                  cycle()
                   return
                 }
                 if (
@@ -1960,26 +1967,6 @@ export function Chat({
                       <button
                         onClick={() => {
                           toggle(false)
-                          modal('agent')
-                        }}
-                      >
-                        <Blocks />
-                        Choose agent
-                      </button>
-                      {!project.noFolder && (
-                        <button
-                          onClick={() => {
-                            toggle(false)
-                            command('acp')
-                          }}
-                        >
-                          <Terminal />
-                          External Agents
-                        </button>
-                      )}
-                      <button
-                        onClick={() => {
-                          toggle(false)
                           command('compare')
                         }}
                       >
@@ -2048,9 +2035,9 @@ export function Chat({
                 <ModelControl
                   value={selected?.id || ''}
                   choose={(v) => {
-                    if (v === 'add') return addKey()
+                    if (v === 'add') return addKey(account.needsSignIn)
                     if (v === 'market') return browse()
-                    if (v === 'chatgpt') return modal('chatgpt')
+                    if (v === 'connections') return connectModels()
                     if (v === 'provider') return command('provider')
                     model(v)
                     chooseModel(v)
@@ -2077,17 +2064,13 @@ export function Chat({
                   <Icon title="Get more models" onClick={browse}>
                     <Store />
                   </Icon>
-                  <button
-                    className="modelAdd gptOpen"
-                    aria-label="Sign in with ChatGPT"
-                    title="Sign in with ChatGPT"
-                    onClick={() => modal('chatgpt')}
-                  >
-                    <ModelIcon model="gpt" /> <span>ChatGPT</span>
-                  </button>
-                  <button className="modelAdd" onClick={addKey}>
-                    Sign in to OpenKey
-                  </button>
+                  {account.connected ? (
+                    <button className="modelAdd" onClick={connectModels}>
+                      <Plug /> Connect models
+                    </button>
+                  ) : (
+                    <OpenKeyAction account={account} onClick={addKey} />
+                  )}
                 </>
               )}
               {!shell && (active || selected) && (
@@ -2146,7 +2129,13 @@ export function Chat({
                 <button
                   className="send"
                   aria-label="Send message"
-                  title={shell || selected || directApp ? 'Send message' : 'Connect a model to send'}
+                  title={
+                    preemptive.early
+                      ? 'Send message · Model started early'
+                      : shell || selected || directApp
+                        ? 'Send message'
+                        : 'Connect a model to send'
+                  }
                   disabled={
                     !!appLink ||
                     !draft.trim() ||
@@ -2156,7 +2145,7 @@ export function Chat({
                   }
                   onClick={submit}
                 >
-                  <ArrowUp />
+                  {preemptive.early ? <Zap fill="currentColor" /> : <ArrowUp />}
                 </button>
               )}
             </div>
@@ -2191,14 +2180,6 @@ export function Chat({
                 <span>{active?.cwd || 'Local'}</span>
               </button>
             )}
-            <button
-              title="Choose agent (⇧Tab to cycle)"
-              className="agentChoice"
-              onClick={() => modal('agent')}
-            >
-              {currentAgent?.name || agent}
-              <ChevronDown />
-            </button>
             {!shell && selected && (
               <button
                 type="button"
@@ -2223,12 +2204,13 @@ export function Chat({
         <div className="connectProject">
           {!models.length && (
             <div className="row" style={{ marginBottom: 12 }}>
-              <button className="button" onClick={() => modal('chatgpt')}>
-                Sign in with ChatGPT
-              </button>
-              <button className="button" onClick={addKey}>
-                Sign in to OpenKey
-              </button>
+              {account.connected ? (
+                <button className="button" onClick={connectModels}>
+                  <Plug /> Connect models
+                </button>
+              ) : (
+                <OpenKeyAction account={account} onClick={addKey} />
+              )}
               <button className="button" onClick={browse}>
                 <Store />
                 Get more models
@@ -2253,15 +2235,6 @@ export function Chat({
           close={() => modal('')}
           go={go}
           choose={(row) => setTags([...tags.filter((t) => t.kind !== 'web'), row])}
-        />
-      )}
-      {dialog === 'agent' && (
-        <Agents
-          agents={agents}
-          current={agent}
-          select={setAgent}
-          refresh={list.refresh}
-          close={() => modal('')}
         />
       )}
       {dialog === 'jump' && (
@@ -2293,6 +2266,7 @@ export function Chat({
             autoFocus
             value={draft}
             onChange={(e) => {
+              preemptive.scoreEdit(e)
               setDraft(e.target.value)
               prepareOpenKey(e.target.value)
             }}
@@ -2323,7 +2297,7 @@ export function Chat({
         <Modal title="Allow direct edits" close={() => modal('')}>
           <p>
             Studio can apply direct file edits without another prompt for the next reply in this project.
-            Commands, external tools and other actions still need approval. Read-only agents cannot edit.
+            Commands, external tools and other actions still need approval.
           </p>
           <div className="row footer">
             <button
@@ -2337,7 +2311,7 @@ export function Chat({
             </button>
             <button
               className="button primary"
-              disabled={!!currentAgent?.readOnly || mode === 'read' || shell}
+              disabled={plan || mode === 'read' || shell}
               onClick={() => {
                 allow(true)
                 modal('')
@@ -2403,17 +2377,6 @@ export function Chat({
               </Icon>
             </div>
           ))}
-        </Modal>
-      )}
-      {dialog === 'chatgpt' && (
-        <Modal title="ChatGPT account" close={() => modal('')}>
-          <ChatGPTPanel
-            onChoose={(id) => {
-              model(id)
-              chooseModel(id)
-              modal('')
-            }}
-          />
         </Modal>
       )}
       {dialog === 'effort' && (
@@ -2529,15 +2492,24 @@ export function Chat({
                 >
                   Connect model
                 </button>
-                <button
-                  className="button primary"
-                  onClick={() => {
+                {connections && (
+                  <button
+                    className="button"
+                    onClick={() => {
+                      modal('')
+                      connectModels()
+                    }}
+                  >
+                    <Plug /> Manage connections…
+                  </button>
+                )}
+                <OpenKeyAction
+                  account={account}
+                  onClick={(reconnect) => {
                     modal('')
-                    addKey()
+                    addKey(reconnect)
                   }}
-                >
-                  Sync OpenKey models
-                </button>
+                />
               </div>
             </>
           )}

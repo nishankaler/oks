@@ -72,6 +72,7 @@ export function ModelControl({ options, value, choose, children, effort }) {
       type="button"
       className="modelRow"
       data-model={model ? key : undefined}
+      data-action={model ? undefined : key}
       aria-pressed={model ? key === value : undefined}
       onClick={() => {
         panel.current.hidePopover()

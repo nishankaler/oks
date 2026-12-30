@@ -84,7 +84,6 @@ async function compare({ library, models, queue, ask, dir }, { project, text, id
         project: target,
         text: text.trim(),
         model: choice.id,
-        profile: 'build',
         mode: isolated ? 'edit' : 'read',
         effort,
       })

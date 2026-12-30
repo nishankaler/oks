@@ -96,9 +96,12 @@ global.fetch = async (url, opts) => {
     assert.equal(body.model, 'native-test')
     assert.equal(body.reasoning_effort, 'high')
     assert.match(body.messages[0].content, /Read only/)
+    assert.doesNotMatch(body.messages[0].content, /You are (Pico|Atlas|Scout|Iris|Quill)\b/)
+    assert.doesNotMatch(opts.body, /"studio_(delegate|orchestrate|research)"/)
     return realFetch(url, opts)
   }
   assert.equal(url, 'https://openkey.site/v1/chat/completions')
+  assert.doesNotMatch(JSON.parse(opts.body).messages[0].content, /You are (Pico|Atlas|Scout|Iris|Quill)\b/)
   const message = replies.shift()
   return Response.json({
     usage: {
@@ -201,7 +204,7 @@ async function test() {
   win.setSize(530, 700)
   await wait(el('.slimTabs'))
   await screenshot('small')
-  await click('.slimTabs button:nth-child(2)')
+  await click('.slimTabs .changesTab')
   await wait(el('.inspector'))
   await click('.slimTabs button:first-child')
   win.setSize(wide, height)
@@ -380,7 +383,7 @@ async function test() {
   await selectTheme('Light')
   await childBackground('rgb(255, 255, 255)')
   await selectTheme('Dark')
-  await childBackground('rgb(41, 36, 31)')
+  await childBackground('rgb(33, 31, 29)')
   await settings.webContents.executeJavaScript("document.querySelectorAll('[role=switch]')[4].click()")
   await wait(el('.perfStats'))
   await settings.webContents.executeJavaScript("document.querySelectorAll('[role=switch]')[4].click()")
@@ -524,7 +527,7 @@ async function test() {
   await selectTheme('Light')
   await wait(terminalBackground + '==="rgb(255, 255, 255)"')
   await selectTheme('Dark')
-  await wait(terminalBackground + '==="rgb(41, 36, 31)"')
+  await wait(terminalBackground + '==="rgb(33, 31, 29)"')
   assert.ok(await run(has('studio-789')))
   console.log('Passed theme changes across preferences and a live terminal without losing its contents.')
   await screenshot('terminal')
@@ -562,11 +565,11 @@ async function test() {
   await set(original + '// via editor', '.fileEdit textarea')
   assert.equal(
     await run('getComputedStyle(' + el('.fileEdit .editSurface') + ').backgroundColor'),
-    'rgb(41, 36, 31)'
+    'rgb(33, 31, 29)'
   )
   assert.equal(
     await run('getComputedStyle(' + el('.modal:has(.fileEdit)') + ').backgroundColor'),
-    'rgb(41, 36, 31)'
+    'rgb(33, 31, 29)'
   )
   await screenshot('edit-file')
   await click('.fileEdit button.primary')
@@ -583,10 +586,11 @@ async function test() {
   await click('[title="Favorite model"]')
   await click('[title="Remove favorite"]')
   await click('.modal [title="Close"]')
-  await command('agent')
-  await wait(has('Choose an agent'))
-  await screenshot('agents')
-  await run("[...document.querySelectorAll('.modal .entry')].find(b=>b.innerText.includes('Plan')).click()")
+  assert.equal(await run(el('.agentChoice') + ' != null'), false)
+  await set('@')
+  await wait(el('.palette [role=option]'))
+  assert.doesNotMatch(await run(el('.palette') + '.innerText'), /\b(Pico|Atlas|Scout|Iris|Quill)\b/)
+  await command('plan')
   await wait(has('Plan only'))
   await set('high', 'select[aria-label="Effort"]')
   await command('provider')
@@ -723,7 +727,7 @@ async function test() {
   dialog.showMessageBoxSync = () => 1
   assert.deepEqual(errors, [])
   console.log(
-    'Passed native agents, provider streaming, effort, chat tabs, shell commands, fork and two PTYs.'
+    'Passed plain chat, planning, provider streaming, effort, chat tabs, shell commands, fork and two PTYs.'
   )
 }
 const timeout = setTimeout(() => {

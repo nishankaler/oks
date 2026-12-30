@@ -111,6 +111,15 @@ buildSync({
   minify: true,
 })
 fs.cpSync('licenses', 'build/licenses', { recursive: true })
+const attribution = 'build/licenses/preemptive-prompter'
+if (fs.existsSync('.prompter/prompter.js')) {
+  fs.mkdirSync(attribution, { recursive: true })
+  for (const file of ['LICENSE', 'NOTICE']) fs.copyFileSync('.prompter/' + file, attribution + '/' + file)
+  fs.copyFileSync('.prompter/prompter.js', 'build/prompter.js')
+} else {
+  fs.rmSync(attribution, { recursive: true, force: true })
+  fs.rmSync('build/prompter.js', { force: true })
+}
 if (process.platform === 'darwin') {
   const arch = 'darwin-' + process.arch
   const runtime = 'build/runtime'

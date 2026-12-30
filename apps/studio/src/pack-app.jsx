@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { providers } from '../main/shared/apps.cjs'
+import { links } from '../main/shared/apps.cjs'
 import { AppLink } from './app-link'
 import { ConnectorIcon } from './connector-icon'
 
@@ -10,7 +10,7 @@ export function clearPackBindings(pack) {
 
 // Imported app references are names only. Pick the real Studio connection here.
 export function PackApp({ target, pack, connections, usePlugin, connect, refresh, notice }) {
-  const provider = Object.hasOwn(providers, target.provider) ? target.provider : null
+  const provider = Object.hasOwn(links, target.provider) ? target.provider : null
   const [reviewing, review] = useState(false)
   const key = bindingKey(pack, target)
   const [id, bind] = useState(() => localStorage.getItem(key) || '')
@@ -31,7 +31,7 @@ export function PackApp({ target, pack, connections, usePlugin, connect, refresh
       <small>
         App reference ·{' '}
         {provider
-          ? 'Studio offers ' + provider + ' with a separate sign-in.'
+          ? 'Studio offers ' + provider + ' through Studio Plugins.'
           : 'Choose an equivalent connection in Studio.'}
       </small>
       {!pack.token && (

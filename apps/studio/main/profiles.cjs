@@ -3,41 +3,9 @@ const path = require('node:path')
 const { files, preview } = require('./library.cjs')
 const { redact } = require('./stream.cjs')
 
-const builtin = [
-  { id: 'build', name: 'Build', description: 'Implement and verify changes', prompt: '' },
-  {
-    id: 'plan',
-    name: 'Plan',
-    description: 'Plan before editing',
-    readOnly: true,
-    prompt:
-      'Inspect relevant files. Propose a step-by-step plan with decisions, risks and tests. Ask about unclear requirements. Do not implement.',
-  },
-  {
-    id: 'explore',
-    name: 'Explore',
-    description: 'Trace code and explain how it works',
-    readOnly: true,
-    prompt:
-      'Investigate the project with read, find, glob and grep. Cite file paths and line numbers. Answer with evidence and flag uncertainties.',
-  },
-  {
-    id: 'review',
-    name: 'Review',
-    description: 'Review changes for bugs and missing tests',
-    readOnly: true,
-    prompt:
-      'Inspect Git changes and relevant source. Prioritize concrete defects and regressions. Include file paths, line numbers, and test gaps. If none, say so.',
-  },
-  {
-    id: 'general',
-    name: 'General',
-    description: 'Research and answer a focused question',
-    readOnly: true,
-    prompt:
-      'Research the question independently, checking relevant project files. Summarize the answer and cite evidence.',
-  },
-]
+// These IDs are also used by saved chats, schedules and the command-line bridge.
+const { builtin } = require('./shared/studio-agents.cjs')
+
 async function profiles(dir, root) {
   const result = root
     ? [...builtin]
@@ -45,7 +13,7 @@ async function profiles(dir, root) {
         .filter((agent) => !['explore', 'review'].includes(agent.id))
         .map((agent) =>
           agent.id === 'build'
-            ? { ...agent, name: 'Chat', description: 'Ask questions and use selected tools' }
+            ? { ...agent, role: 'Assistant', description: 'Ask questions and use selected tools', prompt: agent.chatPrompt }
             : agent
         )
   for (const [base, folder, source] of [
@@ -79,7 +47,7 @@ function saveProfile(dir, name, prompt, access) {
   prompt = prompt.trim()
   if (
     !/^[a-z0-9][\w -]{0,39}$/i.test(name) ||
-    builtin.some((a) => a.id === name.toLowerCase()) ||
+    builtin.some((a) => a.id === name.toLowerCase() || a.name.toLowerCase() === name.toLowerCase()) ||
     !prompt ||
     prompt.length > 15000 ||
     redact(prompt) !== prompt ||

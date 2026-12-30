@@ -1,4 +1,4 @@
-import { AgentBar, AgentList } from './agents'
+import { AgentBar, AgentSection } from './agents'
 import { CrewActivity, CrewEditor, CrewList, useCrew } from './crew'
 import { useWorkspaceStyle } from './studio-settings'
 import { useEditorPalette } from './plugin-packs'
@@ -25,6 +25,7 @@ import { Launchers, LocalPreview } from './launchers'
 import { PreviewPane, usePreview } from './preview-pane'
 import { quoteMessage } from './writing.mjs'
 import { ExternalAgent } from './external-agent'
+import { LocalAgents } from './local-agents'
 import { Pairs } from './pairs'
 import {
   stored,
@@ -49,6 +50,7 @@ import {
   ArrowRight,
   Bot,
   Inbox,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Ellipsis,
@@ -81,7 +83,8 @@ import {
 } from 'lucide-react'
 import { call, Filter, GitHubIcon, Icon, Modal, Spinner, Wordmark, matches, useLoad } from './ui'
 import { GitHub, Plugins, Servers } from './catalog'
-import { KeyDialog } from './keys'
+import { KeyDialog, useAccount } from './keys'
+import { AccountConnections } from './account-connections'
 import { Chat } from './chat'
 import { Inspector } from './inspector'
 import { blank, timeline } from './timeline.mjs'
@@ -178,7 +181,7 @@ import { Extra, extraDialogs } from './extra'
 const viewId = new URLSearchParams(location.search).get('view')
 const workspaceKey = viewId ? 'workspace.' + viewId : 'workspace'
 import { StudioSetup } from './setup'
-const installation = new URLSearchParams(location.search).get('setup')
+const offerSetup = new URLSearchParams(location.search).get('setup')
 function App() {
   useEditorPalette()
   const [library, setLibrary] = useState({ projects: [], chats: [], servers: [] })
@@ -221,7 +224,7 @@ function App() {
   const back = () => setPages((path) => (path.length > 1 ? path.slice(0, -1) : path))
   const browse = () => go('Marketplace')
   const [toast, notice] = useState(''),
-    [dialog, modal] = useState(() => installation && localStorage.getItem('studio.setup') !== installation ? 'studio-setup' : ''),
+    [dialog, modal] = useState(''),
     [collapsed, fold] = useState([]),
     [adding, menu] = useState(false)
   const [dock, showDock] = useState(false),
@@ -280,9 +283,22 @@ function App() {
       scheme: style.colorScheme,
       font: style.fontFamily,
       code: style.getPropertyValue('--studio-code-font'),
+      codesize: style.getPropertyValue('--studio-code-size'),
+      scale: Number(style.zoom),
+      pointer: prefs.noPointer ? 'default' : 'pointer',
       accent: style.getPropertyValue('--studio-accent'),
     }).catch((error) => notice(error.message))
-  }, [inOpenBot, appearance.color, appearance.mode, prefs.accent, prefs.uiFont, prefs.codeFont])
+  }, [
+    inOpenBot,
+    appearance.color,
+    appearance.mode,
+    prefs.accent,
+    prefs.uiFont,
+    prefs.codeFont,
+    prefs.uiSize,
+    prefs.codeSize,
+    prefs.noPointer,
+  ])
   useEffect(() => {
     call('behavior', {
       awake: prefs.awake,
@@ -466,6 +482,20 @@ function App() {
       const id = localStorage.getItem('preferredModel')
       return /^(key|provider|chatgpt|cli)-/.test(id) ? id : ''
     })
+  const account = useAccount(keys)
+  useEffect(() => {
+    if (!account.state) return
+    // Older builds stored an installation ID here. Any value means setup was already offered.
+    const stage = localStorage.getItem('studio.setup')
+    if (stage === 'signed-in') return
+    if (account.connected) {
+      localStorage.setItem('studio.setup', 'signed-in')
+      return
+    }
+    if (!offerSetup || stage) return
+    localStorage.setItem('studio.setup', 'seen')
+    if (!account.needsSignIn) modal('studio-setup')
+  }, [account.state, account.connected, account.needsSignIn])
   useEffect(() => {
     localStorage.setItem('preferredModel', preferred)
   }, [preferred])
@@ -662,7 +692,9 @@ function App() {
     menu(false)
     try {
       const next = await call('open')
-      if (next?.current) openLibrary(next)
+      if (!next?.current) return
+      openLibrary(next)
+      return true
     } catch (e) {
       notice(e.message)
     }
@@ -1041,7 +1073,7 @@ function App() {
       if (name === 'cd' && project?.noFolder) messageId = null
       if (isProjectTool(name)) return folder ? modal(name) : notice('Open a project first.')
       if (name === 'workflows') return project ? modal(name) : notice('Open a project first.')
-      if (['acp', 'claude'].includes(name)) return project ? modal(name) : notice('Open a project first.')
+      if (['acp', 'claude', 'devin'].includes(name)) return project ? modal(name) : notice('Open a project first.')
       if (name === 'actions') return project ? modal('actions') : notice('Open a project first.')
       if (name === 'quote') {
         const next = [drafts[current], quoteMessage(messageId)].filter(Boolean).join('\n\n')
@@ -1097,7 +1129,6 @@ function App() {
         setLibrary(data)
         updateKeys(await call('keys'))
         branch.refresh()
-        window.dispatchEvent(new Event('refreshProfiles'))
         if (active && !session.busy)
           dispatch({
             method: 'history',
@@ -1270,6 +1301,17 @@ function App() {
     }
   }
   const addKey = (changeAccount) => modal(changeAccount === true ? 'switch-account' : 'key')
+  function selectAccountModel(key) {
+    chooseModel(key)
+    setMarketChoice(key)
+    go('Chat')
+    modal('')
+    bump((n) => n + 1)
+  }
+  function openAccount() {
+    setSection('account')
+    go('Settings')
+  }
   const selectChat = (chat) => switchTo(chat.project, chat)
   const isChat = page === 'Chat'
   const panelOpen = folder && panel && isChat
@@ -1281,13 +1323,35 @@ function App() {
         Number(!!active?.comparison && a.comparison?.batch === active.comparison.batch)
     )
   const beside = besideId && besideChoices.find((c) => c.id === besideId)
-  const chatOnly = live.compact && (live.chatOnly || session.requests.length > 0)
+  const chatOnly = live.chatOnly || (live.compact && session.requests.length > 0)
+  const browserVisible = !!live.page && !panelOpen && !beside && !chatOnly
+  const slim = small || live.compact
+  const chooseSite = !live.page || (live.compact && browserVisible)
+  function toggleBrowser() {
+    if (chooseSite) return runCommand('preview', live.page?.url)
+    toggle(false)
+    setBeside(null)
+    if (slim) showDock(false)
+    live.showChat(browserVisible)
+  }
+  const browserTab = (
+    <button
+      className="browserTab"
+      title={chooseSite ? 'Website previews' : browserVisible ? 'Hide side browser' : 'Show side browser'}
+      aria-pressed={browserVisible}
+      aria-controls={live.page ? 'side-browser' : undefined}
+      disabled={slim && !!session.requests.length}
+      onClick={toggleBrowser}
+    >
+      <Globe />
+      Browser
+    </button>
+  )
   function alongside(chat) {
     if (!chat) return notice('Open another chat first.')
     toggle(false)
     setBeside(chat.id)
   }
-  const agentsHome = inOpenBot && (!openBot.nav.selected || openBot.nav.page)
   const visibleSide = !localSidebar && (small ? drawer : sidebar)
   const toggleSide = () => (small ? pull(!drawer) : show(!sidebar))
   useEffect(() => {
@@ -1299,7 +1363,12 @@ function App() {
       <PanelLeft />
     </Icon>
   )
-  return (
+  async function askLocalAgent(id) {
+    if (!folder && !(await open())) return
+    go('Chat')
+    modal(id)
+  }
+  const workspace = (
     <div
       className={'shell' + (prefs.motion ? '' : ' still')}
       data-text={prefs.text}
@@ -1309,15 +1378,10 @@ function App() {
       {inSettings && !inOpenBot && (
         <Settings
           {...{ section, setSection, back, go, modal, browse, notice }}
-          {...{ library, project, org, forget, open, keys, addKey }}
+          {...{ library, project, org, forget, open, keys, addKey, account }}
           {...{ appearance, prefs, setPrefs, shell, chooseShell }}
           updateKeys={saveKeys}
-          useAccountModel={(key) => {
-            chooseModel(key)
-            setMarketChoice(key)
-            go('Chat')
-            bump((n) => n + 1)
-          }}
+          useAccountModel={selectAccountModel}
           blocked={!!(dialog || org.dialog)}
         />
       )}
@@ -1327,7 +1391,7 @@ function App() {
       {(!inSettings || inOpenBot) && visibleSide && (
         <aside
           onClickCapture={(event) => {
-            if (!inOpenBot || event.target.closest('.traffic, .openBotLink, .agentList, .sideResize, .agentControl')) return
+            if (!inOpenBot || event.target.closest('.traffic, .agentSection, .sideResize, .agentControl')) return
             if (event.target.closest('button, a')) call('openBot', 'close')
           }}
           className="side"
@@ -1381,15 +1445,6 @@ function App() {
               <Inbox />
               Inbox{inbox.length ? <kbd>{inbox.length}</kbd> : null}
             </button>
-            <button
-              className={'openBotLink' + (agentsHome ? ' chosen' : '')}
-              aria-current={agentsHome ? 'page' : undefined}
-              title={openBot?.nav.page ? 'Back to agents' : inOpenBot ? 'Back to chat' : 'Open Agents'}
-              onClick={() => openBot?.nav.page ? agentAction('home') : runCommand('agents')}
-            >
-              <Bot />
-              Classic Agents<kbd>⌥⌘O</kbd>
-            </button>
             {remote.running && (
               <button onClick={() => modal('companion')}>
                 <Smartphone />
@@ -1421,7 +1476,6 @@ function App() {
               Marketplace
             </button>
           </nav>
-          {openBot && <AgentList nav={openBot.nav} go={agentAction} />}
           {!openBot && (
             <CrewList
               {...{ sessions, unread }}
@@ -1433,6 +1487,7 @@ function App() {
               watch={() => watchAgents(true)}
             />
           )}
+          <AgentSection active={openBot?.nav} go={agentAction} open={() => runCommand('agents')} />
           <div className="relative row sideTitle">
             <span className="grow">Projects</span>
             <Icon title="Add project" onClick={() => menu(!adding)}>
@@ -1507,6 +1562,10 @@ function App() {
         <section className="openBotWorkspace" aria-label="Agents">
           <AgentBar
             workspace={openBot}
+            plugins={async () => {
+              await call('openBot', 'close')
+              go('Plugins')
+            }}
             go={agentAction}
             back={() => runCommand('agents')}
             sidebar={!visibleSide && !localSidebar && sideButton}
@@ -1514,8 +1573,7 @@ function App() {
             appearance={appearance}
             connect={async () => {
               await call('openBot', 'close')
-              setSection('account')
-              go('Settings')
+              openAccount()
             }}
           />
           <div className="openBotSurface" ref={openBotSurface}>
@@ -1589,6 +1647,16 @@ function App() {
               <Command />
             </Icon>
           )}
+          {isChat && project && !slim && (
+            <div className="browserTabs row">
+              {browserTab}
+              {live.page && (
+                <Icon title="Website previews" onClick={() => runCommand('preview', live.page.url)}>
+                  <ChevronDown />
+                </Icon>
+              )}
+            </div>
+          )}
           {isChat && folder && (
             <>
               <Icon title="Source Control" onClick={() => modal('git')}>
@@ -1597,15 +1665,6 @@ function App() {
               <Icon title="Build and run project" onClick={() => runCommand('actions')}>
                 <Play />
               </Icon>
-              {!small && (
-                <Icon
-                  title="Website previews"
-                  active={!!live.page && !panelOpen && !beside}
-                  onClick={() => runCommand('preview')}
-                >
-                  <Globe />
-                </Icon>
-              )}
               <Icon title="Terminal (⌃`)" active={dock} onClick={() => launch.current()}>
                 <SquareTerminal />
               </Icon>
@@ -1623,10 +1682,10 @@ function App() {
             </>
           )}
         </header>
-        {isChat && (small || live.compact) && (
+        {isChat && slim && (
           <div className="row slimTabs">
             <button
-              className={!panelOpen && (!live.compact || chatOnly) ? 'chosen' : ''}
+              className={!panelOpen && !browserVisible ? 'chosen' : ''}
               onClick={() => {
                 live.showChat(true)
                 toggle(false)
@@ -1635,23 +1694,10 @@ function App() {
             >
               Chat
             </button>
-            {live.compact && (
-              <button
-                className={!panelOpen && !chatOnly ? 'chosen' : ''}
-                disabled={!!session.requests.length}
-                onClick={() => {
-                  toggle(false)
-                  setBeside(null)
-                  showDock(false)
-                  live.showChat(false)
-                }}
-              >
-                Preview
-              </button>
-            )}
+            {project && browserTab}
             {folder && (
               <button
-                className={panel ? 'chosen' : ''}
+                className={'changesTab' + (panel ? ' chosen' : '')}
                 onClick={() => {
                   setPanelMode('Changes')
                   toggle(true)
@@ -1745,6 +1791,8 @@ function App() {
               addRefs={addRefs}
               focus={focus}
               addKey={addKey}
+              account={account}
+              connectModels={openAccount}
               browse={browse}
               defaults={org.data.projects?.[project?.id]}
               preferred={preferred}
@@ -1845,15 +1893,11 @@ function App() {
           )}
           {page === 'Marketplace' && (
             <ModelMarketplace
+              account={account}
               keys={keys}
               addKey={addKey}
               notice={notice}
-              useModel={(key) => {
-                chooseModel(key)
-                setMarketChoice(key)
-                go('Chat')
-                bump((n) => n + 1)
-              }}
+              useModel={selectAccountModel}
             />
           )}
           {page === 'MCP servers' && <Servers notice={notice} />}
@@ -1990,7 +2034,7 @@ function App() {
           }}
         />
       )}
-      {['acp', 'claude'].includes(dialog) && project && (
+      {['acp', 'claude', 'devin'].includes(dialog) && project && (
         <ExternalAgent
           initial={dialog}
           {...{ project, active }}
@@ -2349,19 +2393,20 @@ function App() {
           open={(key) => runCommand('child', key)}
         />
       )}
-      {(dialog === 'studio-setup' || dialog === 'setup-controls') && (
-        <StudioSetup start={dialog === 'setup-controls' ? 1 : 0}
+      {dialog === 'studio-setup' && (
+        <StudioSetup
           notice={notice}
-          saved={keys.length > 0}
-          choose={key => { chooseModel(key); setMarketChoice(key) }}
-          finish={action => {
-            if (action === 'key') {
-              modal('setup-key')
-            } else {
-              if (installation) localStorage.setItem('studio.setup', installation)
-              modal('')
-              if (action === 'done') go('Chat')
-            }
+          account={account}
+          keys={keys}
+          updateKeys={saveKeys}
+          choose={(key) => {
+            chooseModel(key)
+            setMarketChoice(key)
+          }}
+          finish={(action) => {
+            if (action === 'key') return modal('setup-key')
+            modal('')
+            if (action === 'done') go('Chat')
           }}
         />
       )}
@@ -2381,9 +2426,11 @@ function App() {
       )}
       {(dialog === 'key' || dialog === 'switch-account' || dialog === 'setup-key') && (
         <KeyDialog
+          account={account}
+          returnToAccount={dialog === 'setup-key' || (dialog === 'key' && inSettings && section === 'account')}
           switchAccount={dialog === 'switch-account'}
           browse={page === 'Marketplace' ? undefined : browse}
-          close={() => modal(dialog === 'setup-key' ? 'setup-controls' : '')}
+          close={(signedIn) => modal(dialog === 'setup-key' && signedIn ? 'studio-setup' : '')}
           done={(next) => {
             saveKeys(next)
             const key = next.some((k) => !k.base && k.id === preferred)
@@ -2392,7 +2439,11 @@ function App() {
             chooseModel(key)
             window.dispatchEvent(new CustomEvent('chooseModel', { detail: key }))
           }}
-        />
+        >
+          {account.connected && (
+            <AccountConnections firstTime keys={keys} updateKeys={saveKeys} onChoose={selectAccountModel} />
+          )}
+        </KeyDialog>
       )}
       {dialog?.id && (
         <Modal title="Chat options" close={() => modal('')}>
@@ -2506,6 +2557,11 @@ function App() {
         </div>
       )}
     </div>
+  )
+  return (
+    <LocalAgents open={askLocalAgent} hasFolder={!!folder}>
+      {workspace}
+    </LocalAgents>
   )
 }
 function PreferenceWindow() {

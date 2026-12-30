@@ -341,7 +341,7 @@ async function run() {
   walletCents = 6425
   await evaluate("window.dispatchEvent(new Event('focus'))")
   await wait('document.body.innerText.includes("$64.25")')
-  await click('.accountProfile + .accountHeading .button')
+  await click('.accountHeading .button')
   await wait('document.querySelectorAll(".mk-market tbody tr").length===5')
   await checkSummaries()
   await shot('Marketplace')
@@ -521,7 +521,7 @@ async function run() {
   walletCents = 0
   await evaluate("window.dispatchEvent(new Event('focus'))")
   await wait('document.body.innerText.includes("$0.00")')
-  await click('.accountProfile + .accountHeading .button')
+  await click('.accountHeading .button')
   await click('[aria-label="Buy DeepSeek R1"]')
   await wait('document.querySelector(".walletPurchase")?.innerText.includes("Top up on web")')
   assert.equal(await evaluate('!!document.querySelector("#walletAmount")'), false)
@@ -530,9 +530,10 @@ async function run() {
   await click('[title="Back"]')
   await wait('!!document.querySelector(".accountProfile")')
   await click('[title="Sign out"]')
-  await wait('document.body.innerText.includes("Sign in to view your balance")')
+  await wait('document.querySelector(".syncRow .openKeySignIn")?.innerText.includes("Sign in with OpenKey")')
+  assert.equal(await evaluate('!!document.querySelector(".accountProfile, .accountConnections")'), false)
   assert.doesNotMatch(await evaluate('document.body.innerText'), /Lite membership|\$64\.25/)
-  await click('.accountProfile + .accountHeading .button')
+  await click('.accountHeading .button')
   await wait('document.querySelectorAll(".mk-market tbody tr").length===5')
   assert.equal(await evaluate('document.querySelectorAll(".mk-actions [aria-label^=Use]").length'), 0)
   assert.ok(

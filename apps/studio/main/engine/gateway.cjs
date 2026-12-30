@@ -66,12 +66,33 @@ async function forward(run, body, res) {
     }
   }
   if (protocol === 'chatgpt') return accountReply(run, body, res, signal)
+  if (run.textControls && run.speculation) throw Error('Controls require Send.')
   if (run.textControls) return controlReply(run, body, res, signal)
   if (pair.base ? /(?:openkey_p1|ok_live_p1)\./.test(pair.key) : !keyPattern.test(pair.key))
     throw Error('Reconnect the selected model in Settings.')
   const target = (pair.base ? endpoint(pair.base) : base) + route(protocol, pair.model, true)
+  if (run.speculation) {
+    run.speculation.start(run, body, (signal) => request(pair, protocol, target, body, signal))
+    return res.writeHead(400).end()
+  }
   const controller = new AbortController()
   res.once('close', () => controller.abort())
+  const early = run.step === 1 && run.candidate?.take(run, body)
+  const response = await (early ||
+    request(pair, protocol, target, body, AbortSignal.any([signal, controller.signal])))
+  const stream = await asStream(protocol, response)
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
+  res.flushHeaders()
+  const source =
+    protocol === 'chat'
+      ? chatStream(stream.body, run, generation)
+      : protocol === 'responses'
+        ? responseSummaries(stream.body, run)
+        : Readable.fromWeb(stream.body)
+  await pipeline(source, res, { signal })
+}
+
+async function request(pair, protocol, target, body, signal) {
   const send = pair.base ? fetch : apiFetch
   const response = await send(target, {
     method: 'POST',
@@ -79,7 +100,7 @@ async function forward(run, body, res) {
     body: JSON.stringify(body),
     redirect: 'error',
     cache: 'no-store',
-    signal: AbortSignal.any([signal, controller.signal, AbortSignal.timeout(180000)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(180000)]),
   }).catch((error) => {
     if (!pair.base && error.status === 413) throw error
     throw Error('Could not reach the selected model. Check your connection.')
@@ -91,16 +112,7 @@ async function forward(run, body, res) {
       'The model provider returned HTTP ' + response.status + '. Check your model and connection.'
     )
   }
-  const stream = await asStream(protocol, response)
-  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
-  res.flushHeaders()
-  const source =
-    protocol === 'chat'
-      ? chatStream(stream.body, run, generation)
-      : protocol === 'responses'
-        ? responseSummaries(stream.body, run)
-        : Readable.fromWeb(stream.body)
-  await pipeline(source, res, { signal })
+  return response
 }
 
 async function read(req) {
@@ -129,6 +141,7 @@ async function gateway(active) {
       if (model) return await forward(run, body, res)
       res.setHeader('content-type', 'application/json')
       if (req.url === '/context') return res.end(JSON.stringify(run.context()))
+      if (run.speculation) return res.writeHead(403).end()
       if (req.url === '/tool') {
         const result = await run.execute(body.name, body.input, body.messageID)
         return res.end(JSON.stringify(result))
@@ -148,7 +161,11 @@ async function gateway(active) {
         res.writeHead(400, { 'content-type': 'application/json' })
         res.end(JSON.stringify({ error: { message: 'The Studio model request failed.' } }))
       } else {
-        if (error.message === 'Action declined.') run?.finish.reject(error)
+        if (run && error.message === 'Action declined.') {
+          // Block another billed step while OpenCode processes the interrupt.
+          run.failure = error.message
+          run.finish.reject(error)
+        }
         res.end(JSON.stringify({ error: redact(error.message).slice(0, 500) }))
       }
     }

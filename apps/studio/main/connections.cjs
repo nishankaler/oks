@@ -165,6 +165,17 @@ class Connections {
       }
       if (!saved && this.rows.some((r) => r.name.toLowerCase() === row.name.toLowerCase()))
         throw Error('Rename the existing connection in Plugins first.')
+      // A saved client may have lost its provider session since the last tool call.
+      const current = this.active.get(row.id)
+      if (current && !native && !browserApps[name]) {
+        await this.refreshTools(row, current).catch(async () => {
+          signal.throwIfAborted()
+          if (this.active.get(row.id) !== current) return
+          this.active.delete(row.id)
+          await current.client.close().catch(() => {})
+          this.changed?.()
+        })
+      }
       if (native || !this.active.has(row.id)) {
         try {
           await this.open(row, true, signal, name)
@@ -328,7 +339,11 @@ class Connections {
         if (interactive && !bearer && !anonymous && !setup) callback = await receiver()
         signal.throwIfAborted()
         if (callback) {
-          if (session.redirect !== callback.url && !session.tokens) delete session.client
+          // A dynamic registration is bound to the original loopback port.
+          // Keep it for refresh only, then register the new callback on reauthorization.
+          if (session.client) session.clientRedirect ??= session.redirect
+          if (session.clientRedirect !== callback.url && !session.tokens?.refresh_token)
+            delete session.client
           session.redirect = callback.url
         }
         const authProvider = {
@@ -344,6 +359,7 @@ class Connections {
           clientInformation: () => session.client,
           saveClientInformation: (value) => {
             session.client = value
+            session.clientRedirect = session.redirect
             persist()
           },
           tokens: () => session.tokens,
@@ -357,7 +373,10 @@ class Connections {
           codeVerifier: () => verifier,
           invalidateCredentials: (scope) => {
             if (['all', 'client'].includes(scope)) delete session.client
-            if (['all', 'tokens'].includes(scope)) delete session.tokens
+            if (['all', 'tokens'].includes(scope)) {
+              delete session.tokens
+              if (callback && session.clientRedirect !== callback.url) delete session.client
+            }
             persist()
           },
           redirectToAuthorization: async (url) => {
@@ -449,7 +468,12 @@ class Connections {
       // Expired sessions must be initialized again. Never replay a tool call
       // that may already have changed data at the provider.
       client.onerror = (error) => {
-        if (transport.sessionId && error.code === 404 && error instanceof this.sdk.StreamableHTTPError) {
+        if (
+          error.name === 'UnauthorizedError' ||
+          error.message === 'Reconnect through the provider.' ||
+          (error instanceof this.sdk.StreamableHTTPError &&
+            (error.code === 401 || error.code === 403 || (transport.sessionId && error.code === 404)))
+        ) {
           client.onclose()
           client.close().catch(() => {})
         }
@@ -465,6 +489,10 @@ class Connections {
       if (['Sign-in cancelled.', 'Sign-in stopped.', 'Sign-in timed out.'].includes(err.message)) throw err
       if (anonymous)
         throw Error('Could not reach ' + row.app + '. Try again later or check your connection.')
+      if (provider === 'Mobbin')
+        throw Error(
+          'Mobbin could not connect. Sign in to Mobbin in Safari, approve Studio access, then retry from Plugins.'
+        )
       if (provider)
         throw Error(
           provider +

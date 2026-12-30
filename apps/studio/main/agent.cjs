@@ -34,6 +34,16 @@ const chatTools = new Set([
   'generate',
   'mediaModels',
 ])
+const researchTools = new Set(['delegate', 'orchestrate', 'research'])
+
+// Preserve the IDs used by existing transcripts and grants without attaching a named role to chat.
+const chatMode = { id: 'build', name: 'Chat', prompt: '' }
+const planMode = {
+  id: 'plan',
+  name: 'Plan',
+  readOnly: true,
+  prompt: 'Propose a plan and leave implementation for later.',
+}
 const limit = 16000
 const { redact: redacted } = require('./stream.cjs')
 const { hasStudioAction, messagePosition } = require('./shared/studio-reply.mjs')
@@ -103,6 +113,22 @@ async function edit(root, op, approve, signal, record) {
 const { graphemePrefix } = require('./shared/graphemes.mjs')
 // Set while an agent with Full Access runs an action, so confirmations outside the chat are skipped too.
 const unattended = new (require('node:async_hooks').AsyncLocalStorage)()
+const { compactAt, modelSpecs } = require('./shared/model-specs.cjs')
+
+function shouldCompact(agent, options, chat, history) {
+  if (!options.id || !options.autoCompact || options.shell || chat.memoryOff) return false
+  const start = Math.max(chat.compactedThrough || 0, history.findLastIndex((turn) => turn.brief) + 1)
+  const turns = history.slice(start)
+  if (options.compactWhen !== 'context') return turns.length >= 8
+  if (turns.length < 3) return false
+  const usage = turns.findLast((turn) => !turn.local)?.context
+  if (!usage || usage.model !== options.model) return false
+  // A saved request may predate the locally synced window size shown by the meter.
+  const size =
+    usage.size || modelSpecs(agent.vault.list().find((model) => model.id === options.model)).context
+  return !!size && usage.used / size >= compactAt / 100
+}
+
 class Agent {
   constructor(dir, library, vault, emit, tools) {
     this.dir = path.join(dir, 'sessions')
@@ -128,21 +154,30 @@ class Agent {
     this.emit({ method: 'access', params: { threadId, grant } })
   }
   async enableFullAccess({ project, id, model, profile }, confirm) {
+    const reply = this.active.get(id)
     const { root, noFolder } = this.library.project(project)
     const selected = this.vault.list().find((m) => m.id === model)
-    const agent = (await profiles(this.home, noFolder ? null : root)).find((p) => p.id === profile)
-    if (!selected || !agent || agent.readOnly) throw Error('Choose a model and an agent that can edit.')
+    const agent =
+      profile === chatMode.id
+        ? chatMode
+        : (await profiles(this.home, noFolder ? null : root)).find((p) => p.id === profile)
+    if (!selected || !agent || agent.readOnly) throw Error('Choose a model and a mode that can edit.')
     const check = () => {
       if (!!this.library.project(project).noFolder !== !!noFolder)
         throw Error('Project changed during review.')
-      if (id && (this.library.chat(id).project !== project || this.active.has(id) || this.consults.has(id)))
-        throw Error('Choose an idle chat in this project.')
+      if (!id) return
+      const chat = this.library.chat(id)
+      if (chat.project !== project || this.active.get(id) !== reply || this.consults.has(id))
+        throw Error('The conversation changed. Choose Full Access again.')
+      if (reply && (!this.steering.get(id)?.upgrade || reply.signal.aborted || chat.model !== model || chat.profile !== profile))
+        throw Error('Use the same model and editing mode as the current reply.')
     }
     check()
     if (!(await confirm(selected, agent))) return false
     check()
     // A new draft is keyed by project until its first send creates a chat ID.
     this.setGrant(id || project, { project, model, profile, noFolder: !!noFolder, token: randomUUID() })
+    if (reply) this.steering.get(id).upgrade()
     return true
   }
   // Leaving Full Access applies to every chat that is not already working.
@@ -307,11 +342,12 @@ class Agent {
     if (!fn) throw Error('The request has ended.')
     fn(allow)
   }
-  interact(threadId, params, signal) {
+  interact(threadId, params, signal, review) {
     if (signal.aborted) return Promise.resolve(false)
     const id = 'ask-' + randomUUID()
     return new Promise((resolve) => {
       const end = (value) => {
+        if (review) delete review.accept
         this.requests.delete(id)
         signal.removeEventListener('abort', cancel)
         this.emit({ method: 'approval/resolved', params: { threadId, requestId: id } })
@@ -319,6 +355,7 @@ class Agent {
       }
       const cancel = () => end(false)
       signal.addEventListener('abort', cancel, { once: true })
+      if (review) review.accept = () => end(true)
       this.requests.set(id, end)
       this.emit({
         id,
@@ -399,17 +436,44 @@ class Agent {
         this.emit({ method: 'studio/compaction', params: { threadId: id, running: false, saved } })
     }
   }
-  async send(
-    {
+  async preview(options, speculation) {
+    const { id, text, model, project, mode, plan, effort, fast, progressUpdates } = options
+    const { root } = this.library.project(project)
+    // An agent's reply also depends on its notes, plugins and access, so it never starts early.
+    if (this.crew?.of(project)) return
+    const current = id
+      ? this.library.chat(id)
+      : { id: randomUUID(), project, memoryOff: !!this.defaultMemoryOff }
+    if (current.project !== project || current.archived || this.active.has(id) || this.consults.has(id)) return
+    if (!['read', 'edit'].includes(mode) || !['default', 'low', 'medium', 'high', 'xhigh'].includes(effort)) return
+    const folder = current.cwd ? await cwd(root, current.cwd) : root
+    const turns = id ? this.history(id) : []
+    if (shouldCompact(this, options, current, turns)) return
+    await this.loop({
+      speculation,
+      chat: { ...current, model, mode, plan, effort, fast },
+      root: folder,
+      access: this.vault.read(model),
+      profile: plan ? planMode : chatMode,
+      turns,
+      text,
+      progressUpdates,
+      tags: [],
+      images: [],
+      refs: [],
+      signal: speculation.controller.signal,
+    })
+  }
+  async send(options, scheduledName, candidate, unattendedEdits = false) {
+    const {
       project,
       id,
       text,
       model,
       mode,
       accessToken,
-      tags = [],
       plan = false,
-      profile: profileId = plan ? 'plan' : 'build',
+      profile: profileId,
       effort = 'default',
       goal = false,
       fast = false,
@@ -417,12 +481,9 @@ class Agent {
       autoEdit = false,
       shell = false,
       refs = [],
-      images = [],
       limited = false,
-    },
-    scheduledName,
-    unattendedEdits = false
-  ) {
+    } = options
+    let { tags = [] } = options
     const { root, noFolder } = this.library.project(project)
     const bot = this.crew?.of(project)
     if (bot && Array.isArray(tags) && !shell) {
@@ -456,8 +517,12 @@ class Agent {
     if (!['default', 'low', 'medium', 'high', 'xhigh'].includes(effort))
       throw Error('Choose a supported effort.')
     const profile =
-      builtin.find((p) => p.id === profileId) ||
-      (await profiles(this.home, noFolder ? null : root)).find((p) => p.id === profileId)
+      profileId === undefined
+        ? plan
+          ? planMode
+          : chatMode
+        : builtin.find((p) => p.id === profileId) ||
+          (await profiles(this.home, noFolder ? null : root)).find((p) => p.id === profileId)
     if (!profile) throw Error('Agent unavailable. Choose an agent again.')
     if (this.active.has(id) || this.consults.has(id)) throw Error('Wait for the current reply.')
     const chat = id
@@ -477,8 +542,7 @@ class Agent {
       refs.some((f) => typeof f !== 'string' || f.length > 2048)
     )
       throw Error('Check attached files.')
-    images = validateImages(images)
-    refs = refs.map(redacted)
+    const images = validateImages(options.images)
     const access = shell ? undefined : this.vault.read(model)
     if (shell) {
       if (
@@ -490,7 +554,7 @@ class Agent {
         goal ||
         text.includes('\0')
       )
-        throw Error('Use Build with default permissions for local commands.')
+        throw Error('Use default permissions outside plan mode for local commands.')
       if (redacted(text) !== text) throw Error('Keep credentials out of shell commands.')
     } else {
       if (effort === 'xhigh' && access?.protocol !== 'chatgpt') throw Error('Choose a supported effort.')
@@ -517,8 +581,15 @@ class Agent {
         scheduledName)
     )
       throw Error('Full access is unavailable. Enable it again for this chat and model.')
-    if (id && chat.research) delete chat.research
     const turns = id ? this.history(id) : []
+    if (shouldCompact(this, options, chat, turns)) {
+      candidate?.cancel()
+      await this.consult(id, model, 'compact')
+      // A summary rewrites history. Revalidate the chat and permissions
+      // after that asynchronous change, without compacting twice.
+      return this.send({ ...options, autoCompact: false }, scheduledName, undefined, unattendedEdits)
+    }
+    if (id && chat.research) delete chat.research
     if (chat.compactedThrough > turns.length) chat.compactedThrough = turns.length
     if (goal) chat.goal = { objective: redacted(text.trim()), status: 'active' }
     Object.assign(chat, {
@@ -541,6 +612,7 @@ class Agent {
     const controller = new AbortController()
     this.active.set(chat.id, controller)
     this.loop({
+      candidate,
       chat,
       access,
       root: folder,
@@ -551,8 +623,9 @@ class Agent {
       text: redacted(text),
       tags,
       images,
-      refs,
+      refs: refs.map(redacted),
       profile,
+      allowDelegation: profileId !== undefined || !!bot,
       shell,
       child: !!scheduledName,
       unattendedEdits,
@@ -568,6 +641,8 @@ class Agent {
     return chat
   }
   async loop({
+    speculation,
+    candidate,
     chat,
     access,
     root,
@@ -577,6 +652,7 @@ class Agent {
     images,
     refs,
     profile,
+    allowDelegation = false,
     shell = false,
     child = false,
     progressUpdates = true,
@@ -602,7 +678,9 @@ class Agent {
       project: chat.project,
       local: !!shell,
     }
-    const emit = (method, params) => this.emit({ method, params: { threadId, turnId: turn.id, ...params } })
+    const emit = (method, params) => {
+      if (!speculation) this.emit({ method, params: { threadId, turnId: turn.id, ...params } })
+    }
     const append = (item) => {
       if (item.started && item.duration === undefined) item.duration = Date.now() - item.started
       turn.items.splice(messagePosition(turn.items, item), 0, item)
@@ -626,6 +704,8 @@ class Agent {
       }
       return recent.reverse()
     }
+    let mode =
+      profile.readOnly || (child && !unattendedEdits) ? 'read' : fullAccess ? 'full' : chat.mode
     let allowEdits = unattendedEdits || (autoEdit && !child)
     const review = async (command, local = false, patch = false, always = false, app) => {
       signal.throwIfAborted()
@@ -645,7 +725,8 @@ class Agent {
               ? 'Review the changes. You can approve this edit or all direct file edits for this reply.'
               : 'Review this action. Commands run as your macOS user. Results go to the selected model.',
         },
-        signal
+        signal,
+        always ? undefined : steering
       )
       signal.throwIfAborted()
       if (app && ['app', 'always'].includes(answer)) return answer
@@ -658,7 +739,14 @@ class Agent {
     const approve = (...args) => (approvals = approvals.then(() => review(...args)))
     const approveEdit = (command) => approve(command, false, true)
     const steering = { pending: [], append, generation: 0 }
-    if (!shell) this.steering.set(threadId, steering)
+    if (!child && !profile.readOnly && !chat.plan)
+      steering.upgrade = () => {
+        fullAccess = true
+        mode = 'full'
+        // Only release ordinary tool reviews. Questions and account links still need input.
+        steering.accept?.()
+      }
+    if (!shell && !speculation) this.steering.set(threadId, steering)
     emit('turn/started', { turn })
     append({ id: randomUUID(), type: 'userMessage', content: [{ type: 'text', text }], images, refs })
     try {
@@ -695,8 +783,6 @@ class Agent {
       if (chat.fast && pair.base && !['chat', 'responses'].includes(pair.protocol || 'chat'))
         throw Error('Select a compatible priority model.')
       signal.throwIfAborted()
-      const mode =
-        profile.readOnly || (child && !unattendedEdits) ? 'read' : fullAccess ? 'full' : chat.mode
       const textOnly = /^text only:\s/i.test(text)
       const writing =
         /^(?:(?:please|can you|could you)\s+)*(?:write|rewrite|draft|compose|rephrase|translate|summarize)\b/i.test(
@@ -713,6 +799,7 @@ class Agent {
         ) &&
         (noFolder || selected !== tags || !!pair.specs?.options) &&
         !pair.specs?.options?.some((key) => ['tools', 'function_calling', 'tool_choice'].includes(key))
+      if (speculation && selected.length) return
       tags = selected
       if (fullAccess && !cloudOnly && !textOnly) {
         tags = [...builtinControls, ...tags.filter((t) => t.kind !== 'builtin')]
@@ -768,13 +855,7 @@ class Agent {
         bot && !child ? this.crew.guidance(bot, silent) : '',
         this.instructions ? 'Personal instructions from the user:\n' + this.instructions : '',
         noFolder ? 'This chat has no project folder. Do not inspect files or run shell commands.' : '',
-        profile.source
-          ? ''
-          : noFolder
-            ? profile.id === 'plan'
-              ? 'Propose a step-by-step plan and flag missing information.'
-              : ''
-            : profile.prompt,
+        profile.source ? '' : noFolder && profile.chatPrompt ? profile.chatPrompt : profile.prompt,
         // Keep the instruction prefix stable across requests on the same day.
         'Local date ' +
           new Date().toDateString() +
@@ -1278,6 +1359,8 @@ class Agent {
         return { result, answerImages, screenshot: item.status === 'completed' && screenshot }
       }
       await this.engine.run({
+        speculation,
+        candidate,
         textOnly,
         writing: writing && !refs.length && !images.length && !tags.length && !child,
         callLimit,
@@ -1305,7 +1388,11 @@ class Agent {
         selected: offered().length > 0,
         last: previous.at(-1)?.id,
         tools: () =>
-          nativeTools.agentTools(mode, child, offered()).filter((t) => !noFolder || chatTools.has(t.name)),
+          nativeTools
+            .agentTools(mode, child, offered())
+            .filter((tool) =>
+              noFolder ? chatTools.has(tool.name) : allowDelegation || !researchTools.has(tool.name)
+            ),
         execute: async (name, input, tools, messageID) => {
           const outcome = await unattended.run(silent, () =>
             execute({ ...input, studio: name }, { name, input }, tools, messageID)
@@ -1325,15 +1412,18 @@ class Agent {
       turn.status = signal.aborted ? 'interrupted' : 'failed'
       if (!signal.aborted) turn.error = { message: e.message }
     } finally {
-      this.tools?.controlStop?.end(signal)
-      if (fullAccess) this.tools?.browsers?.close(signal, turn.status === 'completed')
-      this.steering.delete(threadId)
-      turn.finished = Date.now()
-      turns.push(turn)
-      try {
-        this.saveHistory(threadId, turns)
-      } finally {
-        emit('turn/completed', { turn })
+      candidate?.cancel()
+      if (!speculation) {
+        this.tools?.controlStop?.end(signal)
+        if (fullAccess) this.tools?.browsers?.close(signal, turn.status === 'completed')
+        this.steering.delete(threadId)
+        turn.finished = Date.now()
+        turns.push(turn)
+        try {
+          this.saveHistory(threadId, turns)
+        } finally {
+          emit('turn/completed', { turn })
+        }
       }
     }
   }

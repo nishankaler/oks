@@ -1,4 +1,5 @@
-.gptPanel {
+.gptPanel,
+.claudePanel {
   display: grid;
   gap: 12px;
   margin: 10px 0 20px;
@@ -23,10 +24,12 @@
   flex: 1 1 164px;
   min-width: 0;
 }
-.gptPanel .gptTop strong {
+.gptPanel .gptTop strong,
+.claudePanel strong {
   font-size: 15px;
 }
-.gptPanel small {
+.gptPanel small,
+.claudePanel small {
   display: block;
   line-height: 1.45;
   font-size: 12px;
@@ -93,8 +96,10 @@
 .gptPanel details summary {
   cursor: pointer;
   color: var(--secondary);
+  font-size: 12px;
 }
-.gptPanel details .planLimits {
+.gptPanel details .planLimits,
+.gptPanel details .gptActions {
   margin-top: 12px;
 }
 

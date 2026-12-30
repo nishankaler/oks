@@ -214,6 +214,8 @@ export function PreviewPane({ page, hidden: covered, close, options, notice, liv
   const [wide, expand] = useState(false)
   const expanded = wide && !reviewing
   const [rotated, rotate] = useState(!!page.rotated)
+  const [fit, setFit] = useState(true)
+  const fill = fit && size === 'desktop' && !rotated
   const [find, searching] = useState(false)
   const [tool, chooseTool] = useState('')
   const [text, query] = useState('')
@@ -314,7 +316,7 @@ export function PreviewPane({ page, hidden: covered, close, options, notice, liv
       const next = JSON.stringify(bounds)
       if (last === next) return
       last = next
-      control('layout', { bounds, size, automatic, rotated })
+      control('layout', { bounds, size, automatic, rotated, fill })
     }
     const resize = new ResizeObserver(layout)
     resize.observe(node)
@@ -348,7 +350,7 @@ export function PreviewPane({ page, hidden: covered, close, options, notice, liv
       cancelAnimationFrame(frame)
       window.removeEventListener('resize', layout)
     }
-  }, [key, size, automatic, hidden, expanded, live.compact, status.error, rotated, find, tool])
+  }, [key, size, automatic, hidden, expanded, live.compact, status.error, rotated, fill, find, tool])
   const address = status.address || page.url
   const dims = devices
     .find((d) => d[0] === size)[2]
@@ -367,10 +369,12 @@ export function PreviewPane({ page, hidden: covered, close, options, notice, liv
   return (
     <section
       ref={pane}
+      id="side-browser"
       className={'livePane' + (live.compact ? ' compact' : expanded ? ' expanded' : '')}
       aria-label="Website preview"
       hidden={hidden}
       data-device={size}
+      data-fit={fill}
     >
       <Splitter pane={pane} />
       <div className="row liveBar">
@@ -415,7 +419,7 @@ export function PreviewPane({ page, hidden: covered, close, options, notice, liv
           {devices.map(([key, label, dimensions, Glyph]) => (
             <button
               key={key}
-              title={label + ' · ' + dimensions}
+              title={label + ' · ' + (key === 'desktop' && fit ? 'Fit to pane' : dimensions)}
               aria-label={label}
               aria-pressed={size === key}
               onClick={() => {
@@ -429,9 +433,19 @@ export function PreviewPane({ page, hidden: covered, close, options, notice, liv
           ))}
         </div>
         <span className="grow" />
-        <small>
-          {width} × {height}
-        </small>
+        {size === 'desktop' && !rotated ? (
+          <select
+            className="desktopViewport"
+            aria-label="Desktop viewport"
+            value={fit ? 'fit' : 'fixed'}
+            onChange={(event) => setFit(event.target.value === 'fit')}
+          >
+            <option value="fit">Fit to pane</option>
+            <option value="fixed">{width} × {height}</option>
+          </select>
+        ) : (
+          <small>{width} × {height}</small>
+        )}
         <Icon title="Rotate viewport" active={rotated} onClick={() => rotate(!rotated)}>
           <RotateCw />
         </Icon>

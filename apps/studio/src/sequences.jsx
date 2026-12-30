@@ -2,6 +2,7 @@ import { modelSummary } from './model-specs'
 import { useState, useEffect } from 'react'
 import { ArrowRight, Plus, Trash2, Play, Square, RotateCcw } from 'lucide-react'
 import { call, Icon, Modal, Load, useLoad } from './ui'
+import { agentNames } from '../main/shared/studio-agents.cjs'
 
 export function Workflows({ project, models, preferred, open, close }) {
   const [editing, edit] = useState(false),
@@ -81,7 +82,7 @@ export function Workflows({ project, models, preferred, open, close }) {
                   >
                     {['explore', 'plan', 'review', 'build'].map((p) => (
                       <option key={p} value={p}>
-                        {p === 'build' ? 'Build · Ask before changes' : p + ' · Read only'}
+                        {agentNames[p]} · {p === 'build' ? 'Ask before changes' : 'Read only'}
                       </option>
                     ))}
                   </select>
@@ -153,7 +154,7 @@ export function Workflows({ project, models, preferred, open, close }) {
                     <details key={i}>
                       <summary>
                         {i < row.index ? '✓ ' : ''}
-                        {i + 1}. {step.profile} · {step.text.slice(0, 56)}
+                        {i + 1}. {agentNames[step.profile]} · {step.text.slice(0, 56)}
                       </summary>
                       <p>{step.text}</p>
                       {step.answer && <p>{step.answer}</p>}

@@ -2,7 +2,6 @@
 const chatPanels = [
   'feedback',
   'web',
-  'agent',
   'compose',
   'effort',
   'speed',

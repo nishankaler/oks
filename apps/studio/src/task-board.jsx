@@ -12,10 +12,10 @@ import {
   Trash2,
 } from 'lucide-react'
 import { call, Filter, Icon, Load, Modal, useLoad } from './ui'
+import { agentNames } from '../main/shared/studio-agents.cjs'
 import './task-board.css'
 
 const stages = { todo: 'To do', doing: 'In progress', review: 'In review', done: 'Done' }
-const agents = { build: 'Build', explore: 'Explore', plan: 'Plan', review: 'Review', general: 'General' }
 const priorities = { high: 'High', normal: 'Normal', low: 'Low' }
 const lane = (s) => (s === 'running' ? 'doing' : Object.hasOwn(stages, s) ? s : 'todo')
 const reference = ({ id, version }) => ({ id, version })
@@ -83,7 +83,7 @@ function TaskEditor({ task, bulk, change, save, busy }) {
         <label>
           Read-only agent
           <select name="profile" defaultValue={task?.profile || 'explore'}>
-            {Object.entries(agents)
+            {Object.entries(agentNames)
               .filter(([id]) => id !== 'build')
               .map(([id, label]) => (
                 <option key={id} value={id}>
@@ -116,7 +116,7 @@ function Runs({ project, row, open, insert }) {
       <select aria-label="Agent session" value={run.chat} onChange={(e) => choose(e.target.value)}>
         {row.runs.map((r) => (
           <option key={r.chat} value={r.chat}>
-            {new Date(r.started).toLocaleString()} · {agents[r.profile]} · {r.model} · {r.status}
+            {new Date(r.started).toLocaleString()} · {agentNames[r.profile]} · {r.model} · {r.status}
           </option>
         ))}
       </select>
@@ -194,7 +194,7 @@ function Review({ tasks, models, preferred, run, busy }) {
       )}
       <p>
         {worktree
-          ? 'Build starts from the current commit on a new branch. Uncommitted changes stay here. ' +
+          ? 'Work starts from the current commit on a new branch. Uncommitted changes stay here. ' +
             'Approve edits and commands in the new chat, then review its changes. The branch and worktree stay on this Mac.'
           : 'Each task starts a fresh read-only chat. Each task can use six steps and up to two extra requests to correct invalid replies.'}{' '}
         Project text may go to the model. Usage charges may apply.
@@ -202,7 +202,7 @@ function Review({ tasks, models, preferred, run, busy }) {
       {tasks.map((row) => (
         <article key={row.id}>
           <small>
-            {worktree ? 'Build · Review changes and commands' : agents[row.profile] + ' · Read only'}
+            {worktree ? agentNames.build + ' · Review changes and commands' : agentNames[row.profile] + ' · Read only'}
           </small>
           <pre>{draft(row)}</pre>
         </article>
@@ -240,7 +240,7 @@ function TaskDetail({ project, row, busy, act, go, insert, slots, review, open }
     <>
       <div className="row taskBar">
         <small className="grow">
-          {priorities[row.priority]} priority · {agents[row.profile]}
+          {priorities[row.priority]} priority · {agentNames[row.profile]}
         </small>
         <Stage {...{ row, busy, act }} />
         <Icon
@@ -299,7 +299,7 @@ function TaskCard({ task, busy, act, marked, full, toggle, inspect }) {
           />
         )}
         <small className={'grow taskPriority-' + task.priority}>
-          {priorities[task.priority]} · {agents[task.profile]}
+          {priorities[task.priority]} · {agentNames[task.profile]}
         </small>
       </div>
       <button className="taskTitle" onClick={inspect}>

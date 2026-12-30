@@ -16,6 +16,7 @@ import { PictureViewer, usePicture } from './chat-picture'
 import './studio.css'
 import { UsageBreakdown } from './usage'
 import { ChatGPTPanel } from './chatgpt-account'
+import { LocalAgentRows } from './local-agents'
 import { previewMarkup } from './file-editor'
 
 export function stored(key, fallback) {
@@ -530,6 +531,14 @@ export function UsagePanel({ project }) {
     [scope, choose] = useState(project?.id || '')
   const [prices, setPrices] = useStored('modelRates', {})
   const usage = useLoad(() => call('usage', scope, days), [scope, days])
+  // The reply can be visible before the agent saves its final token counts.
+  useEffect(
+    () =>
+      window.studio.listen(({ method, params }) => {
+        if (method === 'turn/completed' && (!scope || params.turn.project === scope)) usage.refresh()
+      }),
+    [scope]
+  )
   return (
     <>
       <ChatGPTPanel usageOnly />
@@ -549,6 +558,7 @@ export function UsagePanel({ project }) {
       <Load state={usage}>
         {(data) => (
           <>
+            <LocalAgentRows usage={data} />
             <h3>
               {fmt(data.rows.reduce((n, r) => n + r.tokens, 0))} reported tokens · {data.chats}{' '}
               {data.chats === 1 ? 'chat' : 'chats'}

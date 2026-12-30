@@ -114,12 +114,19 @@ class Engine {
     if (previous && !this.active.has(previous.id))
       this.server?.api('session/' + previous.id, undefined, undefined, 'DELETE').catch(() => {})
   }
-  async withServer(work) {
+  async withServer(work, signal) {
+    signal?.throwIfAborted()
     clearTimeout(this.timer)
     this.users = (this.users || 0) + 1
     try {
-      this.pending ??= this.start()
-      return await work(await this.pending)
+      const ready = (this.pending ??= this.start())
+      // A chat may be stopped while the shared process is still launching.
+      // Leave the launch intact for the window and other active chats.
+      if (signal && !this.server?.updated) {
+        await Promise.race([ready, aborted(signal, ready)])
+        signal.throwIfAborted()
+      }
+      return await work(await ready)
     } finally {
       if (!--this.users) {
         this.timer = setTimeout(() => this.close(), 5 * 60 * 1000)
@@ -162,7 +169,7 @@ class Engine {
     }
   }
   run(options) {
-    return this.withServer((server) => this.prompt(server, options))
+    return this.withServer((server) => this.prompt(server, options), options.signal)
   }
   async prompt(server, options) {
     const { api } = server
@@ -187,23 +194,28 @@ class Engine {
       previous.model === chat.model &&
       previous.mode === mode &&
       previous.textControls === options.textControls
-    if (!reuse) this.forget(chat.id)
+    const { speculation } = options
+    if (!reuse && !speculation) this.forget(chat.id)
+    await this.prepare(server, root, signal)
+    // A draft may read a snapshot of a live conversation, never append to it.
+    // Finish creation even on cancellation so we can delete the temporary session.
     const session = reuse
-      ? previous
+      ? speculation
+        ? await api('session/' + previous.id + '/fork', {})
+        : previous
       : await api(
           'session',
           {
             location: { directory: root },
-            title: chat.title,
+            title: speculation ? 'Draft' : chat.title,
             model,
             agent,
             permissions,
           },
-          signal
+          speculation ? undefined : signal
         )
     const sessionID = session.id
     const route = 'session/' + sessionID
-    await this.prepare(server, root, signal)
     const finish = Promise.withResolvers()
     finish.promise.catch(() => {})
     const restore = reuse
@@ -215,6 +227,9 @@ class Engine {
     const available = () =>
       options.textOnly ? [] : options.tools().filter((tool) => !builtin.has(tool.name))
     const run = {
+      cacheID: reuse ? previous.id : sessionID,
+      speculation,
+      candidate: options.candidate,
       pair,
       chat,
       signal,
@@ -227,7 +242,9 @@ class Engine {
       append: options.append,
       emit: options.emit,
       observations: [],
-      receive: receiveEvents({ ...options, available, api, sessionID, finish, reported: () => run.usage }),
+      receive: speculation
+        ? () => {}
+        : receiveEvents({ ...options, available, api, sessionID, finish, reported: () => run.usage }),
       context: () => ({
         instructions: options.textOnly
           ? 'Answer the user directly in Markdown. No tools are available for this response. Never simulate a tool request.'
@@ -271,6 +288,7 @@ class Engine {
       steering.send = (value) => api(route + '/prompt', { text: value, delivery: 'steer' }, signal)
       for (const value of steering.pending.splice(0)) await steering.send(value)
       await finish.promise
+      if (speculation) return
       if (run.moved) {
         this.sessions.delete(chat.id)
         await api(route + '/interrupt', {}).catch(() => {})
@@ -291,6 +309,7 @@ class Engine {
       })
       if (this.sessions.size > 24) this.forget(this.sessions.keys().next().value)
     } catch (error) {
+      if (speculation) throw error
       this.sessions.delete(chat.id)
       if (!signal.aborted) await api(route + '/interrupt', {}).catch(() => {})
       // A writing request can recover once, before any action, in a fresh
@@ -312,8 +331,8 @@ class Engine {
     } finally {
       signal.removeEventListener('abort', interrupt)
       this.active.delete(sessionID)
-      if (!this.sessions.has(chat.id) || chat.memoryOff) {
-        this.sessions.delete(chat.id)
+      if (speculation || !this.sessions.has(chat.id) || chat.memoryOff) {
+        if (!speculation) this.sessions.delete(chat.id)
         api(route, undefined, undefined, 'DELETE').catch(() => {})
       }
     }

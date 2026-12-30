@@ -89,12 +89,13 @@ const progress = {
   refreshing: 'Updating usage…',
   disconnecting: 'Signing out…',
 }
-export function ChatGPTPanel({ usageOnly = false, onChoose }) {
+export function ChatGPTPanel({ usageOnly = false, detectedOnly = false, onChoose }) {
   const [attempt, retry] = useState(0)
   const account = useChatGPT(attempt)
   const [selected, pick] = useState('')
   const [error, fail] = useState('')
   const [pending, request] = useState('')
+  const [showInstall, setShowInstall] = useState(false)
   const connected = account?.connected
   async function run(method, ...args) {
     fail('')
@@ -107,7 +108,8 @@ export function ChatGPTPanel({ usageOnly = false, onChoose }) {
       request('')
     }
   }
-  if (usageOnly && !connected) return null
+  const canReuse = account?.installed && account.canDiscover && !account.enabled
+  if ((usageOnly || detectedOnly) && !connected && !canReuse && !account?.enabled) return null
   if (!account)
     return (
       <div role="status">
@@ -137,12 +139,23 @@ export function ChatGPTPanel({ usageOnly = false, onChoose }) {
     summary,
     message,
     updated,
-    enabled,
     sessionOnly,
+    local,
     offerSession,
   } = account
   const busy = !!pending || !!progress[state]
   const choice = models.find((m) => m.id === selected) || models[0]
+  const signOut = (
+    <button
+      className="button gptSignOut"
+      aria-label={local ? 'Disconnect Codex from Studio' : 'Sign out of ChatGPT'}
+      disabled={busy}
+      onClick={() => run('disconnectChatGPT')}
+    >
+      <LogOut />
+      {local ? 'Disconnect' : 'Sign out'}
+    </button>
+  )
   return (
     <section className="gptPanel" aria-label={usageOnly ? 'ChatGPT usage' : 'ChatGPT account'}>
       <div className="row gptTop">
@@ -150,15 +163,18 @@ export function ChatGPTPanel({ usageOnly = false, onChoose }) {
         <div className="grow">
           <strong>ChatGPT{plan ? ' · ' + plan : ''}</strong>
           {connected && !usageOnly && (
-            <small>{[email, workspace].filter(Boolean).join(' · ') || 'Connected'}</small>
+            <small>
+              {[local && 'Connected through Codex', email, workspace].filter(Boolean).join(' · ') ||
+                'Connected'}
+            </small>
           )}
-          {usageOnly && <small>Account usage across Codex</small>}
-          {!connected && !busy && <small>Use the Codex allowance included in your ChatGPT plan.</small>}
+          {usageOnly && connected && <small>Account usage across Codex</small>}
+          {!connected && !busy && <small>Use your ChatGPT plan’s Codex allowance.</small>}
         </div>
         {busy ? (
           <div className="row gptBusy" role="status">
             <Spinner />
-            {progress[state] || 'Updating…'}
+            {local && state === 'disconnecting' ? 'Disconnecting…' : progress[state] || 'Updating…'}
             {state === 'downloading' && ' ' + account.progress + '%'}
             {['downloading', 'browser', 'verifying'].includes(state) && (
               <button
@@ -174,37 +190,57 @@ export function ChatGPTPanel({ usageOnly = false, onChoose }) {
             <RefreshCw />
             Refresh
           </button>
-        ) : installed || downloadSize ? (
-          <button className="button gptSignIn" onClick={() => run('connectChatGPT')}>
-            Sign in with ChatGPT
+        ) : canReuse ? (
+          <button className="button gptLocal" onClick={() => run('connectChatGPT', 'local')}>
+            Use Codex sign-in
+          </button>
+        ) : !installed && showInstall ? (
+          <button className="button" onClick={() => retry(attempt + 1)}>
+            <RefreshCw /> Check again
           </button>
         ) : (
-          <Link url="https://developers.openai.com/codex/cli/">
-            Install Codex CLI <ArrowUpRight />
-          </Link>
+          <button
+            className="button gptSignIn"
+            onClick={() => (installed || downloadSize ? run('connectChatGPT') : setShowInstall(true))}
+          >
+            Connect ChatGPT
+          </button>
         )}
       </div>
-      {!usageOnly && (
+      {!usageOnly && canReuse && !connected && !busy && (
+        <button className="link" onClick={() => run('connectChatGPT')}>
+          Sign in to ChatGPT separately
+        </button>
+      )}
+      {!usageOnly && (connected || message || error) && (
         <small className="gptNote">
           Studio {version}
           {account.codexVersion && ' · Codex ' + account.codexVersion}
         </small>
       )}
-      {!usageOnly && sessionOnly ? (
+      {!usageOnly && !connected && !installed && !!downloadSize && (
+        <small className="gptNote">
+          Studio downloads OpenAI’s official Codex component first ({Math.round(downloadSize / 1e6)} MB), then
+          opens your browser. You don’t need to install Codex.
+        </small>
+      )}
+      {!connected && !installed && !downloadSize && showInstall && (
+        <small>
+          <Link url="https://developers.openai.com/codex/cli/">
+            Install Codex CLI <ArrowUpRight />
+          </Link>{' '}
+          to sign in with your ChatGPT plan, then choose Check again.
+        </small>
+      )}
+      {!usageOnly && sessionOnly && (
         <small className="gptNote">
           Session only. Quitting Studio signs you out. ChatGPT apps need a saved sign-in.
         </small>
-      ) : (
-        !usageOnly &&
-        !connected && (
-          <small className="gptNote">
-            {installed
-              ? 'Sign in through your browser. Studio uses a separate Codex profile and saves this sign-in in your Mac Keychain.'
-              : downloadSize
-                ? `Studio downloads OpenAI’s official Codex component first (${Math.round(downloadSize / 1e6)} MB), then opens your browser to sign in. You don’t need to install Codex.`
-                : 'Install or update the official Codex CLI, then reopen Account. Studio checks the standard Codex and Homebrew locations.'}
-          </small>
-        )
+      )}
+      {!connected && installed && busy && !sessionOnly && !local && (
+        <small className="gptNote">
+          Studio uses a separate Codex profile and saves this sign-in in your Mac Keychain.
+        </small>
       )}
       {(error || message) && (
         <p className="gptAlert" role="alert">
@@ -212,14 +248,17 @@ export function ChatGPTPanel({ usageOnly = false, onChoose }) {
         </p>
       )}
       {!usageOnly && installed && !busy && !connected && offerSession && (
-        <div className="row gptActions">
-          <small className="grow">
-            Skip Keychain and use ChatGPT until Studio quits. ChatGPT apps require a saved login.
-          </small>
-          <button className="button gptSession" onClick={() => run('connectChatGPT', 'session')}>
-            Sign in for this session
-          </button>
-        </div>
+        <details open={!!(error || message)}>
+          <summary>Sign in without saving to Keychain</summary>
+          <div className="row gptActions">
+            <small className="grow">
+              Use ChatGPT until Studio quits. ChatGPT apps require a saved login.
+            </small>
+            <button className="button gptSession" onClick={() => run('connectChatGPT', 'session')}>
+              Sign in for this session
+            </button>
+          </div>
+        </details>
       )}
       {connected && (
         <>
@@ -278,16 +317,13 @@ export function ChatGPTPanel({ usageOnly = false, onChoose }) {
           )}
         </>
       )}
-      {!usageOnly && (enabled || (sessionOnly && connected)) && (
+      {!usageOnly && (account.enabled || connected) && (
         <div className="row gptActions">
           <small className="grow">
             ChatGPT models use your plan’s Codex limits and applicable credits. Messages, attachments and
-            approved tool results go to OpenAI.
+            approved tool results go to OpenAI. {local && 'ChatGPT apps require a separate Studio sign-in.'}
           </small>
-          <button className="button gptSignOut" disabled={busy} onClick={() => run('disconnectChatGPT')}>
-            <LogOut />
-            Sign out
-          </button>
+          {signOut}
         </div>
       )}
     </section>

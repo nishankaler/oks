@@ -458,7 +458,7 @@ test('artifact folders omit credentials and links and support versioned updates,
   assert.equal(items[1].artifact.previous, '1')
   assert.equal(await run({ id: '1', action: 'read', path: 'index.md', offset: 2 }), 'rst')
   assert.equal(await run({ id: '2', action: 'read', path: 'a' }), 'new')
-  await assert.rejects(run({ id: '2', action: 'delete' }), /Build/)
+  await assert.rejects(run({ id: '2', action: 'delete' }), /\/artifacts/)
   await run({ id: '2', action: 'delete' }, (item) => {
     delete item.artifact
   })

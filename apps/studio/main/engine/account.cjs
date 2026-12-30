@@ -100,16 +100,41 @@ async function accountReply(run, body, res, signal) {
       .filter(Boolean)
       .join('\n')
   }
+  if (run.speculation) {
+    run.speculation.start(run, body, async (signal) => {
+      const result = { note: '' }
+      result.reply = await run.pair.runChatGPT(
+        body,
+        signal,
+        undefined,
+        (value) => {
+          result.usage = value
+        },
+        (text) => {
+          result.note = (result.note + text).slice(0, 4000)
+        }
+      )
+      return result
+    })
+    return res.writeHead(400).end()
+  }
+  const early = run.step === 1 && run.candidate?.take(run, body)
   const summary = publicSummary(run)
-  const reply = await run.pair.runChatGPT(
-    body,
-    signal,
-    undefined,
-    (value) => {
-      run.usage = value
-    },
-    summary.write
-  )
+  const reply = early
+    ? await early.then((result) => {
+        run.usage = result.usage
+        summary.write(result.note)
+        return result.reply
+      })
+    : await run.pair.runChatGPT(
+        body,
+        signal,
+        undefined,
+        (value) => {
+          run.usage = value
+        },
+        summary.write
+      )
   summary.finish()
   const delta = { role: 'assistant' }
   if (!names.length) delta.content = reply

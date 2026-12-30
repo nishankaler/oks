@@ -12,6 +12,11 @@ const {
   PromptListChangedNotificationSchema,
 } = require('@modelcontextprotocol/sdk/types.js')
 module.exports = {
+  Server: require('@modelcontextprotocol/sdk/server/index.js').Server,
+  StreamableHTTPServerTransport: require('@modelcontextprotocol/sdk/server/streamableHttp.js')
+    .StreamableHTTPServerTransport,
+  ListToolsRequestSchema: require('@modelcontextprotocol/sdk/types.js').ListToolsRequestSchema,
+  CallToolRequestSchema: require('@modelcontextprotocol/sdk/types.js').CallToolRequestSchema,
   events: [
     ToolListChangedNotificationSchema,
     ResourceListChangedNotificationSchema,

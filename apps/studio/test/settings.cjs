@@ -16,7 +16,8 @@ process.argv.push('--project=' + project)
 app.commandLine.appendSwitch('disable-gpu-shader-disk-cache')
 app.once('quit', () => fs.rmSync(data, { recursive: true, force: true, maxRetries: 3 }))
 const { SessionStore } = require(root + '/main/account-sync.cjs')
-SessionStore.prototype.exists = () => true
+let signedIn = false
+SessionStore.prototype.exists = () => signedIn
 let blocked = false
 let signIns = 0
 SessionStore.prototype.read = () => {
@@ -25,6 +26,7 @@ SessionStore.prototype.read = () => {
 }
 SessionStore.prototype.save = (_token, replace) => {
   assert.equal(replace, true)
+  signedIn = true
   blocked = false
 }
 const privacy = []
@@ -36,7 +38,7 @@ shell.openExternal = async (url) => {
   const link = new URL(url)
   assert.equal(link.origin + link.pathname, 'https://openkey.site/studio-login')
   const params = new URLSearchParams(link.hash.slice(1))
-  assert.equal(params.get('switch'), '1')
+  assert.equal(params.get('switch'), signedIn ? '1' : null)
   assert.equal(params.has('wallet'), false)
   signIns++
   app.emit(
@@ -116,6 +118,8 @@ async function run() {
     )
   const shot = async (name) => {
     if (!process.env.STUDIO_SHOTS) return
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
+    win.webContents.invalidate()
     await delay(250)
     const image = await win.webContents.capturePage()
     fs.writeFileSync(
@@ -132,42 +136,64 @@ async function run() {
   const drawer = '#settings-sidebar'
   const detail = find('.settingsDetail')
   const selected = () => evaluate(find('[aria-current="page"]') + '.dataset.section')
+  const reload = async (setup = false) => {
+    const ready = new Promise((resolve) => win.webContents.once('did-finish-load', resolve))
+    win.webContents.reload()
+    await ready
+    await wait('!!' + find('.modelRow[data-action=add]'))
+    if (setup) return wait('!!' + find('.studioSetup .openKeySignIn'))
+    assert.equal(await evaluate('!!' + find('.studioSetup')), false)
+  }
   nativeTheme.themeSource = 'dark'
   win.setSize(1120, 850)
   await wait('!!' + find(draft))
-  await wait('!!' + find('.studioSetup .gptPanel'))
+  await wait('!!' + find('.studioSetup .openKeySignIn .openKeyMark'))
+  assert.equal(await evaluate('!!' + find('.studioSetup .accountConnections')), false)
+  await shot('OpenKey-setup')
+  // Leaving the app mid-setup and replacing an older bundle must not prompt again.
+  await reload()
+  await evaluate('localStorage.setItem("studio.setup", "previous-install")')
+  await reload()
+  assert.equal(signIns, 0)
+  await evaluate('localStorage.removeItem("studio.setup")')
+  await reload(true)
+  await click('.studioSetup .openKeySignIn')
+  await wait('!!' + find('.studioSetup .claudeConnect'))
+  await wait('!!' + find('.studioSetup .gptSignIn'))
+  assert.equal(signIns, 1)
+  await shot('OpenKey-setup-connected')
   await click('.studioSetup footer .primary')
   await wait('!!' + find('.studioSetup [aria-label="Request Accessibility"]'))
   assert.deepEqual(privacy, [])
   await click('.studioSetup footer .primary')
   await wait('!' + find('.studioSetup'))
-  assert.equal(await evaluate('localStorage.getItem("studio.setup")'), 'fixture-install')
   const background = (selector) => 'getComputedStyle(' + find(selector) + ').backgroundColor'
-  const charcoal = '"rgb(41, 36, 31)"'
+  const black = '"rgb(0, 0, 0)"'
   const white = '"rgb(255, 255, 255)"'
   // A previous version saved the old default even after a reset. Simulate that
   // profile on disk, keeping the light-mode preset across the migration.
   await evaluate(
     'localStorage.removeItem("studio.blackDefault");localStorage.setItem("background-dark","#212121");localStorage.setItem("background-light","#edf5ff")'
   )
-  const readyAgain = new Promise((resolve) => win.webContents.once('did-finish-load', resolve))
-  win.webContents.reload()
-  await readyAgain
-  await wait('!!' + find(draft))
+  // A returning account also skips setup if only its saved session remains.
+  await evaluate('localStorage.removeItem("studio.setup")')
+  await reload()
+  await wait('!!' + find('.modelRow[data-action=connections]'))
   assert.equal(await evaluate('!!' + find('.studioSetup')), false)
-  console.log('Passed first-launch setup, optional permissions and reload.')
+  assert.equal(signIns, 1)
+  console.log('Passed one-time setup, update, saved session, optional permissions and reload.')
   await wait('!!' + find(draft))
   await wait(
-    background('html') + '===' + charcoal + ' && document.documentElement.dataset.theme==="system"'
+    background('html') + '===' + black + ' && document.documentElement.dataset.theme==="system"'
   )
   assert.equal(await evaluate(background('.side')), 'rgb(39, 34, 30)')
-  assert.equal(await evaluate(background('.composer')), 'rgb(41, 36, 31)')
+  assert.equal(await evaluate(background('.composer')), 'rgb(11, 11, 11)')
   assert.equal(await evaluate('localStorage.getItem("background-dark")'), null)
   nativeTheme.themeSource = 'light'
   await wait(background('html') + '==="rgb(237, 245, 255)"')
   nativeTheme.themeSource = 'dark'
-  await wait(background('html') + '===' + charcoal)
-  await shot('Charcoal-chat')
+  await wait(background('html') + '===' + black)
+  await shot('Dark-chat')
   await input(draft, 'Keep this draft')
   await click('.brandButton')
   await wait('!!document.querySelector("#account-links:popover-open")')
@@ -187,6 +213,9 @@ async function run() {
   await click('.bottomnav button')
   await wait('document.body.innerText.includes("$34.25")')
   assert.equal(await selected(), 'account')
+  await wait('!!' + find('.settingsDetail .gptSignIn'))
+  await wait('!!' + find('.settingsDetail .claudeConnect'))
+  assert.equal(signIns, 1)
   assert.equal(await evaluate('!!document.querySelector(".side")'), false)
   assert.equal(await evaluate(find(drawer) + '.getBoundingClientRect().left'), 0)
   assert.equal(
@@ -198,13 +227,20 @@ async function run() {
     document.querySelector('#settings-sidebar .traffic').getBoundingClientRect().bottom`)
   )
   await shot('Account')
+  await section('connections')
+  await wait('!!' + find('.settingsDetail .claudeConnect'))
+  await wait('!!' + find('.settingsDetail .gptSignIn'))
+  await shot('Connections')
+  await section('account')
+  assert.equal(signIns, 1)
   blocked = true
   await evaluate("window.studio.call('refreshAccount').catch(() => {})")
   await wait('document.querySelector(".syncRow button")?.innerText.includes("Reconnect OpenKey")')
-  assert.equal(signIns, 0)
+  assert.equal(signIns, 1)
+  assert.equal(await evaluate('!!' + find('.settingsDetail .accountConnections')), false)
   await click('.syncRow button')
   await wait('document.querySelector(".modal")?.innerText.includes("No available models")')
-  assert.equal(signIns, 1)
+  assert.equal(signIns, 2)
   assert.equal(blocked, false)
   await click('.modal .footer button:last-child')
   await wait('document.querySelector(".syncRow button")?.innerText.includes("Sync models")')
@@ -285,8 +321,8 @@ async function run() {
   )
   await shot('General')
   await section('appearance')
-  assert.equal(await evaluate(background('.settingsView')), 'rgb(39, 34, 30)')
-  assert.equal(await evaluate(background('#settings-sidebar')), 'rgb(41, 36, 31)')
+  assert.equal(await evaluate(background('.settingsView')), 'rgb(0, 0, 0)')
+  assert.equal(await evaluate(background('#settings-sidebar')), 'rgb(39, 34, 30)')
   assert.equal(await evaluate(find('[aria-label="Custom background"]') + '.value'), '#000000')
   await shot('Appearance')
   await click('.appearance [aria-label="Light"]')
@@ -302,20 +338,20 @@ async function run() {
   await click('[title="Reset background"]')
   await click('.appearance [aria-label="Dark"]')
   nativeTheme.themeSource = 'light'
-  await wait(background('html') + '===' + charcoal)
+  await wait(background('html') + '===' + black)
   await wait('document.documentElement.dataset.theme==="dark"')
   await click('.swatches [title="Sky"]')
   await wait(background('html') + '==="rgb(25, 36, 53)"')
   await input('[aria-label="Custom background"]', '#212121')
   await wait(background('html') + '==="rgb(33, 33, 33)"')
-  await click('[title="True black"]')
-  await wait(background('html') + '==="rgb(0, 0, 0)"')
   await click('[title="Studio charcoal"]')
-  await wait(background('html') + '===' + charcoal + ' && !document.documentElement.dataset.custom')
+  await wait(background('html') + '==="rgb(33, 31, 29)"')
+  await click('.swatches [title="Default"]')
+  await wait(background('html') + '===' + black + ' && !document.documentElement.dataset.custom')
   assert.equal(await evaluate('localStorage.getItem("background-dark")'), null)
-  await shot('Charcoal-settings')
+  await shot('Dark-settings')
   nativeTheme.themeSource = 'dark'
-  console.log('Passed charcoal chat, sidebar and settings, legacy reset, System, Light, custom and Dark.')
+  console.log('Passed black chat, sidebar and settings, legacy reset, System, Light, custom and Dark.')
   await section('general')
   await wait(
     'document.body.innerText.includes("OpenCode ' + require('../package.json').openCodeVersion + '")'

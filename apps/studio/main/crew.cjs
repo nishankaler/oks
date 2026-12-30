@@ -118,7 +118,16 @@ class Crew {
     const model = row.model || chat?.model
     if (!model) throw Error('Choose a model for ' + row.name + '.')
     return this.agent
-      .send({ project: row.project, id: chat?.id, text, model, mode: 'edit', limited })
+      .send({
+        project: row.project,
+        id: chat?.id,
+        text,
+        model,
+        mode: 'edit',
+        limited,
+        autoCompact: true,
+        compactWhen: 'context',
+      })
       .then((sent) => {
         this.chains.set(sent.id, chain)
         if (mail.from) this.replies.set(sent.id, mail)

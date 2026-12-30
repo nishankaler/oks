@@ -12,9 +12,10 @@ const base = 'https://openkey.site/v1'
 // Other providers, the embedded browser and wallet flows stay separate.
 let transport
 let lastConnect = -Infinity
+let lastHint = -Infinity
 function useTransport(network) {
   transport = network
-  lastConnect = -Infinity
+  lastConnect = lastHint = -Infinity
   // Chromium's credential-free pool doesn't reuse session.preconnect sockets.
   // Use an isolated, memory-only session with cookies disabled in both directions.
   network.webRequest.onBeforeSendHeaders(({ requestHeaders }, done) => {
@@ -28,14 +29,27 @@ function useTransport(network) {
     done({ responseHeaders })
   })
 }
-function preconnect() {
-  if (!transport || performance.now() - lastConnect < 30000) return
+function preconnect(composing = false) {
+  if (!transport) return
+  const now = performance.now()
+  // Focus only opens the socket. While typing, let the gateway establish
+  // its supplier connection without sending the model, credential or draft.
+  if (composing && now - lastHint >= 30000) {
+    lastConnect = lastHint = now
+    apiFetch(base + '/chat/completions', { method: 'HEAD', signal: AbortSignal.timeout(5000) }).catch(
+      () => {}
+    )
+    return
+  }
+  if (now - lastConnect < 30000) return
   transport.preconnect({ url: base, numSockets: 1 })
-  lastConnect = performance.now()
+  lastConnect = now
 }
-function apiFetch(url, options) {
+function apiFetch(url, options = {}) {
   if (!url.startsWith(base + '/')) throw Error('Invalid OpenKey destination.')
   if (!transport) return fetch(url, options)
+  if (options.method === 'POST' && url === base + '/chat/completions')
+    lastConnect = lastHint = performance.now()
   const init = {
     ...options,
     credentials: 'same-origin',

@@ -1,19 +1,9 @@
 import { ModelInfo } from './model-specs'
 import { useState, useEffect } from 'react'
-import {
-  UserRoundCog,
-  LogIn,
-  LogOut,
-  RefreshCw,
-  LockKeyholeOpen,
-  ArrowUpRight,
-  Store,
-  Wallet,
-} from 'lucide-react'
+import { UserRoundCog, LogOut, RefreshCw, LockKeyholeOpen, ArrowUpRight, Store, Wallet } from 'lucide-react'
 import { MembershipBadge } from './membership-badge'
 import './account.css'
-import { ChatGPTPanel } from './chatgpt-account'
-import { ClaudePanel } from './claude-account'
+import { AccountConnections } from './account-connections'
 import { ModelIcon } from './model-icon'
 import { call, Icon, Modal, Link, Spinner } from './ui'
 import { modelLabel } from '../main/model-label.cjs'
@@ -37,7 +27,41 @@ export function useAccount(keys) {
       stop()
     }
   }, [keys])
-  return status
+  return {
+    ...status,
+    connected: !status.needsSignIn && !!(status.saved || status.profile),
+    syncing: status.state === 'syncing' || status.state === 'signin',
+  }
+}
+
+export function OpenKeyMark() {
+  return <span className="openKeyMark" aria-hidden="true" />
+}
+
+export function OpenKeyAction({ account, onClick }) {
+  if (!account.state) return null
+  if (account.syncing)
+    return (
+      <button className="button" disabled>
+        <Spinner /> {account.state === 'signin' ? 'Signing in…' : 'Syncing…'}
+      </button>
+    )
+  if (account.connected)
+    return (
+      <button className="button" onClick={() => onClick(false)}>
+        <RefreshCw /> Sync models
+      </button>
+    )
+  return (
+    <button
+      type="button"
+      className="button primary openKeySignIn"
+      onClick={() => onClick(account.needsSignIn)}
+    >
+      <OpenKeyMark />
+      {account.needsSignIn ? 'Reconnect OpenKey' : 'Sign in with OpenKey'}
+    </button>
+  )
 }
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
@@ -73,16 +97,13 @@ function Profile({ account, syncing, notice }) {
   const { profile } = account
   const plan = profile?.membership
   const pending = syncing && !profile
-  const connected = (account.saved && !account.needsSignIn) || !!profile
-  const status = !connected
-    ? 'Sign in to view your membership'
-    : pending
-      ? 'Checking membership…'
-      : plan === undefined
-        ? 'Membership unavailable'
-        : plan === null
-          ? 'No active membership'
-          : 'Active'
+  const status = pending
+    ? 'Checking membership…'
+    : plan === undefined
+      ? 'Membership unavailable'
+      : plan === null
+        ? 'No active membership'
+        : 'Active'
   const renewal =
     plan?.renewalAt &&
     new Date(plan.renewalAt).toLocaleDateString(undefined, {
@@ -108,11 +129,9 @@ function Profile({ account, syncing, notice }) {
       <div className="entry row">
         <div className="grow">
           <strong>OpenKey wallet</strong>
-          <small>{connected ? 'Available balance · USD' : 'Sign in to view your balance'}</small>
+          <small>Available balance · USD</small>
         </div>
-        {connected && (
-          <strong className="accountBalance">{pending ? '…' : balance(profile?.walletCents)}</strong>
-        )}
+        <strong className="accountBalance">{pending ? '…' : balance(profile?.walletCents)}</strong>
         <button className="button" onClick={() => openOnWeb(walletUrl, notice)}>
           Top up on web <ArrowUpRight />
         </button>
@@ -120,8 +139,11 @@ function Profile({ account, syncing, notice }) {
     </section>
   )
 }
-export function KeyDialog({ close, done, switchAccount, browse }) {
-  const account = useAccount()
+export function KeyDialog({ account, close, done, switchAccount, browse, returnToAccount, children }) {
+  const signingIn = !account.connected && !switchAccount
+  const [offerConnections] = useState(
+    () => signingIn && !returnToAccount && localStorage.getItem('studio.setup') !== 'signed-in'
+  )
   const [error, fail] = useState(''),
     [report, result] = useState(null)
   useEffect(() => {
@@ -132,7 +154,13 @@ export function KeyDialog({ close, done, switchAccount, browse }) {
         pending = false
         if (!active) return
         done(data.keys)
-        if (data.synced && !data.unavailable && !data.warning) close()
+        if (
+          !offerConnections &&
+          (signingIn || returnToAccount || data.synced) &&
+          !data.unavailable &&
+          !data.warning
+        )
+          close(true)
         else result(data)
       },
       (e) => {
@@ -145,20 +173,29 @@ export function KeyDialog({ close, done, switchAccount, browse }) {
       if (pending) call('cancelSignIn').catch(() => {})
     }
   }, [])
+  const dismiss = () => close(!!report)
   return (
-    <Modal title="OpenKey Studio" close={close}>
+    <Modal title={report && offerConnections ? 'Signed in with OpenKey' : 'OpenKey Studio'} close={dismiss}>
       {error ? (
         <p className="error">{error}</p>
       ) : report ? (
         <>
-          <p>
-            {report.synced ? 'Connected ' + report.synced + ' models.' : 'No available models were synced.'}
-          </p>
+          {(!offerConnections || report.synced > 0) && (
+            <p>
+              {report.synced
+                ? 'Synced ' + report.synced + ' OpenKey ' + (report.synced === 1 ? 'model.' : 'models.')
+                : 'No available models were synced.'}
+            </p>
+          )}
           {report.warning && <p className="error">{report.warning}</p>}
           {report.unavailable > 0 && (
             <p>{report.unavailable} unavailable. Check your purchases on OpenKey and try syncing again.</p>
           )}
-          <Link url="https://openkey.site/console/keys">View OpenKey purchases ↗</Link>
+          {offerConnections ? (
+            children
+          ) : (
+            <Link url="https://openkey.site/console/keys">View OpenKey purchases ↗</Link>
+          )}
         </>
       ) : (
         <>
@@ -186,8 +223,8 @@ export function KeyDialog({ close, done, switchAccount, browse }) {
             <Store /> Get more models
           </button>
         )}
-        <button className="button" onClick={close}>
-          {error || report ? 'Close' : 'Cancel'}
+        <button className={report && offerConnections ? 'button primary' : 'button'} onClick={dismiss}>
+          {report && offerConnections ? 'Done' : error || report ? 'Close' : 'Cancel'}
         </button>
       </div>
     </Modal>
@@ -249,7 +286,17 @@ function PrepaidBalance({ models, useAccountModel, notice, sync, syncing }) {
   )
 }
 
-export function Keys({ keys: models, updateKeys, addKey, notice, browse, useAccountModel, modal, project }) {
+export function Keys({
+  account,
+  keys: models,
+  updateKeys,
+  addKey,
+  notice,
+  browse,
+  useAccountModel,
+  modal,
+  project,
+}) {
   const [unlocking, setUnlocking] = useState(null)
   async function unlock(id) {
     if (unlocking) return
@@ -265,19 +312,16 @@ export function Keys({ keys: models, updateKeys, addKey, notice, browse, useAcco
       setUnlocking(null)
     }
   }
-  const account = useAccount(models)
   const keys = models.filter((key) => !key.base)
   const shared = Map.groupBy(
     keys.filter((key) => key.payAsYouGo),
     (key) => key.allocation
   )
-  const syncing = account.state === 'syncing' || account.state === 'signin'
+  const syncing = account.syncing
   return (
     <>
-      <ChatGPTPanel onChoose={useAccountModel} />
-      <ClaudePanel ready={!!project && !project.noFolder} onChoose={() => modal('claude')} />
-      <h3>Details</h3>
       <div className="row entry syncRow">
+        {account.connected && <OpenKeyMark />}
         <div className="grow">
           <strong>OpenKey account</strong>
           <small>
@@ -294,30 +338,17 @@ export function Keys({ keys: models, updateKeys, addKey, notice, browse, useAcco
                 : 'Sign in to sync models automatically on this Mac.')}
           </small>
         </div>
-        <button className="button" disabled={syncing} onClick={() => addKey(account.needsSignIn)}>
-          {syncing ? (
-            <>
-              <Spinner /> Syncing…
-            </>
-          ) : account.needsSignIn ? (
-            <>
-              <LogIn />
-              Reconnect OpenKey
-            </>
-          ) : account.saved ? (
-            <>
-              <RefreshCw />
-              Sync models
-            </>
-          ) : (
-            <>
-              <LogIn />
-              Sign in to OpenKey
-            </>
-          )}
-        </button>
+        <OpenKeyAction account={account} onClick={addKey} />
       </div>
-      <Profile account={account} syncing={syncing} notice={notice} />
+      {account.connected && <Profile account={account} syncing={syncing} notice={notice} />}
+      <AccountConnections
+        openKey={account.connected}
+        claudeReady={!!project && !project.noFolder}
+        openClaude={() => modal('claude')}
+        keys={models}
+        updateKeys={updateKeys}
+        onChoose={useAccountModel}
+      />
       <div className="row settingsHeading accountHeading">
         <h3 className="grow">OpenKey models</h3>
         <button className="button" onClick={browse}>
@@ -374,7 +405,7 @@ export function Keys({ keys: models, updateKeys, addKey, notice, browse, useAcco
           </p>
         )}
       </div>
-      {(account.saved || account.hasKeys) && (
+      {(account.connected || account.saved || account.hasKeys) && (
         <>
           <h3>Session</h3>
           <div className="row entry">

@@ -1,5 +1,6 @@
 :root {
   color-scheme: light dark;
+  --charcoal: #000;
   --bg: light-dark(#fff, #000);
   --surface: light-dark(var(--bg), #0b0b0b);
   --composer-bg: light-dark(var(--bg), #0b0b0b);
@@ -784,6 +785,11 @@ pre {
   white-space: normal;
   text-align: left;
   overflow-wrap: anywhere;
+}
+.previewLink svg {
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.16em;
 }
 .page {
   width: 100%;

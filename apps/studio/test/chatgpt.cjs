@@ -38,12 +38,39 @@ require(path.join(source, 'main/control.cjs')).computer = async (op) => {
 const requests = [],
   opened = [],
   confirmations = []
+const { SessionStore } = require(path.join(source, 'main/account-sync.cjs'))
+let session
+SessionStore.prototype.exists = () => !!session
+SessionStore.prototype.read = () => session
+SessionStore.prototype.save = (token) => {
+  session = token
+}
+SessionStore.prototype.clear = () => {
+  session = undefined
+}
 require(path.join(source, 'main/engine/runtime.cjs'))
-global.fetch = async (url) => {
+global.fetch = async (url, options) => {
+  if (url === 'https://openkey.site/api/openkey/studio/models') {
+    assert.match(options.headers.Authorization, /^Bearer oks1\./)
+    return Response.json({ payments: [], proxyKeys: [], walletCents: 0 })
+  }
+  if (url === 'https://api.anthropic.com/v1/models') {
+    assert.equal(options.headers['x-api-key'], 'fixture-anthropic')
+    return Response.json({ data: [{ id: 'claude-sonnet-4' }] })
+  }
   requests.push(url)
   throw Error('Unplanned network request')
 }
 shell.openExternal = async (url) => {
+  if (url.startsWith('https://openkey.site/studio-login#')) {
+    const state = new URLSearchParams(new URL(url).hash.slice(1)).get('state')
+    app.emit(
+      'open-url',
+      { preventDefault() {} },
+      'openkey-studio://signin#state=' + state + '&grant=' + 'g'.repeat(130)
+    )
+    return
+  }
   opened.push(url)
 }
 dialog.showMessageBox = async (_owner, options) => {
@@ -177,8 +204,24 @@ async function test() {
   assert.deepEqual(await studio('keys'), [])
   assert.equal(fs.existsSync(path.join(dir, 'chatgpt-profile')), false)
   await set('What is a loop?')
-  await click('.gptOpen')
+  assert.equal(await run('!!document.querySelector(".gptOpen, .gptSignIn, .claudeConnect")'), false)
+  await wait(el('.toolbar .openKeySignIn .openKeyMark'))
+  assert.equal(await run(el('.toolbar .openKeySignIn') + '.innerText.trim()'), 'Sign in with OpenKey')
+  await screenshot('OpenKey-sign-in')
+  await click('.toolbar .openKeySignIn')
   await wait(el('.modal .gptSignIn'))
+  await wait(el('.modal .claudeConnect'))
+  assert.equal((await studio('accountStatus')).saved, true)
+  assert.deepEqual(await studio('keys'), [])
+  assert.deepEqual(opened, [])
+  await screenshot('OpenKey-connections')
+  assert.ok(await run(has('Settings → Account')))
+  await click('.modal .footer button:last-child')
+  await wait('!' + el('.modal'))
+  await click('.toolbar .modelAdd')
+  await wait(el('.settingsDetail .gptSignIn'))
+  await wait(el('.settingsDetail .claudeConnect'))
+  assert.equal(await run('!!document.querySelector(".modal")'), false)
   await click('.gptSignIn')
   await wait(has('Finish in your browser'))
   await wait(has('Verifying account'))
@@ -310,10 +353,45 @@ async function test() {
   assert.equal(temporary.models.length, 2)
   assert.ok(!fs.existsSync(path.join(dir, 'chatgpt-enabled')))
   assert.ok(!fs.existsSync(path.join(dir, 'chatgpt-session', 'fixture-login')))
+  await click('.settingsDetail .button[title="Sign out"]')
+  await wait(el('.settingsDetail .openKeySignIn'))
+  assert.equal(await run('!!document.querySelector(".accountConnections, .gptSignIn")'), false)
+  await wait(el('.settingsDetail .gptSignOut'))
   await click('.gptSignOut')
-  await wait(el('.gptSignIn'))
+  await wait('!' + el('.gptSignOut'))
   assert.equal((await studio('chatGPTStatus')).sessionOnly, false)
   assert.deepEqual(await studio('keys'), [])
+  await click('.settingsDetail .openKeySignIn')
+  await wait(el('.settingsDetail .gptSignIn') + ' && !' + el('.modal'))
+  nativeTheme.themeSource = 'light'
+  win.setContentSize(550, 700)
+  await wait('innerWidth === 550')
+  await click('.settingsDetail .claudeConnect')
+  await set('fixture-anthropic', '.claudePanel input[type=password]')
+  await click('.claudePanel button[type=submit]')
+  await wait(el('.claudePanel select option') + '?.value === "claude-sonnet-4"')
+  await wait(el('.claudePanel') + '.scrollWidth <= ' + el('.claudePanel') + '.clientWidth + 1')
+  await run(el('.claudePanel') + '.scrollIntoView({block: "center"})')
+  await screenshot('Claude-connect')
+  await click('.claudePanel button[type=submit]')
+  await wait(el('.claudePanel .claudeChoose'))
+  const [claude] = await studio('keys')
+  assert.equal(claude.base, 'https://api.anthropic.com/v1')
+  assert.equal(claude.protocol, 'messages')
+  assert.equal(claude.model, 'claude-sonnet-4')
+  assert.doesNotMatch(JSON.stringify(claude), /fixture-anthropic/)
+  win.setContentSize(1150, 810)
+  await wait('innerWidth === 1150')
+  await click('.claudeChoose')
+  await wait(el(model) + '?.value===' + JSON.stringify(claude.id))
+  await click('.bottomnav button')
+  await click('.settingsDetail .button[title="Sign out"]')
+  await wait(el('.settingsDetail .openKeySignIn'))
+  assert.equal(await run('!!document.querySelector(".gptSignIn, .claudePanel")'), false)
+  await click('.settingsBack')
+  await set('add', model)
+  await wait(el(model + ' option[value=connections]') + ' && !' + el('.modal'))
+  console.log('Passed OpenKey sign-in, optional provider connections and sign-out.')
   console.log('Passed delayed account verification, Keychain refusal and explicit session-only sign-in.')
   assert.equal((await studio('library')).chats.length, 1)
   assert.equal(requests.length, 0)

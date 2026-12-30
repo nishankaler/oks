@@ -29,6 +29,7 @@ import {
 } from 'lucide-react'
 import { version } from '../package.json'
 import { Appearance } from './appearance'
+import { AccountConnections } from './account-connections'
 import { Keys, openOnWeb } from './keys'
 import { ModelIcon } from './model-icon'
 import { modelLabel } from '../main/model-label.cjs'
@@ -60,19 +61,21 @@ const groups = [
         id: 'account',
         Glyph: CircleUserRound,
         title: 'Account',
-        description: 'Manage ChatGPT, Claude and OpenKey accounts, models and usage.',
+        description: 'Manage your OpenKey account, models and optional connections.',
         topics: [
           'Profile',
           'Switch account',
           'Sign in',
           'Sign out',
           'Sync models',
+          'Optional connections',
           'Membership',
           'OpenKey wallet',
           'Unlock model',
           'Get more models',
         ],
-        keywords: 'ChatGPT Codex Claude Anthropic balance plan billing top up purchases marketplace',
+        keywords:
+          'ChatGPT Codex Claude Anthropic Devin CLI balance plan billing top up purchases marketplace',
       },
       {
         id: 'providers',
@@ -88,7 +91,7 @@ const groups = [
         title: 'Model usage',
         description: 'Review token counts, estimated costs and tool activity.',
         topics: ['Token counts', 'Model prices', 'Your Year in Studio'],
-        keywords: 'ChatGPT Codex plan limits spending breakdown rates recap',
+        keywords: 'ChatGPT Codex Claude Devin plan limits spending breakdown rates recap',
       },
     ],
   ],
@@ -151,6 +154,7 @@ const groups = [
         title: 'Chat & voice',
         description: 'Customize chat activity, spoken replies and dictation.',
         topics: [
+          'Preemptive generation',
           'Tool activity',
           'Progress updates',
           'Group inspections',
@@ -159,7 +163,7 @@ const groups = [
           'Dictation',
         ],
         keywords:
-          'steps verbosity compact detailed reasoning read aloud speed speech microphone transcription',
+          'experimental drafts steps verbosity compact detailed reasoning read aloud speed speech microphone transcription',
       },
       {
         id: 'shortcuts',
@@ -193,7 +197,7 @@ const groups = [
         title: 'Connections',
         description: 'Manage the apps and tools available in Studio.',
         topics: ['Plugins and connected apps', 'MCP servers', 'GitHub', 'Extensions'],
-        keywords: 'integrations',
+        keywords: 'integrations ChatGPT Codex Claude Anthropic',
       },
     ],
   ],
@@ -206,7 +210,7 @@ const groups = [
         title: 'Projects',
         description: 'Manage local folders and defaults for new chats.',
         topics: ['Project repositories', 'Sidebar views', 'Local projects', 'Git worktrees', 'Automations'],
-        keywords: 'filter model agent effort pin remove folders',
+        keywords: 'filter model effort pin remove folders',
       },
       {
         id: 'instructions',
@@ -548,6 +552,7 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
   const { grouped, group, level, verbosity, updates, showUpdates, summaries, showSummaries, concise } =
     useChatDisplay()
   const [media, setMedia] = useStored('mediaModels', {})
+  const prompter = useLoad(() => call('prompterInstalled'))
   const providers = keys.filter((key) => key.base && ['chat', 'responses'].includes(key.protocol || 'chat'))
   return (
     <>
@@ -585,6 +590,33 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
         checked={summaries}
         change={showSummaries}
       />
+      {prompter.data && (
+        <>
+          <h3>Experimental</h3>
+          <label className="row entry">
+            <span className="grow">
+              <strong>Preemptive generation</strong>
+              <small>
+                Send likely complete drafts and chat context to the selected model before you press Send.
+                Edits cancel the request, but it can still use credits or quota. Tools wait for Send.
+              </small>
+              <small>
+                Balanced checks again when you pause. Aggressive starts sooner and may cost more.
+                A lightning bolt on Send means the model started early.
+              </small>
+            </span>
+            <select
+              aria-label="Preemptive generation"
+              value={prefs.preemptive || 'off'}
+              onChange={(e) => setPrefs({ ...prefs, preemptive: e.target.value })}
+            >
+              <option value="off">Off</option>
+              <option value="balanced">Balanced</option>
+              <option value="aggressive">Aggressive</option>
+            </select>
+          </label>
+        </>
+      )}
       <h3>Read aloud</h3>
       <label className="row entry">
         <span className="grow">
@@ -641,6 +673,7 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
 function SettingsContent({
   section,
   modal,
+  account,
   keys,
   updateKeys,
   useAccountModel,
@@ -674,7 +707,11 @@ function SettingsContent({
   }
   switch (section) {
     case 'account':
-      return <Keys {...{ keys, updateKeys, addKey, notice, browse, useAccountModel, modal, project }} />
+      return (
+        <Keys
+          {...{ account, keys, updateKeys, addKey, notice, browse, useAccountModel, modal, project }}
+        />
+      )
     case 'providers': {
       const direct = keys.filter((key) => key.base && key.protocol !== 'chatgpt')
       return (
@@ -817,7 +854,7 @@ function SettingsContent({
             <div className="grow">
               <strong>Start a control session</strong>
               <small>
-                Type /computer in chat for Mac controls and browsing. Use Build with Default Permissions,
+                Type /computer in chat for Mac controls and browsing. Use Default Permissions outside plan mode,
                 then allow each app once, for one reply or always.
               </small>
             </div>
@@ -831,6 +868,12 @@ function SettingsContent({
     case 'connections':
       return (
         <>
+          <AccountConnections
+            openKey={account.connected}
+            keys={keys}
+            updateKeys={updateKeys}
+            onChoose={useAccountModel}
+          />
           <h3>Apps and tools</h3>
           <Action
             title="Plugins and connected apps"
@@ -906,7 +949,7 @@ function SettingsContent({
           <Personalization {...options} />
           <h3>Personal folders</h3>
           {[
-            ['agents', 'Agents', 'Edit personal agents or create one with /agent.'],
+            ['agents', 'Agents', 'Open your personal agent instruction files.'],
             [
               'skills',
               'Skills',

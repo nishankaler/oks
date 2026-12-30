@@ -3,7 +3,7 @@ const { spawn } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
-const { env } = require('./environment.cjs')
+const { agentEnvironment } = require('./environment.cjs')
 const { redact } = require('./stream.cjs')
 const { capture } = require('./snapshots.cjs')
 const { graphemePrefix } = require('./shared/graphemes.mjs')
@@ -49,17 +49,23 @@ function resumeOptions(agent, id) {
   const saved = continuation(agent, id)
   if (saved) return { program: saved.spec.program, model: saved.spec.model }
 }
-async function promptAgent({ program, args, model, cwd, prompt, signal, update, approve, resumeId }) {
+async function promptAgent({
+  program,
+  args,
+  model,
+  cwd,
+  prompt,
+  signal,
+  update,
+  approve,
+  resumeId,
+  servers = [],
+}) {
   signal.throwIfAborted()
   // Inherit only standard runtime and locale settings. Agent logins belong to their own CLI.
-  const environment = Object.fromEntries(
-    ['PATH', 'HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG', 'LC_ALL', 'SHELL', 'TERM', 'XDG_CONFIG_HOME']
-      .filter((k) => env[k])
-      .map((k) => [k, env[k]])
-  )
   const proc = spawn(program, args, {
     cwd,
-    env: environment,
+    env: agentEnvironment(),
     stdio: ['pipe', 'pipe', 'ignore'],
     detached: true,
   })
@@ -170,12 +176,20 @@ async function promptAgent({ program, args, model, cwd, prompt, signal, update, 
       clientCapabilities: {},
     })
     if (init?.protocolVersion !== 1) throw Error('This agent needs a different ACP version.')
+    const mcpServers = init.agentCapabilities?.mcpCapabilities?.http
+      ? servers.map(({ name, url, headers }) => ({
+          type: 'http',
+          name,
+          url,
+          headers: headers.map(({ key, value }) => ({ name: key, value })),
+        }))
+      : []
     const canLoad = init.agentCapabilities?.loadSession === true
     if (resumeId && !canLoad) throw Error('The agent can no longer load this session.')
     // During session/load the agent replays old messages. Only accept live updates after it resolves.
     const session = resumeId
-      ? await request('session/load', { cwd, mcpServers: [], sessionId: resumeId })
-      : await request('session/new', { cwd, mcpServers: [] })
+      ? await request('session/load', { cwd, mcpServers, sessionId: resumeId })
+      : await request('session/new', { cwd, mcpServers })
     sessionId = resumeId || session?.sessionId
     if (
       typeof sessionId !== 'string' ||
@@ -235,7 +249,7 @@ function handoff(turns) {
   )
 }
 
-async function runExternal(agent, queue, input, ask) {
+async function runExternal(agent, queue, input, ask, studio) {
   const { project, id, text, include } = input
   const { library } = agent
   const { root } = library.project(project)
@@ -258,7 +272,10 @@ async function runExternal(agent, queue, input, ask) {
           args: cli.options(provider, input.model, input.effort),
         })
       : executable(input)
-  const name = native ? 'Claude Code' : path.basename(spec.program)
+  const devin = !native && studio?.tools && cli.installed().devin
+  const shared =
+    devin && fs.realpathSync(devin) === spec.program && spec.args.length === 1 && spec.args[0] === 'acp'
+  const name = native ? 'Claude Code' : shared ? 'Devin' : path.basename(spec.program)
   const request = native ? cli.runCLI : promptAgent
   if (typeof text !== 'string' || !text.trim() || text.length > 68000)
     throw Error('Enter a prompt up to 68,000 characters.')
@@ -291,6 +308,7 @@ async function runExternal(agent, queue, input, ask) {
         JSON.stringify([spec.program, ...spec.args]) +
         '\n' +
         (spec.model || 'Agent default model') +
+        (shared ? '\nDevin can discover Studio plugins and request approved tool calls.' : '') +
         (config ? '\nSign-in and configuration folder: ' + config : '') +
         '\n\nThis program runs as your Mac user with its own credentials and permissions. It can read or change files and send data without asking Studio. Studio can review only actions the agent requests over ACP. Provider fees may apply.\n\n' +
         (previous
@@ -327,7 +345,7 @@ async function runExternal(agent, queue, input, ask) {
     status: 'inProgress',
     project,
     started: Date.now(),
-    profile: provider,
+    profile: shared ? 'devin' : provider,
     model: spec.model || name,
   }
   const emit = (method, params) => agent.emit({ method, params: { threadId, turnId: turn.id, ...params } })
@@ -381,13 +399,21 @@ async function runExternal(agent, queue, input, ask) {
     }
   }
   async function execute() {
+    let gateway
     try {
+      if (shared)
+        gateway = await require('./openbot-models.cjs').openBotModels(
+          { list: () => [] },
+          studio.tools,
+          studio.approve
+        )
       const result = await capture(root, activity, () =>
         request({
           ...spec,
           provider,
           config,
           resumeId: previous?.sessionId,
+          servers: gateway?.mcpServers(),
           cwd: root,
           prompt: context + text,
           signal,
@@ -422,6 +448,7 @@ async function runExternal(agent, queue, input, ask) {
       turn.status = signal.aborted ? 'interrupted' : 'failed'
       if (!signal.aborted) turn.error = { message: redact(e.message).slice(0, 800) }
     } finally {
+      gateway?.close()
       controller.abort()
       activity.status = turn.status
       activity.aggregatedOutput = activity.checkpoints?.map((c) => c.path).join('\n') || ''

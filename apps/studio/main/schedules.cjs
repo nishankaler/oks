@@ -201,7 +201,8 @@ class Schedules {
           text: row.text,
         },
         row.name,
-        row.edits
+        undefined,
+        !!row.edits
       )
       row.chat = chat.id
       row.history = [

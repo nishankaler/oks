@@ -112,8 +112,22 @@ async function test() {
     await main.webContents.executeJavaScript(control + '.click()', true)
     await wait('document.activeElement === ' + effort)
   }
+  assert.equal(await evaluate('document.querySelector(".agentsToggle")?.getAttribute("aria-expanded")'), 'false')
+  assert.ok(await evaluate('!!document.querySelector(".agentSection + .sideTitle .grow")'))
+  assert.equal(await evaluate('!!document.querySelector(".agentList, .openBotWorkspace")'), false)
   await openModels()
   await wait(rows + '.every(row => !row.querySelector("img") || row.querySelector("img").naturalWidth)')
+  const signIn = 'document.querySelector(".modelRow[data-action=add]")'
+  assert.equal(await evaluate(signIn + '.textContent.trim()'), 'Sign in with OpenKey…')
+  assert.match(
+    await evaluate('getComputedStyle(' + signIn + '.querySelector(".openKeyMark")).maskImage'),
+    /data:image\/svg/
+  )
+  assert.ok(
+    !(await evaluate(
+      '!!document.querySelector(".modelRow[data-action=connections],.modelRow[data-action=chatgpt]")'
+    ))
+  )
   const modelLogos = await evaluate(rows + '.flatMap(row => row.querySelector("img")?.src || [])')
   assert.equal(new Set(modelLogos).size, 5)
   assert.ok(modelLogos.every((src) => src.startsWith('data:image/svg+xml')))

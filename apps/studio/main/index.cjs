@@ -41,7 +41,7 @@ const { Vault } = require('./openkey.cjs')
 const { AccountSync, SessionStore } = require('./account-sync.cjs')
 let runtimes, claude, accountSync, chatgpt, chatgptApps, appDirectoryRequest, appDirectoryError
 async function refreshChatGPTApps() {
-  if (!chatgpt?.account) return []
+  if (!chatgpt?.account || chatgpt.local) return []
   if (!appDirectoryRequest) {
     appDirectoryRequest = chatgptApps
       .refresh()
@@ -62,6 +62,9 @@ async function refreshChatGPTApps() {
   return appDirectoryRequest
 }
 const { Agent, unattended } = require('./agent.cjs')
+const { Preemptive } = require('./preemptive.cjs')
+const preemptive = new Preemptive()
+const prompterInstalled = fs.existsSync(path.join(__dirname, '../build/prompter.js'))
 const { Toolkit } = require('./toolkit.cjs')
 const { Connections, providers } = require('./connections.cjs')
 const { links } = require('./shared/apps.cjs')
@@ -106,9 +109,12 @@ const broadcast = (message) => {
   if (message.method === 'keys/updated') openBot.sync()
   for (const win of windows) if (!win.isDestroyed()) win.webContents.send('studio:event', message)
 }
+openBot.on('agents', (nav) => broadcast({ method: 'openbot/agents', params: nav }))
 function setScreenLocked(locked) {
   screenLocked = locked
-  for (const win of windows) if (!win.isDestroyed()) win.webContents.send('studio:screen-locked', locked)
+  if (locked) for (const win of windows) preemptive.cancel(win)
+  for (const win of windows)
+    if (!win.isDestroyed()) win.webContents.send('studio:screen-locked', locked)
 }
 function projectChanged(project, edits = true, built = false) {
   if (!project) return
@@ -366,6 +372,7 @@ function projectContext(id) {
   return { project, root: project.root, dir: app.getPath('userData') }
 }
 const handlers = {
+  prompterInstalled: () => prompterInstalled,
   async projectReplace(id, action, value) {
     const result = await require('./project-replace.cjs').projectReplace(
       { ...projectContext(id), ask },
@@ -404,7 +411,14 @@ const handlers = {
     const downloaded = runtimes.find('claude')
     return { ...(downloaded && { claude: downloaded }), ...require('./cli-provider.cjs').installed() }
   },
-  externalSession: (options) => require('./external-session.cjs').runExternal(agent, queue, options, ask),
+  localAgents(refresh) {
+    if (process.env.STUDIO_DATA_DIR) return []
+    if (refresh && chatgpt.local) chatgpt.scheduleUsage()
+    if (refresh && !chatgpt.local) chatgpt.discover()
+    return require('./cli-provider.cjs').localAgents()
+  },
+  devinModels: () => (process.env.STUDIO_DATA_DIR ? [] : require('./cli-provider.cjs').devinModels()),
+  externalSession: (options) => require('./external-session.cjs').runExternal(agent, queue, options, ask, openBot),
   async chooseAgent() {
     const { filePaths } = await dialog.showOpenDialog(window, {
       title: 'Choose an ACP executable',
@@ -517,12 +531,12 @@ const handlers = {
     return true
   },
   engineStatus: () => agent.engine.status(),
-  prepareOpenKey(projectId, modelId) {
+  prepareOpenKey(projectId, modelId, composing) {
     if (typeof modelId !== 'string' || !/^(key|cli|provider|chatgpt)-/.test(modelId)) return
     const project = library.project(projectId)
     // Warming is opportunistic. No draft, attachments or credentials enter it.
     agent.engine.warm(project.root).catch(() => {})
-    if (/^(key|cli)-/.test(modelId)) require('./openkey.cjs').preconnect()
+    if (/^(key|cli)-/.test(modelId)) require('./openkey.cjs').preconnect(composing === true)
   },
   behavior: (options) => {
     keepAwake = options.awake === true
@@ -643,7 +657,7 @@ const handlers = {
               model.name +
               ' · ' +
               (m.base || 'OpenKey') +
-              '\nThis browser can run up to ten new Explore chats, read this project and incur model charges. It cannot approve actions or run shell commands.',
+              '\nThis browser can run up to ten new read-only chats with Scout, read this project and incur model charges. It cannot approve actions or run shell commands.',
             'Allow Questions'
           ))
         )
@@ -1104,6 +1118,7 @@ const handlers = {
   },
   chatGPTStatus: () => chatgpt.status(),
   connectChatGPT(mode) {
+    if (mode === 'local') return chatgpt.discover(true)
     const owner = window
     return chatgpt.refresh(true, {
       sessionOnly: mode === 'session',
@@ -1122,11 +1137,14 @@ const handlers = {
       if (agent.active.size || agent.consults.size) throw Error('Finish active chats before signing out.')
     }
     checkIdle()
+    const local = chatgpt.local
     if (
       await ask(
-        'Sign out of ChatGPT?',
-        'Disconnect ChatGPT models and apps from Studio. Your conversations and other apps’ sign-ins stay on this Mac.',
-        'Sign out'
+        local ? 'Disconnect Codex from Studio?' : 'Sign out of ChatGPT?',
+        local
+          ? 'Studio will stop using this account until you reconnect. You’ll stay signed in to Codex.'
+          : 'Disconnect ChatGPT models and apps from Studio. Your conversations and other apps’ sign-ins stay on this Mac.',
+        local ? 'Disconnect' : 'Sign out'
       )
     ) {
       checkIdle()
@@ -1425,7 +1443,8 @@ const handlers = {
     return library.data
   },
   enableFullAccess: async (scope, owner) => {
-    if (queue.rows.has(scope.id)) throw Error('Finish queued messages before enabling full access.')
+    if (queue.rows.has(scope.id) && !agent.active.has(scope.id))
+      throw Error('Finish queued messages before enabling full access.')
     const granted = await agent.enableFullAccess(scope, async () => {
       // Holding the option for 1.5 seconds is the confirmation.
       return !owner.isDestroyed() && owner.view.current === scope.project
@@ -1449,7 +1468,8 @@ const handlers = {
       { library, models, queue, ask, dir: app.getPath('userData') },
       options
     ),
-  async send(options) {
+  async send(options, source) {
+    const candidate = preemptive.submit(source, options)
     // Validate plugin attachments before the renderer clears a draft or enqueues it.
     if (options.tags?.some((t) => t.kind === 'plugin')) {
       const tags =
@@ -1468,7 +1488,10 @@ const handlers = {
       else if (!accountSync.needsSignIn && !accountSync.busy && !agent.active.size && !agent.consults.size)
         await accountSync.sync().catch(() => {})
     }
-    return queue.send(options)
+    return queue.send(options, candidate).catch((error) => {
+      candidate?.cancel()
+      throw error
+    })
   },
   history: (id) => agent.history(id),
   stop: (id) => agent.stop(id),
@@ -1646,11 +1669,16 @@ function createWindow(view = { key: '', current: library.data.current }) {
     syncFullscreen()
     if (screenLocked) win.webContents.send('studio:screen-locked', true)
   })
-  win.webContents.on('render-process-gone', () => panes.forget(win))
+  win.webContents.on('render-process-gone', () => {
+    preemptive.cancel(win)
+    panes.forget(win)
+  })
   win.webContents.on('did-start-navigation', (event) => {
     if (event.isMainFrame && !event.isSameDocument) panes.forget(win)
   })
+  win.on('blur', () => preemptive.cancel(win))
   win.on('closed', () => {
+    preemptive.cancel(win)
     panes.forget(win)
     windows.delete(win)
     closed.push(view)
@@ -1710,13 +1738,13 @@ function createWindow(view = { key: '', current: library.data.current }) {
     query: {
       view: view.key,
       chat: view.chat || '',
-      // A downloaded bundle can require fresh TCC grants even at the same version.
+      // The primary window offers setup once per Studio profile, across app updates.
       setup:
         !view.key && !view.chat && !process.argv.includes('--studio-service')
           ? process.env.STUDIO_DATA_DIR
             ? process.env.STUDIO_TEST_SETUP || ''
             : app.isPackaged
-              ? app.getVersion() + '-' + fs.statSync(process.execPath).birthtimeMs
+              ? '1'
               : ''
           : '',
     },
@@ -1767,7 +1795,7 @@ else {
   })
   app
     .whenReady()
-    .then(() => {
+    .then(async () => {
       const initial = powerMonitor.getSystemIdleState(1)
       if (process.platform !== 'darwin' || initial !== 'idle') screenLocked = initial === 'locked'
       powerMonitor.on('lock-screen', () => setScreenLocked(true))
@@ -1851,6 +1879,9 @@ else {
         if (
           provider &&
           (url.origin === new URL(links[provider]).origin ||
+            (provider === 'Mobbin' &&
+              url.origin === 'https://ujasntkfphywizsdaapi.supabase.co' &&
+              url.pathname === '/auth/v1/oauth/authorize') ||
             (provider === 'Airtable' && url.origin === 'https://airtable.com') ||
             (provider === 'Figma' && url.origin === 'https://www.figma.com') ||
             (provider === 'Supabase' && url.origin === 'https://api.supabase.com') ||
@@ -1882,6 +1913,10 @@ else {
       }
       integrations.packs = new (require('./plugin-packs.cjs').PluginPacks)(data)
       tools = new Toolkit(data, connections, integrations)
+      openBot.tools = tools
+      openBot.approve = async (detail) => {
+        if (!(await ask('Allow this Agents request?', detail, 'Allow once'))) throw Error('Request declined.')
+      }
       tools.browsers.embed = (tab, thread, url) =>
         panes.browser(tab, thread, library.chat(thread).project, url)
       tools.computer.invoke = desktopInvoker(computer, windows)
@@ -1893,6 +1928,11 @@ else {
       chatgpt = new (require('./chatgpt-account.cjs').ChatGPTAccount)({
         dir: data,
         runtimes,
+        codexHome: process.env.STUDIO_DATA_DIR
+          ? undefined
+          : path.isAbsolute(process.env.CODEX_HOME || '')
+            ? process.env.CODEX_HOME
+            : path.join(app.getPath('home'), '.codex'),
         openExternal: (url) => {
           if (!app.isPackaged || process.platform !== 'darwin' || process.env.STUDIO_DATA_DIR)
             return shell.openExternal(url)
@@ -2041,9 +2081,12 @@ else {
       library.ensureSelection()
       // Let local engine startup overlap the first window and account sync.
       // No prompt, model discovery, key decryption or paid request is needed.
-      if (vault.keys.some((row) => !row.hidden)) {
+      if (vault.keys.some((row) => !row.hidden) || terminalModels?.entries().length) {
         agent.engine.warm(library.project(library.data.current).root).catch(() => {})
         require('./openkey.cjs').preconnect()
+        // Give the loopback listener a chance to spawn OpenCode before
+        // synchronous window construction. Never wait for engine readiness.
+        await new Promise((resolve) => setImmediate(resolve))
       }
       extra = desktop({
         parent: () => window,
@@ -2081,14 +2124,32 @@ else {
         if (
           (!isPrefs && (!source || event.senderFrame !== source.webContents.mainFrame)) ||
           (!Object.hasOwn(handlers, key) &&
-            !['openBot', 'previewPane', 'editorAssist', 'projectDebug', 'languageTools'].includes(key))
+            !['openBot', 'previewPane', 'editorAssist', 'projectDebug', 'languageTools', 'preemptive'].includes(key))
         )
           return { error: 'Unknown operation' }
         try {
+          if (key === 'preemptive') {
+            const [action, options] = args
+            if (
+              action === 'start' &&
+              source.preemptive &&
+              !screenLocked &&
+              source.isFocused() &&
+              source.view.current === options.project &&
+              !queue.rows.has(options.id)
+            ) {
+              return { value: await preemptive.start(source, agent, options) }
+            }
+            preemptive.cancel(source)
+            if (action === 'configure')
+              source.preemptive = prompterInstalled && ['balanced', 'aggressive'].includes(options)
+            return { value: action === 'configure' && source.preemptive }
+          }
           if (key === 'openBot') {
+            if (args[0] === 'list') return { value: await openBot.list(models) }
             if (args[0] === 'theme') return { value: await openBot.theme(source, args[1]) }
             if (args[0] === 'layout') return { value: openBot.place(source, args[1], args[2], args[3]) }
-            if (args[0] === 'go') return { value: openBot.navigate(source, args[1], args[2]) }
+            if (args[0] === 'go') return { value: await openBot.navigate(source, args[1], args[2]) }
             if (args[0] === 'menu') return { value: openBot.actions(source, ...args.slice(1)) }
             if (args[0] === 'close') return { value: openBot.owner === source && openBot.back() }
             openBot.toggle(source, models)
@@ -2162,7 +2223,9 @@ else {
           const value =
             key === 'enableFullAccess'
               ? await handlers.enableFullAccess(args[0], source)
-              : await handlers[key](...args)
+              : key === 'send'
+                ? await handlers.send(args[0], source)
+                : await handlers[key](...args)
           for (const id of guests.rooms.keys())
             if (!library.data.chats.some((c) => c.id === id && !c.archived)) guests.stop(id)
           if (key === 'terminal' && value) {

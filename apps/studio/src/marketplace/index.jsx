@@ -1,10 +1,10 @@
 // Adapted from OpenKey's marketplace (b235e77). Web links leave Studio through
 // the system browser. All catalog requests go through fixed, read-only IPC.
 import { useEffect, useState } from 'react'
-import { LogIn, RefreshCw, Wallet, ArrowUpRight } from 'lucide-react'
-import { balance, openOnWeb, PlanLabel, useAccount, walletUrl } from '../keys'
+import { Wallet, ArrowUpRight } from 'lucide-react'
+import { balance, openOnWeb, OpenKeyAction, PlanLabel, walletUrl } from '../keys'
 import { useStored } from '../studio'
-import { call, Spinner } from '../ui'
+import { call } from '../ui'
 import { marketplaceAccess } from './model-access'
 import Marketplace from './marketplace'
 import { ModelDetails } from './details'
@@ -22,9 +22,8 @@ function marketHelp(account, access, syncing) {
   return 'Buy prepaid model keys with your OpenKey wallet. Top up on the web.'
 }
 
-export function ModelMarketplace({ keys, useModel, addKey, notice }) {
-  const account = useAccount()
-  const syncing = account.state === 'syncing' || account.state === 'signin'
+export function ModelMarketplace({ account, keys, useModel, addKey, notice }) {
+  const syncing = account.syncing
   const profile = account.profile
   const access = marketplaceAccess(account)
   const [purchase, buyModel] = useState(null)
@@ -73,25 +72,7 @@ export function ModelMarketplace({ keys, useModel, addKey, notice }) {
               <Wallet /> {balance(profile.walletCents)} <ArrowUpRight />
             </button>
           )}
-          <button className="button" disabled={syncing} onClick={() => addKey(account.needsSignIn)}>
-            {syncing ? (
-              <>
-                <Spinner /> Syncing…
-              </>
-            ) : account.needsSignIn ? (
-              <>
-                <LogIn /> Reconnect OpenKey
-              </>
-            ) : account.saved ? (
-              <>
-                <RefreshCw /> Sync models
-              </>
-            ) : (
-              <>
-                <LogIn /> Sign in to OpenKey
-              </>
-            )}
-          </button>
+          <OpenKeyAction account={account} onClick={addKey} />
         </div>
         <p className="marketHelp" role="status">
           {marketHelp(account, access, syncing)}

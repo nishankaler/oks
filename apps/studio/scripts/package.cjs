@@ -53,7 +53,10 @@ async function main() {
       },
       prune: false,
       electronVersion: pkg.devDependencies.electron,
-      ignore: (rel) => rel !== '' && !/^\/(main|build|package\.json)(\/|$)/.test(rel),
+      ignore: (rel) =>
+        (rel !== '' && !/^\/(main|build|package\.json)(\/|$)/.test(rel)) ||
+        (process.env.STUDIO_PACKAGE_PROMPTER !== '1' &&
+          /^\/build\/(prompter\.js|licenses\/preemptive-prompter)(\/|$)/.test(rel)),
     })
     const app = path.join(dir, pkg.productName + '.app')
     const resources = path.join(app, 'Contents/Resources')

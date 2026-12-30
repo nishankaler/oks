@@ -21,7 +21,6 @@ import { AppIcon } from './app-icon'
 import { appNames, linkedApp, links, browserApps, publicTools } from '../main/shared/apps.cjs'
 import { useConnections } from './services'
 const icons = {
-  agent: AtSign,
   chat: MessageSquare,
   model: Cpu,
   github: GitPullRequest,
@@ -42,7 +41,6 @@ export function Palette({
   onClose,
   commands,
   textarea,
-  agents,
   chats = [],
   models = [],
 }) {
@@ -145,7 +143,6 @@ export function Palette({
                 ]
               : char === '@'
                 ? [
-                    ...agents.map((a) => ({ ...a, kind: 'agent' })),
                     ...builtins,
                     ...refs.slice(0, 6),
                     ...group,

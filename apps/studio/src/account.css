@@ -1,3 +1,114 @@
+.openKeyMark {
+  display: inline-block;
+  flex: none;
+  width: 1.85em;
+  height: 1.85em;
+  background: currentColor;
+  mask: url('../assets/mark.svg') center / contain no-repeat;
+}
+.button.primary.openKeySignIn,
+.settingsContent .accountConnections .button.primary {
+  color: var(--bg);
+  background: var(--fg);
+  border-color: var(--fg);
+}
+.button.primary.openKeySignIn {
+  gap: 6px;
+  font-weight: 550;
+  padding: 5px 13px 5px 9px;
+  white-space: nowrap;
+}
+.settingsContent .button.primary.openKeySignIn:hover:not(:disabled),
+.settingsContent .accountConnections .button.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--fg) 90%, var(--bg));
+}
+.toolbar .openKeySignIn {
+  height: 30px;
+  font-size: 12.5px;
+}
+.syncRow,
+.connectProject .row {
+  flex-wrap: wrap;
+}
+.syncRow > .grow {
+  min-width: min(165px, 100%);
+}
+.syncRow > .openKeyMark {
+  font-size: 20px;
+}
+.modal:has(.accountConnections) {
+  width: min(540px, 94vw);
+}
+.modal .accountConnections h3 {
+  margin: 0;
+  font-size: 13px;
+  color: var(--secondary);
+  font-weight: 500;
+}
+.accountConnections > section {
+  margin: 10px 0 0;
+}
+.accountConnections > small {
+  display: block;
+  margin-top: 12px;
+  color: var(--secondary);
+}
+.localAgents {
+  margin: 14px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.localAgents .row {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.localAgents .row.entry {
+  padding: 12px 0;
+  min-height: 0;
+}
+.localAgents .row.entry:last-child {
+  padding-bottom: 0;
+}
+.localAgents .entry .grow {
+  flex: 1 1 160px;
+}
+.localAgents small {
+  display: block;
+  line-height: 1.45;
+  white-space: normal;
+  color: var(--secondary);
+}
+.localAgents > .row:first-child {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.claudePanel .row {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.claudePanel .grow {
+  flex: 1 1 164px;
+}
+.claudePanel form,
+.claudePanel form label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+}
+.claudePanel form {
+  gap: 12px;
+}
+.claudePanel .link {
+  justify-self: start;
+}
+.claudePanel .row select,
+.settingsContent .claudePanel select:not(.picker, [multiple]) {
+  flex: 1 1 150px;
+  min-width: 0;
+  max-width: 100%;
+}
 .accountProfile .entry {
   flex-wrap: wrap;
 }

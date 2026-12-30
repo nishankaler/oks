@@ -1,14 +1,10 @@
 .settingsView {
-  --settings-pane: light-dark(var(--bg), var(--side));
-  --settings-nav: light-dark(var(--side), var(--bg));
+  --settings-pane: var(--bg);
+  --settings-nav: var(--side);
   --settings-rule: color-mix(in srgb, var(--fg) 11%, transparent);
   display: flex;
   width: 100%;
   background: var(--settings-pane);
-}
-[data-custom] .settingsView {
-  --settings-pane: var(--bg);
-  --settings-nav: var(--side);
 }
 #settings-sidebar {
   display: flex;

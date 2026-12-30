@@ -13,6 +13,7 @@ function animate(svg, transient) {
     position = 0,
     last = null
   let visible = false,
+    background = false,
     paused = false,
     returning = false,
     animation = 0,
@@ -133,12 +134,25 @@ function animate(svg, transient) {
     else stop()
   })
   observer.observe(svg)
-  const visibility = () => {
-    paused = document.hidden || document.documentElement.hasAttribute('data-screen-locked')
+  const visibility = (event) => {
+    // An unfocused window can remain fully visible on a second display.
+    // Freeze its current pose and resume from the same frame on return.
+    if (event?.type === 'blur') background = true
+    paused = background || document.hidden || document.documentElement.hasAttribute('data-screen-locked')
     if (paused) stop()
     else schedule()
   }
+  // Native pickers can return input without a matching window focus event.
+  const resume = () => {
+    if (!background) return
+    background = false
+    visibility()
+  }
   visibility()
+  window.addEventListener('blur', visibility)
+  window.addEventListener('focus', resume)
+  window.addEventListener('pointerdown', resume, true)
+  window.addEventListener('keydown', resume, true)
   document.addEventListener('visibilitychange', visibility)
   document.addEventListener('studio:lockchange', visibility)
   reduced.addEventListener('change', update)
@@ -177,6 +191,10 @@ function animate(svg, transient) {
       stop()
       current = next = work = null
       observer.disconnect()
+      window.removeEventListener('blur', visibility)
+      window.removeEventListener('focus', resume)
+      window.removeEventListener('pointerdown', resume, true)
+      window.removeEventListener('keydown', resume, true)
       document.removeEventListener('visibilitychange', visibility)
       document.removeEventListener('studio:lockchange', visibility)
       reduced.removeEventListener('change', update)
