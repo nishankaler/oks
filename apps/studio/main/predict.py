@@ -60,7 +60,12 @@ for line in sys.stdin:
             tokenize=False,
         )
         tokens = tokenizer.encode(prompt + request.get("prefix",""), add_special_tokens=False)
-        if len(tokens) > 3072:
+        # Bound prefill memory on small Macs. Keep the system instruction and
+        # the current question when a long side thread fills the window.
+        clipped = request.get("side", False) and len(tokens) > 32768
+        if clipped:
+            tokens = tokens[:128] + tokens[-32640:]
+        if not request.get("side") and len(tokens) > 3072:
             raise ValueError("Input too long")
         output = ""
         first = None
@@ -74,7 +79,7 @@ for line in sys.stdin:
             if request["single"] and "\n" in output.strip("\n "):
                 break
         elapsed = time.monotonic() - start
-        result = dict(text=output, personal=personal, tokens=step.generation_tokens, input=len(tokens),
+        result = dict(text=output, personal=personal, clipped=clipped, tokens=step.generation_tokens, input=len(tokens),
                       firstMs=round(1000 * ((first or start) - start)),
                       generationMs=round(elapsed * 1000), mlxPeak=mx.get_peak_memory(),
                       truncated=step.finish_reason == "length")

@@ -1,9 +1,10 @@
 const fs = require('node:fs')
 const path = require('node:path')
-const { spawn, execFile } = require('node:child_process')
+const { execFile } = require('node:child_process')
 const { createInterface } = require('node:readline')
 const { promisify } = require('node:util')
 const { request, clean, tasks } = require('./predict-prompts.cjs')
+const { worker, train, hasAdapter } = require('./predict-worker.cjs')
 const { unsafe } = require('./shared/text-safety.cjs')
 
 const defaults = Object.fromEntries(
@@ -23,51 +24,122 @@ defaults.personal = false
 const read = promisify(execFile)
 
 class Predict {
-  constructor(root, data) {
-    this.python = path.join(root, 'runtime/bin/python3')
-    this.model = path.join(root, 'model')
-    this.adapter = path.join(root, 'personal-01', 'adapter')
-    this.personalAvailable = ['adapter_config.json', 'adapters.safetensors'].every((file) =>
-      fs.existsSync(path.join(this.adapter, file))
-    )
+  constructor(root, data, changed = () => {}) {
+    this.root = root
+    this.changed = changed
     this.file = path.join(data, 'local-predict.json')
+    this.supported = process.platform === 'darwin' && process.arch === 'arm64'
     this.installed =
-      process.platform === 'darwin' &&
-      process.arch === 'arm64' &&
-      fs.existsSync(this.python) &&
-      fs.statSync(path.join(this.model, 'model.safetensors'), { throwIfNoEntry: false })?.size === 625229487
+      this.supported &&
+      fs.existsSync(path.join(root, 'runtime/bin/python3')) &&
+      fs.statSync(path.join(root, 'model/model.safetensors'), { throwIfNoEntry: false })?.size === 625229487
+    this.adapter = path.join(root, 'personal-01', 'adapter')
     this.prefs = { ...defaults }
     this.queue = []
     if (this.installed && fs.existsSync(this.file)) {
       try {
         const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'))
+        if (
+          /^trained-[a-zA-Z0-9]{6}$/.test(saved.adapterId) &&
+          hasAdapter(path.join(root, saved.adapterId))
+        ) {
+          this.adapter = path.join(root, saved.adapterId)
+          this.prefs.adapterId = saved.adapterId
+          this.prefs.source = saved.source
+          this.prefs.examples = saved.examples
+        }
         for (const key of Object.keys(defaults))
           if (typeof saved[key] === 'boolean') this.prefs[key] = saved[key]
       } catch {
         /* Invalid settings leave the model off. */
       }
     }
+    this.personalAvailable = hasAdapter(this.adapter)
     if (!this.personalAvailable) this.prefs.personal = false
   }
   status() {
     return {
+      supported: this.supported,
       installed: this.installed,
+      setup: this.setup,
       personalAvailable: this.personalAvailable,
       prefs: this.prefs,
       loaded: !!this.child,
-      busy: !!this.active,
+      busy: !!this.active || !!this.controller,
       last: this.last,
       prediction: this.prediction,
       pause: this.pause,
     }
+  }
+  persist(prefs) {
+    fs.writeFileSync(this.file + '.tmp', JSON.stringify(prefs), { mode: 0o600 })
+    fs.renameSync(this.file + '.tmp', this.file)
+    this.prefs = prefs
+    this.changed(prefs)
+  }
+  start(action, source) {
+    if (this.controller) throw Error('Local setup is already in progress.')
+    const training = action === 'train'
+    if (training) {
+      if (
+        !this.installed ||
+        !this.prefs.enabled ||
+        !this.prefs.predict ||
+        !['codex', 'claude'].includes(source)
+      )
+        throw Error('Enable next prompts and choose Codex or Claude Code first.')
+    } else if (action !== 'install' || this.installed || !this.supported) {
+      throw Error('Local installation unavailable.')
+    }
+    this.stop()
+    const controller = (this.controller = new AbortController())
+    const progress = (state) => {
+      this.setup = { action, source: training ? source : undefined, ...state }
+    }
+    progress({ phase: training ? 'reading' : 'runtime' })
+    this.job = this.prepare(training, source, controller.signal, progress)
+      .then(() => progress({ phase: 'done' }))
+      .catch((error) => {
+        if (controller.signal.aborted) progress({ phase: 'cancelled' })
+        else progress({ phase: 'error', error: error.message })
+      })
+      .finally(() => {
+        this.controller = null
+      })
+    return this.status()
+  }
+  async prepare(training, source, signal, progress) {
+    if (!training) {
+      const { install } = require('./predict-install.cjs')
+      await install(this.root, signal, (phase) => progress({ phase }))
+      this.installed = true
+      return
+    }
+    await this.check()
+    signal.throwIfAborted()
+    if (this.pause) throw Error(this.pause)
+    const info = await train(this.root, source, signal, progress)
+    const next = path.join(this.root, info.adapterId)
+    const old = this.prefs.adapterId && this.adapter
+    try {
+      signal.throwIfAborted()
+      this.persist({ ...this.prefs, ...info, personal: true })
+    } catch (error) {
+      fs.rmSync(next, { recursive: true, force: true })
+      throw error
+    }
+    this.adapter = next
+    this.personalAvailable = true
+    this.prediction = undefined
+    if (old) fs.rm(old, { recursive: true, force: true }, () => {})
   }
   save(key, value) {
     if (!Object.hasOwn(defaults, key) || typeof value !== 'boolean' || !this.installed)
       throw Error('Local option unavailable.')
     if (key === 'personal' && value && !this.personalAvailable) throw Error('Personal adapter unavailable.')
     const prefs = { ...this.prefs, [key]: value }
-    fs.writeFileSync(this.file, JSON.stringify(prefs), { mode: 0o600 })
-    this.prefs = prefs
+    this.persist(prefs)
+    if (!prefs.enabled || !prefs.predict) this.controller?.abort()
     if (!prefs.enabled) this.stop()
     else if (this.child) this.check()
     return this.status()
@@ -118,6 +190,7 @@ class Predict {
     }
   }
   run(owner, channel, task, input) {
+    if (this.controller) throw Error('Local AI is paused during setup and training.')
     if (
       !this.prefs.enabled ||
       !(task === 'organize' ? this.prefs.title || this.prefs.category : this.prefs[task])
@@ -147,17 +220,7 @@ class Predict {
     job.cold = !this.child
     if (!this.child) {
       this.last = undefined
-      const source = fs.readFileSync(path.join(__dirname, 'predict.py'), 'utf8')
-      const child = (this.child = spawn(this.python, ['-I', '-u', '-c', source, this.model, this.adapter], {
-        env: {
-          HOME: process.env.HOME,
-          PATH: '/usr/bin:/bin',
-          HF_HUB_OFFLINE: '1',
-          HF_HUB_DISABLE_TELEMETRY: '1',
-          TOKENIZERS_PARALLELISM: 'false',
-        },
-        stdio: ['pipe', 'pipe', 'ignore'],
-      }))
+      const child = (this.child = worker(this.root, 'predict.py', this.adapter))
       const fail = () => {
         if (this.child === child) this.stop('Could not run the local model. Check the MLX installation.')
       }
@@ -199,7 +262,10 @@ class Predict {
       })
       this.monitor = setInterval(() => this.check(), 10000).unref()
     }
-    this.timeout = setTimeout(() => this.stop('The local model timed out.'), 60000).unref()
+    this.timeout = setTimeout(
+      () => this.stop('The local model timed out.'),
+      job.payload.side ? 180000 : 60000
+    ).unref()
     const personal = job.task === 'predict' && this.prefs.personal
     this.child.stdin.write(JSON.stringify({ ...job.payload, personal }) + '\n')
   }

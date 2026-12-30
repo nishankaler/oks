@@ -171,8 +171,14 @@ const groups = [
         Glyph: FlaskConical,
         title: 'Experimental',
         description: 'Try local suggestions and tools on this Mac. Review generated text before using it.',
-        topics: ['Local AI', 'Test prediction', ...predictTopics],
-        keywords: 'qwen mlx memory speed benchmark autocomplete offline typing',
+        topics: [
+          'Local AI',
+          'Test prediction',
+          'Train on this Mac',
+          'Personalized next prompts',
+          ...predictTopics,
+        ],
+        keywords: 'qwen mlx memory speed benchmark autocomplete offline typing training codex claude fine tune',
       },
       {
         id: 'shortcuts',

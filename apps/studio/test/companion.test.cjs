@@ -129,6 +129,8 @@ test('Background mode is off initially and never intercepts Quit. Proxy URLs req
   assert.equal(hostURL('https://example.org:8877/'), 'https://example.org:8877')
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-background-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  // The Node test process has no Electron menu bar. Exercise the real preference and quit handling.
+  t.mock.method(Background.prototype, 'showTray', () => {})
   const app = new EventEmitter(),
     host = new Background(app, dir)
   assert.equal(host.status().enabled, false)

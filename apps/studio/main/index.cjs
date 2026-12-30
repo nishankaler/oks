@@ -112,7 +112,10 @@ const broadcast = (message) => {
 openBot.on('agents', (nav) => broadcast({ method: 'openbot/agents', params: nav }))
 function setScreenLocked(locked) {
   screenLocked = locked
-  if (locked) predict.stop()
+  if (locked) {
+    predict.controller?.abort()
+    predict.stop()
+  }
   if (locked) for (const win of windows) preemptive.cancel(win)
   for (const win of windows)
     if (!win.isDestroyed()) win.webContents.send('studio:screen-locked', locked)
@@ -1768,7 +1771,11 @@ app.setPath('userData', studioData)
 const { LocalCompletion } = require('./local-completion.cjs')
 const localCode = new LocalCompletion(studioData)
 const { Predict } = require('./predict.cjs')
-const predict = new Predict(path.join(app.getPath('appData'), 'OpenKey Studio', 'LocalPredict'), studioData)
+const predict = new Predict(
+  path.join(app.getPath('appData'), 'OpenKey Studio', 'LocalPredict'),
+  studioData,
+  (params) => broadcast({ method: 'predict/settings', params })
+)
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('open-url', (event, raw) => {
@@ -1807,7 +1814,10 @@ else {
     .then(async () => {
       const initial = powerMonitor.getSystemIdleState(1)
       if (process.platform !== 'darwin' || initial !== 'idle') screenLocked = initial === 'locked'
-      powerMonitor.on('suspend', () => predict.stop())
+      powerMonitor.on('suspend', () => {
+        predict.controller?.abort()
+        predict.stop()
+      })
       powerMonitor.on('lock-screen', () => setScreenLocked(true))
       powerMonitor.on('unlock-screen', () => setScreenLocked(false))
       const recording = (wc, p) => p === 'media' && microphones.has(trusted(wc))
@@ -2201,11 +2211,12 @@ else {
           }
           if (key === 'predict') {
             const [action, channel, task, input] = args
-            if (action === 'save') {
-              const status = predict.save(channel, task)
-              broadcast({ method: 'predict/settings', params: status.prefs })
-              return { value: status }
+            if (action === 'save') return { value: predict.save(channel, task) }
+            if (action === 'train' || action === 'install') {
+              if (screenLocked) throw Error('Unlock this Mac to set up local AI.')
+              return { value: predict.start(action, channel) }
             }
+            if (action === 'cancelSetup') predict.controller?.abort()
             if (action === 'run') {
               if (screenLocked) throw Error('Unlock this Mac to run local AI.')
               return { value: await predict.run(source, channel, task, input) }
@@ -2323,6 +2334,7 @@ else {
     }
     localCode.install?.abort()
     localCode.stop()
+    predict.controller?.abort()
     predict.stop()
     closeProjectTools()
     closeProjectDebug()

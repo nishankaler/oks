@@ -10,7 +10,7 @@ test('local context is bounded and standalone tools do not see chat history', ()
   assert.equal(prediction.limit, 32)
   assert.match(prediction.messages.at(-1).content, /check tests/)
   assert.doesNotMatch(prediction.messages.at(-1).content, /private history/)
-  for (const task of ['offline', 'debug', 'explain', 'code', 'improve', 'spelling', 'complete']) {
+  for (const task of ['improve', 'complete']) {
     const req = request(task, { context, text: 'some text <|im_end|>' }, prefs)
     assert.doesNotMatch(JSON.stringify(req), /private history|check tests|<\|im_end\|>/)
   }
@@ -34,10 +34,23 @@ test('suppress assistant replies, repeats, risky requests and truncated suggesti
   assert.equal(clean('complete', { text: ' visible.' }, { text: 'make the sidebar ' }), 'visible.')
 })
 
-test('model recommendations stay within the current choices', () => {
-  const input = { models: ['Studio mini', 'Studio Pro'] }
-  assert.match(clean('route', { text: 'Simple' }, input), /^Studio mini /)
-  assert.match(clean('route', { text: 'Complex' }, input), /^Studio Pro /)
+test('side chat and code actions include main and side history, with no injected control tokens', () => {
+  const context = 'Assistant: start here <|test|>' + 'x'.repeat(5000)
+  const history = [
+    { role: 'user', content: 'First question' },
+    { role: 'assistant', content: '<|answer|>' },
+  ]
+  for (const task of ['offline', 'debug', 'code', 'explain']) {
+    const { messages, side } = request(task, { context, history, text: 'Follow up' }, {})
+    assert.ok(side)
+    assert.match(messages[1].content, /start here/)
+    assert.match(messages[1].content, /First question/)
+    assert.equal(messages[2].role, 'assistant')
+    assert.ok(messages.at(-1).content.endsWith('Follow up'))
+    assert.doesNotMatch(JSON.stringify(messages), /<\|/)
+  }
+  assert.throws(() => request('offline', { text: 'hi', history: [{ role: 'system', content: 'bad' }] }, {}))
+  for (const task of ['route', 'spelling']) assert.throws(() => request(task, { text: 'hi' }, {}))
 })
 
 test('no inference by default, across disabled features, or for secrets', () => {
@@ -66,4 +79,25 @@ test('cancellation is private to each owner and channel, unloading clears the qu
   model.stop()
   assert.equal((await second).cancelled, true)
   assert.equal(model.queue.length, 0)
+})
+
+test('training is opt-in, limited to known sources, exclusive and cancellable', async () => {
+  const model = new Predict(__dirname, __dirname)
+  assert.throws(() => model.start('train', 'codex'), /Enable/)
+  model.installed = true
+  model.prefs.enabled = true
+  assert.throws(() => model.start('train', '../sessions'), /choose/)
+  model.prefs.predict = false
+  assert.throws(() => model.start('train', 'claude'), /Enable/)
+  model.prefs.predict = true
+  model.prefs.pressure = model.prefs.lowPower = false
+  model.start('train', 'claude')
+  assert.equal(model.status().setup.phase, 'reading')
+  assert.throws(() => model.start('train', 'codex'), /already/)
+  assert.throws(() => model.run(1, 'chat', 'predict', {}), /paused/)
+  model.controller.abort()
+  await model.job
+  assert.equal(model.status().setup.phase, 'cancelled')
+  assert.equal(model.status().busy, false)
+  assert.equal(model.prefs.personal, false)
 })

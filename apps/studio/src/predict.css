@@ -39,3 +39,31 @@
   margin-bottom: 0;
   font-weight: 550;
 }
+.predictSetup p {
+  margin: 8px 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.predictSetup p:not(.error) {
+  color: var(--secondary);
+}
+.predictSetupControls {
+  margin: 14px 0 6px;
+}
+.predictSetup select {
+  min-width: 136px;
+}
+.predictSetup .entry {
+  border-top: 1px solid var(--settings-rule);
+  margin-top: 14px;
+  padding: 12px 0 0;
+}
+.predictSetup progress {
+  height: 6px;
+  min-width: 80px;
+}
+.settingsContent .predictSetup .button.primary,
+.settingsContent .predictSetup .button.primary:hover:not(:disabled) {
+  background: var(--fg);
+  color: var(--bg);
+}

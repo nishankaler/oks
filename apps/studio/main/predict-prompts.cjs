@@ -8,16 +8,6 @@ const tasks = {
     "Rewrite the user's draft as a clear, specific instruction to a coding agent. Preserve their scope. Only output the improved prompt, no commentary.",
     200,
   ],
-  spelling: [
-    'You are a copy editor. Correct spelling and punctuation in the supplied text. Do not answer it. Return only the corrected version.',
-    256,
-  ],
-  route: [
-    'Classify the coding request. Output one word: Simple for a quick change or question, Complex for architecture, multi-file changes or hard reasoning.',
-    8,
-    ['Fix the button color', 'Simple'],
-    ['Refactor authentication across services', 'Complex'],
-  ],
   summary: [
     'Summarize this conversation in three brief bullets. Cover what was asked, what was done and any outstanding work. Do not invent details.',
     220,
@@ -31,7 +21,7 @@ const tasks = {
     320,
   ],
   code: [
-    'Write a small, complete code snippet for this request. Use fenced code and keep the explanation to one sentence. You cannot edit files or execute code.',
+    'You are a programmer. Output only working code in a Markdown code block with the language tag.',
     400,
   ],
   debug: [
@@ -49,14 +39,15 @@ const tasks = {
     48,
   ],
 }
-const oneLine = ['predict', 'complete', 'organize', 'commit', 'route']
-function request(task, { text = '', context = '', models = [] }, prefs) {
+const oneLine = ['predict', 'complete', 'organize', 'commit']
+function request(task, { text = '', context = '', history = [] }, prefs) {
   if (
     !Object.hasOwn(tasks, task) ||
     typeof text !== 'string' ||
     typeof context !== 'string' ||
-    !Array.isArray(models) ||
-    !models.every((m) => typeof m === 'string')
+    !Array.isArray(history) ||
+    history.length > 20 ||
+    !history.every((m) => ['user', 'assistant'].includes(m?.role) && typeof m.content === 'string')
   )
     throw Error('Invalid local request.')
   const [instruction, limit, ...examples] = tasks[task]
@@ -69,23 +60,35 @@ function request(task, { text = '', context = '', models = [] }, prefs) {
         'Conversation:\n' +
         recent +
         '\nWhat should the user ask the assistant to do next? Output only the command.',
-      spelling: 'Original text: ' + draft + '\nCorrected text:',
       improve: 'Draft: ' + draft + '\nImproved prompt:',
       summary: recent,
+      code: 'Write code for the following request. Return only a fenced code block.\n\n' + draft,
+      explain: 'Explain how this code works:\n\n' + draft,
+      debug: 'Diagnose the problem and suggest a minimal fix:\n\n' + draft,
       complete: 'Beginning: ' + draft + '\nFull sentence:',
       organize: 'User: ' + draft.slice(0, 600) + '\nAssistant: ' + recent.slice(0, 450),
       commit: 'Staged changes:\n' + recent + '\nCommit subject:',
     }[task] ?? draft
-  if (task === 'route' && !models.length) throw Error('Choose an available model first.')
   if (!content.trim()) throw Error('Add some text first.')
+  const side = ['offline', 'explain', 'code', 'debug'].includes(task)
+  const turns = side ? history.map(({ role, content }) => ({ role, content: content.slice(0, 3500) })) : []
+  turns.push({ role: 'user', content })
+  if (side && context.trim()) {
+    turns[0].content =
+      'Here is the transcript of our conversation:\n' +
+      context.slice(-50000) +
+      '\n\nQuestion:\n' +
+      turns[0].content
+  }
   return {
+    side,
     messages: [
       { role: 'system', content: instruction },
       ...examples.flatMap(([user, assistant]) => [
         { role: 'user', content: user },
         { role: 'assistant', content: assistant },
       ]),
-      { role: 'user', content: content.replaceAll('<|', '< |') },
+      ...turns.map(({ role, content }) => ({ role, content: content.replaceAll('<|', '< |') })),
     ],
     limit: task === 'predict' && !prefs.short ? 56 : limit,
     single: oneLine.includes(task),
@@ -129,20 +132,6 @@ function clean(task, { text, truncated }, input) {
       (input.context || '').toLowerCase().includes(text.toLowerCase())
     )
       return ''
-  }
-  if (task === 'route') {
-    const complex = /\bcomplex\b/i.test(text)
-    const light = /\b(mini|nano|lite|flash|haiku|small|fast)\b/i
-    const strong = /\b(pro|opus|reasoning|thinking|large|max)\b/i
-    const models = input.models
-    const choice =
-      models.find((m) => (complex ? strong : light).test(m)) ||
-      models.find((m) => !(complex ? light : strong).test(m)) ||
-      models[0]
-    return (
-      choice +
-      (complex ? ' — This task looks like multi-step work.' : ' — This looks like a short, focused task.')
-    )
   }
   if (task === 'commit') text = text.replace(/^[-*] +/, '')
   if (task === 'improve') text = text.replace(/^(?:Draft|Improved prompt):\s*/i, '')

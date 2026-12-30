@@ -1,5 +1,5 @@
 import { Dictation } from './dictation'
-import { usePredictComposer } from './predict-composer'
+import { CodeActions, PredictCode, usePredictComposer } from './predict-composer'
 import { usePreemptive } from './preemptive'
 import { ControlStrip } from './control-strip'
 import { ModelControl } from './model-control'
@@ -65,20 +65,11 @@ import { requestedApp } from '../main/shared/apps.cjs'
 import { chatPanels } from '../main/shared/cli-panels.cjs'
 import { ModelIcon } from './model-icon'
 import { trigger, builtins, commands, projectName } from './palette.mjs'
-import {
-  CodeBlock,
-  Pending,
-  Question,
-  Tasks,
-  UserMessage,
-  TemplateDialog,
-  readImages,
-  imageUrl,
-} from './chat-tools'
+import { Pending, Question, Tasks, UserMessage, TemplateDialog, readImages, imageUrl } from './chat-tools'
 const effortLevels = Object.keys(chatEffortNames)
 const permissionNames = { read: 'Read Only', edit: 'Default Permissions', full: 'Full Access' }
 const markdown = {
-  pre: CodeBlock,
+  pre: PredictCode,
   a: ({ href, children }) => {
     const local = localAddress(href)
     if (local)
@@ -965,7 +956,7 @@ export function Chat({
     draft,
     setDraft,
     textarea,
-    models: options,
+    items: session.items,
     blocked: !!(
       !writing ||
       dialog ||
@@ -1393,7 +1384,7 @@ export function Chat({
       />
     )
   }
-  return (
+  const chat = (
     <div className={'chat ' + (home ? 'home' : 'conversation')}>
       {home ? (
         <div className="welcome">
@@ -1457,7 +1448,7 @@ export function Chat({
                 Show earlier activity · {first}
               </button>
             )}
-            {rows.map(renderRow)}
+            <CodeActions.Provider value={predict.codeActions}>{rows.map(renderRow)}</CodeActions.Provider>
             {pending && !session.busy && <div className="userMsg">{pending}</div>}
             {session.error &&
               (/^(Step|Action) limit reached\./.test(session.error) &&
@@ -1962,6 +1953,7 @@ export function Chat({
                 }}
               />
             </div>
+            {predict.rewrite}
             <div className="row toolbar">
               <div className="relative">
                 <Icon title="Add context" onClick={() => toggle(!menu)}>
@@ -2272,7 +2264,6 @@ export function Chat({
           </div>
         </div>
       )}
-      {predict.dialog}
       {dialog === 'help' && <Help close={() => modal('')} />}
       {dialog === 'web' && (
         <WebSearch
@@ -2571,6 +2562,12 @@ export function Chat({
         </Modal>
       )}
     </div>
+  )
+  return (
+    <>
+      {chat}
+      {predict.side}
+    </>
   )
 }
 
