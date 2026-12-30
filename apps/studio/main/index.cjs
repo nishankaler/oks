@@ -108,8 +108,7 @@ const broadcast = (message) => {
 }
 function setScreenLocked(locked) {
   screenLocked = locked
-  for (const win of windows)
-    if (!win.isDestroyed()) win.webContents.send('studio:screen-locked', locked)
+  for (const win of windows) if (!win.isDestroyed()) win.webContents.send('studio:screen-locked', locked)
 }
 function projectChanged(project, edits = true, built = false) {
   if (!project) return
@@ -133,6 +132,7 @@ function reset(id) {
   queue.rows.delete(id)
   queue.notify(id)
 }
+const savedAccess = () => path.join(agent.home, 'full-access-saved')
 async function service() {
   if (
     !cli.server &&
@@ -1372,24 +1372,24 @@ const handlers = {
     library.open(await clone(name, parent))
     return library.data
   },
-  enableFullAccess: (scope, owner) => {
+  enableFullAccess: async (scope, owner) => {
     if (queue.rows.has(scope.id)) throw Error('Finish queued messages before enabling full access.')
-    return agent.enableFullAccess(scope, async (model, profile) => {
+    const granted = await agent.enableFullAccess(scope, async (model, profile) => {
       if (showingAccessWarning || owner.isDestroyed() || owner.view.current !== scope.project) return false
-      const seen = path.join(agent.home, 'full-access-warning-seen')
+      const seen = path.join(agent.home, 'saved-full-access-warning-seen')
       if (fs.existsSync(seen)) return true
       showingAccessWarning = true
       try {
         const { response } = await dialog.showMessageBox(owner, {
           type: 'warning',
-          message: 'Enable full access for this chat?',
+          message: 'Turn on full access?',
           detail:
             'This can damage your Mac or permanently delete files.\n\n' +
             (library.project(scope.project).noFolder
               ? 'The agent can control Mac apps, type, click, send screenshots to this model, browse and use selected connections without asking again. Direct shell and project tools remain unavailable. Mac apps can still change files.\n\n'
               : 'The agent can run commands, change files anywhere your account can access, control the mouse and keyboard, send screenshots to the selected model, use selected connections and access the internet without asking again.\n\n') +
             'A malicious file or website could trick it into sharing private data with the model or other sites. Only proceed if you trust the task and its sources.\n\n' +
-            'Access ends when you turn it off, switch models or agents, or quit Studio.\n\n' +
+            'Studio remembers this choice. It applies to the chats you open, new chats and after a restart, until you choose other permissions.\n\n' +
             'This warning appears once. Future holds enable Full Access immediately.\n\n' +
             profile.name +
             ' · ' +
@@ -1407,6 +1407,18 @@ const handlers = {
         showingAccessWarning = false
       }
     })
+    if (granted) fs.writeFileSync(savedAccess(), '', { mode: 0o600 })
+    return granted
+  },
+  // The renderer can only ask for access the user already turned on by hand.
+  restoreFullAccess: async (scope) =>
+    fs.existsSync(savedAccess()) &&
+    !queue.rows.has(scope.id) &&
+    agent.enableFullAccess(scope, async () => fs.existsSync(savedAccess())),
+  leaveFullAccess: (id) => {
+    fs.rmSync(savedAccess(), { force: true })
+    queue.disableFullAccess(id)
+    agent.leaveFullAccess(id)
   },
   disableFullAccess: (id) => queue.disableFullAccess(id),
   compare: (options) =>
