@@ -668,7 +668,7 @@ class Agent {
         /^(?:(?:please|can you|could you)\s+)*(?:write|rewrite|draft|compose|rephrase|translate|summarize)\b/i.test(
           text.trim()
         )
-      const selected = textOnly ? [] : controls(tags, text, mode, noFolder ? null : root)
+      const selected = textOnly || unattendedEdits ? [] : controls(tags, text, mode, noFolder ? null : root)
       const cloudOnly = cloudRequest(text)
       const textControls =
         mode === 'edit' &&
