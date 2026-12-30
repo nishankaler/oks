@@ -380,7 +380,19 @@ npm run test:development
 npm run test:preview
 ```
 
-Run `npm run bundle` to build and verify `out/OpenKey Studio.app` for this Mac. Run `npm run package` for a zip. Both use local ad hoc signing. A public macOS release still needs Developer ID signing and notarization.
+Run `npm run bundle` to build and verify `out/OpenKey Studio.app` for this Mac. Run `npm run package` for a zip. Both use local ad hoc signing unless you set a signing identity.
+
+macOS ties Accessibility, Screen Recording and Keychain approval to the signature. An ad hoc signature changes on every build, so each update asks again. Sign with a Developer ID certificate to keep those approvals, and notarize a build before sharing it.
+
+```sh
+# Once: save an app-specific password from account.apple.com in your keychain.
+xcrun notarytool store-credentials studio-notary --apple-id you@example.com --team-id TEAMID
+
+# Omit STUDIO_NOTARY_PROFILE for a build that stays on this Mac.
+STUDIO_SIGN_IDENTITY="Developer ID Application: Company (TEAMID)" STUDIO_NOTARY_PROFILE=studio-notary npm run package
+```
+
+`node scripts/sign.cjs "OpenKey Studio.app"` applies the same settings to an existing app.
 
 When the checkout lives in a cloud-synced folder, build directly into an unsynced folder. File providers can add Finder metadata after signing. The new desktop bundle uses `site.openkey.studio.desktop` so a previous version of Studio can stay installed.
 

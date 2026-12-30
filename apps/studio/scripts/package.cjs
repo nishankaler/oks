@@ -2,6 +2,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { Resvg } = require('@resvg/resvg-js')
+const { sign, notarize } = require('./sign.cjs')
 const pkg = require('../package.json')
 async function main() {
   if (process.platform !== 'darwin') throw Error('Package this build on macOS.')
@@ -75,7 +76,10 @@ async function main() {
     const embedded = path.join(resources, 'OpenBot')
     execFileSync('ditto', ['--norsrc', path.join(workspace, 'Contents/Resources'), embedded])
     fs.rmSync(path.join(embedded, 'default_app.asar'), { force: true })
-    execFileSync('codesign', ['--force', '--sign', '-', app])
+    const { STUDIO_SIGN_IDENTITY: identity, STUDIO_NOTARY_PROFILE: profile } = process.env
+    if (profile && !identity) throw Error('Set STUDIO_SIGN_IDENTITY to notarize this build.')
+    if (identity) sign(app, identity)
+    else execFileSync('codesign', ['--force', '--sign', '-', app])
     execFileSync('codesign', ['--verify', '--deep', '--strict', app])
     execFileSync(vercel, ['--version'], {
       env: { HOME: stage, CI: '1', VERCEL_TELEMETRY_DISABLED: '1' },
@@ -111,6 +115,7 @@ async function main() {
         })
       }
     }
+    if (profile) notarize(app, profile)
     if (process.argv.includes('--app')) {
       const destination = path.join(output, pkg.productName + '.app')
       if (fs.existsSync(destination)) {
