@@ -16,14 +16,24 @@
 .packLibrary {
   container: plugins / inline-size;
 }
+.pluginViews {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  margin-bottom: 12px;
+}
+.pluginViews button {
+  flex: none;
+}
 .controls.pluginControls {
+  margin-top: 0;
   gap: 8px;
   margin-bottom: 12px;
 }
 .pluginControls .filter {
   flex: 1 1 160px;
 }
-.pluginControls select,
 .variantChoice select {
   min-width: 0;
   font-size: 13px;
@@ -34,13 +44,8 @@
   border: 1px solid var(--line);
   background: var(--bg);
 }
-.pluginControls select,
 .pluginControls .button {
   min-height: 36px;
-}
-.pluginControls select {
-  max-width: 160px;
-  text-overflow: ellipsis;
 }
 .activeSource {
   white-space: normal;
@@ -160,23 +165,11 @@
   transform: rotate(180deg);
 }
 .marketRow .connectorHeading input[type='checkbox'] {
-  position: absolute;
-  width: 15px;
-  height: 15px;
-  top: -5px;
-  left: -5px;
-  margin: 0;
-  opacity: 0;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0 2px 0 8px;
   cursor: pointer;
-}
-.marketRow:is(:hover, :focus-within, .isOpen) .connectorHeading input[type='checkbox'],
-.marketRow .connectorHeading input[type='checkbox']:checked {
-  opacity: 1;
-}
-@media (hover: none) {
-  .marketRow .connectorHeading input[type='checkbox'] {
-    opacity: 1;
-  }
 }
 .marketRow .pluginIdentity :is(.appIcon.tile, .connectorIcon) {
   width: 32px;
@@ -279,10 +272,6 @@
 @container plugins (max-width: 585px) {
   .pluginControls .filter {
     flex-basis: 100%;
-  }
-  .pluginControls select {
-    flex: 1;
-    max-width: none;
   }
 }
 @container plugins (max-width: 425px) {
