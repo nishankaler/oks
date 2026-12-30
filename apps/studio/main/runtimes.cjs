@@ -12,7 +12,43 @@ const codex = (target, vendor, size, digest) => ({
   digest,
   root: `package/vendor/${vendor}`,
 })
+// From the 2.1.352 manifest, after checking Anthropic's signature on it.
+const claude = (target, size, digest) => ({
+  url: `https://downloads.claude.ai/claude-code-releases/2.1.352/${target}/claude`,
+  size,
+  digest,
+})
 const releases = {
+  claude: {
+    label: 'Claude Code',
+    version: '2.1.352',
+    program: 'claude',
+    algorithm: 'sha256',
+    encoding: 'hex',
+    space: 1024 ** 3,
+    targets: {
+      'darwin-arm64': claude(
+        'darwin-arm64',
+        332306800,
+        '366bea1a9845844a54b928f99fb746a1c1924c3eaceac684b9f601e7a65d5148'
+      ),
+      'darwin-x64': claude(
+        'darwin-x64',
+        311676112,
+        '172c1ec0299008064dc4247800cdfa93099a24d820832b159ca30295f8e4bdc0'
+      ),
+      'linux-x64': claude(
+        'linux-x64',
+        319918768,
+        '8bc94a846d365351c589c3e249b3c15de0f4fa7b17e32b903ad137d9cfdfa2fa'
+      ),
+      'linux-arm64': claude(
+        'linux-arm64',
+        343139912,
+        'c8cb45c2b0d99c8ff8c8d5c82bee3164a367da500de74635afb656278edf8588'
+      ),
+    },
+  },
   codex: {
     label: 'Codex',
     version: '0.179.0',
@@ -20,6 +56,7 @@ const releases = {
     // Voice support and the bundled search program are not used by the app server.
     keep: ['bin', 'codex-package.json'],
     algorithm: 'sha512',
+    encoding: 'base64',
     space: 1024 ** 3,
     targets: {
       'darwin-arm64': codex(
@@ -79,7 +116,7 @@ class Runtimes {
     return task
   }
   async download(name, { signal, progress = () => {} }) {
-    const { label, version, program, keep, algorithm, space, targets } = this.catalog[name]
+    const { label, version, program, keep, algorithm, encoding, space, targets } = this.catalog[name]
     const release = targets[this.target]
     if (!release) throw Error(label + ' isn’t available for this computer.')
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 })
@@ -88,14 +125,17 @@ class Runtimes {
       throw Error(`Free up ${Math.ceil(space / 1024 ** 3)} GB of disk space, then try again.`)
     const temp = fs.mkdtempSync(path.join(this.dir, '.download-'))
     try {
-      const archive = path.join(temp, 'archive')
-      await this.save(release, archive, algorithm, label, signal, progress)
-      await promisify(execFile)(
-        '/usr/bin/tar',
-        ['-xzf', archive, '-C', temp, ...keep.map((item) => release.root + '/' + item)],
-        { signal }
-      )
-      const ready = path.join(temp, release.root)
+      const ready = path.join(temp, release.root || 'ready')
+      const file = release.root ? path.join(temp, 'archive') : path.join(ready, program)
+      if (!release.root) fs.mkdirSync(ready)
+      await this.save(release, file, { algorithm, encoding, label, signal, progress })
+      if (release.root)
+        await promisify(execFile)(
+          '/usr/bin/tar',
+          ['-xzf', file, '-C', temp, ...keep.map((item) => release.root + '/' + item)],
+          { signal }
+        )
+      else fs.chmodSync(file, 0o755)
       fs.accessSync(path.join(ready, program), fs.constants.X_OK)
       signal?.throwIfAborted()
       const folder = name + '-' + version
@@ -109,7 +149,7 @@ class Runtimes {
       fs.rmSync(temp, { recursive: true, force: true })
     }
   }
-  async save(release, file, algorithm, label, signal, progress) {
+  async save(release, file, { algorithm, encoding, label, signal, progress }) {
     const failed = `Couldn’t download ${label}. Check your connection and try again.`
     const response = await this.get(release.url, { signal }).catch(() => {
       signal?.throwIfAborted()
@@ -135,7 +175,7 @@ class Runtimes {
     } finally {
       await output.close()
     }
-    if (received !== release.size || hash.digest('base64') !== release.digest)
+    if (received !== release.size || hash.digest(encoding) !== release.digest)
       throw Error(`The ${label} download didn’t match the official release. Try again.`)
   }
 }

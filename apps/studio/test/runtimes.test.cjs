@@ -24,6 +24,7 @@ function setup(t) {
       program: 'bin/codex',
       keep: ['bin'],
       algorithm: 'sha512',
+      encoding: 'base64',
       space: 1,
       targets: {
         test: {
@@ -52,6 +53,32 @@ test('a verified download installs, reports progress and replaces the older vers
   assert.equal(progress.at(-1), 100)
   assert.deepEqual(fs.readdirSync(home), ['codex-2.0.0'])
   assert.equal(fs.existsSync(path.join(home, 'codex-2.0.0/unused')), false)
+})
+
+test('a single-file program installs without unpacking', async (t) => {
+  const { dir, home } = setup(t)
+  const data = Buffer.from('#!/bin/sh\necho claude\n')
+  const catalog = {
+    claude: {
+      label: 'Claude Code',
+      version: '1.0.0',
+      program: 'claude',
+      algorithm: 'sha256',
+      encoding: 'hex',
+      space: 1,
+      targets: {
+        test: {
+          url: 'https://example.test/claude',
+          size: data.length,
+          digest: createHash('sha256').update(data).digest('hex'),
+        },
+      },
+    },
+  }
+  const runtimes = new Runtimes(dir, { catalog, target: 'test', get: async () => new Response(data) })
+  const program = await runtimes.install('claude')
+  assert.equal(execFileSync(program, { encoding: 'utf8' }), 'claude\n')
+  assert.deepEqual(fs.readdirSync(home), ['claude-1.0.0'])
 })
 
 test('changed, short, oversized, failed and cancelled downloads never install', async (t) => {

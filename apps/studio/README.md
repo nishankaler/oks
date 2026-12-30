@@ -130,7 +130,7 @@ Studio prefers numeric metadata from the selected service. It also uses publishe
 
 ## Claude account
 
-Choose **Settings → Account → Sign in with Claude**. Studio runs `claude auth login` from your installed [Claude Code](https://code.claude.com/docs/en/setup), which opens your browser. Select **Ask Claude Code** to send a prompt from the open project. Claude Code keeps the sign-in, and Studio never reads its tokens. Your terminal uses the same sign-in, so **Sign out** applies to both.
+Choose **Settings → Account → Sign in to Claude Code**. You don’t need it installed. If Studio can’t find [Claude Code](https://code.claude.com/docs/en/setup), it downloads Anthropic’s official, unmodified program (about 330 MB) into its data folder and checks it against a fixed digest. Studio then runs `claude auth login`, which opens your browser. Choose **Use API billing instead** to sign in with an Anthropic Console account. Select **Ask Claude Code** to send a prompt from the open project. Claude Code keeps the sign-in, and Studio never reads its tokens. Your terminal uses the same sign-in, so **Sign out** applies to both.
 
 ## Agents and models
 

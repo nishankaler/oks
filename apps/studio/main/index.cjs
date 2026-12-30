@@ -39,10 +39,7 @@ const {
 
 const { Vault } = require('./openkey.cjs')
 const { AccountSync, SessionStore } = require('./account-sync.cjs')
-const claude = new (require('./claude-account.cjs').ClaudeAccount)({
-  emit: (params) => broadcast({ method: 'claude/status', params }),
-})
-let accountSync, chatgpt, chatgptApps, appDirectoryRequest, appDirectoryError
+let runtimes, claude, accountSync, chatgpt, chatgptApps, appDirectoryRequest, appDirectoryError
 async function refreshChatGPTApps() {
   if (!chatgpt?.account) return []
   if (!appDirectoryRequest) {
@@ -401,7 +398,10 @@ const handlers = {
   selectClip: () => require('./screen-clip.cjs').selectClip(),
   chooseAgentConfig: () => directory('Choose a trusted CLI sign-in and configuration folder'),
   resumeOptions: (id) => require('./external-session.cjs').resumeOptions(agent, id),
-  installedAgents: () => require('./cli-provider.cjs').installed(),
+  installedAgents: () => {
+    const downloaded = runtimes.find('claude')
+    return { ...(downloaded && { claude: downloaded }), ...require('./cli-provider.cjs').installed() }
+  },
   externalSession: (options) => require('./external-session.cjs').runExternal(agent, queue, options, ask),
   async chooseAgent() {
     const { filePaths } = await dialog.showOpenDialog(window, {
@@ -1108,14 +1108,15 @@ const handlers = {
     return chatgpt.status()
   },
   claudeStatus: () => claude.status(),
-  connectClaude() {
+  connectClaude(billing) {
     const owner = window
-    return claude.connect(() => {
+    const onReturn = () => {
       if (!owner || owner.isDestroyed()) return
       if (owner.isMinimized()) owner.restore()
       owner.show()
       owner.focus()
-    })
+    }
+    return claude.connect(onReturn, billing)
   },
   cancelClaude: () => claude.cancel(),
   async disconnectClaude() {
@@ -1867,9 +1868,14 @@ else {
       tools.browsers.embed = (tab, thread, url) =>
         panes.browser(tab, thread, library.chat(thread).project, url)
       tools.computer.invoke = desktopInvoker(computer, windows)
+      runtimes = new (require('./runtimes.cjs').Runtimes)(data)
+      claude = new (require('./claude-account.cjs').ClaudeAccount)({
+        runtimes,
+        emit: (params) => broadcast({ method: 'claude/status', params }),
+      })
       chatgpt = new (require('./chatgpt-account.cjs').ChatGPTAccount)({
         dir: data,
-        runtimes: new (require('./runtimes.cjs').Runtimes)(data),
+        runtimes,
         openExternal: (url) => {
           if (!app.isPackaged || process.platform !== 'darwin' || process.env.STUDIO_DATA_DIR)
             return shell.openExternal(url)
@@ -2195,7 +2201,7 @@ else {
     running.clear()
     applySleepPolicy()
     chatgpt?.shutdown()
-    claude.cancel()
+    claude?.cancel()
     for (const id of agent?.active.keys() || []) agent.stop(id)
     for (const c of agent?.consults.values() || []) c.abort()
     extra?.shutdown()

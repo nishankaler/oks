@@ -23,11 +23,11 @@ export function ClaudePanel({ ready, onChoose }) {
       stop()
     }
   }, [])
-  async function run(method) {
+  async function run(method, ...args) {
     fail('')
     request(true)
     try {
-      const status = await call(method)
+      const status = await call(method, ...args)
       if (status) set(status)
     } catch (e) {
       fail(e.message)
@@ -35,8 +35,10 @@ export function ClaudePanel({ ready, onChoose }) {
       request(false)
     }
   }
+  const downloading = account?.state === 'downloading'
   const signingIn = account?.state === 'browser'
-  const busy = pending || signingIn
+  const busy = pending || signingIn || downloading
+  const available = account?.installed || !!account?.downloadSize
   const message = error || account?.message
   return (
     <section className="gptPanel" aria-label="Claude account">
@@ -53,8 +55,14 @@ export function ClaudePanel({ ready, onChoose }) {
         {busy || (!account && !error) ? (
           <div className="row gptBusy" role="status">
             <Spinner />
-            {signingIn ? 'Finish in your browser' : pending ? 'Updating…' : 'Checking Claude Code…'}
-            {signingIn && (
+            {downloading
+              ? `Downloading Claude Code… ${account.progress}%`
+              : signingIn
+                ? 'Finish in your browser'
+                : pending
+                  ? 'Updating…'
+                  : 'Checking Claude Code…'}
+            {(signingIn || downloading) && (
               <button className="button" onClick={() => call('cancelClaude').catch((e) => fail(e.message))}>
                 Cancel
               </button>
@@ -64,9 +72,9 @@ export function ClaudePanel({ ready, onChoose }) {
           <button className="button primary gptChoose" disabled={!ready} onClick={onChoose}>
             Ask Claude Code
           </button>
-        ) : account?.installed ? (
+        ) : available ? (
           <button className="button" onClick={() => run('connectClaude')}>
-            Sign in with Claude
+            Sign in to Claude Code
           </button>
         ) : (
           <Link url="https://code.claude.com/docs/en/setup">
@@ -78,6 +86,18 @@ export function ClaudePanel({ ready, onChoose }) {
         <p className="gptAlert" role="alert">
           {message}
         </p>
+      )}
+      {available && !account.connected && (
+        <div className="row gptActions">
+          <small className="grow">
+            {account.installed
+              ? 'Claude Code opens your browser to sign in and keeps the sign-in itself.'
+              : `Studio downloads Anthropic’s official Claude Code first (${Math.round(account.downloadSize / 1e6)} MB), which then opens your browser to sign in. Anthropic’s terms apply.`}
+          </small>
+          <button className="button" disabled={busy} onClick={() => run('connectClaude', 'console')}>
+            Use API billing instead
+          </button>
+        </div>
       )}
       {account?.connected && (
         <div className="row gptActions">

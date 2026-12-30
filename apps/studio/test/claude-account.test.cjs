@@ -67,3 +67,29 @@ test('Claude status handles a missing or incompatible CLI', async (t) => {
   fs.writeFileSync(file, `#!${process.execPath}\nconsole.log('old version')`)
   assert.match((await new ClaudeAccount({ find: () => file }).status()).message, /Update Claude Code/)
 })
+
+test('Claude sign-in downloads a missing CLI first and can be cancelled while downloading', async (t) => {
+  const file = fixture(t, `fs.writeFileSync(saved, process.argv[4])`)
+  const events = []
+  let program
+  let install = async ({ progress }) => {
+    progress(40)
+    return (program = file)
+  }
+  const account = new ClaudeAccount({
+    find: () => program,
+    emit: (row) => events.push(row),
+    runtimes: { size: () => 100, install: (name, options) => install(options) },
+  })
+  const working = install
+  install = ({ signal }) =>
+    new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+  const job = account.connect()
+  assert.equal((await account.status()).state, 'downloading')
+  account.cancel()
+  assert.deepEqual(await job, { installed: false, connected: false, state: 'idle', downloadSize: 100 })
+  install = working
+  assert.equal((await account.connect(undefined, 'console')).connected, true)
+  assert.ok(events.some((row) => row.state === 'downloading' && row.progress === 40))
+  assert.equal(fs.readFileSync(path.join(path.dirname(file), 'signed-in'), 'utf8'), '--console')
+})
