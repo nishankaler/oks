@@ -742,7 +742,25 @@ export function Chat({
         apply(Number(e.code.slice(-1)) - 1)
       }
     }
-    const action = (e) => (e.detail === 'presets' ? modal('presets') : stepMessage(e.detail))
+    const action = (e) => {
+      if (e.detail === 'presets') return modal('presets')
+      if (e.detail === 'raiseEffort' || e.detail === 'lowerEffort') {
+        if (!allowedEfforts.length) return
+        const index = allowedEfforts.indexOf(effort)
+        const step = e.detail === 'raiseEffort' ? 1 : -1
+        return setEffort(allowedEfforts[Math.max(0, Math.min(allowedEfforts.length - 1, index + step))])
+      }
+      if (e.detail === 'cyclePermission') {
+        if (!plan && !changing)
+          choosePermission(fullAccess ? 'edit' : accessMode === 'edit' ? 'read' : 'edit')
+        return
+      }
+      if (e.detail === 'stop') {
+        if (active && (running || session.compacting)) stop()
+        return
+      }
+      stepMessage(e.detail)
+    }
     window.addEventListener('keydown', choose)
     window.addEventListener('chatShortcut', action)
     return () => {

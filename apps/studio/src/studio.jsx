@@ -18,6 +18,7 @@ import { UsageBreakdown } from './usage'
 import { ChatGPTPanel } from './chatgpt-account'
 import { LocalAgentRows } from './local-agents'
 import { previewMarkup } from './file-editor'
+import { shortcutBindings, shortcutLabels } from './shortcut-actions.mjs'
 
 export function stored(key, fallback) {
   try {
@@ -717,6 +718,7 @@ export function MonitorStats() {
 }
 
 export const shortcuts = {
+  ...shortcutBindings,
   shortcuts: 'Meta+KeyJ',
   back: 'Meta+BracketLeft',
   forward: 'Meta+BracketRight',
@@ -750,6 +752,9 @@ export function shortcutLabel(binding) {
     .replace('Arrow', '')
     .replace('BracketLeft', '[')
     .replace('BracketRight', ']')
+    .replace('Comma', ',')
+    .replace('Slash', '/')
+    .replace('Period', '.')
     .replaceAll('+', ' ')
 }
 const initialPrefs = { restore: true, text: 'system', motion: true }
@@ -892,7 +897,8 @@ export function KeyboardShortcuts({ prefs, set, notice }) {
       <input className="shortcutQuery" type="search" aria-label="Search shortcuts" placeholder="Find a command or press a shortcut"
         value={query} onChange={e => search(e.target.value)}
         onKeyDown={e => {
-          if (!(e.metaKey || e.ctrlKey) || ['Meta','Control','Shift','Alt'].includes(e.key)) return
+          const cyclePermission = e.shiftKey && e.code === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey
+          if (!cyclePermission && (!(e.metaKey || e.ctrlKey) || ['Meta','Control','Shift','Alt'].includes(e.key))) return
           e.stopPropagation()
           e.preventDefault()
           search(chord(e))
@@ -910,13 +916,15 @@ export function KeyboardShortcuts({ prefs, set, notice }) {
               record(null)
               return
             }
-            if (!e.metaKey && !e.ctrlKey) return
+            const cyclePermission = e.shiftKey && e.code === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey
+            if (!cyclePermission && !e.metaKey && !e.ctrlKey) return
             e.preventDefault()
-            if (!/^(Key[A-Z]|Arrow(Up|Down|Left|Right)|Bracket(Left|Right))$/.test(e.code)) return
+            if (e.code === 'Tab' && !cyclePermission) return
+            if (!/^(Key[A-Z]|Arrow(Up|Down|Left|Right)|Bracket(Left|Right)|Comma|Slash|Period|Tab)$/.test(e.code)) return
             const code = chord(e)
             if (
               Object.entries(bindings).some(([key, b]) => key !== k && b === code) ||
-              /^(Meta\+Key[AXCVZBNKOPFQH]|Meta\+Shift\+Key[PFZ]|Ctrl\+KeyT)$/.test(code)
+              (/^(Meta\+Key[AXCVZBNKOPFQH]|Meta\+Shift\+Key[PFZ]|Ctrl\+KeyT)$/.test(code) && shortcuts[k] !== code)
             )
               return notice('That shortcut is already in use.')
             change('keys', { ...prefs.keys, [k]: code })
@@ -924,10 +932,11 @@ export function KeyboardShortcuts({ prefs, set, notice }) {
           }}
         >
           <span className="grow">
-            {k
-              .replace(/([A-Z])/g, ' $1')
-              .replace('-', ' ')
-              .toLowerCase()}
+            {shortcutLabels[k] ||
+              k
+                .replace(/([A-Z])/g, ' $1')
+                .replace('-', ' ')
+                .toLowerCase()}
           </span>
           <kbd>
             {listen === k ? 'Press ⌘ or ⌃ with a key' : shortcutLabel(v)}

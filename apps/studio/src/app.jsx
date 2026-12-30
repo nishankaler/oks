@@ -89,6 +89,7 @@ import { Chat } from './chat'
 import { Inspector } from './inspector'
 import { blank, timeline } from './timeline.mjs'
 import { folderCommands, projectName } from './palette.mjs'
+import { performShortcut } from './shortcut-actions.mjs'
 import { chatPanels } from '../main/shared/cli-panels.cjs'
 import { modelLabel } from '../main/model-label.cjs'
 import { Dock } from './terminal'
@@ -899,7 +900,9 @@ function App() {
       }
       if (isChat && !e.defaultPrevented && !e.isComposing && !e.target.closest?.('.xterm')) {
         const binding = Object.entries({ ...shortcuts, ...prefs.keys }).find(
-          ([, code]) => code === chord(e)
+          ([key, code]) =>
+            code === chord(e) &&
+            (key !== 'cyclePermission' || e.target.matches?.('textarea[aria-label="Message"]'))
         )?.[0]
         if (binding && project && (binding !== 'close' || active)) {
           e.preventDefault()
@@ -909,7 +912,25 @@ function App() {
           }
           if (['previousMessage', 'nextMessage', 'previousUser', 'nextUser', 'presets'].includes(binding))
             window.dispatchEvent(new CustomEvent('chatShortcut', { detail: binding }))
-          else runCommand(binding)
+          else if (
+            !performShortcut(binding, {
+              toggleSidebar: toggleSide,
+              toggleBrowser,
+              openSettings: () => go('Settings'),
+              openModelMenu: () => window.dispatchEvent(new Event('openModelMenu')),
+              raiseEffort: () =>
+                window.dispatchEvent(new CustomEvent('chatShortcut', { detail: 'raiseEffort' })),
+              lowerEffort: () =>
+                window.dispatchEvent(new CustomEvent('chatShortcut', { detail: 'lowerEffort' })),
+              cyclePermission: () =>
+                window.dispatchEvent(new CustomEvent('chatShortcut', { detail: 'cyclePermission' })),
+              stop: () => window.dispatchEvent(new CustomEvent('chatShortcut', { detail: 'stop' })),
+              agents: () => runCommand('agents'),
+              search: () => modal('search'),
+              chat: () => runCommand('chat'),
+            })
+          )
+            runCommand(binding)
           return
         }
       }
@@ -966,20 +987,8 @@ function App() {
         return
       }
       switch (e.key) {
-        case 'n':
-          runCommand('chat')
-          break
-        case 'k':
-          modal('search')
-          break
         case 'o':
           open()
-          break
-        case 'b':
-          toggleSide()
-          break
-        case ',':
-          go('Settings')
           break
         default:
           return

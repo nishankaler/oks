@@ -90,6 +90,13 @@ export function ModelControl({ options, value, choose, children, effort, permiss
   const [expanded, expand] = useState(false)
   const [pulse, setPulse] = useState(false)
   useEffect(() => () => clearTimeout(pulseTimer.current), [])
+  useEffect(() => {
+    const open = () => {
+      if (!panel.current?.matches(':popover-open')) panel.current?.showPopover()
+    }
+    window.addEventListener('openModelMenu', open)
+    return () => window.removeEventListener('openModelMenu', open)
+  }, [])
   const models = options.filter((row) => row[4])
   const actions = options
     .filter((row) => row[0] && !row[4])

@@ -399,12 +399,17 @@ async function run() {
     'Passed engine status, permission defaults, follow-ups, send keys, instructions and browser preferences.'
   )
   await section('shortcuts')
-  await evaluate(find('.shortcut') + '.focus()')
-  await click('.shortcut')
-  await wait('document.querySelector(".shortcut kbd").innerText.includes("Press ⌘")')
+  await evaluate('document.querySelector(\'.toast[role="alert"] button\')?.click()')
+  await shot('s4-shortcuts')
+  await wait('document.querySelector(".settingsDetail").innerText.toLowerCase().includes("toggle sidebar")')
+  const shortcutsRow =
+    '[...document.querySelectorAll(".shortcut")].find(button => button.innerText.toLowerCase().startsWith("shortcuts"))'
+  await evaluate(shortcutsRow + '?.focus()')
+  await evaluate(shortcutsRow + '?.click()')
+  await wait(shortcutsRow + '?.innerText.includes("Press ⌘")')
   await key('Escape')
   await wait('!document.body.innerText.includes("Press ⌘")')
-  await click('.shortcut')
+  await evaluate(shortcutsRow + '?.click()')
   await key('r', true, 'KeyR')
   await wait('JSON.parse(localStorage.getItem("studio.prefs")).keys?.shortcuts==="Meta+KeyR"')
   await click('.settingsContent .footer .button')
