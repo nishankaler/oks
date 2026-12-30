@@ -75,7 +75,15 @@ function configuration(origin, token, tools) {
     ])
   )
   return {
-    plugins: [{ package: pathToFileURL(plugin).href, options: { origin, token, tools } }],
+    // Studio supplies the complete provider map above. Its private engine
+    // does not need a second model catalog or native provider discovery.
+    // Keep the SDK loader, built-in tools and guarded policy plugins.
+    plugins: [
+      '-opencode.models.dev',
+      '-opencode.provider.*',
+      'opencode.provider.dynamic',
+      { package: pathToFileURL(plugin).href, options: { origin, token, tools } },
+    ],
     providers,
     model: 'studio-chat/studio-128000',
     // The Studio queue owns the user's compaction setting. A second summary

@@ -1724,7 +1724,7 @@ else {
   })
   app
     .whenReady()
-    .then(() => {
+    .then(async () => {
       const initial = powerMonitor.getSystemIdleState(1)
       if (process.platform !== 'darwin' || initial !== 'idle') screenLocked = initial === 'locked'
       powerMonitor.on('lock-screen', () => setScreenLocked(true))
@@ -1988,9 +1988,12 @@ else {
       library.ensureSelection()
       // Let local engine startup overlap the first window and account sync.
       // No prompt, model discovery, key decryption or paid request is needed.
-      if (vault.keys.some((row) => !row.hidden)) {
+      if (vault.keys.some((row) => !row.hidden) || terminalModels?.entries().length) {
         agent.engine.warm(library.project(library.data.current).root).catch(() => {})
         require('./openkey.cjs').preconnect()
+        // Give the loopback listener a chance to spawn OpenCode before
+        // synchronous window construction. Never wait for engine readiness.
+        await new Promise((resolve) => setImmediate(resolve))
       }
       extra = desktop({
         parent: () => window,

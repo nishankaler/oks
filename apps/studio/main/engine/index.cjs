@@ -109,12 +109,19 @@ class Engine {
     if (previous && !this.active.has(previous.id))
       this.server?.api('session/' + previous.id, undefined, undefined, 'DELETE').catch(() => {})
   }
-  async withServer(work) {
+  async withServer(work, signal) {
+    signal?.throwIfAborted()
     clearTimeout(this.timer)
     this.users = (this.users || 0) + 1
     try {
-      this.pending ??= this.start()
-      return await work(await this.pending)
+      const ready = (this.pending ??= this.start())
+      // A chat may be stopped while the shared process is still launching.
+      // Leave the launch intact for the window and other active chats.
+      if (signal && !this.server?.updated) {
+        await Promise.race([ready, aborted(signal, ready)])
+        signal.throwIfAborted()
+      }
+      return await work(await ready)
     } finally {
       if (!--this.users) {
         this.timer = setTimeout(() => this.close(), 5 * 60 * 1000)
@@ -157,7 +164,7 @@ class Engine {
     }
   }
   run(options) {
-    return this.withServer((server) => this.prompt(server, options))
+    return this.withServer((server) => this.prompt(server, options), options.signal)
   }
   async prompt(server, options) {
     const { api } = server

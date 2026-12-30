@@ -101,6 +101,19 @@ async function edit(root, op, approve, signal, record) {
   return change.diff
 }
 const { graphemePrefix } = require('./shared/graphemes.mjs')
+const { compactAt, modelSpecs } = require('./shared/model-specs.cjs')
+
+function shouldCompact(agent, options, turns) {
+  if (options.compactWhen !== 'context') return turns.length >= 8
+  if (turns.length < 3) return false
+  const usage = turns.findLast((turn) => !turn.local)?.context
+  if (!usage || usage.model !== options.model) return false
+  // A saved request may predate the locally synced window size shown by the meter.
+  const size =
+    usage.size || modelSpecs(agent.vault.list().find((model) => model.id === options.model)).context
+  return !!size && usage.used / size >= compactAt / 100
+}
+
 class Agent {
   constructor(dir, library, vault, emit, tools) {
     this.dir = path.join(dir, 'sessions')
@@ -390,8 +403,8 @@ class Agent {
         this.emit({ method: 'studio/compaction', params: { threadId: id, running: false, saved } })
     }
   }
-  async send(
-    {
+  async send(options, scheduledName) {
+    const {
       project,
       id,
       text,
@@ -408,10 +421,7 @@ class Agent {
       autoEdit = false,
       shell = false,
       refs = [],
-      images = [],
-    },
-    scheduledName
-  ) {
+    } = options
     const { root, noFolder } = this.library.project(project)
     if (
       noFolder &&
@@ -454,8 +464,7 @@ class Agent {
       refs.some((f) => typeof f !== 'string' || f.length > 2048)
     )
       throw Error('Check attached files.')
-    images = validateImages(images)
-    refs = refs.map(redacted)
+    const images = validateImages(options.images)
     const access = shell ? undefined : this.vault.read(model)
     if (shell) {
       if (
@@ -489,8 +498,17 @@ class Agent {
         scheduledName)
     )
       throw Error('Full access is unavailable. Enable it again for this chat and model.')
-    if (id && chat.research) delete chat.research
     const turns = id ? this.history(id) : []
+    if (id && options.autoCompact && !shell && !chat.memoryOff) {
+      const start = Math.max(chat.compactedThrough || 0, turns.findLastIndex((turn) => turn.brief) + 1)
+      if (shouldCompact(this, options, turns.slice(start))) {
+        await this.consult(id, model, 'compact')
+        // A summary rewrites history. Revalidate the chat and permissions
+        // after that asynchronous change, without compacting twice.
+        return this.send({ ...options, autoCompact: false }, scheduledName)
+      }
+    }
+    if (id && chat.research) delete chat.research
     if (chat.compactedThrough > turns.length) chat.compactedThrough = turns.length
     if (goal) chat.goal = { objective: redacted(text.trim()), status: 'active' }
     Object.assign(chat, {
@@ -523,7 +541,7 @@ class Agent {
       text: redacted(text),
       tags,
       images,
-      refs,
+      refs: refs.map(redacted),
       profile,
       shell,
       child: !!scheduledName,
