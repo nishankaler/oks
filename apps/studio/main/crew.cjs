@@ -29,8 +29,8 @@ function clean({ name, instructions, model, tags, full }) {
 // same engine, tools and history as every other chat.
 class Crew {
   constructor(dir, agent) {
-    this.home = path.join(dir, 'Agents')
-    this.file = path.join(dir, 'agents.json')
+    this.home = path.join(dir, 'crew')
+    this.file = path.join(dir, 'crew.json')
     this.agent = agent
     this.rows = fs.existsSync(this.file) ? JSON.parse(fs.readFileSync(this.file, 'utf8')) : []
   }
