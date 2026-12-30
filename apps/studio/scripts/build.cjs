@@ -20,6 +20,14 @@ for (const file of new Set(Object.values(require('../assets/connector-art.json')
 }
 
 fs.writeFileSync('build/icon.png', new Resvg(fs.readFileSync('assets/icon.svg')).render().asPng())
+for (const [suffix, width] of [
+  ['', 18],
+  ['@2x', 36],
+])
+  fs.writeFileSync(
+    'build/trayTemplate' + suffix + '.png',
+    new Resvg(fs.readFileSync('assets/mark.svg'), { fitTo: { mode: 'width', value: width } }).render().asPng()
+  )
 buildSync({
   entryPoints: ['src/app.jsx'],
   loader: { '.svg': 'dataurl', '.png': 'dataurl' },
