@@ -353,6 +353,7 @@ const companion = new (require('./companion.cjs').Companion)({
   },
   notify: (state) => broadcast({ method: 'companion/state', params: state }),
 })
+let editorImports
 const t3Imports = new (require('./t3-import.cjs').Imports)()
 let linkedDraft
 const { closeProjectTools, projectToolsBusy, projectTools } = require('./project-tools.cjs')
@@ -811,6 +812,12 @@ const handlers = {
   profiles: (id) => profiles(tools.dir, contextRoot(id)),
   saveProfile: (...args) => saveProfile(tools.dir, ...args),
   copyChat: (id) => markdown(library.chat(id), agent.history(id)),
+  editorImport(action, token, ids) {
+    editorImports ||= new (require('./editor-import.cjs').EditorImports)({ library, connections })
+    if (action === 'scan') return editorImports.scan()
+    if (action === 'apply') return { ...editorImports.apply(token, ids), library: library.data }
+    throw Error('Unknown import action.')
+  },
   async t3Import(project, action, token, ids) {
     library.project(project)
     if (action === 'open') {

@@ -5,6 +5,7 @@ import { ProjectHub, isProjectTool } from './project-hub'
 import { PanelsTopLeft } from 'lucide-react'
 import { Recap } from './recap'
 import { T3Import } from './t3-import'
+import { EditorImport } from './editor-import'
 import { Repositories } from './repo-group'
 import { Pairing } from './pairing'
 import { Smartphone } from 'lucide-react'
@@ -1158,6 +1159,7 @@ function App() {
         return notice('Prompt link copied. Anyone with the link can read the text.')
       }
       if (name === 'prompt-preview') return previewLink(messageId)
+      if (name === 'import-editor') return modal(name)
       if (name === 'import-t3') return project ? modal(name) : notice('Open a destination project first.')
       if (name === 'repositories') return project ? modal(name) : notice('Open a project first.')
       if (name === 'companion') return modal(name)
@@ -2059,6 +2061,16 @@ function App() {
             </button>
           </div>
         </Modal>
+      )}
+      {dialog === 'import-editor' && (
+        <EditorImport
+          close={() => modal('')}
+          done={({ library, projects, servers }) => {
+            setLibrary(library)
+            modal('')
+            notice('Import finished. Projects: ' + projects + '. Connections: ' + servers + '.')
+          }}
+        />
       )}
       {dialog === 'import-t3' && project && (
         <T3Import
