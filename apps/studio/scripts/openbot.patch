@@ -889,6 +889,20 @@ index b4988bc..0f02bcb 100644
      if (this.#standby !== undefined || !this.#wantsStandby()) return;
      this.#standby = setTimeout(() => {
        this.#standby = undefined;
+diff --git a/src/main/secret-storage-cipher.ts b/src/main/secret-storage-cipher.ts
+index 27334f0..47655e7 100644
+--- a/src/main/secret-storage-cipher.ts
++++ b/src/main/secret-storage-cipher.ts
+@@ -12,7 +12,8 @@
+ } from "node:fs";
+ import { dirname } from "node:path";
+ import { createOpenBotLogger } from "@openbot/logging";
+-import { app, safeStorage } from "electron";
++import { app } from "electron";
++import { safeStorage } from "./studio-host";
+ import { isMissingFileError } from "../backend/file-errors";
+ 
+ export const SECRET_STORAGE_KEY_FILE = "secret-storage.key";
 diff --git a/src/main/session-configuration.ts b/src/main/session-configuration.ts
 index ff6f6da..9b41d01 100644
 --- a/src/main/session-configuration.ts
@@ -971,10 +985,10 @@ index fc2e751..dc82ac8 100644
  import { DOWNLOAD_URL, RELEASES_URL } from "./download-url";
 diff --git a/src/main/studio-host.ts b/src/main/studio-host.ts
 new file mode 100644
-index 0000000..b43dbce
+index 0000000..834ebe9
 --- /dev/null
 +++ b/src/main/studio-host.ts
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,28 @@
 +import electron from "electron";
 +import type { CustomProviderModel } from "@openbot/contracts/ipc";
 +
@@ -982,6 +996,7 @@ index 0000000..b43dbce
 +interface StudioHost {
 +  app: Electron.App;
 +  session: typeof electron.session;
++  safeStorage: Electron.SafeStorage;
 +  resourcesPath: string;
 +  cli?: string;
 +  createWindow(options: Electron.BrowserWindowConstructorOptions): Electron.BrowserWindow;
@@ -1000,6 +1015,7 @@ index 0000000..b43dbce
 +export const studio = (globalThis as { openKeyStudio?: StudioHost }).openKeyStudio;
 +export const app = studio?.app ?? electron.app;
 +export const session = studio?.session ?? electron.session;
++export const safeStorage = studio?.safeStorage ?? electron.safeStorage;
 +export const resourcesPath = studio?.resourcesPath ?? process.resourcesPath;
 diff --git a/src/renderer/src/AppView.tsx b/src/renderer/src/AppView.tsx
 index 4fd5bb1..a1ae414 100644
