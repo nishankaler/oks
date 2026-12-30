@@ -298,13 +298,17 @@ function Approval({ request, resolve }) {
   return (
     <div className={'approval' + (full ? ' expandedApproval' : '')}>
       <div className="row">
-        <strong className="grow">Allow this action?</strong>
+        <strong className="grow">{p.app ? `Let Studio use ${p.app.name}?` : 'Allow this action?'}</strong>
         <button className="link" onClick={() => expand(!full)}>
           {full ? 'Restore' : 'Expand'}
         </button>
       </div>
       {p.cwd && <small>{p.cwd}</small>}
-      <p>{p.reason}</p>
+      <p>
+        {p.app
+          ? 'Studio works in this app in the background. What it reads goes to the selected model. Mouse, keyboard and full-screen actions still ask each time.'
+          : p.reason}
+      </p>
       {p.patch ? (
         <pre className="patchPreview">
           {p.command.split('\n').map((line, i) => (
@@ -335,6 +339,16 @@ function Approval({ request, resolve }) {
           <button className="button" onClick={() => resolve('edits')}>
             Allow edits this reply
           </button>
+        )}
+        {p.app && (
+          <>
+            <button className="button" onClick={() => resolve('always')}>
+              Always allow
+            </button>
+            <button className="button" onClick={() => resolve('app')}>
+              Allow for this reply
+            </button>
+          </>
         )}
         <button className="button primary" onClick={() => resolve(true)}>
           Allow once
@@ -1427,9 +1441,7 @@ export function Chat({
                   session.error
                 ) ? (
                 <div className="stepResume">
-                  <span>
-                    {session.error} For a written answer, retry with tools disabled.
-                  </span>
+                  <span>{session.error} For a written answer, retry with tools disabled.</span>
                   <button
                     className="button"
                     disabled={running || !!draft.trim() || shell}

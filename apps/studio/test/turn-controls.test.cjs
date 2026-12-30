@@ -109,7 +109,7 @@ for (const selected of [true, false]) {
       reviews = [],
       actions = []
     tools.computer.run = async (op, signal, review) => {
-      await review(op)
+      await review({ computer: op })
       actions.push(op.action)
       return { title: 'Fixture window' }
     }
