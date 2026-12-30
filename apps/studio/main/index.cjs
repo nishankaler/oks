@@ -170,7 +170,6 @@ async function confirmRemove(item) {
   )
 }
 let settingsWindow
-let showingAccessWarning = false
 let notifications = {}
 let window,
   library,
@@ -477,7 +476,7 @@ const handlers = {
     if (settingsWindow && !settingsWindow.isDestroyed()) return settingsWindow.show()
     const prefs = (settingsWindow = new BrowserWindow({
       title: 'Studio preferences',
-      backgroundColor: nativeTheme.shouldUseDarkColors ? '#29241f' : '#ffffff',
+      backgroundColor: nativeTheme.shouldUseDarkColors ? '#000000' : '#ffffff',
       width: 520,
       height: 680,
       minWidth: 440,
@@ -1374,38 +1373,9 @@ const handlers = {
   },
   enableFullAccess: async (scope, owner) => {
     if (queue.rows.has(scope.id)) throw Error('Finish queued messages before enabling full access.')
-    const granted = await agent.enableFullAccess(scope, async (model, profile) => {
-      if (showingAccessWarning || owner.isDestroyed() || owner.view.current !== scope.project) return false
-      const seen = path.join(agent.home, 'saved-full-access-warning-seen')
-      if (fs.existsSync(seen)) return true
-      showingAccessWarning = true
-      try {
-        const { response } = await dialog.showMessageBox(owner, {
-          type: 'warning',
-          message: 'Turn on full access?',
-          detail:
-            'This can damage your Mac or permanently delete files.\n\n' +
-            (library.project(scope.project).noFolder
-              ? 'The agent can control Mac apps, type, click, send screenshots to this model, browse and use selected connections without asking again. Direct shell and project tools remain unavailable. Mac apps can still change files.\n\n'
-              : 'The agent can run commands, change files anywhere your account can access, control the mouse and keyboard, send screenshots to the selected model, use selected connections and access the internet without asking again.\n\n') +
-            'A malicious file or website could trick it into sharing private data with the model or other sites. Only proceed if you trust the task and its sources.\n\n' +
-            'Studio remembers this choice. It applies to the chats you open, new chats and after a restart, until you choose other permissions.\n\n' +
-            'This warning appears once. Future holds enable Full Access immediately.\n\n' +
-            profile.name +
-            ' · ' +
-            modelLabel(model.model) +
-            ' · ' +
-            (model.base || 'OpenKey'),
-          buttons: ['Cancel', 'Enable full access'],
-          defaultId: 0,
-          cancelId: 0,
-        })
-        // Remember only that the warning was shown. Cancel never grants access.
-        fs.writeFileSync(seen, '', { flag: 'wx', mode: 0o600 })
-        return response === 1 && !owner.isDestroyed() && owner.view.current === scope.project
-      } finally {
-        showingAccessWarning = false
-      }
+    const granted = await agent.enableFullAccess(scope, async () => {
+      // Holding the option for 1.5 seconds is the confirmation.
+      return !owner.isDestroyed() && owner.view.current === scope.project
     })
     if (granted) fs.writeFileSync(savedAccess(), '', { mode: 0o600 })
     return granted

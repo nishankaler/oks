@@ -15,7 +15,7 @@ import {
   Workflow,
   Wrench,
 } from 'lucide-react'
-import { logos } from './app-icon'
+import { appArt, logos } from './app-icon'
 import artwork from '../assets/connector-art.json'
 import './connector-icon.css'
 
@@ -151,20 +151,22 @@ export function ConnectorIcon({ item, small = false, localIcon }) {
   const found =
     lookup(item.provider) || lookup(item.catalog?.name) || lookup(item.name) || lookup(item.title)
   const url =
+    lookup(item.provider)?.url ||
+    appArt(item.provider) ||
     found?.url ||
     (/^data:image\/(?:png|svg\+xml);base64,/.test(localIcon) ? localIcon : lookup(item.source)?.url || '')
   const [failed, fail] = useState('')
   const Glyph = categoryIcon(item)
+  const branded = url && failed !== url
+  // Studio's own skills have no brand, so each keeps a steady color instead.
+  const hue = Array.from(item.name || '').reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 360, 7)
   return (
     <span
       aria-hidden="true"
-      className={'connectorIcon' + (small ? ' compact' : '') + (url && failed !== url ? ' branded' : '')}
+      className={'connectorIcon' + (small ? ' compact' : '') + (branded ? ' branded' : ' tinted')}
+      style={branded ? undefined : { '--hue': hue }}
     >
-      {url && failed !== url ? (
-        <img draggable={false} src={url} alt="" onError={() => fail(url)} />
-      ) : (
-        <Glyph />
-      )}
+      {branded ? <img draggable={false} src={url} alt="" onError={() => fail(url)} /> : <Glyph />}
     </span>
   )
 }

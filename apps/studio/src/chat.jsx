@@ -1,6 +1,6 @@
 import { Dictation } from './dictation'
 import { ControlStrip } from './control-strip'
-import { EffortSlider } from './effort-slider'
+import { ModelControl } from './model-control'
 import { ChatModelDetails, ContextMeter, SpecLine } from './model-specs'
 import { PluginIcon } from './plugin-icon'
 import { Markup } from './markup'
@@ -117,9 +117,6 @@ function Activity({ session, inline = false }) {
     <span className="row activity" role="status" aria-label={inline ? phase(session) : undefined}>
       <Spinner />
       {!inline && <span className="phase">{phase(session)}</span>}
-      {session.controlStop && (
-        <small title="Stop all active computer and browser turns">⌃⌥Esc to stop</small>
-      )}
       {session.step && <small>Step {session.step}</small>}
       {session.started && (
         <small aria-hidden="true">
@@ -1272,7 +1269,7 @@ export function Chat({
     return () => obs.disconnect()
   }, [home])
   const request = session.requests[0]
-  const inline = running && !request && last?.status === 'inProgress' && !session.controlStop
+  const inline = running && !request && last?.status === 'inProgress'
   async function resolve(allow) {
     try {
       await call('respond', request.id, allow)
@@ -1571,13 +1568,7 @@ export function Chat({
             }}
           >
             {!shell && (
-              <ControlStrip
-                {...{ tags, setTags }}
-                unlimited={!running && !active?.parent && !/Max model calls:\s*\d+\s*$/i.test(draft)}
-                controlling={!!session.controlStop && running}
-                stop={() => call('stop', threadId).catch((e) => notice(e.message))}
-                manage={() => go('Plugins')}
-              >
+              <ControlStrip {...{ tags, setTags }} manage={() => go('Plugins')}>
                 {/* Replacing the picker cancels a hold if its permission scope changes. */}
                 <Picker
                   key={JSON.stringify([
@@ -2036,10 +2027,9 @@ export function Chat({
               </div>
               <span className="grow" />
               {options.length ? (
-                <Picker
-                  label="Model"
+                <ModelControl
                   value={selected?.id || ''}
-                  change={(v) => {
+                  choose={(v) => {
                     if (v === 'add') return addKey()
                     if (v === 'market') return browse()
                     if (v === 'chatgpt') return modal('chatgpt')
@@ -2048,6 +2038,11 @@ export function Chat({
                     chooseModel(v)
                   }}
                   options={modelOptions}
+                  effort={
+                    !shell && selected
+                      ? { levels: allowedEfforts, value: effort, change: setEffort }
+                      : undefined
+                  }
                 >
                   {selected && <ModelIcon model={selected.model} />}
                   <span className="modelName">
@@ -2058,7 +2053,7 @@ export function Chat({
                         ? ' · OpenKey™'
                         : ''}
                   </span>
-                </Picker>
+                </ModelControl>
               ) : (
                 <>
                   <Icon title="Get more models" onClick={browse}>
@@ -2077,9 +2072,6 @@ export function Chat({
                     <ChevronDown />
                   </button>
                 </>
-              )}
-              {!shell && selected && (
-                <EffortSlider levels={allowedEfforts} value={effort} change={setEffort} />
               )}
               {!shell && (active || selected) && (
                 <ContextMeter
