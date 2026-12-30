@@ -52,6 +52,9 @@ function launchOptions(dir, cwd, apps, program, sessionOnly = false) {
     'analytics.enabled': false,
     'feedback.enabled': false,
     project_doc_max_bytes: 0,
+    // These describe Codex's own empty sandbox, not the project Studio's tools can edit.
+    include_permissions_instructions: false,
+    include_environment_context: false,
     check_for_update_on_startup: false,
     'features.apps': !!apps,
     'features.skip_host_skill_discovery': true,
