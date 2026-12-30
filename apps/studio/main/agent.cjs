@@ -139,6 +139,7 @@ class Agent {
     this.emit({ method: 'access', params: { threadId, grant } })
   }
   async enableFullAccess({ project, id, model, profile }, confirm) {
+    const reply = this.active.get(id)
     const { root, noFolder } = this.library.project(project)
     const selected = this.vault.list().find((m) => m.id === model)
     const agent = (await profiles(this.home, noFolder ? null : root)).find((p) => p.id === profile)
@@ -146,14 +147,19 @@ class Agent {
     const check = () => {
       if (!!this.library.project(project).noFolder !== !!noFolder)
         throw Error('Project changed during review.')
-      if (id && (this.library.chat(id).project !== project || this.active.has(id) || this.consults.has(id)))
-        throw Error('Choose an idle chat in this project.')
+      if (!id) return
+      const chat = this.library.chat(id)
+      if (chat.project !== project || this.active.get(id) !== reply || this.consults.has(id))
+        throw Error('The conversation changed. Choose Full Access again.')
+      if (reply && (!this.steering.get(id)?.upgrade || reply.signal.aborted || chat.model !== model || chat.profile !== profile))
+        throw Error('Choose the model and writable agent running this reply.')
     }
     check()
     if (!(await confirm(selected, agent))) return false
     check()
     // A new draft is keyed by project until its first send creates a chat ID.
     this.setGrant(id || project, { project, model, profile, noFolder: !!noFolder, token: randomUUID() })
+    if (reply) this.steering.get(id).upgrade()
     return true
   }
   disableFullAccess(threadId) {
@@ -311,11 +317,12 @@ class Agent {
     if (!fn) throw Error('The request has ended.')
     fn(allow)
   }
-  interact(threadId, params, signal) {
+  interact(threadId, params, signal, review) {
     if (signal.aborted) return Promise.resolve(false)
     const id = 'ask-' + randomUUID()
     return new Promise((resolve) => {
       const end = (value) => {
+        if (review) delete review.accept
         this.requests.delete(id)
         signal.removeEventListener('abort', cancel)
         this.emit({ method: 'approval/resolved', params: { threadId, requestId: id } })
@@ -323,6 +330,7 @@ class Agent {
       }
       const cancel = () => end(false)
       signal.addEventListener('abort', cancel, { once: true })
+      if (review) review.accept = () => end(true)
       this.requests.set(id, end)
       this.emit({
         id,
@@ -609,6 +617,7 @@ class Agent {
       }
       return recent.reverse()
     }
+    let mode = profile.readOnly || child ? 'read' : fullAccess ? 'full' : chat.mode
     let allowEdits = autoEdit && !child
     const review = async (command, local = false, patch = false, always = false) => {
       signal.throwIfAborted()
@@ -625,7 +634,8 @@ class Agent {
               ? 'Review the changes. You can approve this edit or all direct file edits for this reply.'
               : 'Review this action. Commands run as your macOS user. Results go to the selected model.',
         },
-        signal
+        signal,
+        always ? undefined : steering
       )
       signal.throwIfAborted()
       if (patch && answer === 'edits') allowEdits = true
@@ -637,6 +647,13 @@ class Agent {
     const approve = (...args) => (approvals = approvals.then(() => review(...args)))
     const approveEdit = (command) => approve(command, false, true)
     const steering = { pending: [], append, generation: 0 }
+    if (!child && !profile.readOnly && !chat.plan)
+      steering.upgrade = () => {
+        fullAccess = true
+        mode = 'full'
+        // Only release ordinary tool reviews. Questions and account links still need input.
+        steering.accept?.()
+      }
     if (!shell) this.steering.set(threadId, steering)
     emit('turn/started', { turn })
     append({ id: randomUUID(), type: 'userMessage', content: [{ type: 'text', text }], images, refs })
@@ -674,7 +691,6 @@ class Agent {
       if (chat.fast && pair.base && !['chat', 'responses'].includes(pair.protocol || 'chat'))
         throw Error('Select a compatible priority model.')
       signal.throwIfAborted()
-      const mode = profile.readOnly || child ? 'read' : fullAccess ? 'full' : chat.mode
       const textOnly = /^text only:\s/i.test(text)
       const writing =
         /^(?:(?:please|can you|could you)\s+)*(?:write|rewrite|draft|compose|rephrase|translate|summarize)\b/i.test(
@@ -741,13 +757,7 @@ class Agent {
           : '',
         this.instructions ? 'Personal instructions from the user:\n' + this.instructions : '',
         noFolder ? 'This chat has no project folder. Do not inspect files or run shell commands.' : '',
-        profile.source
-          ? ''
-          : noFolder
-            ? profile.id === 'plan'
-              ? 'Propose a step-by-step plan and flag missing information.'
-              : ''
-            : profile.prompt,
+        profile.source ? '' : noFolder && profile.chatPrompt ? profile.chatPrompt : profile.prompt,
         // Keep the instruction prefix stable across requests on the same day.
         'Local date ' +
           new Date().toDateString() +

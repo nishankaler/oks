@@ -5,6 +5,7 @@ import { call, useLoad, Modal, Filter, Icon, Load, Spinner } from './ui'
 import { modelLabel } from '../main/model-label.cjs'
 import { AppIcon } from './app-icon'
 import { ModelIcon } from './model-icon'
+import { AgentPortrait } from './agents'
 
 // Discovered IDs are suggestions. A provider can also accept a manually entered ID.
 function ModelId({ ids }) {
@@ -302,14 +303,18 @@ export function Agents({ current, agents, select, close, refresh }) {
                   close()
                 }}
               >
-                {a.readOnly ? <Eye /> : <ShieldCheck />}
+                {a.portrait ? <AgentPortrait portrait={a.portrait} /> : a.readOnly ? <Eye /> : <ShieldCheck />}
                 <span className="grow">
                   <strong>{a.name}</strong>
+                  {a.role && <span className="agentRole">{a.role}</span>}
                   <small>
                     {a.description}
                     {a.file ? ' · ' + a.file : ''}
                   </small>
                 </span>
+                {a.portrait && (
+                  <small className="agentAccess">{a.readOnly ? 'Read only' : 'Can edit'}</small>
+                )}
                 {current === a.id && <Check />}
               </button>
               {a.source && (

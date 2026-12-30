@@ -8,7 +8,10 @@ Studio brings the OpenCode engine in this repository to [OpenKey](https://openke
 
 ## Account and computer setup
 
-- **Sign in with ChatGPT** returns to Studio after browser approval. Studio verifies your account before it loads models. If the model list is unavailable, choose **Refresh** to retry without another sign-in.
+- Studio automatically checks for existing ChatGPT (Codex), Devin and Claude Code sign-ins on this Mac. Open the model picker to use them or type `/usage` to see reported activity. You can skip OpenKey sign-in.
+- Choose **Sign in with OpenKey** to sync your OpenKey models, wallet and membership.
+- Setup appears once per Studio profile, including across updates. You can skip it or close Studio and finish later in **Settings → Account**. Studio reuses your saved OpenKey session.
+- Manage connections in **Settings → Account** or **Settings → Connections**.
 - **Settings → Computer use → Test browser** opens an isolated page and checks that Studio can find and click a control. The check runs locally without a model, website or Mac permissions. The two Mac permission controls open the relevant System Settings pages when access is denied.
 - **Studio updates** shows the installed version. The ChatGPT panel shows both Studio and the Codex version reported during connection.
 
@@ -24,7 +27,7 @@ Studio maintains local chat history. The engine keeps up to 24 recent sessions i
 
 ## Agents
 
-Choose **Agents** in the sidebar, press **⌥⌘O** or enter `/agents` in a chat. Agent conversations and channels appear above your projects in the same sidebar. Use the filter icon to organize them, the magnifying glass to search, or **⌘B** to toggle the sidebar. To return to chat, select a project chat or press **⌥⌘O** again. Studio keeps your draft and the agent workspace open.
+Expand **Agents** above **Projects** in the sidebar. It starts collapsed. Select an agent or channel to open it, or choose **New agent** to create one. You can expand or collapse the list without leaving your chat. **⌥⌘O** and `/agents` open the agent workspace directly. Use the filter icon to organize agents, the magnifying glass to search, or **⌘B** to toggle the sidebar. To return to chat, select a project chat or press **⌥⌘O** again. Studio keeps your draft and the agent workspace open.
 
 Name your agent and describe its job. **Templates** and **Appearance** are optional. Select the model in the composer, then choose **Create agent**. During a conversation, use the title for agent details, the panel button for files, browser and terminal, or **…** for workflows, schedules and other agent tools.
 
@@ -57,8 +60,10 @@ The inbox groups running work, approvals and unread replies. Use `/closed` and `
 
 ## Start a chat
 
-1. On first launch, choose a model and test the browser, or select **Skip setup** to go straight to chat. In an existing workspace, select **Chat without folder** in the sidebar or type `/chat`. If you want to work with project files, open a folder or use **Projects → Add project → Clone from GitHub**. Cloning requires GitHub CLI (`gh`) signed in to your account.
-2. Select **Sign in to OpenKey** or type `/login`. Studio opens [openkey.site](https://openkey.site/) in your default browser. Your signed-in account connects automatically. Otherwise choose Google, GitHub or email. If prompted, allow the browser to open OpenKey Studio. The link expires after five minutes. Your browser keeps the website session. Studio receives read-only access to model sync, available prepaid deliveries, account rates, wallet balance and active membership.
+If Studio detected an account on this Mac, skip steps 2 and 3. Choose ChatGPT in the model picker or open a folder and choose **Ask Devin…** or **Ask Claude Code…**.
+
+1. On first launch, open the **Account** step or select **Skip setup** to go straight to chat. In an existing workspace, select **Chat without folder** in the sidebar or type `/chat`. If you want to work with project files, open a folder or use **Projects → Add project → Clone from GitHub**. Cloning requires GitHub CLI (`gh`) signed in to your account.
+2. Select **Sign in with OpenKey** or type `/login`. Studio opens [openkey.site](https://openkey.site/) in your default browser. Your signed-in account connects automatically. Otherwise choose Google, GitHub or email. If prompted, allow the browser to open OpenKey Studio. The link expires after five minutes. Your browser keeps the website session. Studio receives read-only access to model sync, available prepaid deliveries, account rates, wallet balance and active membership.
 3. Studio imports eligible active prepaid models after login, at launch, after a purchase and when you return to Studio more than a minute after the last sync. While signed in, Studio also checks every five minutes when focused and idle. Studio encrypts the model keys locally. **Settings → Account → Sync models** reuses the stored session for new purchases. Studio reuses locally saved keys. For other purchases marked saved, OpenKey grants model access for the current login using the original credit balance. The original key stays deleted. Signing out stops automatic sync and clears the saved session and OpenKey model credentials on this Mac. Additional providers have their own disconnect controls.
 4. Pick a connected model in the composer. **No folder** keeps project instructions, project files, Git and shell commands out of the conversation. You can still choose a plugin, connect a service or compare answers with `/compare`.
 5. Press Return to send or Shift-Return for a line break. **+ → Add text files** lets you choose and review text directly in your draft. You can also drop text files onto the composer. Studio includes the selected names and contents in your message when you send it.
@@ -110,13 +115,27 @@ Choose a model and **Build** or another agent that can edit. Use the shortcut ab
 
 ## ChatGPT account
 
-Choose **Settings → Account → Sign in with ChatGPT**. Finish in your browser, choose a model, then select **Use in chat**. You can also open sign-in from the model picker. Studio looks for the [official Codex CLI](https://developers.openai.com/codex/cli/) in `~/.local/bin`, Homebrew, `/usr/local/bin`, `/opt/codex/bin`, the installed Codex app and common Node installation paths. Use a current [app server](https://developers.openai.com/codex/app-server/). Codex 0.107 and earlier lack information Studio needs to verify the chat sandbox.
+On launch, Studio asks the [Codex CLI](https://developers.openai.com/codex/cli/) for the ChatGPT account in `CODEX_HOME` (normally `~/.codex`). A saved Studio sign-in takes precedence. Studio can also find Codex inside the Codex or ChatGPT Mac app. Codex handles the credentials. Studio does not import browser cookies or ChatGPT conversations.
 
-- Studio uses a separate Codex profile and the Mac Keychain. Your terminal login, other apps’ sessions and OpenKey account stay separate. Studio does not import ChatGPT conversations or cookies.
+- Choose a ChatGPT model in the composer or in **Settings → Account**. Local chat requires Codex 0.180 or later for tool isolation. Earlier compatible versions can still report usage.
+- Choose **Disconnect** to stop using the account in Studio. Your Codex sign-in stays active. **Use Codex sign-in** reconnects Studio and restores automatic detection.
+- To keep a separate account in Studio, disconnect the local account and choose **Sign in to ChatGPT separately**. This uses a dedicated Codex profile and the Mac Keychain. ChatGPT app connections require this saved Studio sign-in.
 - If Keychain blocks your first sign-in, unlock it and retry or choose **Sign in for this session**. Codex keeps that login in memory until you sign out, close Studio or the connection ends. ChatGPT apps require a saved login.
 - ChatGPT models use the signed-in account’s Codex allowance and applicable credits. OpenAI receives your messages, relevant history, attachments and approved tool results. The account flow never falls back to a paid API key. A request can involve several model steps.
 - **Account**, **Model usage** and **Chat status** display the available account limits, reset times and activity totals when reported. Refresh in Account to check for changes. Account-wide numbers include other Codex activity.
 - In **Plugins**, refresh apps and choose **Use account** for an available ChatGPT app. Review the link and each proposed action. **Set up** opens ChatGPT for apps that need a connection. Linked tools are local to this Studio session. Sign out in Account to disconnect ChatGPT from Studio.
+
+## Devin and Claude Code
+
+Studio checks for signed-in `devin` and `claude` executables in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. After signing in through the CLI, use **Check again** in **Settings → Account**. Each CLI uses its own account and billing.
+
+Open a project and choose the agent in the model picker or type `/devin` or `/claude`. Choose a model or leave the agent default, then review the launch. Studio asks Devin for available models when you open its dialog. **Model usage** shows saved turns and the tokens each agent reports for the selected range. Devin reports its plan but does not provide a remaining credit balance through its status command.
+
+## Claude API
+
+After signing in with OpenKey, choose **Connect Claude** during setup or in **Settings → Account**. Enter your [Anthropic API key](https://platform.claude.com/keys/api-keys), select **Find models**, and approve the request to Anthropic. Pick a model and choose **Connect model**, then **Use in chat**. Anthropic bills API usage separately from Claude subscriptions.
+
+Studio stores the key using its encrypted model provider storage. To disconnect a model, open **Settings → Model providers → Manage**. The `/claude` command still uses your local Claude Code sign-in.
 
 ## Model specifications
 
@@ -184,8 +203,9 @@ Type `@` anywhere after a space to search for project files, folders, selected s
 Open **Build and run project** in the chat toolbar or type `/actions`. Select a command to review it and run it in a project terminal. Studio reads `.openkey/actions.json`, `t3.json` and package scripts. It uses the declared package manager or a recognized lockfile, with npm as the fallback. Swift packages and projects with a single Xcode project file also get a build command. Install the project's build tools and dependencies first.
 
 - Static sites with an `index.html` in the project root, `dist`, `build`, `out` or `public` can open automatically. The pane serves web assets from that folder at a temporary `127.0.0.1` address. Other local processes can access this address. The temporary server stops when the last preview or browser tab using it closes.
-- To launch a development server, choose **Website previews → Start and preview** or select the script in **Build and run project**. Chat and file edits do not launch a preview command. Studio shows the terminal only after you approve the command. For standard scripts such as `vite` and `next dev`, Studio selects a free loopback port. For a custom server, print its local URL or set `previewUrl` on its action. Use **Terminal** to see the output. Close the server’s terminal tab to stop it.
-- **Beside chat** is the default for local sites. Follow a localhost link in a reply or enter an address such as `localhost:5173` in **Website previews** or `/preview`. Switch between Desktop, Tablet and Phone above the page. Drag the divider, use its arrow keys or double-click to reset. On narrow windows, switch between **Chat** and **Preview**.
+- To launch a development server, choose **Browser → Start and preview** or select the script in **Build and run project**. Chat and file edits do not launch a preview command. Studio shows the terminal only after you approve the command. For standard scripts such as `vite` and `next dev`, Studio selects a free loopback port. For a custom server, print its local URL or set `previewUrl` on its action. Use **Terminal** to see the output. Close the server’s terminal tab to stop it.
+- Follow a localhost link in a reply or select **Browser**, enter an address such as `localhost:5173` and choose **Open in side browser**. Select **Browser** again to hide or restore the page without reloading it. Use the arrow next to **Browser** or type `/preview` to change sites. On narrow windows, switch between **Chat** and **Browser**.
+- **Desktop** fits the pane by default. Choose **1280 × 800** for a fixed desktop viewport, or switch to **Tablet** or **Phone** above the page. Drag the divider, use its arrow keys or double-click to reset.
 - The browser tool shows its actual local tab beside the active chat. Device changes and page interactions work in both directions. Project changes refresh a controlled tab only on a reviewed reload or inspection. When a Full Access turn completes, Studio discards its temporary browser and opens the visible local route in a fresh, restricted preview without query parameters or fragments. Closing the preview hides it without interrupting a running task.
 - **Open window** lets you compare several device sizes at once. Static files in a separate window run without an HTTP listener. Right-click the page to change device size or pause refresh. Press ⌘R to reload. Each preview has a separate temporary session restricted to the selected origin.
 - Swift packages with an executable target also offer **Run** using `swift run`.

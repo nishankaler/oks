@@ -90,6 +90,36 @@ async function test() {
   const page = guest().webContents
   assert.equal(page.getURL(), 'http://' + host + '/draft')
   await page.executeJavaScript('document.querySelector("input").value="First idea"')
+  const fillsPane = async () => {
+    if (!(await fits())) return false
+    const bounds = guest().getBounds()
+    const [width, height] = await page.executeJavaScript('[innerWidth, innerHeight]')
+    return (
+      (await run(`(() => {
+        const stage = document.querySelector('.liveStage')
+        return getComputedStyle(stage).backgroundImage === 'none' &&
+          stage.clientHeight - ${bounds.height} < 4 &&
+          stage.parentElement.clientWidth - ${bounds.width} <= 16
+      })()`)) &&
+      width >= 1280 &&
+      Math.abs((height * bounds.width) / width - bounds.height) < 2
+    )
+  }
+  await wait(fillsPane, 'Desktop should fill the plain preview pane')
+  assert.equal(await run(element('header .browserTab') + '.innerText.trim()'), 'Browser')
+  await click('header .browserTab')
+  await wait(() => !guest().getVisible(), 'Hide the browser without closing the site')
+  await click('header .browserTab')
+  await wait(fillsPane, 'Restore the live browser tab')
+  await click('[title="Expand preview"]')
+  await wait(fillsPane, 'Expanded desktop fills the workspace')
+  await click('[title="Restore preview"]')
+  await wait(fillsPane, 'Docked desktop fills the pane again')
+  await run(`{
+    const select = document.querySelector('[aria-label="Desktop viewport"]')
+    select.value = 'fixed'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  }`)
   for (const [device, w, h] of [
     ['Desktop', 1280, 800],
     ['Tablet', 768, 1024],
@@ -128,7 +158,7 @@ async function test() {
     if (width === 520) {
       await click('.slimTabs button:first-child')
       await wait(() => !guest().getVisible(), 'Show chat on small screens')
-      await click('.slimTabs button:nth-child(2)')
+      await click('.slimTabs .browserTab')
       await wait(fits, 'Restore the compact preview')
     }
   }

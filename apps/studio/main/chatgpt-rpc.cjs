@@ -20,11 +20,15 @@ function findCodex(home = os.homedir(), search = process.env.PATH || '') {
   })
   for (const file of [
     path.join(home, '.local/bin/codex'),
+    path.join(home, '.codex/packages/standalone/current/bin/codex'),
     '/opt/homebrew/bin/codex',
     '/usr/local/bin/codex',
     '/opt/codex/bin/codex',
     path.join(home, 'Applications/Codex.app/Contents/Resources/codex'),
     '/Applications/Codex.app/Contents/Resources/codex',
+    ...[path.join(home, 'Applications'), '/Applications'].map((dir) =>
+      path.join(dir, 'ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex')
+    ),
     ...nodeBins.map((dir) => path.join(dir, 'codex')),
   ]) {
     try {
@@ -34,16 +38,17 @@ function findCodex(home = os.homedir(), search = process.env.PATH || '') {
   }
 }
 
-// Use a separate profile even if another CLI already has an API key, account,
-// custom endpoint, MCP servers, third-party plugins or hooks. The model process
-// never receives the project directory. Tools stay in Studio's approval loop.
-function launchOptions(dir, cwd, apps, program, sessionOnly = false) {
-  const profile = path.join(dir, sessionOnly ? 'chatgpt-session' : 'chatgpt-profile')
+// A local connection lets Codex resolve its own credentials. Only Studio-owned
+// profiles configure credential storage or participate in browser login.
+function launchOptions(dir, cwd, apps, program, sessionOnly = false, codexHome) {
+  const profile = path.join(dir, codexHome ? 'chatgpt-local' : sessionOnly ? 'chatgpt-session' : 'chatgpt-profile')
   fs.mkdirSync(profile, { mode: 0o700, recursive: true })
   if (!fs.lstatSync(profile).isDirectory()) throw Error('Invalid Studio sign-in directory.')
   const settings = {
-    cli_auth_credentials_store: sessionOnly ? 'ephemeral' : 'keyring',
-    forced_login_method: 'chatgpt',
+    ...(!codexHome && {
+      cli_auth_credentials_store: sessionOnly ? 'ephemeral' : 'keyring',
+      forced_login_method: 'chatgpt',
+    }),
     model_provider: 'openai',
     approval_policy: 'never',
     sandbox_mode: 'read-only',
@@ -88,7 +93,7 @@ function launchOptions(dir, cwd, apps, program, sessionOnly = false) {
     stdio: ['pipe', 'pipe', 'ignore'],
     env: {
       HOME: profile,
-      CODEX_HOME: profile,
+      CODEX_HOME: codexHome || profile,
       // npm's Codex executable uses /usr/bin/env node. Only add the selected
       // executable's own bin directory, never the caller's entire PATH.
       PATH: [
@@ -162,17 +167,18 @@ function rpcError(method, error) {
 }
 
 class ChatGPTServer extends EventEmitter {
-  constructor({ dir, apps = false, program = findCodex(), launch = spawn, sessionOnly = false }) {
+  constructor({ dir, apps = false, program = findCodex(), launch = spawn, sessionOnly = false, codexHome }) {
     super()
     if (!program) throw Error('Install the Codex CLI to sign in with ChatGPT.')
     this.apps = apps
+    this.local = !!codexHome
     this.next = 1
     this.pending = new Map()
     this.closed = false
     this.cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-chatgpt-'))
     this.setMaxListeners(0)
     try {
-      const { args, options } = launchOptions(dir, this.cwd, apps, program, sessionOnly)
+      const { args, options } = launchOptions(dir, this.cwd, apps, program, sessionOnly, codexHome)
       const child = (this.child = launch(program, args, options))
       const stop = () => this.close()
       child.once('error', stop)
@@ -224,10 +230,10 @@ class ChatGPTServer extends EventEmitter {
           title: 'OpenKey Studio',
           version: require('../package.json').version,
         },
-        capabilities: { experimentalApi: false },
+        capabilities: { experimentalApi: this.local },
       })
       // Only surface the version, never the rest of the host's user agent.
-      this.version = /^openkey_studio\/(\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?)(?:\s|$)/.exec(
+      this.version = /^openkey_studio\/(\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)(?:\.\d+)+)?)(?:\s|$)/.exec(
         initialized?.userAgent
       )?.[1]
       this.send({ method: 'initialized' })
@@ -245,7 +251,7 @@ class ChatGPTServer extends EventEmitter {
     if (typeof frame?.method === 'string') {
       if (frame.id != null) {
         // Reject all server-initiated requests, including commands, file changes,
-        // elicitation and token refresh. Studio only uses managed browser login.
+        // elicitation and token refresh. Codex owns authentication.
         this.send({ id: frame.id, error: { code: -32601, message: 'Unsupported request' } })
       } else this.emit('notification', frame.method, frame.params || {})
     } else if (frame?.id != null) {
@@ -290,9 +296,16 @@ class ChatGPTServer extends EventEmitter {
         model,
         modelProvider: 'openai',
         ephemeral: true,
-        approvalPolicy: 'never',
-        sandbox: 'read-only',
-        cwd: this.cwd,
+        // Explicit isolation excludes the user's instructions, MCP servers and
+        // built-in tools. Codex rejects cwd and sandbox overrides in this mode.
+        ...(this.local
+          ? {
+              isolatedDynamicTools: true,
+              dynamicTools: [],
+              environments: [],
+              developerInstructions: 'Respond in text only. Studio handles all tools.',
+            }
+          : { approvalPolicy: 'never', sandbox: 'read-only', cwd: this.cwd }),
         serviceName: 'openkey_studio',
         baseInstructions: instructions || 'Answer in text only.',
       },

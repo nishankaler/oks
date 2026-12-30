@@ -165,10 +165,9 @@ function emulate(win, device, resize = true) {
   const [width, height] = sizes[device]
   if (resize) win.setContentSize(width, height)
   const [w, h] = win.getContentSize()
-  fitDevice(win.webContents, device, w, h)
+  fitDevice(win.webContents, sizes[device], w, h)
 }
-function fitDevice(wc, device, w, h, rotated = false) {
-  const [width, height] = rotated ? [...sizes[device]].reverse() : sizes[device]
+function fitDevice(wc, [width, height], w, h) {
   const scale = Math.min(1, w / width, h / height)
   wc.enableDeviceEmulation({
     // Mobile mode defaults to a 980px layout viewport on pages without a

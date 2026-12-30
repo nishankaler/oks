@@ -155,21 +155,24 @@ async function test() {
     declined = true
     return { response: 0 }
   }
+  const picker = el('select[data-permissions]')
+  assert.equal(await run(el('.fullToggle')), null)
   async function holdAccess() {
-    await run(el('.fullToggle') + '.focus()')
+    await win.webContents.executeJavaScript(picker + '.showPicker()', true)
+    await wait(picker + '.matches(":open")')
+    await run(picker + '.options[2].focus()')
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' })
-    await wait(el('.fullToggle[data-holding]'))
-    await wait('!' + el('.fullToggle[data-holding]') + ' && ' + el('.fullToggle:enabled'))
+    await wait(picker + '.options[2].hasAttribute("data-holding")')
+    await wait('!' + picker + '.matches(":open") && !' + picker + '.disabled')
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' })
   }
   await holdAccess()
-  await wait(el('.fullToggle[aria-pressed=false]:enabled'))
   assert.ok(declined)
   dialog.showMessageBox = confirmAccess
   await holdAccess()
-  await wait(el('.fullToggle[aria-pressed=true]'))
-  await click('.fullToggle')
-  await wait(el('.fullToggle[aria-pressed=false]'))
+  await wait(picker + '.value === "full"')
+  await run(picker + '.value="edit";' + picker + '.dispatchEvent(new Event("change",{bubbles:true}))')
+  await wait(picker + '.value === "edit" && !' + picker + '.disabled')
   for (const op of ['branch', 'repoGroup', 'launchers', 'previewOptions', 'projectTools', 'projectDebug'])
     await assert.rejects(studio(op, group.id, 'list'), /Open a project folder/)
   await assert.rejects(studio('codeContext', group.id, 'main.js'), /Open a project folder/)
@@ -185,7 +188,7 @@ async function test() {
     fileRequest({ project: () => group }, assert.fail, ['read', group.id, 'sample.txt']),
     /Open a project folder/
   )
-  await wait(el('.agentChoice') + '?.innerText.trim()==="Chat"')
+  await wait(el('.agentChoice') + '?.innerText.trim()==="Pico"')
   assert.equal(await run(el('[title="Project settings · No folder"]') + ' != null'), false)
   await screenshot('no-folder')
   await command('guide')
@@ -265,7 +268,7 @@ async function test() {
   await click('.marketRow[data-instruction="review"] .instructionDetail')
   await click('.modal .footer .button.primary')
   await wait(el('.chips') + '?.textContent.includes("Code review")')
-  await wait(el('.agentChoice') + '?.textContent.trim()==="Plan"')
+  await wait(el('.agentChoice') + '?.textContent.trim()==="Atlas"')
   assert.equal(await run(message + '.value'), 'Tell me more ')
   assert.equal(await run(el('select[aria-label="Model"]') + '.value'), 'alternate')
   assert.equal(await run(el('select[aria-label="File permissions"]') + '.value'), 'read')

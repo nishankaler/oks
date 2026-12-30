@@ -236,6 +236,12 @@ async function test() {
   const local = live.getURL()
   assert.match(local, /^http:\/\/127\.0\.0\.1:\d+\/$/)
   await wait(() => live.executeJavaScript('innerWidth === 1280'), 'Embedded desktop')
+  await evaluate(`{
+    const select = document.querySelector('[aria-label="Desktop viewport"]')
+    select.value = 'fixed'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  }`)
+  await wait(() => live.executeJavaScript('innerHeight === 800'), 'Fixed desktop viewport')
   assert.deepEqual(
     await live.executeJavaScript(
       '[innerWidth,innerHeight,typeof studio,typeof require,document.body.dataset.loaded]'

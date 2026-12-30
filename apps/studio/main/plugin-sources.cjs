@@ -5,7 +5,7 @@ const fsp = fs.promises
 const path = require('node:path')
 const { createHash } = require('node:crypto')
 const { validateServer } = require('./integrations.cjs')
-const { providers } = require('./shared/apps.cjs')
+const { links } = require('./shared/apps.cjs')
 const { readExtension, readContributions, parseStandalone, parseJSONC } = require('./vscode-import.cjs')
 const { packageReader } = require('./plugin-archive.cjs')
 const { languageSuggestions } = require('./plugin-lsp.cjs')
@@ -378,7 +378,7 @@ async function describe(file, source = 'Local', id = digest(file), options = {})
           const { url } = validateServer({ name, type, url: endpoint })
           servers.push({ name, type, url })
           if (type === 'sse') continue
-          const provider = Object.keys(providers).find((p) => new URL(providers[p]).href === url)
+          const provider = Object.keys(links).find((p) => new URL(links[p]).href === url)
           if (provider) suggest({ name: provider, provider })
         } else {
           // Never import argv or env. Many local configurations put tokens there.

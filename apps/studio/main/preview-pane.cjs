@@ -110,7 +110,7 @@ class PreviewPanes {
         else {
           const [width, height] = sizes[pane.size]
           view.setBounds({ x: 0, y: 0, width, height })
-          fitDevice(wc, pane.size, width, height)
+          fitDevice(wc, sizes[pane.size], width, height)
         }
         pane.notify({ device: pane.size, rotated: false })
       }
@@ -315,9 +315,10 @@ class PreviewPanes {
     )
       return view.setVisible(false)
     const [dw, dh] = pane.rotated ? [...sizes[size]].reverse() : sizes[size]
+    const fill = pane.fill && size === 'desktop' && !pane.rotated
     const scale = Math.min(1, (width * zoom) / dw, (height * zoom) / dh)
-    const vw = Math.ceil(dw * scale),
-      vh = Math.ceil(dh * scale)
+    const vw = fill ? Math.round(width * zoom) : Math.ceil(dw * scale)
+    const vh = fill ? Math.round(height * zoom) : Math.ceil(dh * scale)
     view.setBorderRadius(Math.round((size === 'desktop' ? 6 : 12) * zoom))
     view.setBounds({
       x: Math.round((x + width / 2) * zoom - vw / 2),
@@ -325,7 +326,10 @@ class PreviewPanes {
       width: vw,
       height: vh,
     })
-    fitDevice(view.webContents, size, vw, vh, pane.rotated)
+    // Keep the desktop breakpoint in a narrow split, but use the full height for content.
+    const desktopWidth = Math.max(dw, vw)
+    const viewport = fill ? [desktopWidth, Math.round((vh * desktopWidth) / vw)] : [dw, dh]
+    fitDevice(view.webContents, viewport, vw, vh)
     view.setVisible(!!pane.loaded)
   }
   control(owner, project, action, data) {
@@ -342,6 +346,7 @@ class PreviewPanes {
       if (!Object.hasOwn(sizes, data.size)) throw Error('Unknown device.')
       pane.size = data.size
       pane.rotated = data.rotated === true
+      pane.fill = data.fill === true
       pane.bounds = data.bounds
       if (!pane.bounds && pane.inspector?.session) pane.inspector.stop()
       pane.automatic = !pane.thread && data.automatic !== false

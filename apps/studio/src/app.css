@@ -1,8 +1,9 @@
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#fff, #29241f);
-  --surface: light-dark(var(--bg), #29241f);
-  --composer-bg: light-dark(var(--bg), #29241f);
+  --charcoal: #211f1d;
+  --bg: light-dark(#fff, var(--charcoal));
+  --surface: light-dark(var(--bg), var(--charcoal));
+  --composer-bg: light-dark(var(--bg), var(--charcoal));
   --fg: light-dark(#222, #ededed);
   --secondary: light-dark(#676767, #b5b5b5);
   --faint: light-dark(#858585, #949494);
@@ -784,6 +785,11 @@ pre {
   white-space: normal;
   text-align: left;
   overflow-wrap: anywhere;
+}
+.previewLink svg {
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.16em;
 }
 .page {
   width: 100%;

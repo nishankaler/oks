@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUpRight, CheckCircle2, Wallet, X } from 'lucide-react'
-import { balance, openOnWeb, walletUrl } from '../keys'
+import { balance, openOnWeb, OpenKeyMark, walletUrl } from '../keys'
 import { call, Link, Spinner } from '../ui'
 import { amountError, maximumCents, parseCents } from '../../main/wallet.cjs'
 import { isAbliteratedModel, marketplaceAccess } from './model-access'
@@ -181,7 +181,8 @@ export function WalletPurchase({ model, account, close, useModel, notice }) {
             Allow Studio to spend wallet credit on model keys. You’ll review and confirm each purchase here.
           </p>
           <button className="button primary" onClick={connect}>
-            {account.saved ? 'Connect wallet' : 'Sign in to OpenKey'} <ArrowUpRight />
+            {!account.saved && <OpenKeyMark />}
+            {account.saved ? 'Connect wallet' : 'Sign in with OpenKey'} <ArrowUpRight />
           </button>
         </section>
       ) : available == null ? (

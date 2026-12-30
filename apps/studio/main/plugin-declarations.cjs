@@ -1,6 +1,6 @@
 // Only project portable data into Studio's reviewed pack. No interpolation,
 // executable fields, host app identifiers or implicit companion instructions.
-const { providers } = require('./shared/apps.cjs')
+const { links } = require('./shared/apps.cjs')
 const { redact } = require('./stream.cjs')
 
 const plain = (s) => !!s && typeof s === 'object' && !Array.isArray(s)
@@ -159,7 +159,7 @@ function appSuggestions(data, fallback, skipped) {
     const packName = rows.length === 1 ? appTitle(fallback) : ''
     const names = [hint, title, alias, packName].filter((s) => s && s !== spec.id)
     const provider = names
-      .map((value) => Object.keys(providers).find((p) => normalized(p) === normalized(value)))
+      .map((value) => Object.keys(links).find((p) => normalized(p) === normalized(value)))
       .find(Boolean)
     const display = provider || [title, packName, alias].find((s) => s && s !== spec.id)
     // Bare strings may be host identifiers. Resolve only exact catalog matches.

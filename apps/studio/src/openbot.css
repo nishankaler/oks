@@ -10,11 +10,40 @@
   background: var(--bg);
 }
 
-.agentList {
+.agentSection {
+  display: flex;
+  flex-direction: column;
   flex: none;
   max-height: 38%;
 }
-
+.agentSection > .sideTitle {
+  margin-top: 16px;
+  padding: 0 12px 0 10px;
+}
+.row .agentsToggle {
+  height: 28px;
+  padding-inline: 10px;
+  justify-content: flex-start;
+  gap: 5px;
+}
+.agentsToggle svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2;
+}
+.agentsToggle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.agentSection + .sideTitle {
+  margin-top: 6px;
+}
+.agentList > small {
+  padding: 7px 20px;
+}
+.agentList > .addProject {
+  width: calc(100% - 20px);
+  margin-inline: 10px;
+}
 .agentList .sideTitle {
   margin-top: 14px;
 }

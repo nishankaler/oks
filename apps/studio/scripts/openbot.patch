@@ -1,5 +1,62 @@
+diff --git a/packages/ui/src/bloub-avatar.tsx b/packages/ui/src/bloub-avatar.tsx
+index ae8b4fc5..e903a4a2 100644
+--- a/packages/ui/src/bloub-avatar.tsx
++++ b/packages/ui/src/bloub-avatar.tsx
+@@ -1,5 +1,6 @@
+ import { BloubBot } from "@norbert_bodziony/bloub";
+-import { bloubAvatarProfile } from "@openbot/brand/bloub-avatar";
++import { avatarStyleForSeed, bloubAvatarProfile } from "@openbot/brand/bloub-avatar";
++import { agentArt } from "./studio-art";
+ import type { AvatarColor, AvatarHue } from "@openbot/contracts/ipc";
+ import { render } from "@solidjs/web";
+ import { flush } from "solid-js";
+@@ -38,6 +39,11 @@ export function createStaticAvatarSvg(
+   hue: AvatarHue | null,
+   color: AvatarColor | null = null,
+ ): SVGSVGElement {
++  if (document.documentElement.dataset.studio) {
++    const art = agentArt({ ...bloubAvatarProfile(seed, hue, color), flat: avatarStyleForSeed(seed) === "flat" });
++    const svg = new DOMParser().parseFromString(art, "image/svg+xml").documentElement;
++    if (svg instanceof SVGSVGElement) return document.importNode(svg, true);
++  }
+   const host = document.createElement("span");
+   const { svg, dispose } = mountStaticAvatar(host, seed, hue, color);
+   const result = svg.cloneNode(true);
+diff --git a/packages/ui/src/features/agents/AgentAvatar.tsx b/packages/ui/src/features/agents/AgentAvatar.tsx
+index d370e4a6..976cdce7 100644
+--- a/packages/ui/src/features/agents/AgentAvatar.tsx
++++ b/packages/ui/src/features/agents/AgentAvatar.tsx
+@@ -17,6 +17,7 @@ import type { AgentProfile } from "../../data";
+ import { documentFocused } from "../../document-focus";
+ import { documentStillFaces } from "../../document-rendering";
+ import { observeOnScreen } from "../../on-screen";
++import { agentIcon } from "../../studio-art";
+ 
+ const AVATAR_FPS = 80;
+ const BACKGROUND_AVATAR_FPS = 30;
+@@ -223,6 +224,20 @@ function GeneratedAvatar(props: {
+   class: string;
+   style?: Record<string, string> | undefined;
+ }) {
++  if (document.documentElement.dataset.studio) {
++    const profile = createMemo(() => bloubAvatarProfile(props.seed, props.hue, props.color));
++    const icon = createMemo(() => agentIcon({
++      shape: props.shape ?? profile().shape,
++      expression: props.expression ?? profile().expression,
++      color: profile().color,
++      flat: avatarStyleForSeed(props.seed) === "flat",
++    }));
++    return (
++      <span class={props.class} style={props.style} data-avatar="generated" data-mood={props.mood} aria-hidden="true">
++        <img class="studio-agent-icon" src={icon()} alt="" draggable={false} />
++      </span>
++    );
++  }
+   let element: HTMLSpanElement | undefined;
+   const [size, setSize] = createSignal<number>();
+   const [interacting, setInteracting] = createSignal(false);
 diff --git a/src/main/account-service-access.ts b/src/main/account-service-access.ts
-index ecd1c74..d38836b 100644
+index ecd1c742..d38836b6 100644
 --- a/src/main/account-service-access.ts
 +++ b/src/main/account-service-access.ts
 @@ -1,6 +1,7 @@
@@ -12,7 +69,7 @@ index ecd1c74..d38836b 100644
  import type { CompanySignInBrowser } from "./company-sign-in-browser";
  import {
 diff --git a/src/main/application-services.ts b/src/main/application-services.ts
-index e5154b5..172f47b 100644
+index e5154b5a..c82b9283 100644
 --- a/src/main/application-services.ts
 +++ b/src/main/application-services.ts
 @@ -1,3 +1,4 @@
@@ -97,10 +154,19 @@ index e5154b5..172f47b 100644
 -    preferredProvider: setupState.preferredProvider ?? "codex",
 -    bundledExecutables: providerRuntimes.bundledExecutables(),
 +    preferredProvider: setupState.preferredProvider ?? (studio?.provider() ? "opencode" : "codex"),
-+    bundledExecutables: { ...providerRuntimes.bundledExecutables(), ...(studio?.cli ? { opencode: studio.cli } : {}) },
++    bundledExecutables: { ...providerRuntimes.bundledExecutables(), ...(studio?.cli ? { opencode: studio.cli } : {}), ...(studio?.devin ? { devin: studio.devin } : {}) },
      prepareAgentWorkspace: (agent) =>
        Effect.forEach(managedSkills, (skill) => skill.syncAgent(agent), { discard: true }),
      installNewAgentSkills: (agentId) => skills.installForNewAgent(agentId),
+@@ -3247,7 +3246,7 @@ export async function createApplicationServices({
+       customProviders: () => modelReasoning.configs(),
+       customAgents: () => customAgents.configs(),
+       resolveCustomAgentCommand: resolveCustomAgent,
+-      mcpServers: () => service.enabledMcpServers(),
++      mcpServers: () => [...service.enabledMcpServers(), ...(studio?.mcpServers() ?? [])],
+       mcpToolRuntimes: () => providerRuntimes.mcpToolRuntimes(),
+       mcpOAuth,
+       mcpOAuthProxySettings,
 @@ -3539,7 +3538,7 @@ export async function createApplicationServices({
      agents: service,
      mailbox,
@@ -164,7 +230,7 @@ index e5154b5..172f47b 100644
      preferences: speechPreferences,
      spawnHost: () => spawnVoiceHost("voice-speech-host.js", "OpenBot speech"),
 diff --git a/src/main/custom-provider-store.ts b/src/main/custom-provider-store.ts
-index 090b0b6..7a64677 100644
+index 090b0b67..7a64677c 100644
 --- a/src/main/custom-provider-store.ts
 +++ b/src/main/custom-provider-store.ts
 @@ -1,3 +1,4 @@
@@ -211,7 +277,7 @@ index 090b0b6..7a64677 100644
          this.#unreadable.some((entry) => entry.id === input.id)
        )
 diff --git a/src/main/feedback.ts b/src/main/feedback.ts
-index 3cfe2fe..513151c 100644
+index 3cfe2fe9..513151c3 100644
 --- a/src/main/feedback.ts
 +++ b/src/main/feedback.ts
 @@ -1,3 +1,4 @@
@@ -229,7 +295,7 @@ index 3cfe2fe..513151c 100644
  import type { AgentFeedback, FeedbackSendResult, FeedbackWithdrawResult } from "../backend/agent/openbot-tool-router";
  import { type ToolOperationFailed, toToolOperationFailed } from "../backend/agent/tool-operation";
 diff --git a/src/main/game-studio-host.ts b/src/main/game-studio-host.ts
-index 89c8904..4f75527 100644
+index 89c89049..4f75527e 100644
 --- a/src/main/game-studio-host.ts
 +++ b/src/main/game-studio-host.ts
 @@ -1,7 +1,8 @@
@@ -252,7 +318,7 @@ index 89c8904..4f75527 100644
    const godot =
      engine && new GameBuilder({ engine, engineLicense: join(licenses, "Godot-LICENSE"), threeLibrary, translate });
 diff --git a/src/main/host-service.ts b/src/main/host-service.ts
-index d82dac2..6fe6c24 100644
+index d82dac2b..6fe6c249 100644
 --- a/src/main/host-service.ts
 +++ b/src/main/host-service.ts
 @@ -1,3 +1,4 @@
@@ -270,7 +336,7 @@ index d82dac2..6fe6c24 100644
      const memberId = this.#findCurrentMemberId();
      this.#adoptReadsOnce(accountReaderId, memberId);
 diff --git a/src/main/index.ts b/src/main/index.ts
-index ad42816..e751354 100644
+index ad42816c..e751354f 100644
 --- a/src/main/index.ts
 +++ b/src/main/index.ts
 @@ -1,3 +1,4 @@
@@ -569,7 +635,7 @@ index ad42816..e751354 100644
      }),
    );
 diff --git a/src/main/ipc/app-handlers.ts b/src/main/ipc/app-handlers.ts
-index 1ac6eee..17f6f09 100644
+index 1ac6eee3..17f6f095 100644
 --- a/src/main/ipc/app-handlers.ts
 +++ b/src/main/ipc/app-handlers.ts
 @@ -1,3 +1,4 @@
@@ -587,7 +653,7 @@ index 1ac6eee..17f6f09 100644
  import type { AgentService } from "../../backend/agent-service";
  import type { BrowserHost } from "../../backend/browser-host";
 diff --git a/src/main/ipc/attachment-handlers.ts b/src/main/ipc/attachment-handlers.ts
-index e2e978a..3248866 100644
+index e2e978aa..3248866a 100644
 --- a/src/main/ipc/attachment-handlers.ts
 +++ b/src/main/ipc/attachment-handlers.ts
 @@ -1,3 +1,4 @@
@@ -605,7 +671,7 @@ index e2e978a..3248866 100644
  import type { AgentService } from "../../backend/agent-service";
  import { uniqueDownloadPath } from "../../backend/download-path";
 diff --git a/src/main/linux-renderer-downloads.ts b/src/main/linux-renderer-downloads.ts
-index 64c1a5b..0433473 100644
+index 64c1a5b3..0433473e 100644
 --- a/src/main/linux-renderer-downloads.ts
 +++ b/src/main/linux-renderer-downloads.ts
 @@ -1,4 +1,5 @@
@@ -616,7 +682,7 @@ index 64c1a5b..0433473 100644
  import { downloadsFolder } from "./downloads-folder";
  import { fileWindowsConfirmed } from "./linux-file-window";
 diff --git a/src/main/local-storage-save.ts b/src/main/local-storage-save.ts
-index be8c580..eab8b58 100644
+index be8c5800..eab8b582 100644
 --- a/src/main/local-storage-save.ts
 +++ b/src/main/local-storage-save.ts
 @@ -1,4 +1,5 @@
@@ -627,7 +693,7 @@ index be8c580..eab8b58 100644
  const SAVE_DELAY_MS = 1_000;
  
 diff --git a/src/main/main-window.ts b/src/main/main-window.ts
-index bcd8bb4..094bff7 100644
+index bcd8bb4b..e9060f95 100644
 --- a/src/main/main-window.ts
 +++ b/src/main/main-window.ts
 @@ -1,3 +1,4 @@
@@ -643,7 +709,15 @@ index bcd8bb4..094bff7 100644
    type WebContents,
    webContents,
  } from "electron";
-@@ -369,7 +369,8 @@ export function createMainWindowController({
+@@ -353,6 +353,7 @@ export function createMainWindowController({
+   }
+ 
+   function applyMainWindowZoom(window: BrowserWindow): void {
++    if (studio) return;
+     const interfaceSize = getServices()?.interfaceSize;
+     if (!interfaceSize || window.isDestroyed()) return;
+     const zoom = desktopLayoutZoomFactor(window.getContentBounds().width, interfaceSize.zoomFactor);
+@@ -369,7 +370,8 @@ export function createMainWindowController({
        { width: 1200, height: 820 },
        { width: minimumSize.minWidth, height: minimumSize.minHeight },
      );
@@ -653,7 +727,7 @@ index bcd8bb4..094bff7 100644
        ...bounds,
        ...minimumSize,
        show: false,
-@@ -383,6 +384,7 @@ export function createMainWindowController({
+@@ -383,6 +385,7 @@ export function createMainWindowController({
          ? { titleBarStyle: "hidden" as const, trafficLightPosition: WINDOW_BUTTON_INSET }
          : {}),
        webPreferences: {
@@ -661,7 +735,7 @@ index bcd8bb4..094bff7 100644
          preload: join(__dirname, "../preload/index.cjs"),
          contextIsolation: true,
          devTools: true,
-@@ -393,9 +395,9 @@ export function createMainWindowController({
+@@ -393,9 +396,9 @@ export function createMainWindowController({
        },
      });
      hideMenuBar(window);
@@ -673,7 +747,7 @@ index bcd8bb4..094bff7 100644
        await earlyEntryHold?.released;
        if (window.isDestroyed()) return;
        performance.mark("openbot:window-ready");
-@@ -427,7 +429,7 @@ export function createMainWindowController({
+@@ -427,7 +430,7 @@ export function createMainWindowController({
      });
      window.on("show", () => onHiddenWhileWorking(false));
      onMainWindowCreated(window);
@@ -682,7 +756,7 @@ index bcd8bb4..094bff7 100644
      window.on("closed", () => {
        if (holder.current === window) holder.current = null;
        for (const chat of chatWindows.values()) chat.window.close();
-@@ -467,7 +469,7 @@ export function createMainWindowController({
+@@ -467,7 +470,7 @@ export function createMainWindowController({
      attachAppInput(window, getServices, getTranslate, { closesBrowserTabs: true, quitShortcut });
      if (process.platform === "darwin") followNavigationSwipes(window);
      allowPinchZoom(window.webContents);
@@ -691,7 +765,7 @@ index bcd8bb4..094bff7 100644
      window.webContents.on("will-navigate", (event, targetUrl) => {
        if (!isTrustedRendererUrl(targetUrl)) event.preventDefault();
      });
-@@ -571,6 +573,7 @@ export function createMainWindowController({
+@@ -571,6 +574,7 @@ export function createMainWindowController({
          ? { titleBarStyle: "hidden" as const, trafficLightPosition: WINDOW_BUTTON_INSET }
          : {}),
        webPreferences: {
@@ -699,7 +773,7 @@ index bcd8bb4..094bff7 100644
          preload: join(__dirname, "../preload/index.cjs"),
          contextIsolation: true,
          devTools: true,
-@@ -580,10 +583,10 @@ export function createMainWindowController({
+@@ -580,10 +584,10 @@ export function createMainWindowController({
        },
      });
      hideMenuBar(window);
@@ -712,7 +786,7 @@ index bcd8bb4..094bff7 100644
      window.webContents.on("render-process-gone", () => {
        if (!window.isDestroyed()) window.destroy();
      });
-@@ -597,7 +600,7 @@ export function createMainWindowController({
+@@ -597,7 +601,7 @@ export function createMainWindowController({
      });
      attachAppInput(window, getServices, getTranslate, { closesBrowserTabs: false, quitShortcut });
      allowPinchZoom(window.webContents);
@@ -721,7 +795,7 @@ index bcd8bb4..094bff7 100644
      return window;
    }
  
-@@ -967,6 +970,7 @@ export function createDynamicIslandWindow(bounds: Rectangle, translate: AppTrans
+@@ -967,6 +971,7 @@ export function createDynamicIslandWindow(bounds: Rectangle, translate: AppTrans
      type: process.platform === "darwin" ? "panel" : x11 ? x11AboveAppsWindowType() : "toolbar",
      backgroundColor: "#00000000",
      webPreferences: {
@@ -729,7 +803,7 @@ index bcd8bb4..094bff7 100644
        preload: join(__dirname, "../preload/index.cjs"),
        contextIsolation: true,
        devTools: true,
-@@ -1013,6 +1017,7 @@ function createAgentPanel(bounds: Rectangle, kind: "dock" | "screen" | "speech",
+@@ -1013,6 +1018,7 @@ function createAgentPanel(bounds: Rectangle, kind: "dock" | "screen" | "speech",
      type: process.platform === "darwin" ? "panel" : x11 ? x11AboveAppsWindowType() : "toolbar",
      backgroundColor: "#00000000",
      webPreferences: {
@@ -737,7 +811,7 @@ index bcd8bb4..094bff7 100644
        preload: join(__dirname, "../preload/index.cjs"),
        contextIsolation: true,
        devTools: true,
-@@ -1078,6 +1083,7 @@ export function createComputerUseHighlightWindow(bounds: Rectangle): BrowserWind
+@@ -1078,6 +1084,7 @@ export function createComputerUseHighlightWindow(bounds: Rectangle): BrowserWind
      type: process.platform === "linux" ? "notification" : "panel",
      backgroundColor: "#00000000",
      webPreferences: {
@@ -745,7 +819,7 @@ index bcd8bb4..094bff7 100644
        preload: join(__dirname, "../preload/index.cjs"),
        contextIsolation: true,
        devTools: true,
-@@ -1213,6 +1219,7 @@ export function createComputerUsePermissionHelpWindow(translate: AppTranslate):
+@@ -1213,6 +1220,7 @@ export function createComputerUsePermissionHelpWindow(translate: AppTranslate):
      backgroundColor: "#00000000",
      title: translate("window.computerUsePermissionTitle"),
      webPreferences: {
@@ -753,7 +827,7 @@ index bcd8bb4..094bff7 100644
        preload: join(__dirname, "../preload/index.cjs"),
        contextIsolation: true,
        devTools: true,
-@@ -1231,7 +1238,9 @@ export function createComputerUsePermissionHelpWindow(translate: AppTranslate):
+@@ -1231,7 +1239,9 @@ export function createComputerUsePermissionHelpWindow(translate: AppTranslate):
  }
  
  function appRendererUrl(developmentUrl: string | undefined): URL {
@@ -764,7 +838,7 @@ index bcd8bb4..094bff7 100644
  }
  
  function chatWindowKey(target: ChatWindowTarget): string {
-@@ -1503,7 +1512,7 @@ function macQuitItem(
+@@ -1503,7 +1513,7 @@ function macQuitItem(
    quit: (source: MenuQuitSource) => void,
  ): MenuItemConstructorOptions {
    return {
@@ -773,7 +847,7 @@ index bcd8bb4..094bff7 100644
      accelerator: "Command+Q",
      click: (_item, _window, event) => {
        if (!event.triggeredByAccelerator) return quit("menu");
-@@ -1513,8 +1522,8 @@ function macQuitItem(
+@@ -1513,8 +1523,8 @@ function macQuitItem(
        void dialog
          .showMessageBox({
            type: "question",
@@ -784,7 +858,7 @@ index bcd8bb4..094bff7 100644
            buttons: [translate("menu.quitConfirm"), translate("common.cancel")],
            defaultId: 0,
            cancelId: 1,
-@@ -1540,7 +1549,8 @@ export function configureApplicationMenu(
+@@ -1540,7 +1550,8 @@ export function configureApplicationMenu(
    quit: (source: MenuQuitSource) => void,
    askScreen: (() => void) | null,
  ): void {
@@ -794,7 +868,7 @@ index bcd8bb4..094bff7 100644
      Menu.buildFromTemplate([
        {
          role: "appMenu",
-@@ -1555,6 +1565,7 @@ export function configureApplicationMenu(
+@@ -1555,6 +1566,7 @@ export function configureApplicationMenu(
            { type: "separator" },
            {
              label: translate("menu.checkForUpdates"),
@@ -802,7 +876,7 @@ index bcd8bb4..094bff7 100644
              click: (_item, focusedWindow) => {
                const focused = focusedWindow ?? BrowserWindow.getFocusedWindow();
                const target = focused instanceof BrowserWindow ? focused : getMainWindow();
-@@ -1570,6 +1581,7 @@ export function configureApplicationMenu(
+@@ -1570,6 +1582,7 @@ export function configureApplicationMenu(
              label: translate("menu.preferences"),
              accelerator: "CommandOrControl+,",
              click: (_item, focusedWindow) => {
@@ -810,7 +884,7 @@ index bcd8bb4..094bff7 100644
                const candidate = focusedWindow ?? BrowserWindow.getFocusedWindow();
                if (!(candidate instanceof BrowserWindow)) return;
                sendToRenderer(candidate, IPC_ENDPOINTS.app.openSettings);
-@@ -1596,6 +1608,15 @@ export function configureApplicationMenu(
+@@ -1596,6 +1609,15 @@ export function configureApplicationMenu(
        {
          role: "viewMenu",
          submenu: [
@@ -827,7 +901,7 @@ index bcd8bb4..094bff7 100644
              ? [{ label: translate("agent.screenAsk.title"), click: askScreen }, { type: "separator" as const }]
              : []),
 diff --git a/src/main/maintenance-service.ts b/src/main/maintenance-service.ts
-index 4ae1c6e..7501f10 100644
+index 4ae1c6e8..7501f10a 100644
 --- a/src/main/maintenance-service.ts
 +++ b/src/main/maintenance-service.ts
 @@ -1,3 +1,4 @@
@@ -845,7 +919,7 @@ index 4ae1c6e..7501f10 100644
  import type { BrowserHost } from "../backend/browser-host";
  import type { MailboxStore } from "../backend/mailbox-store";
 diff --git a/src/main/newer-database-recovery.ts b/src/main/newer-database-recovery.ts
-index 30884a5..7e9ecb4 100644
+index 30884a54..7e9ecb43 100644
 --- a/src/main/newer-database-recovery.ts
 +++ b/src/main/newer-database-recovery.ts
 @@ -1,3 +1,4 @@
@@ -872,7 +946,7 @@ index 30884a5..7e9ecb4 100644
    ) {
      return null;
 diff --git a/src/main/screen-ask-window.ts b/src/main/screen-ask-window.ts
-index b4988bc..0f02bcb 100644
+index b4988bcd..0f02bcb8 100644
 --- a/src/main/screen-ask-window.ts
 +++ b/src/main/screen-ask-window.ts
 @@ -1,3 +1,4 @@
@@ -890,7 +964,7 @@ index b4988bc..0f02bcb 100644
      this.#standby = setTimeout(() => {
        this.#standby = undefined;
 diff --git a/src/main/session-configuration.ts b/src/main/session-configuration.ts
-index ff6f6da..9b41d01 100644
+index ff6f6da1..9b41d012 100644
 --- a/src/main/session-configuration.ts
 +++ b/src/main/session-configuration.ts
 @@ -1,3 +1,4 @@
@@ -908,7 +982,7 @@ index ff6f6da..9b41d01 100644
  import { runCauseEffect } from "../backend/effect-boundary";
  import { isMissingFileError } from "../backend/file-errors";
 diff --git a/src/main/setup-store.ts b/src/main/setup-store.ts
-index 0ee6f92..c498955 100644
+index 0ee6f928..c4989558 100644
 --- a/src/main/setup-store.ts
 +++ b/src/main/setup-store.ts
 @@ -13,6 +13,7 @@ import { isDynamicRecord, isNumber, isString } from "@openbot/contracts/runtime-
@@ -956,7 +1030,7 @@ index 0ee6f92..c498955 100644
      }),
    );
 diff --git a/src/main/start-recovery-window.ts b/src/main/start-recovery-window.ts
-index fc2e751..dc82ac8 100644
+index fc2e7511..dc82ac8a 100644
 --- a/src/main/start-recovery-window.ts
 +++ b/src/main/start-recovery-window.ts
 @@ -1,7 +1,8 @@
@@ -971,12 +1045,12 @@ index fc2e751..dc82ac8 100644
  import { DOWNLOAD_URL, RELEASES_URL } from "./download-url";
 diff --git a/src/main/studio-host.ts b/src/main/studio-host.ts
 new file mode 100644
-index 0000000..b43dbce
+index 00000000..9975490e
 --- /dev/null
 +++ b/src/main/studio-host.ts
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,28 @@
 +import electron from "electron";
-+import type { CustomProviderModel } from "@openbot/contracts/ipc";
++import type { CustomProviderModel, McpServerConfig } from "@openbot/contracts/ipc";
 +
 +// Set only by Studio's main process before loading this module. No renderer bridge.
 +interface StudioHost {
@@ -984,6 +1058,8 @@ index 0000000..b43dbce
 +  session: typeof electron.session;
 +  resourcesPath: string;
 +  cli?: string;
++  devin?: string;
++  mcpServers(): McpServerConfig[];
 +  createWindow(options: Electron.BrowserWindowConstructorOptions): Electron.BrowserWindow;
 +  windows(): Electron.BrowserWindow[];
 +  setMenu(menu: Electron.Menu): void;
@@ -1002,7 +1078,7 @@ index 0000000..b43dbce
 +export const session = studio?.session ?? electron.session;
 +export const resourcesPath = studio?.resourcesPath ?? process.resourcesPath;
 diff --git a/src/renderer/src/AppView.tsx b/src/renderer/src/AppView.tsx
-index 4fd5bb1..a1ae414 100644
+index 4fd5bb17..a1ae4144 100644
 --- a/src/renderer/src/AppView.tsx
 +++ b/src/renderer/src/AppView.tsx
 @@ -16,6 +16,7 @@ import { useServers } from "./features/servers/servers-context";
@@ -1081,7 +1157,7 @@ index 4fd5bb1..a1ae414 100644
        >
          {(account) => (
 diff --git a/src/renderer/src/WorkspaceOverlays.tsx b/src/renderer/src/WorkspaceOverlays.tsx
-index 6c5a0f7..30c7528 100644
+index 6c5a0f7f..30c7528d 100644
 --- a/src/renderer/src/WorkspaceOverlays.tsx
 +++ b/src/renderer/src/WorkspaceOverlays.tsx
 @@ -139,6 +139,7 @@ interface AccountProps {
@@ -1126,7 +1202,7 @@ index 6c5a0f7..30c7528 100644
              setAppSettingsOpen(false);
              setAddServerOpen(true, "settings_billing");
 diff --git a/src/renderer/src/WorkspaceShell.tsx b/src/renderer/src/WorkspaceShell.tsx
-index c9e4b05..e076d52 100644
+index c9e4b054..e076d52d 100644
 --- a/src/renderer/src/WorkspaceShell.tsx
 +++ b/src/renderer/src/WorkspaceShell.tsx
 @@ -1,3 +1,4 @@
@@ -1189,7 +1265,7 @@ index c9e4b05..e076d52 100644
                  <WorkspaceSidebar
                    peopleEnabled={activePeopleEnabled()}
 diff --git a/src/renderer/src/app-bootstrap.tsx b/src/renderer/src/app-bootstrap.tsx
-index 9a103a7..2236dff 100644
+index 9a103a7c..2236dffa 100644
 --- a/src/renderer/src/app-bootstrap.tsx
 +++ b/src/renderer/src/app-bootstrap.tsx
 @@ -9,7 +9,7 @@ import { useSettings } from "./features/settings/settings-context";
@@ -1211,7 +1287,7 @@ index 9a103a7..2236dff 100644
          onOpenSettings={() => openAppSettingRow("read-aloud", "settings.shortcuts.command.readSelection")}
        />
 diff --git a/src/renderer/src/features/account/account-context.tsx b/src/renderer/src/features/account/account-context.tsx
-index d095ba7..99d45fe 100644
+index d095ba7f..99d45fe6 100644
 --- a/src/renderer/src/features/account/account-context.tsx
 +++ b/src/renderer/src/features/account/account-context.tsx
 @@ -11,6 +11,7 @@ import {
@@ -1238,7 +1314,7 @@ index d095ba7..99d45fe 100644
        accountUsageTargetKey,
        selectAccountUsageTarget,
 diff --git a/src/renderer/src/features/agent-dock/agent-dock-preference.ts b/src/renderer/src/features/agent-dock/agent-dock-preference.ts
-index 62778a9..9111391 100644
+index 62778a9c..91113912 100644
 --- a/src/renderer/src/features/agent-dock/agent-dock-preference.ts
 +++ b/src/renderer/src/features/agent-dock/agent-dock-preference.ts
 @@ -12,6 +12,7 @@ import {
@@ -1261,13 +1337,15 @@ index 62778a9..9111391 100644
    edge: "right",
    autoHide: false,
 diff --git a/src/renderer/src/features/agents/WorkspaceAgentSetup.tsx b/src/renderer/src/features/agents/WorkspaceAgentSetup.tsx
-index 810102b..1bc80e9 100644
+index 810102b2..c0bd262d 100644
 --- a/src/renderer/src/features/agents/WorkspaceAgentSetup.tsx
 +++ b/src/renderer/src/features/agents/WorkspaceAgentSetup.tsx
-@@ -1,12 +1,15 @@
+@@ -1,12 +1,18 @@
  import { TEAM_AGENT_CREATE_MODEL_CAPABILITY } from "@openbot/contracts/team-protocol/current";
  import { PROVIDER_ACCOUNTS_CAPABILITY } from "@openbot/contracts/team-protocol/provider-accounts-v1";
 +import { ChevronDown } from "@openbot/ui";
++import { avatarSeedForFace, type BloubAvatarProfile } from "@openbot/ui/bloub-avatar";
++import { AgentAvatar } from "@openbot/ui/features/agents/AgentAvatar";
  import { resolveCreationModel } from "@openbot/ui/features/agents/agent-creation-model";
  import {
    FIRST_AGENT_SUGGESTIONS,
@@ -1276,12 +1354,26 @@ index 810102b..1bc80e9 100644
    FirstAgentSetup,
  } from "@openbot/ui/features/agents/FirstAgentSetup";
 -import { createEffect, createMemo } from "solid-js";
-+import { createEffect, createMemo, createSignal } from "solid-js";
++import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 +import { studioMember } from "../../studio";
++import agents from "../../studio-agents.json";
  import { usePlatform } from "../../platform";
  import { useProviders } from "../../providers";
  import { useAuth } from "../account/account-context";
-@@ -81,7 +84,19 @@ export function WorkspaceAgentSetup() {
+@@ -19,6 +25,12 @@ import { useAgentActions } from "./agent-actions";
+ import { useAgents } from "./agents-context";
+ import { withHostAccountUsage } from "./host-provider-accounts";
+ 
++const starters = agents.map((agent) => ({
++  ...agent,
++  seed: avatarSeedForFace("openkey-" + agent.id, agent.portrait as BloubAvatarProfile),
++  color: agent.portrait.color as `#${string}`,
++}));
++
+ export function WorkspaceAgentSetup() {
+   const {
+     agentList,
+@@ -81,7 +93,19 @@ export function WorkspaceAgentSetup() {
      }),
      ({ touched, setup, options, status, development, draft }) => {
        if (touched) return;
@@ -1302,7 +1394,7 @@ index 810102b..1bc80e9 100644
        if (!resolved) return;
        if (
          draft.provider === resolved.provider &&
-@@ -98,15 +113,40 @@ export function WorkspaceAgentSetup() {
+@@ -98,15 +122,40 @@ export function WorkspaceAgentSetup() {
      },
    );
  
@@ -1336,7 +1428,8 @@ index 810102b..1bc80e9 100644
      <FirstAgentSetup
        value={agentSetupDraft()}
        host={host()}
-       suggestions={FIRST_AGENT_SUGGESTIONS}
+-      suggestions={FIRST_AGENT_SUGGESTIONS}
++      suggestions={studioMember ? [] : FIRST_AGENT_SUGGESTIONS}
        mode={agentList().length === 0 ? "first" : "additional"}
 -      submitting={creatingAgent()}
 +      submitting={creatingAgent() || !!pending()}
@@ -1346,11 +1439,8 @@ index 810102b..1bc80e9 100644
        agentStatus={agentStatus()}
        accountChoice={accountChoice()}
        accountUsage={accountChoice() ? withHostAccountUsage(auth.accountUsage(), hostAccountLimits()) : undefined}
-@@ -127,10 +167,42 @@ export function WorkspaceAgentSetup() {
-           next.providerAccountId !== current.providerAccountId
-         )
+@@ -129,8 +178,67 @@ export function WorkspaceAgentSetup() {
            setAgentSetupModelTouched(true);
-+        if (next.suggestionId && option() === "templates") setOption(null);
          setAgentSetupDraft(next);
        }}
 -      onSubmit={createAgent}
@@ -1369,6 +1459,34 @@ index 810102b..1bc80e9 100644
 +        <h1>Create an agent</h1>
 +      </div>
 +      {editor}
++      <Show when={option() === "templates"}>
++        <div class="studio-templates" role="group" aria-label="OpenKey agents">
++          <For each={starters}>
++            {(agent) => (
++              <button
++                type="button"
++                title={agent.description}
++                disabled={creatingAgent() || !!pending()}
++                onClick={() => {
++                  setAgentSetupDraft({
++                    ...agentSetupDraft(),
++                    name: agent.name,
++                    purpose: agent.prompt,
++                    avatarSeed: agent.seed,
++                    avatarColor: agent.color,
++                    avatarHue: null,
++                    suggestionId: null,
++                  });
++                  setOption(null);
++                }}
++              >
++                <AgentAvatar seed={agent.seed} color={agent.color} />
++                <span><strong>{agent.name}</strong><small>{agent.role}</small></span>
++              </button>
++            )}
++          </For>
++        </div>
++      </Show>
 +      <div class="studio-options">
 +        <button
 +          type="button"
@@ -1391,7 +1509,7 @@ index 810102b..1bc80e9 100644
 +  );
  }
 diff --git a/src/renderer/src/features/conversation/ConversationView.tsx b/src/renderer/src/features/conversation/ConversationView.tsx
-index 16c65f9..f3e7156 100644
+index 16c65f9b..f3e71562 100644
 --- a/src/renderer/src/features/conversation/ConversationView.tsx
 +++ b/src/renderer/src/features/conversation/ConversationView.tsx
 @@ -7,7 +7,7 @@ import { MessageSelectionActions } from "@openbot/ui/features/conversation/Selec
@@ -1426,7 +1544,7 @@ index 16c65f9..f3e7156 100644
    const sidePanelUsesBrowserWidth = () => {
      const mode = activeRightPanel();
 diff --git a/src/renderer/src/features/servers/servers-context.tsx b/src/renderer/src/features/servers/servers-context.tsx
-index 2a390e6..3175c7c 100644
+index 2a390e68..3175c7c1 100644
 --- a/src/renderer/src/features/servers/servers-context.tsx
 +++ b/src/renderer/src/features/servers/servers-context.tsx
 @@ -16,6 +16,8 @@ import { actionToast } from "../../action-toast";
@@ -1454,8 +1572,26 @@ index 2a390e6..3175c7c 100644
        const request = ++hostedListRequest;
        const list = await serversPort()
          .hostedServers.list()
+diff --git a/src/renderer/src/features/settings/ProviderSettingsSection.tsx b/src/renderer/src/features/settings/ProviderSettingsSection.tsx
+index 3051f7e4..b2c0088b 100644
+--- a/src/renderer/src/features/settings/ProviderSettingsSection.tsx
++++ b/src/renderer/src/features/settings/ProviderSettingsSection.tsx
+@@ -1,3 +1,4 @@
++import { studioMember } from "../../studio";
+ import {
+   type AgentModelId,
+   type AgentProviderId,
+@@ -327,7 +328,7 @@ function ProviderSettingsSection(props: ProviderSettingsSectionProps) {
+   return (
+     <div class="settings-provider-section">
+       <ProviderSettingsPage
+-        options={props.store.providerOptions()}
++        options={props.store.providerOptions().filter((item) => !studioMember || item.id !== "opencode")}
+         defaultProvider={
+           props.defaultProvider
+             ? {
 diff --git a/src/renderer/src/features/settings/SettingsAgentDockTab.tsx b/src/renderer/src/features/settings/SettingsAgentDockTab.tsx
-index 5a4e6ae..80574f8 100644
+index 5a4e6ae6..80574f8d 100644
 --- a/src/renderer/src/features/settings/SettingsAgentDockTab.tsx
 +++ b/src/renderer/src/features/settings/SettingsAgentDockTab.tsx
 @@ -1,3 +1,4 @@
@@ -1476,7 +1612,7 @@ index 5a4e6ae..80574f8 100644
                  onChange={(placement) => setAgentDockPreference({ placement })}
                />
 diff --git a/src/renderer/src/features/settings/SettingsGeneralTab.tsx b/src/renderer/src/features/settings/SettingsGeneralTab.tsx
-index 2ea2e72..a43bf72 100644
+index 2ea2e727..71a0c1a4 100644
 --- a/src/renderer/src/features/settings/SettingsGeneralTab.tsx
 +++ b/src/renderer/src/features/settings/SettingsGeneralTab.tsx
 @@ -1,3 +1,4 @@
@@ -1518,8 +1654,31 @@ index 2ea2e72..a43bf72 100644
        </Show>
  
        <Show when={props.part === "app-behavior"}>
+@@ -509,6 +514,14 @@ function AppearanceRows(props: SettingsGeneralTabProps) {
+               <LanguageSelect value={i18n.language()} onChange={i18n.changeLanguage} mount={props.selectMount} />
+             </ItemActions>
+           </Item>
++          <Show when={!studioMember} fallback={
++            <Item class="settings-modal-row">
++              <ItemContent>
++                <ItemTitle>Workspace text</ItemTitle>
++                <ItemDescription>Change the interface and code fonts and sizes in Studio Settings → Appearance.</ItemDescription>
++              </ItemContent>
++            </Item>
++          }>
+           <Item data-settings-row="settings.interfaceSize.title" class="settings-modal-row">
+             <ItemContent>
+               <ItemTitle>{i18n.t("settings.interfaceSize.title")}</ItemTitle>
+@@ -565,6 +578,7 @@ function AppearanceRows(props: SettingsGeneralTabProps) {
+               />
+             </ItemActions>
+           </Item>
++          </Show>
+           <TextStyleRows value={textStyle()} onChange={setTextStyle} mount={props.selectMount} />
+         </ItemGroup>
+       </SettingsSection>
 diff --git a/src/renderer/src/features/settings/settings-tabs.ts b/src/renderer/src/features/settings/settings-tabs.ts
-index 825a71f..066be7c 100644
+index 825a71fd..066be7c3 100644
 --- a/src/renderer/src/features/settings/settings-tabs.ts
 +++ b/src/renderer/src/features/settings/settings-tabs.ts
 @@ -1,3 +1,4 @@
@@ -1536,10 +1695,18 @@ index 825a71f..066be7c 100644
    if (tab === "proactivity") return window.proactivity === true;
    if (tab === "dynamic-island") return dynamicIslandSettingsShown(window.platform, window.chatWindow);
 diff --git a/src/renderer/src/features/sidebar/WorkspaceSidebar.tsx b/src/renderer/src/features/sidebar/WorkspaceSidebar.tsx
-index 953cfcb..3f8a462 100644
+index 953cfcb2..2c0d4dc9 100644
 --- a/src/renderer/src/features/sidebar/WorkspaceSidebar.tsx
 +++ b/src/renderer/src/features/sidebar/WorkspaceSidebar.tsx
-@@ -17,7 +17,7 @@ import type { SidebarPrimaryAgent } from "@openbot/ui/features/sidebar/sidebar-t
+@@ -5,6 +5,7 @@ import { CONVERSATION_UNREAD_FROM_CAPABILITY } from "@openbot/contracts/team-pro
+ import { AGENT_HIDDEN_CAPABILITY } from "@openbot/contracts/team-protocol/current";
+ import { SIDEBAR_FOLDER_PINS_CAPABILITY } from "@openbot/contracts/team-protocol/sidebar-pins-v1";
+ import { MAIN_THREAD_ID } from "@openbot/ui/features/conversation/threads/thread-types";
++import { avatarStyleForSeed, bloubAvatarProfile } from "@openbot/ui/bloub-avatar";
+ import { Sidebar } from "@openbot/ui/features/sidebar/Sidebar";
+ import { SidebarChromeExtensionCard } from "@openbot/ui/features/sidebar/SidebarChromeExtensionCard";
+ import { SidebarCommunityCard } from "@openbot/ui/features/sidebar/SidebarCommunityCard";
+@@ -17,7 +18,7 @@ import type { SidebarPrimaryAgent } from "@openbot/ui/features/sidebar/sidebar-t
  import { teamMemberName } from "@openbot/ui/features/team/TeamPersonAvatar";
  import { WrappedPromoCard } from "@openbot/ui/features/wrapped/WrappedEntry";
  import { useText } from "@openbot/ui/text";
@@ -1548,7 +1715,7 @@ index 953cfcb..3f8a462 100644
  import { actionToast } from "../../action-toast";
  import { appPort } from "../../app-port";
  import { type ChatHistoryEntry, chatHistoryKeys } from "../../chat-history";
-@@ -66,6 +66,7 @@ import { SidebarUpdateIsland } from "../updates/SidebarUpdateIsland";
+@@ -66,6 +67,7 @@ import { SidebarUpdateIsland } from "../updates/SidebarUpdateIsland";
  import { useWindowPage } from "../window/window-page-context";
  import { createNeighborAgentShortcuts, createNumberedShortcuts } from "../window/workspace-shortcuts";
  import { useWrapped } from "../wrapped/wrapped-context";
@@ -1556,7 +1723,7 @@ index 953cfcb..3f8a462 100644
  import { createCardVisibility, createCommunityCardVisibility } from "./community-card";
  import { DevWorktreeLabel } from "./DevWorktreeLabel";
  import { createOpenRequests, type OpenAnswerDrafts } from "./open-requests";
-@@ -115,6 +116,8 @@ export function WorkspaceSidebar(props: {
+@@ -115,6 +117,8 @@ export function WorkspaceSidebar(props: {
      agentListSettled,
      activeAgent,
      agentSetupDraft,
@@ -1565,7 +1732,7 @@ index 953cfcb..3f8a462 100644
      duplicatingAgentIds,
      openAgentSetup,
      userHiddenAgents,
-@@ -140,7 +143,8 @@ export function WorkspaceSidebar(props: {
+@@ -140,7 +144,8 @@ export function WorkspaceSidebar(props: {
    const { agentUnreadReplies, markAgentChatRead, markAgentChatUnread, markAllAgentMessagesRead } = useConversation();
    const { directPeople, teamPresence } = usePresence();
    const { activeDirectMember, activeDirectMemberId, directThreads } = useDirectMessages();
@@ -1575,7 +1742,7 @@ index 953cfcb..3f8a462 100644
    const agentTasks = useAgentTasks();
    const agentThreads = useAgentThreads();
    const conversationController = useConversationController();
-@@ -253,7 +257,7 @@ export function WorkspaceSidebar(props: {
+@@ -253,7 +258,7 @@ export function WorkspaceSidebar(props: {
        return false;
      return !agentListSettled() || agentList().some((agent) => agent.id === target.agentId);
    };
@@ -1584,7 +1751,7 @@ index 953cfcb..3f8a462 100644
    const promoCards = createMemo(() => [
      ...(wrapped.promoShown() ? [wrappedPromoCard] : []),
      ...(chromeExtensionCardShown() ? [chromeExtensionCard] : []),
-@@ -375,14 +379,77 @@ export function WorkspaceSidebar(props: {
+@@ -375,14 +380,81 @@ export function WorkspaceSidebar(props: {
          }),
    );
  
@@ -1599,6 +1766,10 @@ index 953cfcb..3f8a462 100644
 +        agents: orderedAgents().map((agent) => ({
 +          id: agent.id,
 +          name: agent.name,
++          portrait: agent.avatarUrl ? null : {
++            ...bloubAvatarProfile(agent.avatarSeed, agent.avatarHue, agent.avatarColor ?? null),
++            flat: avatarStyleForSeed(agent.avatarSeed) === "flat",
++          },
 +          unread: unreadAgentIds().has(agent.id),
 +          state: sidebarAgentStates()[agent.id]?.kind,
 +        })),
@@ -1663,7 +1834,7 @@ index 953cfcb..3f8a462 100644
          onEditChannel={(id) => void channels.editChannel(id)}
          onDeleteChannel={channels.deletionSupported() ? channels.remove : undefined}
          onRestoreChannel={channels.deletionSupported() ? channels.restore : undefined}
-@@ -492,10 +559,17 @@ export function WorkspaceSidebar(props: {
+@@ -492,10 +564,17 @@ export function WorkspaceSidebar(props: {
          onFolderUnpin={folderPinsSupported() ? unpinSidebarItemFromFolder : undefined}
          onReorderPinned={reorderPinnedSidebarItems}
          onReorderPeople={reorderSidebarPeople}
@@ -1683,7 +1854,7 @@ index 953cfcb..3f8a462 100644
            channels.close();
            openAgentSetup();
          }}
-@@ -524,14 +598,14 @@ export function WorkspaceSidebar(props: {
+@@ -524,14 +603,14 @@ export function WorkspaceSidebar(props: {
          channelThreads={channelThreads()}
          chatLinks={platform.landingPreview ? undefined : chatLinks()}
          onOpenAgentWindow={
@@ -1702,7 +1873,7 @@ index 953cfcb..3f8a462 100644
          footer={
            <>
 diff --git a/src/renderer/src/features/window/SettingsPage.tsx b/src/renderer/src/features/window/SettingsPage.tsx
-index e972a57..c59d052 100644
+index e972a579..c59d052f 100644
 --- a/src/renderer/src/features/window/SettingsPage.tsx
 +++ b/src/renderer/src/features/window/SettingsPage.tsx
 @@ -6,6 +6,7 @@ import { waitForSettingRow } from "@openbot/ui/features/conversation/agent-setti
@@ -1722,7 +1893,7 @@ index e972a57..c59d052 100644
          (row.anchor !== "followUps.primary" || props.followUps?.hasAssistance) &&
          (row.anchor !== "settings.mobileConnect.route.title" || networkRouteSettingShown(servers())) &&
 diff --git a/src/renderer/src/features/window/WorkspacePageRail.tsx b/src/renderer/src/features/window/WorkspacePageRail.tsx
-index 9fa0d13..5cc05da 100644
+index 9fa0d13b..5cc05dac 100644
 --- a/src/renderer/src/features/window/WorkspacePageRail.tsx
 +++ b/src/renderer/src/features/window/WorkspacePageRail.tsx
 @@ -9,7 +9,7 @@ import { ServerMenu } from "@openbot/ui/features/servers/ServerMenu";
@@ -1781,7 +1952,7 @@ index 9fa0d13..5cc05da 100644
      <PageRail
        hidden={props.hidden}
 diff --git a/src/renderer/src/index.tsx b/src/renderer/src/index.tsx
-index ee9b0be..dc2943f 100644
+index ee9b0beb..dc2943f3 100644
 --- a/src/renderer/src/index.tsx
 +++ b/src/renderer/src/index.tsx
 @@ -16,6 +16,7 @@ import { syncWindowButtonsScale } from "./interface-size";
@@ -1803,7 +1974,7 @@ index ee9b0be..dc2943f 100644
  syncWindowButtonsScale();
  startActionSounds();
 diff --git a/src/renderer/src/link-source-preference.ts b/src/renderer/src/link-source-preference.ts
-index ec7d028..30e2ebb 100644
+index ec7d028e..30e2ebbe 100644
 --- a/src/renderer/src/link-source-preference.ts
 +++ b/src/renderer/src/link-source-preference.ts
 @@ -1,4 +1,5 @@
@@ -1821,10 +1992,10 @@ index ec7d028..30e2ebb 100644
  }
 diff --git a/src/renderer/src/studio.ts b/src/renderer/src/studio.ts
 new file mode 100644
-index 0000000..01ecdf6
+index 00000000..b43b1d08
 --- /dev/null
 +++ b/src/renderer/src/studio.ts
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,60 @@
 +import { type CentralAuthUser, SIGNED_OUT_CHANNEL_MEMBER_ID } from "@openbot/contracts/ipc";
 +import { en } from "@openbot/i18n";
 +
@@ -1839,6 +2010,7 @@ index 0000000..01ecdf6
 +  Object.assign(en, {
 +    "app.loading": "Opening Agents",
 +    "agent.setup.purposePlaceholder": "What should this agent help you with?",
++    "agentSettings.avatar.stylePlush": "Polished",
 +    "provider.picker.custom": "Custom models",
 +    "conversation.globalSearch.title": "Search Agents",
 +    "app.settingsPage.title": "Agent settings",
@@ -1855,7 +2027,13 @@ index 0000000..01ecdf6
 +  }
 +}
 +
-+type StudioRow = { id: string; name: string; unread: boolean; state?: string | undefined };
++type StudioRow = {
++  id: string;
++  name: string;
++  unread: boolean;
++  state?: string | undefined;
++  portrait?: { shape: string; expression: string; color: string; flat: boolean } | null;
++};
 +
 +declare global {
 +  interface Window {

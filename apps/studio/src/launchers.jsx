@@ -231,7 +231,7 @@ export function LocalPreview({ project, initial, close, actions, live }) {
               >
                 <Glyph />
                 {label}
-                <small>{dimensions}</small>
+                <small>{key === 'desktop' ? 'Fit to pane' : dimensions}</small>
               </button>
             ))}
           </div>
@@ -265,7 +265,7 @@ export function LocalPreview({ project, initial, close, actions, live }) {
           </button>
           <button type="submit" className="button primary" disabled={disabled}>
             <PanelRightOpen />
-            {busy ? 'Connecting…' : 'Beside chat'}
+            {busy ? 'Connecting…' : 'Open in side browser'}
           </button>
         </div>
       </form>

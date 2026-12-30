@@ -4,6 +4,8 @@ import { ChatModelDetails, ContextMeter, SpecLine } from './model-specs'
 import { PluginIcon } from './plugin-icon'
 import { Markup } from './markup'
 import { ChatGPTPanel } from './chatgpt-account'
+import { useLocalAgents } from './local-agents'
+import { OpenKeyAction, OpenKeyMark } from './keys'
 import { ActivityGroup, ToolActivity, elapsed, phase } from './chat-activity'
 import { ArtifactResult, GeneratedMedia } from './chat-picture'
 import { activityRows, pageStart, progressMessages } from './chat-progress.mjs'
@@ -18,6 +20,8 @@ import { effortNames, Presets, useChatDisplay, useStored } from './studio'
 import { WelcomeMark } from './logo/WelcomeMark'
 import { nextGreeting, timeOfDay } from './greetings.mjs'
 import { Agents, Jump, WebSearch, Help } from './workflows'
+import { AgentPortrait } from './agents'
+import studioAgents from '../main/shared/studio-agents.json'
 import { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo, memo } from 'react'
 import Markdown from 'react-markdown'
 import { localAddress } from './preview-url.mjs'
@@ -41,10 +45,10 @@ import {
   FileCode2,
   FolderOpen,
   Globe,
+  PanelRightOpen,
   Paperclip,
   Plug,
   Plus,
-  RefreshCw,
   ShieldCheck,
   TriangleAlert,
   Square,
@@ -79,11 +83,11 @@ const markdown = {
     if (local)
       return (
         <button
-          className="link"
+          className="link previewLink"
           title="Preview beside chat"
           onClick={() => window.dispatchEvent(new CustomEvent('studio:preview', { detail: local }))}
         >
-          {children}
+          {children} <PanelRightOpen />
         </button>
       )
     return href?.startsWith('https://') ? <Link url={href}>{children}</Link> : <code>{children}</code>
@@ -444,6 +448,8 @@ export function Chat({
   addRefs,
   focus,
   addKey,
+  account,
+  connectModels,
   browse,
   preferred,
   defaults,
@@ -505,7 +511,12 @@ export function Chat({
     favorite(list)
     localStorage.setItem('modelFavorites', JSON.stringify(list))
   }
-  const selected = modelId ? models.find((m) => m.id === modelId) : models.find((m) => !m.base)
+  const local = useLocalAgents()
+  const connectedAgents = useMemo(() => local.rows.filter((row) => row.connected), [local.rows])
+  const selected = modelId
+    ? models.find((m) => m.id === modelId)
+    : models.find((m) => !m.base) || (!active && models.find((m) => m.protocol === 'chatgpt' && m.local))
+  const connections = account.connected || connectedAgents.length > 0 || models.some((m) => m.protocol === 'chatgpt')
   // A single pay-as-you-go key can list hundreds of models. Keep the native
   // select and its rich options stable while typing and streaming replies.
   const missing = !selected
@@ -513,16 +524,22 @@ export function Chat({
     () => [
       ...(missing ? [['', 'Choose model']] : []),
       ...options.map((m) => [m.id, m.label, <ModelIcon model={m.model} />, m.keyLabel, m]),
-      ['market', 'Get more models', <Store />],
+      ...connectedAgents.map((row) => [
+        row.id,
+        'Ask ' + row.name + '…',
+        row.id === 'devin' ? <Terminal /> : <ModelIcon model="claude" />,
+        local.hasFolder ? row.plan || 'Connected' : 'Choose a folder',
+      ]),
       [
-        'chatgpt',
-        options.some((m) => m.protocol === 'chatgpt') ? 'ChatGPT account…' : 'Sign in with ChatGPT…',
-        <ModelIcon model="gpt" />,
+        'add',
+        account.needsSignIn ? 'Reconnect OpenKey…' : account.connected ? 'Sync OpenKey models…' : 'Sign in with OpenKey…',
+        <OpenKeyMark />,
       ],
-      ['add', 'Sync OpenKey models…', <RefreshCw />],
+      ...(connections ? [['connections', 'Manage connections…', <Plug />]] : []),
+      ['market', 'Get more models', <Store />],
       ['provider', 'Connect model…', <Plus />],
     ],
-    [options, missing]
+    [options, missing, connectedAgents, local.hasFolder, connections, account.connected, account.needsSignIn]
   )
   const favoriteModel = favorites.includes(selected?.id)
   const accountModel = selected?.protocol === 'chatgpt'
@@ -555,7 +572,7 @@ export function Chat({
   useEffect(() => {
     if (accountModel && !allowedEfforts.includes(effort)) setEffort('default')
   }, [selected?.id, effort, selected?.efforts])
-  const currentAgent = agents.find((a) => a.id === agent)
+  const currentAgent = agents.find((a) => a.id === agent) || studioAgents.find((a) => a.id === agent)
   const plan = agent === 'plan'
   const [shell, setShell] = useState(false)
   const prepared = useRef(null)
@@ -835,8 +852,8 @@ export function Chat({
   const accessUnavailable = !selected
     ? 'Choose a model first'
     : !currentAgent || currentAgent.readOnly
-      ? 'Choose Build or an agent that can edit'
-      : running || session.queue?.length
+      ? 'Choose Pico or an agent that can edit'
+      : (pending && !active) || (!running && session.queue?.length)
         ? 'Finish pending replies first'
         : ''
   const [warning, showWarning] = useState(false)
@@ -937,7 +954,7 @@ export function Chat({
         shareFile ||
         goal)
     )
-      return notice('Use Build with default permissions and remove attachments before running a command.')
+      return notice('Use Pico with default permissions and remove attachments before running a command.')
     if (delivery === 'auto' && steerOnEnter) return steer()
     textarea.current?.focus()
     historyIndex.current = -1
@@ -1497,7 +1514,7 @@ export function Chat({
                 </button>
               )}
               {selected.needsSync ? (
-                <button className="button" type="button" onClick={() => modal('key')}>
+                <button className="button" type="button" onClick={() => addKey(account.needsSignIn)}>
                   Reconnect
                 </button>
               ) : (
@@ -1552,7 +1569,7 @@ export function Chat({
           >
             {!shell && (
               <ControlStrip
-                {...{ fullAccess, changing, accessUnavailable, choosePermission, tags, setTags, notice }}
+                {...{ fullAccess, tags, setTags, notice }}
                 readOnly={accessMode === 'read'}
                 unlimited={!running && !active?.parent && !/Max model calls:\s*\d+\s*$/i.test(draft)}
                 controlling={!!session.controlStop && running}
@@ -2015,14 +2032,15 @@ export function Chat({
                 <span className="permissionName">{permissionNames[accessMode]}</span>
               </Picker>
               <span className="grow" />
-              {options.length ? (
+              {options.length || connectedAgents.length ? (
                 <Picker
                   label="Model"
                   value={selected?.id || ''}
                   change={(v) => {
-                    if (v === 'add') return addKey()
+                    if (v === 'add') return addKey(account.needsSignIn)
                     if (v === 'market') return browse()
-                    if (v === 'chatgpt') return modal('chatgpt')
+                    if (v === 'connections') return connectModels()
+                    if (connectedAgents.some((row) => row.id === v)) return local.open(v)
                     if (v === 'provider') return command('provider')
                     model(v)
                     chooseModel(v)
@@ -2031,7 +2049,7 @@ export function Chat({
                 >
                   {selected && <ModelIcon model={selected.model} />}
                   <span className="modelName">
-                    {selected?.label || 'Choose model'}
+                    {selected?.label || (connectedAgents.length ? 'Choose model or agent' : 'Choose model')}
                     {duplicate || selected?.base
                       ? ' · ' + selected.keyLabel
                       : selected?.payAsYouGo
@@ -2044,18 +2062,13 @@ export function Chat({
                   <Icon title="Get more models" onClick={browse}>
                     <Store />
                   </Icon>
-                  <button
-                    className="modelAdd gptOpen"
-                    aria-label="Sign in with ChatGPT"
-                    title="Sign in with ChatGPT"
-                    onClick={() => modal('chatgpt')}
-                  >
-                    <ModelIcon model="gpt" /> <span>ChatGPT</span>
-                  </button>
-                  <button className="modelAdd" onClick={addKey}>
-                    Sign in to OpenKey
-                    <ChevronDown />
-                  </button>
+                  {account.connected ? (
+                    <button className="modelAdd" onClick={connectModels}>
+                      <Plug /> Connect models
+                    </button>
+                  ) : (
+                    <OpenKeyAction account={account} onClick={addKey} />
+                  )}
                 </>
               )}
               {!shell && (active || selected) && (
@@ -2164,6 +2177,7 @@ export function Chat({
               className="agentChoice"
               onClick={() => modal('agent')}
             >
+              {currentAgent?.portrait && <AgentPortrait portrait={currentAgent.portrait} />}
               {currentAgent?.name || agent}
               <ChevronDown />
             </button>
@@ -2199,12 +2213,13 @@ export function Chat({
         <div className="connectProject">
           {!models.length && (
             <div className="row" style={{ marginBottom: 12 }}>
-              <button className="button" onClick={() => modal('chatgpt')}>
-                Sign in with ChatGPT
-              </button>
-              <button className="button" onClick={addKey}>
-                Sign in to OpenKey
-              </button>
+              {account.connected ? (
+                <button className="button" onClick={connectModels}>
+                  <Plug /> Connect models
+                </button>
+              ) : (
+                <OpenKeyAction account={account} onClick={addKey} />
+              )}
               <button className="button" onClick={browse}>
                 <Store />
                 Get more models
@@ -2381,17 +2396,6 @@ export function Chat({
           ))}
         </Modal>
       )}
-      {dialog === 'chatgpt' && (
-        <Modal title="ChatGPT account" close={() => modal('')}>
-          <ChatGPTPanel
-            onChoose={(id) => {
-              model(id)
-              chooseModel(id)
-              modal('')
-            }}
-          />
-        </Modal>
-      )}
       {dialog === 'effort' && (
         <Modal title="Reasoning Effort" close={() => modal('')}>
           <p>
@@ -2488,6 +2492,18 @@ export function Chat({
           {dialog === 'model' && (
             <>
               <small>Press F2 to cycle favorites or all connected models.</small>
+              {connectedAgents.map((row) => (
+                <button
+                  className="button"
+                  key={row.id}
+                  onClick={() => {
+                    modal('')
+                    local.open(row.id)
+                  }}
+                >
+                  Ask {row.name}… {local.hasFolder ? '' : '· Choose a folder'}
+                </button>
+              ))}
               <div className="row footer" style={{ flexWrap: 'wrap' }}>
                 <button className="button" onClick={browse}>
                   <Store />
@@ -2505,15 +2521,24 @@ export function Chat({
                 >
                   Connect model
                 </button>
-                <button
-                  className="button primary"
-                  onClick={() => {
+                {connections && (
+                  <button
+                    className="button"
+                    onClick={() => {
+                      modal('')
+                      connectModels()
+                    }}
+                  >
+                    <Plug /> Manage connections…
+                  </button>
+                )}
+                <OpenKeyAction
+                  account={account}
+                  onClick={(reconnect) => {
                     modal('')
-                    addKey()
+                    addKey(reconnect)
                   }}
-                >
-                  Sync OpenKey models
-                </button>
+                />
               </div>
             </>
           )}

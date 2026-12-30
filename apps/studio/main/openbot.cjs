@@ -61,13 +61,25 @@ const tools = {
 function rows(items) {
   return items.flatMap((item) => {
     if (typeof item?.id !== 'string' || typeof item.name !== 'string') return []
-    return [{ id: item.id, name: item.name, unread: !!item.unread, state: item.state }]
+    const art = item.portrait
+    const portrait =
+      typeof art?.shape === 'string' && typeof art.expression === 'string' && typeof art.color === 'string'
+        ? { shape: art.shape, expression: art.expression, color: art.color, flat: art.flat === true }
+        : null
+    return [{ id: item.id, name: item.name, unread: !!item.unread, state: item.state, portrait }]
   })
 }
 
-class Workspace {
+class Workspace extends EventEmitter {
   nav = {}
-  navigate(owner, action, id) {
+  async list(models) {
+    // Expanding the sidebar starts the agent list without taking over the chat.
+    this.starting ??= this.start(models)
+    await this.starting
+    return this.nav
+  }
+  async navigate(owner, action, id) {
+    if (owner !== this.owner && this.starting) await this.toggle(owner)
     if (owner !== this.owner || !this.visible()) return
     if (this.inset?.drawer) this.dismissDrawer()
     this.view.webContents.focus()
@@ -75,7 +87,7 @@ class Workspace {
   }
   dismissDrawer = () => this.owner?.webContents.send('studio:event', { method: 'openbot/dismiss' })
   actions(owner, x, y, kind, id) {
-    if (owner !== this.owner || !this.visible()) return
+    if (!this.nav.agents && (owner !== this.owner || !this.visible())) return
     const action = (label, name) => ({ label, click: () => this.navigate(owner, name, id) })
     const group = (keys) =>
       keys.filter((key) => this.nav.tools?.includes(key)).map((key) => action(tools[key], key))
@@ -141,6 +153,7 @@ class Workspace {
         setup: !!data.setup,
         cancel: !!data.cancel,
       })
+      this.emit('agents', this.nav)
     }
     if (this.visible()) this.status('open')
   }
@@ -155,8 +168,7 @@ class Workspace {
     owner.on('blur', this.blur)
     owner.once('closed', this.back)
     this.status('loading')
-    this.starting ??= this.start(models)
-    this.starting
+    return this.list(models)
       .then(() => {
         if (owner !== this.owner) return
         this.view.setVisible(!!this.inset)
@@ -214,8 +226,12 @@ class Workspace {
     this.owner = undefined
     this.window?.emit('hide')
   }
-  theme(owner, colors) {
+  theme(owner, { scale, ...colors }) {
     if (this.owner !== owner) return
+    if (Number.isFinite(scale) && scale > 0 && scale !== this.scale) {
+      this.scale = scale
+      this.layout()
+    }
     const vars = Object.entries(colors)
       .filter(([key, value]) => /^[a-z]+$/.test(key) && /^[a-z0-9#, .%()'"-]+$/i.test(value))
       .map(([key, value]) => '--studio-' + key + ':' + value)
@@ -246,15 +262,18 @@ class Workspace {
   }
   layout = () => {
     if (!this.owner || !this.view || !this.inset) return
+    const zoom = this.owner.webContents.getZoomFactor() * (this.scale || 1)
+    const wc = this.view.webContents
+    if (Math.abs(wc.getZoomFactor() - zoom) > 0.001) wc.setZoomFactor(zoom)
     const [width, height] = this.owner.getContentSize()
     const x = Math.max(0, Math.min(width - 1, this.inset.x))
     const y = Math.max(0, Math.min(height - 1, this.inset.y))
     const drawer = Math.min(this.inset.drawer, width - x - 1)
     this.view.setBounds({ x: x + drawer, y, width: width - x - drawer, height: height - y })
     this.view.setVisible(true)
-    if (drawer !== this.drawer) {
-      this.drawer = drawer
-      this.view.webContents.send('studio:agents-drawer', drawer / this.view.webContents.getZoomFactor())
+    if (drawer / zoom !== this.drawer) {
+      this.drawer = drawer / zoom
+      wc.send('studio:agents-drawer', this.drawer)
     }
     this.window.emit('resize')
   }
@@ -324,13 +343,14 @@ class Workspace {
     const profile = session.fromPath(data)
     profile.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'agent-nav.cjs') })
     const { openBotModels } = require('./openbot-models.cjs')
-    this.gateway = await openBotModels(models)
+    this.gateway = await openBotModels(models, this.tools, this.approve)
     const cli = require('./engine/runtime.cjs').runtime()
     const startup = Promise.withResolvers()
     const version = require(path.join(archive, 'package.json')).version
     globalThis.openKeyStudio = {
       ...this.gateway,
       resourcesPath,
+      devin: require('./cli-provider.cjs').installed().devin,
       cli: cli.args.length ? undefined : cli.file,
       app: scoped(app, {
         getPath: (name) => (name === 'userData' ? data : app.getPath(name)),

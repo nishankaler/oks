@@ -102,6 +102,7 @@ async function modelsFor(server, account, signal) {
         id,
         model,
         protocol: 'chatgpt',
+        ...(server.local && { local: true }),
         base: 'https://chatgpt.com',
         label: 'ChatGPT' + (account.plan ? ' · ' + account.plan : ''),
         specs: declaredSpecs(item),
@@ -187,6 +188,7 @@ async function login(server, open, signal) {
 class ChatGPTAccount {
   constructor({
     dir,
+    codexHome,
     openExternal,
     notify = () => {},
     clearApps = () => {},
@@ -194,6 +196,9 @@ class ChatGPTAccount {
     createServer = (opts) => new ChatGPTServer(opts),
   }) {
     this.file = path.join(dir, 'chatgpt-enabled')
+    this.optOut = path.join(dir, 'chatgpt-local-disabled')
+    this.codexHome = codexHome
+    this.local = false
     this.dir = dir
     this.open = openExternal
     this.notify = notify
@@ -220,6 +225,8 @@ class ChatGPTAccount {
       state: this.state,
       connected: !!this.account,
       enabled: this.enabled,
+      local: this.local,
+      canDiscover: !!this.codexHome && fs.existsSync(this.codexHome),
       sessionOnly: this.sessionOnly,
       offerSession: this.offerSession,
       email,
@@ -244,7 +251,8 @@ class ChatGPTAccount {
     this.notify(this.status(), modelsChanged)
   }
   server(apps = false) {
-    if (apps && this.sessionOnly) throw Error('ChatGPT apps require a sign-in saved in Keychain.')
+    if (apps && (this.sessionOnly || this.local))
+      throw Error('ChatGPT apps require a Studio sign-in saved in Keychain.')
     let task = this.servers.get(apps)
     if (!task) {
       const rpc = this.create({
@@ -252,6 +260,7 @@ class ChatGPTAccount {
         program: this.executable(),
         apps,
         sessionOnly: this.sessionOnly,
+        codexHome: this.local ? this.codexHome : undefined,
       })
       rpc.once('stopped', () => {
         if (this.servers.get(apps) !== task) return
@@ -301,6 +310,7 @@ class ChatGPTAccount {
   clear() {
     this.epoch++
     this.account = null
+    this.local = false
     this.sessionOnly = false
     this.offerSession = !this.enabled
     this.rows = []
@@ -357,10 +367,18 @@ class ChatGPTAccount {
   }
   start() {
     if (this.enabled) return this.refresh().catch(() => {})
+    return this.discover()
   }
-  async refresh(interactive = false, { sessionOnly = false, onReturn } = {}) {
+  discover(explicit = false) {
+    if (this.busy || this.account || this.enabled || !this.codexHome) return
+    if (!explicit && fs.existsSync(this.optOut)) return
+    if (!this.executable() || !fs.existsSync(this.codexHome)) return
+    return this.refresh(false, { discover: explicit ? 'manual' : 'auto' }).catch(() => {})
+  }
+  async refresh(interactive = false, { sessionOnly = false, discover, onReturn } = {}) {
     if (this.busy) throw Error('ChatGPT is already updating.')
-    if (!interactive && !this.enabled && !this.sessionOnly) return this.status()
+    if (!interactive && !this.enabled && !this.sessionOnly && !this.local && !discover) return this.status()
+    if (discover) this.local = true
     if (sessionOnly) {
       if (!interactive || !this.offerSession || this.account || this.enabled)
         throw Error('Try signing in with ChatGPT first.')
@@ -386,7 +404,7 @@ class ChatGPTAccount {
           'This version of Codex can’t verify chat isolation. Update the Codex CLI or Codex app, then retry.'
         )
       let account = identify(await rpc.request('account/read', { refreshToken: false }, { signal }))
-      if (!account && interactive) {
+      if (!account && interactive && !this.local) {
         this.emit('browser', '')
         try {
           await login(rpc, this.open, signal)
@@ -399,6 +417,7 @@ class ChatGPTAccount {
       }
       if (!account) {
         if (this.account) this.invalidate()
+        if (discover) throw Error('No ChatGPT sign-in found in Codex. Sign in to Codex and check again.')
         throw Error('Sign in to ChatGPT to use your plan.')
       }
       if (this.account && this.account.id !== account.id) {
@@ -406,11 +425,22 @@ class ChatGPTAccount {
         throw Error('Your ChatGPT session changed. Sign in again.')
       }
       signal.throwIfAborted()
-      if (!this.enabled && !this.sessionOnly) {
+      if (discover === 'manual') fs.rmSync(this.optOut, { force: true })
+      if (!this.local && !this.enabled && !this.sessionOnly) {
         fs.writeFileSync(this.file, 'enabled\n', { mode: 0o600 })
         this.enabled = true
       }
       this.account = account
+      // Older servers ignore unknown thread options. They can still report
+      // account usage, but must never run with the CLI's inherited tools.
+      if (this.local && (!rpc.version || (legacy && Number(legacy[1]) < 180))) {
+        this.rows = []
+        this.emit('refreshing', '', true)
+        await this.usage(rpc, signal)
+        signal.throwIfAborted()
+        this.emit('ready', 'Update Codex to use this account for isolated Studio chats.')
+        return this.status()
+      }
       this.emit('loadingModels', '')
       let models
       try {
@@ -423,6 +453,8 @@ class ChatGPTAccount {
           this.invalidate()
           throw error
         }
+        await this.usage(rpc, signal)
+        signal.throwIfAborted()
         this.emit(
           'ready',
           'You’re signed in, but Studio couldn’t load your ChatGPT models. Select Refresh to try again.',
@@ -454,10 +486,11 @@ class ChatGPTAccount {
     } catch (error) {
       if (this.epoch !== epoch) throw Error('ChatGPT session changed. Sign in again.')
       if (!this.account) {
-        this.offerSession = !this.enabled && (error.kind === 'keychain' || this.sessionOnly)
+        this.local = false
+        this.offerSession = !this.enabled && (!!discover || error.kind === 'keychain' || this.sessionOnly)
         this.sessionOnly = false
       }
-      if (signal.aborted) {
+      if (signal.aborted || discover === 'auto') {
         this.emit(this.account ? 'ready' : 'idle', '')
         return this.status()
       }
@@ -479,16 +512,21 @@ class ChatGPTAccount {
     const controller = (this.busy = new AbortController())
     this.emit('disconnecting', '')
     try {
-      if (this.enabled || this.sessionOnly) {
+      // Only Studio-owned sessions can be logged out. Suppress automatic
+      // discovery after a deliberate disconnect, including on the next launch.
+      if (!this.local && (this.enabled || this.sessionOnly)) {
         const rpc = await this.server()
         await rpc.request('account/logout')
       }
+      if (this.codexHome) fs.writeFileSync(this.optOut, 'disabled\n', { mode: 0o600 })
       if (this.enabled) fs.rmSync(this.file, { force: true })
       this.enabled = false
       this.clear()
       this.emit('idle', '', true)
     } catch (error) {
-      this.emit('error', 'Unable to sign out. Check the Codex CLI and Keychain access.')
+      this.emit('error', this.local
+        ? 'Studio couldn’t save the disconnect preference. Try again.'
+        : 'Unable to sign out. Check the Codex CLI and Keychain access.')
       throw Error(this.message)
     } finally {
       if (this.busy === controller) this.busy = null

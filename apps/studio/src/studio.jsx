@@ -16,6 +16,7 @@ import { PictureViewer, usePicture } from './chat-picture'
 import './studio.css'
 import { UsageBreakdown } from './usage'
 import { ChatGPTPanel } from './chatgpt-account'
+import { LocalAgentRows } from './local-agents'
 import { previewMarkup } from './file-editor'
 
 export function stored(key, fallback) {
@@ -547,6 +548,7 @@ export function UsagePanel({ project }) {
       <Load state={usage}>
         {(data) => (
           <>
+            <LocalAgentRows usage={data} />
             <h3>
               {fmt(data.rows.reduce((n, r) => n + r.tokens, 0))} reported tokens · {data.chats}{' '}
               {data.chats === 1 ? 'chat' : 'chats'}

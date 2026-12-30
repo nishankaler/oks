@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Globe, Monitor, Plug, ShieldCheck, Square, TriangleAlert, Check } from 'lucide-react'
+import { Globe, Monitor, Plug, ShieldCheck, Square, Check } from 'lucide-react'
 import { call, Modal, useLoad } from './ui'
 import { builtins } from './palette.mjs'
 import { ControlStatus, useConnections } from './services'
@@ -111,9 +111,6 @@ function ChatPlugins({ tags, setTags, manage, close }) {
 export function ControlStrip({
   unlimited,
   fullAccess,
-  changing,
-  accessUnavailable,
-  choosePermission,
   tags,
   setTags,
   notice,
@@ -184,23 +181,6 @@ export function ControlStrip({
             Unlimited steps · usage applies
           </small>
         )}
-        <button
-          key={String(fullAccess)}
-          type="button"
-          className="fullToggle"
-          aria-pressed={fullAccess}
-          data-grant={fullAccess ? undefined : ''}
-          disabled={changing || (!fullAccess && !!accessUnavailable)}
-          title={
-            fullAccess
-              ? 'Return to default permissions'
-              : accessUnavailable || 'Hold for 1.5s · Mouse or Enter'
-          }
-          onClick={fullAccess ? () => choosePermission('edit') : undefined}
-        >
-          <TriangleAlert />
-          {fullAccess ? 'Exit Full Access' : 'Full Access'}
-        </button>
       </div>
       {controlling && (
         <div className="controlLive" role="status">

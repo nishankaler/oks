@@ -117,9 +117,20 @@ async function test() {
       modelPicker + '.matches(":open") && ' + modelPicker + '.options[0].getBoundingClientRect().height > 0'
     )
   }
+  assert.equal(await evaluate('document.querySelector(".agentsToggle")?.getAttribute("aria-expanded")'), 'false')
+  assert.ok(await evaluate('!!document.querySelector(".agentSection + .sideTitle .grow")'))
+  assert.equal(await evaluate('!!document.querySelector(".agentList, .openBotWorkspace")'), false)
   await openModels()
-  await wait(modelPicker + '.querySelector("option[value=chatgpt] .appIcon img")?.naturalWidth')
-  const icons = modelPicker + '.querySelectorAll("option:not([value=chatgpt]) .appIcon img")'
+  const signIn = modelPicker + '.querySelector("option[value=add]")'
+  assert.equal(await evaluate(signIn + '.text.trim()'), 'Sign in with OpenKey…')
+  assert.match(
+    await evaluate('getComputedStyle(' + signIn + '.querySelector(".openKeyMark")).maskImage'),
+    /data:image\/svg/
+  )
+  assert.ok(
+    !(await evaluate(modelPicker + '.querySelector("option[value=connections],option[value=chatgpt]")'))
+  )
+  const icons = modelPicker + '.querySelectorAll("option .appIcon img")'
   await wait('Array.from(' + icons + ').every(img => img.naturalWidth && img.clientWidth)')
   const modelLogos = await evaluate('Array.from(' + icons + ', img => img.src)')
   assert.equal(new Set(modelLogos).size, 5)

@@ -29,6 +29,7 @@ import {
 } from 'lucide-react'
 import { version } from '../package.json'
 import { Appearance } from './appearance'
+import { AccountConnections } from './account-connections'
 import { Keys, openOnWeb } from './keys'
 import { ModelIcon } from './model-icon'
 import { modelLabel } from '../main/model-label.cjs'
@@ -60,19 +61,20 @@ const groups = [
         id: 'account',
         Glyph: CircleUserRound,
         title: 'Account',
-        description: 'Manage ChatGPT and OpenKey accounts, models and usage.',
+        description: 'Manage your OpenKey account, models and optional connections.',
         topics: [
           'Profile',
           'Switch account',
           'Sign in',
           'Sign out',
           'Sync models',
+          'Optional connections',
           'Membership',
           'OpenKey wallet',
           'Unlock model',
           'Get more models',
         ],
-        keywords: 'ChatGPT Codex balance plan billing top up purchases marketplace',
+        keywords: 'ChatGPT Codex Claude Anthropic Devin CLI balance plan billing top up purchases marketplace',
       },
       {
         id: 'providers',
@@ -88,7 +90,7 @@ const groups = [
         title: 'Model usage',
         description: 'Review token counts, estimated costs and tool activity.',
         topics: ['Token counts', 'Model prices', 'Your Year in Studio'],
-        keywords: 'ChatGPT Codex plan limits spending breakdown rates recap',
+        keywords: 'ChatGPT Codex Claude Devin plan limits spending breakdown rates recap',
       },
     ],
   ],
@@ -191,7 +193,7 @@ const groups = [
         title: 'Connections',
         description: 'Manage the apps and tools available in Studio.',
         topics: ['Plugins and connected apps', 'MCP servers', 'GitHub', 'Extensions'],
-        keywords: 'integrations',
+        keywords: 'integrations ChatGPT Codex Claude Anthropic',
       },
     ],
   ],
@@ -611,6 +613,7 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
 function SettingsContent({
   section,
   modal,
+  account,
   keys,
   updateKeys,
   useAccountModel,
@@ -644,7 +647,7 @@ function SettingsContent({
   }
   switch (section) {
     case 'account':
-      return <Keys {...{ keys, updateKeys, addKey, notice, browse, useAccountModel }} />
+      return <Keys {...{ account, keys, updateKeys, addKey, notice, browse, useAccountModel }} />
     case 'providers': {
       const direct = keys.filter((key) => key.base && key.protocol !== 'chatgpt')
       return (
@@ -799,6 +802,7 @@ function SettingsContent({
     case 'connections':
       return (
         <>
+          <AccountConnections openKey={account.connected} keys={keys} updateKeys={updateKeys} onChoose={useAccountModel} />
           <h3>Apps and tools</h3>
           <Action
             title="Plugins and connected apps"

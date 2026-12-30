@@ -1,24 +1,89 @@
 const fs = require('node:fs')
 const path = require('node:path')
-const { spawn } = require('node:child_process')
-const { env } = require('./environment.cjs')
+const os = require('node:os')
+const { execFile, spawn } = require('node:child_process')
+const { promisify, stripVTControlCharacters } = require('node:util')
+const { agentEnvironment, env } = require('./environment.cjs')
 const { redact } = require('./stream.cjs')
 
-function installed() {
-  const tools = {}
-  for (const name of ['claude', ...require('./acp-presets.cjs').presets.map((p) => p.id)]) {
-    for (const dir of env.PATH.split(path.delimiter)) {
-      if (!path.isAbsolute(dir)) continue
-      const file = path.join(dir, name)
-      try {
-        fs.accessSync(file, fs.constants.X_OK)
-        if (!fs.statSync(file).isFile()) continue
-        tools[name] = file
-        break
-      } catch {}
-    }
+const standard = [path.join(os.homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin']
+function findProgram(name, dirs) {
+  for (const dir of dirs) {
+    if (!path.isAbsolute(dir)) continue
+    const file = path.join(dir, name)
+    try {
+      fs.accessSync(file, fs.constants.X_OK)
+      if (fs.statSync(file).isFile()) return file
+    } catch {}
   }
-  return tools
+}
+function installed() {
+  const dirs = env.PATH.split(path.delimiter)
+  return Object.fromEntries(
+    ['claude', ...require('./acp-presets.cjs').presets.map((p) => p.id)].flatMap((name) => {
+      const file = findProgram(name, dirs)
+      return file ? [[name, file]] : []
+    })
+  )
+}
+
+// Discovery may only execute known status commands in standard installation
+// directories. Custom executables elsewhere on PATH still need launch review.
+function probe(id, args) {
+  const program = findProgram(id, standard)
+  if (!program) return
+  return promisify(execFile)(program, args, {
+    cwd: os.tmpdir(),
+    env: { ...agentEnvironment(), PATH: [...standard, '/usr/bin', '/bin'].join(path.delimiter) },
+    timeout: 10000,
+    maxBuffer: 4 * 1024 * 1024,
+  })
+}
+
+async function localAgents() {
+  const rows = await Promise.all(
+    ['devin', 'claude'].map(async (id) => {
+      const devin = id === 'devin'
+      const result = probe(id, devin ? ['auth', 'status'] : ['auth', 'status', '--json'])
+      if (!result) return
+      const name = devin ? 'Devin' : 'Claude Code'
+      const unknown = { id, name, connected: null }
+      try {
+        if (devin) {
+          const text = stripVTControlCharacters((await result).stdout).trim()
+          if (/^Not logged in\b/i.test(text)) return { id, name, connected: false }
+          if (!/^Logged in\b/i.test(text)) return unknown
+          const plan = /^\s*Plan:[ \t]+([\w -]{1,40})\s*$/im.exec(text)?.[1]?.trim()
+          return { id, name, connected: true, plan }
+        }
+        // Claude returns 1 with a valid JSON status when signed out.
+        const response = await result.catch((error) => error)
+        const account = JSON.parse(response.stdout)
+        if (typeof account.loggedIn !== 'boolean' || (response.code && (response.code !== 1 || account.loggedIn)))
+          return unknown
+        return { id, name, connected: account.loggedIn }
+      } catch {
+        return unknown
+      }
+    })
+  )
+  return rows.filter(Boolean)
+}
+
+async function devinModels() {
+  try {
+    const response = await probe('devin', ['models', 'list', '--format', 'json'])
+    if (!response) return []
+    return JSON.parse(response.stdout).families.flatMap((family) =>
+      family.variants.flatMap((variant) => {
+        const id = variant.model_uid
+        if (typeof id !== 'string' || !/^[\w][\w./:+-]{0,178}$/.test(id) || redact(id) !== id) return []
+        return [{ id, label: redact(String(variant.label || id)).slice(0, 100) }]
+      })
+    )
+  } catch {
+    return []
+  }
 }
 
 function options(provider, model = '', effort = 'default') {
@@ -63,11 +128,7 @@ function configDirectory(dir) {
 }
 function runCLI({ program, args, cwd, prompt, signal, update, provider, config }) {
   signal.throwIfAborted()
-  const clean = Object.fromEntries(
-    ['PATH', 'HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG', 'LC_ALL', 'SHELL', 'TERM', 'XDG_CONFIG_HOME']
-      .filter((k) => env[k])
-      .map((k) => [k, env[k]])
-  )
+  const clean = agentEnvironment()
   if (provider !== 'claude') throw Error('Unknown agent.')
   if (config) clean.CLAUDE_CONFIG_DIR = configDirectory(config)
   return new Promise((resolve, reject) => {
@@ -180,4 +241,4 @@ function runCLI({ program, args, cwd, prompt, signal, update, provider, config }
     proc.stdin.end(prompt)
   })
 }
-module.exports = { configDirectory, installed, options, runCLI }
+module.exports = { configDirectory, installed, localAgents, devinModels, options, runCLI }

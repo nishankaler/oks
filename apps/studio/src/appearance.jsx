@@ -4,7 +4,7 @@ import { Icon } from './ui'
 const modes = { system: Monitor, light: Sun, dark: Moon }
 const palette = {
   light: ['#ffffff', '#f9f4ea', '#f4f1fc', '#edf5ff', '#eff7f0'],
-  dark: ['#29241f', '#000000', '#24212d', '#192435', '#192b27'],
+  dark: ['#211f1d', '#000000', '#24212d', '#192435', '#192b27'],
 }
 const media = matchMedia('(prefers-color-scheme: dark)')
 function storedTheme() {

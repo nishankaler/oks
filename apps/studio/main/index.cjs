@@ -41,7 +41,7 @@ const { Vault } = require('./openkey.cjs')
 const { AccountSync, SessionStore } = require('./account-sync.cjs')
 let accountSync, chatgpt, chatgptApps, appDirectoryRequest, appDirectoryError
 async function refreshChatGPTApps() {
-  if (!chatgpt?.account) return []
+  if (!chatgpt?.account || chatgpt.local) return []
   if (!appDirectoryRequest) {
     appDirectoryRequest = chatgptApps
       .refresh()
@@ -106,6 +106,7 @@ const broadcast = (message) => {
   if (message.method === 'keys/updated') openBot.sync()
   for (const win of windows) if (!win.isDestroyed()) win.webContents.send('studio:event', message)
 }
+openBot.on('agents', (nav) => broadcast({ method: 'openbot/agents', params: nav }))
 function setScreenLocked(locked) {
   screenLocked = locked
   for (const win of windows)
@@ -399,7 +400,13 @@ const handlers = {
   chooseAgentConfig: () => directory('Choose a trusted CLI sign-in and configuration folder'),
   resumeOptions: (id) => require('./external-session.cjs').resumeOptions(agent, id),
   installedAgents: () => require('./cli-provider.cjs').installed(),
-  externalSession: (options) => require('./external-session.cjs').runExternal(agent, queue, options, ask),
+  localAgents(refresh) {
+    if (process.env.STUDIO_DATA_DIR) return []
+    if (refresh) chatgpt.discover()
+    return require('./cli-provider.cjs').localAgents()
+  },
+  devinModels: () => (process.env.STUDIO_DATA_DIR ? [] : require('./cli-provider.cjs').devinModels()),
+  externalSession: (options) => require('./external-session.cjs').runExternal(agent, queue, options, ask, openBot),
   async chooseAgent() {
     const { filePaths } = await dialog.showOpenDialog(window, {
       title: 'Choose an ACP executable',
@@ -477,7 +484,7 @@ const handlers = {
     if (settingsWindow && !settingsWindow.isDestroyed()) return settingsWindow.show()
     const prefs = (settingsWindow = new BrowserWindow({
       title: 'Studio preferences',
-      backgroundColor: nativeTheme.shouldUseDarkColors ? '#29241f' : '#ffffff',
+      backgroundColor: nativeTheme.shouldUseDarkColors ? '#211f1d' : '#ffffff',
       width: 520,
       height: 680,
       minWidth: 440,
@@ -1074,6 +1081,7 @@ const handlers = {
   },
   chatGPTStatus: () => chatgpt.status(),
   connectChatGPT(mode) {
+    if (mode === 'local') return chatgpt.discover(true)
     const owner = window
     return chatgpt.refresh(true, {
       sessionOnly: mode === 'session',
@@ -1092,11 +1100,14 @@ const handlers = {
       if (agent.active.size || agent.consults.size) throw Error('Finish active chats before signing out.')
     }
     checkIdle()
+    const local = chatgpt.local
     if (
       await ask(
-        'Sign out of ChatGPT?',
-        'Disconnect ChatGPT models and apps from Studio. Your conversations and other apps’ sign-ins stay on this Mac.',
-        'Sign out'
+        local ? 'Disconnect Codex from Studio?' : 'Sign out of ChatGPT?',
+        local
+          ? 'Studio will stop using this account until you reconnect. You’ll stay signed in to Codex.'
+          : 'Disconnect ChatGPT models and apps from Studio. Your conversations and other apps’ sign-ins stay on this Mac.',
+        local ? 'Disconnect' : 'Sign out'
       )
     ) {
       checkIdle()
@@ -1371,7 +1382,7 @@ const handlers = {
     return library.data
   },
   enableFullAccess: (scope, owner) => {
-    if (queue.rows.has(scope.id)) throw Error('Finish queued messages before enabling full access.')
+    if (queue.rows.has(scope.id) && !agent.active.has(scope.id)) throw Error('Finish queued messages before enabling full access.')
     return agent.enableFullAccess(scope, async (model, profile) => {
       if (showingAccessWarning || owner.isDestroyed() || owner.view.current !== scope.project) return false
       const seen = path.join(agent.home, 'full-access-warning-seen')
@@ -1577,7 +1588,7 @@ function createWindow(view = { key: '', current: library.data.current }) {
     height: 852,
     minWidth: 520,
     minHeight: 620,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#000000' : '#ffffff',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#211f1d' : '#ffffff',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 18, y: 19 },
     show: false,
@@ -1667,13 +1678,13 @@ function createWindow(view = { key: '', current: library.data.current }) {
     query: {
       view: view.key,
       chat: view.chat || '',
-      // A downloaded bundle can require fresh TCC grants even at the same version.
+      // The primary window offers setup once per Studio profile, across app updates.
       setup:
         !view.key && !view.chat && !process.argv.includes('--studio-service')
           ? process.env.STUDIO_DATA_DIR
             ? process.env.STUDIO_TEST_SETUP || ''
             : app.isPackaged
-              ? app.getVersion() + '-' + fs.statSync(process.execPath).birthtimeMs
+              ? '1'
               : ''
           : '',
     },
@@ -1807,6 +1818,9 @@ else {
         if (
           provider &&
           (url.origin === new URL(links[provider]).origin ||
+            (provider === 'Mobbin' &&
+              url.origin === 'https://ujasntkfphywizsdaapi.supabase.co' &&
+              url.pathname === '/auth/v1/oauth/authorize') ||
             (provider === 'Airtable' && url.origin === 'https://airtable.com') ||
             (provider === 'Figma' && url.origin === 'https://www.figma.com') ||
             (provider === 'Supabase' && url.origin === 'https://api.supabase.com') ||
@@ -1838,11 +1852,20 @@ else {
       }
       integrations.packs = new (require('./plugin-packs.cjs').PluginPacks)(data)
       tools = new Toolkit(data, connections, integrations)
+      openBot.tools = tools
+      openBot.approve = async (detail) => {
+        if (!(await ask('Allow this Agents request?', detail, 'Allow once'))) throw Error('Request declined.')
+      }
       tools.browsers.embed = (tab, thread, url) =>
         panes.browser(tab, thread, library.chat(thread).project, url)
       tools.computer.invoke = desktopInvoker(computer, windows)
       chatgpt = new (require('./chatgpt-account.cjs').ChatGPTAccount)({
         dir: data,
+        codexHome: process.env.STUDIO_DATA_DIR
+          ? undefined
+          : path.isAbsolute(process.env.CODEX_HOME || '')
+            ? process.env.CODEX_HOME
+            : path.join(app.getPath('home'), '.codex'),
         openExternal: (url) => {
           if (!app.isPackaged || process.platform !== 'darwin' || process.env.STUDIO_DATA_DIR)
             return shell.openExternal(url)
@@ -2036,9 +2059,10 @@ else {
           return { error: 'Unknown operation' }
         try {
           if (key === 'openBot') {
+            if (args[0] === 'list') return { value: await openBot.list(models) }
             if (args[0] === 'theme') return { value: await openBot.theme(source, args[1]) }
             if (args[0] === 'layout') return { value: openBot.place(source, args[1], args[2], args[3]) }
-            if (args[0] === 'go') return { value: openBot.navigate(source, args[1], args[2]) }
+            if (args[0] === 'go') return { value: await openBot.navigate(source, args[1], args[2]) }
             if (args[0] === 'menu') return { value: openBot.actions(source, ...args.slice(1)) }
             if (args[0] === 'close') return { value: openBot.owner === source && openBot.back() }
             openBot.toggle(source, models)

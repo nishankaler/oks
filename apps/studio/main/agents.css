@@ -1,8 +1,17 @@
 /* Studio provides the resolved colors and fonts of the owning window. */
 :root[data-studio][data-openbot-color-scheme] {
   color-scheme: var(--studio-scheme);
+  accent-color: var(--studio-accent);
+  --font-sans: var(--studio-font);
+  --font-mono: var(--studio-code);
+  --default-font-family: var(--studio-font);
+  --default-mono-font-family: var(--studio-code);
   --openbot-font-sans-default: var(--studio-font);
   --openbot-font-mono-default: var(--studio-code);
+  --openbot-weight-regular: 400;
+  --openbot-weight-medium: 500;
+  --openbot-weight-semibold: 550;
+  --openbot-weight-bold: 600;
   --openbot-bg-canvas: var(--studio-bg);
   --openbot-bg-native-canvas: var(--studio-bg);
   --openbot-bg-sidebar: var(--studio-side);
@@ -36,6 +45,27 @@
   --openbot-success: var(--studio-green);
   --openbot-danger: var(--studio-red);
   --openbot-tracking-text: 0;
+}
+
+:root[data-studio],
+:root[data-studio] body {
+  font: 400 14px/1.45 var(--studio-font);
+  -webkit-font-smoothing: antialiased;
+  letter-spacing: normal;
+}
+
+:root[data-studio] :is(button, [role='button']):not(:disabled, [aria-disabled='true']) {
+  cursor: var(--studio-pointer);
+}
+
+:root[data-studio] :is(pre, code, .message-code-scroll, .cm-editor .cm-content, .cm-editor .cm-gutters) {
+  font-family: var(--studio-code);
+  font-size: var(--studio-codesize);
+  line-height: 1.5;
+}
+
+:root[data-studio] .provider-model-trigger :is(.provider-model-trigger-name, .provider-model-trigger-effort) {
+  font: inherit;
 }
 
 .studio-drawer-shade {

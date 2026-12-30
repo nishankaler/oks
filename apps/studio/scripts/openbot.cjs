@@ -6,10 +6,14 @@ const path = require('node:path')
 const { openBotRevision } = require('../package.json')
 
 const patch = path.join(__dirname, 'openbot.patch')
+const art = path.join(__dirname, '../src/agent-art.ts')
+const agents = path.join(__dirname, '../main/shared/studio-agents.json')
 const digest = createHash('sha256')
   .update(openBotRevision)
   .update(fs.readFileSync(__filename))
   .update(fs.readFileSync(patch))
+  .update(fs.readFileSync(art))
+  .update(fs.readFileSync(agents))
   .digest('hex')
   .slice(0, 16)
 const cache = path.join(
@@ -58,8 +62,13 @@ function buildOpenBot(verify = false) {
       '--',
       '.',
       ':(exclude)src/main',
-      ':(exclude)src/renderer/src'
+      ':(exclude)src/renderer/src',
+      ':(exclude)packages/ui/src/features/agents/AgentAvatar.tsx',
+      ':(exclude)packages/ui/src/bloub-avatar.tsx'
     )
+    // Share the exact same artwork and starter instructions as Studio's chat picker.
+    fs.copyFileSync(art, path.join(source, 'packages/ui/src/studio-art.ts'))
+    fs.copyFileSync(agents, path.join(source, 'src/renderer/src/studio-agents.json'))
 
     // Keep the upstream toolchain and dependencies separate from Studio and the OpenCode monorepo.
     run('npm', 'install', '--prefix', tools, '--no-audit', '--no-fund', 'node@24.24.0', 'bun@1.4.2')

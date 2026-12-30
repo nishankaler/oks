@@ -1,33 +1,95 @@
-import { Bot, ChevronLeft, Ellipsis, Hash, PanelRight, Plus, Search } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Bot, ChevronLeft, ChevronRight, Ellipsis, Hash, PanelRight, Plus, Puzzle, Search } from 'lucide-react'
 import { ThemeSwitch } from './appearance'
+import { agentIcon } from './agent-art'
 import { call, Icon } from './ui'
+
+export function AgentPortrait({ portrait }) {
+  return <img className="agentPortrait" alt="" src={agentIcon(portrait)} draggable={false} />
+}
 
 function menu(event, kind, id) {
   const bounds = event.currentTarget.getBoundingClientRect()
   call('openBot', 'menu', bounds.left, bounds.bottom + 3, kind, id)
 }
 
-export function AgentList({ nav, go }) {
-  if (!nav.agents?.length && !nav.channels?.length) return null
+export function AgentSection({ active, go, open }) {
+  const [expanded, expand] = useState(false)
+  const [list, setList] = useState()
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!expanded) return
+    const stop = window.studio.listen((event) => {
+      if (event.method === 'openbot/agents') setList(event.params)
+    })
+    call('openBot', 'list').then(setList, (error) => setError(error.message))
+    return stop
+  }, [expanded])
+  const nav = active || list
   return (
-    <div className="agentList scroll">
+    <section className="agentSection">
+      <div className="row sideTitle">
+        <button
+          className="row grow agentsToggle"
+          aria-expanded={expanded}
+          aria-controls={expanded ? 'agent-items' : undefined}
+          onClick={() => expand(!expanded)}
+        >
+          Agents
+          <ChevronRight />
+        </button>
+        {expanded && nav?.agents?.length > 0 && (
+          <Icon title="New agent" onClick={() => go('new')}>
+            <Plus />
+          </Icon>
+        )}
+      </div>
+      {expanded && (
+        <div id="agent-items" className="agentList scroll">
+          {error ? (
+            <small role="alert">{error}</small>
+          ) : nav?.agents ? (
+            <AgentList nav={nav} active={!!active} go={go} />
+          ) : !nav || active ? (
+            <small role="status">Loading agents…</small>
+          ) : (
+            <button className="addProject" onClick={open}>
+              <Bot /> Open Agents
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function AgentList({ nav, active, go }) {
+  return (
+    <>
+      {!nav.agents.length && (
+        <button className="addProject" onClick={() => go('new')}>
+          <Plus /> New agent
+        </button>
+      )}
       {['agent', 'channel'].map((kind) => {
         const agent = kind === 'agent'
         const items = agent ? nav.agents : nav.channels
-        if (!agent && !items.length) return null
+        if (!items.length) return null
         return (
           <section key={kind}>
-            <div className="row sideTitle">
-              <span className="grow">{agent ? 'Your agents' : 'Channels'}</span>
-              {(agent || nav.canChannel) && (
-                <Icon title={'New ' + kind} onClick={() => go(agent ? 'new' : 'create-channel')}>
-                  <Plus />
-                </Icon>
-              )}
-            </div>
+            {!agent && (
+              <div className="row sideTitle">
+                <span className="grow">Channels</span>
+                {nav.canChannel && (
+                  <Icon title="New channel" onClick={() => go('create-channel')}>
+                    <Plus />
+                  </Icon>
+                )}
+              </div>
+            )}
             <div className="projects">
               {items.map((item) => {
-                const selected = !nav.page && nav.selected === item.id
+                const selected = active && !nav.page && nav.selected === item.id
                 const waiting = item.state === 'waiting' || item.state === 'limited'
                 const working = item.state === 'working'
                 return (
@@ -45,7 +107,13 @@ export function AgentList({ nav, go }) {
                       aria-current={selected ? 'page' : undefined}
                       onClick={() => go(kind, item.id)}
                     >
-                      {agent ? <Bot /> : <Hash />}
+                      {agent ? (
+                        item.portrait ? (
+                          <AgentPortrait portrait={item.portrait} />
+                        ) : (
+                          <span className="agentInitial" aria-hidden="true">{Array.from(item.name)[0]}</span>
+                        )
+                      ) : <Hash />}
                       <span className="grow">{item.name}</span>
                       {(waiting || working || item.unread) && (
                         <span
@@ -67,11 +135,11 @@ export function AgentList({ nav, go }) {
           </section>
         )
       })}
-    </div>
+    </>
   )
 }
 
-export function AgentBar({ workspace, go, back, sidebar, small, appearance, connect }) {
+export function AgentBar({ workspace, go, back, sidebar, small, appearance, connect, plugins }) {
   const nav = workspace.nav
   const ready = workspace.state === 'open' && !!nav.tools
   const current =
@@ -90,6 +158,7 @@ export function AgentBar({ workspace, go, back, sidebar, small, appearance, conn
       >
         <ChevronLeft />
       </Icon>
+      {current?.portrait && <AgentPortrait portrait={current.portrait} />}
       {panel ? (
         <button className="agentTitle" title="Conversation settings" onClick={() => go('details')}>
           <b>{current.name}</b>
@@ -118,6 +187,9 @@ export function AgentBar({ workspace, go, back, sidebar, small, appearance, conn
           <PanelRight />
         </Icon>
       )}
+      <Icon title="Studio plugins and connections" onClick={plugins}>
+        <Puzzle />
+      </Icon>
       <Icon title="Agent tools" disabled={!ready} onClick={(event) => menu(event)}>
         <Ellipsis />
       </Icon>

@@ -201,7 +201,7 @@ async function test() {
   win.setSize(530, 700)
   await wait(el('.slimTabs'))
   await screenshot('small')
-  await click('.slimTabs button:nth-child(2)')
+  await click('.slimTabs .changesTab')
   await wait(el('.inspector'))
   await click('.slimTabs button:first-child')
   win.setSize(wide, height)
@@ -380,7 +380,7 @@ async function test() {
   await selectTheme('Light')
   await childBackground('rgb(255, 255, 255)')
   await selectTheme('Dark')
-  await childBackground('rgb(41, 36, 31)')
+  await childBackground('rgb(33, 31, 29)')
   await settings.webContents.executeJavaScript("document.querySelectorAll('[role=switch]')[4].click()")
   await wait(el('.perfStats'))
   await settings.webContents.executeJavaScript("document.querySelectorAll('[role=switch]')[4].click()")
@@ -524,7 +524,7 @@ async function test() {
   await selectTheme('Light')
   await wait(terminalBackground + '==="rgb(255, 255, 255)"')
   await selectTheme('Dark')
-  await wait(terminalBackground + '==="rgb(41, 36, 31)"')
+  await wait(terminalBackground + '==="rgb(33, 31, 29)"')
   assert.ok(await run(has('studio-789')))
   console.log('Passed theme changes across preferences and a live terminal without losing its contents.')
   await screenshot('terminal')
@@ -562,11 +562,11 @@ async function test() {
   await set(original + '// via editor', '.fileEdit textarea')
   assert.equal(
     await run('getComputedStyle(' + el('.fileEdit .editSurface') + ').backgroundColor'),
-    'rgb(41, 36, 31)'
+    'rgb(33, 31, 29)'
   )
   assert.equal(
     await run('getComputedStyle(' + el('.modal:has(.fileEdit)') + ').backgroundColor'),
-    'rgb(41, 36, 31)'
+    'rgb(33, 31, 29)'
   )
   await screenshot('edit-file')
   await click('.fileEdit button.primary')
@@ -585,8 +585,12 @@ async function test() {
   await click('.modal [title="Close"]')
   await command('agent')
   await wait(has('Choose an agent'))
+  assert.deepEqual(
+    await run('Array.from(document.querySelectorAll(".modal .agentPortrait"), img => img.closest("button").querySelector("strong").textContent)'),
+    ['Pico', 'Atlas', 'Scout', 'Iris', 'Quill']
+  )
   await screenshot('agents')
-  await run("[...document.querySelectorAll('.modal .entry')].find(b=>b.innerText.includes('Plan')).click()")
+  await run("[...document.querySelectorAll('.modal .entry')].find(b=>b.innerText.includes('Atlas')).click()")
   await wait(has('Plan only'))
   await set('high', 'select[aria-label="Effort"]')
   await command('provider')

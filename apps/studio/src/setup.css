@@ -32,6 +32,32 @@
 .studioSetup > h3 {
   font-size: 14px;
 }
+.studioSetup .setupSignIn {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding: 26px 0;
+  text-align: center;
+  text-wrap: balance;
+}
+.studioSetup .setupSignIn p {
+  margin: 0;
+  max-width: 34ch;
+  line-height: 1.5;
+}
+.studioSetup .setupSignIn .openKeySignIn {
+  width: min(100%, 292px);
+  min-height: 44px;
+  font-size: 15px;
+  border-radius: 12px;
+}
+.studioSetup .setupSignIn small {
+  color: var(--secondary);
+}
+.studioSetup .setupConnected {
+  font-weight: 550;
+  margin: 6px 0;
+}
 .studioSetup small {
   display: block;
   line-height: 1.45;

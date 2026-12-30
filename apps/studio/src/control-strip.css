@@ -31,10 +31,6 @@
   background: light-dark(#e1efff, #153556);
   color: light-dark(#164b83, #b3d9ff);
 }
-.controlStrip .fullToggle {
-  margin-left: auto;
-}
-.controlStrip .fullToggle[aria-pressed='true'],
 .controlLive {
   background: light-dark(#fff1da, #462a0f);
   color: light-dark(#834000, #ffc98d);

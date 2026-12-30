@@ -34,7 +34,7 @@ async function totals(agent, project, days, year, breakdown = false) {
         if (!Number.isFinite(started.getTime()) || (year && started.getFullYear() !== year)) continue
         hours[started.getHours()]++
         included = true
-        const external = ['acp', 'codex', 'claude'].includes(t.profile)
+        const external = ['acp', 'codex', 'claude', 'devin'].includes(t.profile)
         const model = t.local ? 'Local shell' : external ? t.profile + '/' + t.model : t.model || 'Unknown'
         const input = count(t.input),
           output = count(t.output)
@@ -64,6 +64,7 @@ async function totals(agent, project, days, year, breakdown = false) {
             ms: 0,
             failed: 0,
             external: external ? modelLabel(t.model) : undefined,
+            agent: external ? t.profile : undefined,
           })
         const row = models.get(model)
         row.turns++

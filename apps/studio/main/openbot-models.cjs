@@ -32,13 +32,19 @@ function catalog(models) {
 
 // OpenBot's OpenCode provider gets a per-launch loopback credential. Only Studio
 // resolves the selected saved row and sends its key to the fixed OpenKey origin.
-async function openBotModels(models) {
+async function openBotModels(models, tools, approve) {
+  const plugins = tools && require('./openbot-plugins.cjs').studioPlugins(tools, approve)
   const token = randomBytes(32).toString('base64url')
   // The provider catalog changes on sync. Resolve the selected credential
   // live at dispatch, without rebuilding every model and its specs per step.
   let rows = catalog(models)
   let ids = new Set(rows.map((row) => row.id))
   const server = createServer(async (req, res) => {
+    if (plugins && req.url === '/studio/mcp')
+      return plugins.handle(req, res).catch(() => {
+        if (!res.headersSent) res.writeHead(500)
+        res.end()
+      })
     if (req.headers.origin || req.headers.authorization !== 'Bearer ' + token)
       return res.writeHead(403).end()
     if (req.url === '/v1/models' && req.method === 'GET') {
@@ -93,6 +99,7 @@ async function openBotModels(models) {
   const baseUrl = 'http://127.0.0.1:' + server.address().port + '/v1'
   let refresh
   return {
+    mcpServers: () => (plugins ? [plugins.config(new URL(baseUrl).origin)] : []),
     provider: () =>
       rows.length
         ? {

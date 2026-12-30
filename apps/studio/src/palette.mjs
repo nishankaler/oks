@@ -24,7 +24,7 @@ export function trigger(text, caret, shell = false, noFolder = false) {
 }
 export const projectName = (name) => (/^openkey\s*-\s*studio$/i.test(name) ? 'OpenKey Studio' : name)
 export const folderCommands = new Set([
-  'acp', 'claude', 'terminal', 'new-terminal', 'terminal-title', 'suspend', 'shell', 'actions',
+  'acp', 'claude', 'devin', 'terminal', 'new-terminal', 'terminal-title', 'suspend', 'shell', 'actions',
   'quick', 'open', 'find', 'path', 'git', 'files', 'ide-context', 'diff', 'repositories',
   'review', 'init', 'worktree', 'worktrees', 'branch', 'preview', 'editor', 'auto',
   'automations', 'codebase', 'workflows', 'knowledge', 'tasks', 'symbols', 'tests', 'problems',
@@ -56,6 +56,7 @@ export function commands({ active, plan, noFolder = false }) {
     cmd('review-notes', 'Comment on changes and track your review'),
     cmd('workflows', 'Chain model steps, review answers and resume saved work'),
     cmd('automations', 'Schedule read-only checks for this project'),
+    cmd('devin', 'Ask Devin using your Devin account and credits'),
     cmd('claude', 'Ask Claude Code using your installed CLI'),
     cmd('acp', 'Run an installed external coding agent with optional chat context'),
     cmd('agent', 'Choose or create a personal coding agent'),

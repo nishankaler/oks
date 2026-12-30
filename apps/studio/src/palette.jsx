@@ -241,7 +241,9 @@ export function Palette({
               onMouseMove={() => set(i)}
               onClick={() => select(r)}
             >
-              {r.kind === 'plugin' || r.kind === 'skill' ? (
+              {r.kind === 'agent' && r.portrait ? (
+                <AgentPortrait portrait={r.portrait} />
+              ) : r.kind === 'plugin' || r.kind === 'skill' ? (
                 <PluginIcon plugin={r} />
               ) : r.kind === 'connection' || r.provider ? (
                 <AppIcon app={r} />
@@ -266,3 +268,4 @@ export function Palette({
     </div>
   )
 }
+import { AgentPortrait } from './agents'

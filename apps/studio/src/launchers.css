@@ -89,6 +89,9 @@
 .startPreview {
   margin-bottom: 12px;
 }
+.modal:has(.previewSource) {
+  width: min(528px, 100vw - 24px);
+}
 .previewSource .footer {
   flex-wrap: wrap;
   gap: 8px;
@@ -104,6 +107,15 @@
   padding: 7px;
   color: var(--secondary);
   font-size: 12px;
+}
+@media (max-width: 550px) {
+  .previewSource .footer .button {
+    padding-inline: 8px;
+  }
+  .sourceActions {
+    padding-inline: 2px;
+    gap: 4px;
+  }
 }
 .deviceChoices {
   gap: 7px;
