@@ -87,7 +87,8 @@ function launchOptions(dir, cwd, apps, program, sessionOnly = false) {
     cwd,
     stdio: ['pipe', 'pipe', 'ignore'],
     env: {
-      HOME: profile,
+      // macOS finds the login Keychain through HOME. CODEX_HOME keeps the profile separate.
+      HOME: sessionOnly ? profile : os.homedir(),
       CODEX_HOME: profile,
       // npm's Codex executable uses /usr/bin/env node. Only add the selected
       // executable's own bin directory, never the caller's entire PATH.

@@ -544,6 +544,8 @@ test('The managed CLI uses an isolated profile, Keychain and a minimal environme
   assert.deepEqual(args.slice(0, 3), ['app-server', '--listen', 'stdio://'])
   assert.equal(options.env.CODEX_HOME, path.join(dir, 'chatgpt-profile'))
   assert.deepEqual(Object.keys(options.env).sort(), ['CODEX_HOME', 'HOME', 'LANG', 'PATH'])
+  // With any other home, macOS reports that a default keychain could not be found.
+  assert.equal(options.env.HOME, require('node:os').homedir())
   assert.ok(args.includes('cli_auth_credentials_store="keyring"'))
   for (const flag of [
     'shell_tool',
@@ -565,6 +567,7 @@ test('The managed CLI uses an isolated profile, Keychain and a minimal environme
   const temporary = launchOptions(dir, dir, false, path.join(nodeBin, 'codex'), true)
   assert.equal(temporary.options.env.PATH.split(path.delimiter)[0], nodeBin)
   assert.equal(temporary.options.env.CODEX_HOME, path.join(dir, 'chatgpt-session'))
+  assert.equal(temporary.options.env.HOME, path.join(dir, 'chatgpt-session'))
   assert.ok(temporary.args.includes('cli_auth_credentials_store="ephemeral"'))
   assert.ok(!temporary.args.includes('cli_auth_credentials_store="file"'))
 })
