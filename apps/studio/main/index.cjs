@@ -1637,12 +1637,18 @@ function createWindow(view = { key: '', current: library.data.current }) {
     }
     if (
       windows.size === 1 &&
-      busy() &&
+      (busy() || openBot.view) &&
       dialog.showMessageBoxSync(win, {
         type: 'question',
         buttons: ['Keep working', 'Quit'],
         cancelId: 0,
-        message: 'Quit Studio and stop active chats, tasks and terminals?',
+        message: openBot.view
+          ? 'Quit Studio and stop agents, active chats, tasks and terminals?'
+          : 'Quit Studio and stop active chats, tasks and terminals?',
+        detail:
+          openBot.view && !background.enabled
+            ? 'To keep agents working after you close the window, turn on Keep running in the background in Settings → General.'
+            : '',
       }) === 0
     ) {
       e.preventDefault()
@@ -1790,13 +1796,14 @@ else {
       )
       const data = app.getPath('userData')
       fs.mkdirSync(data, { recursive: true, mode: 0o700 })
-      background = new (require('./background.cjs').Background)(app, data)
-      app.on('activate', () => {
+      const reopen = () => {
         if (window && !window.isDestroyed()) {
           window.show()
           window.focus()
         }
-      })
+      }
+      background = new (require('./background.cjs').Background)(app, data, reopen)
+      app.on('activate', reopen)
       library = new Library(data)
       vault = new Vault(data, safeStorage, configuredKey)
       configuredKey = ''

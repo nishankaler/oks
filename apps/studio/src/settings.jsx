@@ -103,6 +103,8 @@ const groups = [
         topics: [
           'Default shell',
           'Save command-line client',
+          'Keep running in the background',
+          'Open at login',
           'Coding engine',
           'OpenCode',
           'New chat permissions',
@@ -497,6 +499,34 @@ function Action({ title, hint, onClick, disabled = false, children }) {
   )
 }
 
+function BackgroundSettings({ notice }) {
+  const host = useLoad(() => call('hostState'))
+  const change = (action) => (on) =>
+    call('hostState', action, on)
+      .then(host.refresh)
+      .catch((e) => notice(e.message))
+  return (
+    <>
+      <h3>Background</h3>
+      <SwitchRow
+        label="Keep running in the background"
+        description="Agents and scheduled checks continue after you close the last window. Quitting Studio stops them. Your Mac must stay awake."
+        checked={!!host.data?.enabled}
+        disabled={!host.data}
+        change={change('keep')}
+      />
+      {host.data?.loginAvailable && (
+        <SwitchRow
+          label="Open at login"
+          description="Start Studio when you sign in to this Mac."
+          checked={!!host.data.login}
+          change={change('login')}
+        />
+      )}
+    </>
+  )
+}
+
 function GitHubAccount() {
   const github = useLoad(() => call('github'))
   return (
@@ -693,6 +723,7 @@ function SettingsContent({
           {toggle('restore')}
           {toggle('collapsePaste')}
           {toggle('awake')}
+          <BackgroundSettings notice={notice} />
           <EngineSettings {...options} />
           <h3>Terminal</h3>
           <label className="row entry">
