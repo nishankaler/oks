@@ -8,36 +8,102 @@
   inherits: false;
   initial-value: 0deg;
 }
-.modelControl {
+.modelControlWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.modelPill {
+  interpolate-size: allow-keywords;
   anchor-name: --model-control;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 4px 6px 4px 9px;
+  border-radius: 99px;
+  background: var(--soft);
+  white-space: nowrap;
+  transition:
+    width 0.2s ease,
+    background-color 0.2s ease;
+}
+.modelPill.sliderOpen {
+  width: min(290px, 60vw);
+}
+.modelPill.sliderOpen .modelLabel {
+  max-width: 100px;
+}
+.modelPill:hover {
+  background: var(--hover);
+}
+.modelLabel {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   min-width: 0;
-  padding: 6px 10px;
-  border-radius: 99px;
-  white-space: nowrap;
+  max-width: 190px;
+  padding: 2px 0;
+  text-align: left;
 }
-.modelControl:hover,
-.modelControl:has(+ .modelPanel:popover-open) {
-  background: var(--hover);
-}
-.modelControl .appIcon {
+.modelLabel .appIcon {
   width: 18px;
   height: 18px;
   flex: none;
 }
-.modelControl > svg {
+.modelChevron {
+  display: grid;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  flex: none;
+  padding: 0;
+  border-radius: 50%;
+}
+.modelChevron:hover {
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+}
+.modelChevron svg {
   width: 12px;
   height: 12px;
   flex: none;
 }
-.modelControl > .fullAccessIcon {
-  width: 15px;
-  height: 15px;
-  color: var(--red);
+.permissionButton {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  color: var(--secondary);
+  background: var(--soft);
 }
-.modelControl .modelName {
+.permissionButton > svg {
+  width: 16px;
+  height: 16px;
+}
+.permissionButton:hover {
+  background: var(--hover);
+}
+.permissionButton[aria-label='Permissions: Full Access'] {
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 14%, var(--surface));
+}
+.permissionButton[data-holding]::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: conic-gradient(var(--red) var(--hold-angle), transparent var(--hold-angle));
+  animation: fullHold 1.5s linear forwards;
+  mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
+  pointer-events: none;
+}
+.modelLabel .modelName {
   flex: 0 1 160px;
   min-width: 0;
   overflow: hidden;
@@ -46,6 +112,23 @@
 }
 .effortName {
   color: var(--secondary);
+}
+.effortInline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.effortValue {
+  min-width: 62px;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.effortInline .effortTrack {
+  flex: 1;
+  min-width: 70px;
+  margin: 2px 0;
 }
 .modelPanel {
   position-anchor: --model-control;
@@ -62,12 +145,6 @@
   background: color-mix(in srgb, var(--surface) 94%, var(--soft));
   box-shadow: 0 14px 44px light-dark(#00000024, #000a);
 }
-.effort {
-  padding: 8px 8px 10px;
-}
-.effort .row span {
-  color: var(--secondary);
-}
 .effortTrack {
   --size: 30px;
   position: relative;
@@ -77,7 +154,7 @@
   background: light-dark(#0000000f, #ffffff1c);
   transition: --at 0.32s cubic-bezier(0.22, 1.2, 0.36, 1);
 }
-.effort[data-dragging] .effortTrack {
+.effortInline[data-dragging] .effortTrack {
   transition: none;
 }
 .effortTrack > * {
@@ -112,37 +189,6 @@
   display: grid;
   place-items: center;
 }
-.effortKnob[data-full] {
-  color: white;
-  background: var(--red);
-}
-.effortKnob > svg {
-  width: 16px;
-  height: 16px;
-}
-.effortKnob.pulse {
-  animation: holdHintPulse 600ms ease-out;
-}
-@keyframes holdHintPulse {
-  35% {
-    box-shadow: 0 0 0 6px color-mix(in srgb, var(--red) 35%, transparent);
-    transform: scale(1.12);
-  }
-  to {
-    box-shadow: 0 1px 4px #0005;
-    transform: scale(1);
-  }
-}
-.effortTrack:has(input[data-holding]) .effortKnob::before {
-  content: '';
-  position: absolute;
-  inset: -4px;
-  border-radius: 50%;
-  background: conic-gradient(var(--red) var(--hold-angle), transparent var(--hold-angle));
-  animation: fullHold 1.5s linear forwards;
-  mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
-  pointer-events: none;
-}
 @keyframes fullHold {
   to {
     --hold-angle: 360deg;
@@ -166,94 +212,6 @@
 }
 .effortTrack:has(input:disabled) {
   opacity: 0.5;
-}
-.effortTrack:has(input[aria-disabled='true']) .effortKnob {
-  opacity: 0.65;
-}
-.effortEnds small {
-  color: var(--secondary);
-}
-.permissionControl {
-  display: grid;
-  gap: 7px;
-  padding: 4px 8px 10px;
-}
-.permissionControl > strong {
-  font-size: 13px;
-}
-.permissionSegments {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1.15fr;
-  gap: 3px;
-  padding: 3px;
-  border-radius: 11px;
-  background: var(--soft);
-}
-.permissionSegments button {
-  min-width: 0;
-  padding: 6px 5px;
-  border-radius: 8px;
-  color: var(--secondary);
-  font-size: 12px;
-  font-weight: 500;
-}
-.permissionSegments button[aria-pressed='true'] {
-  color: var(--fg);
-  background: var(--surface);
-  box-shadow: 0 1px 4px #0002;
-}
-.permissionSegments .fullPermission {
-  gap: 4px;
-  color: var(--red);
-}
-.permissionSegments .fullPermission[aria-pressed='true'] {
-  color: white;
-  background: var(--red);
-}
-.permissionSegments .fullPermission svg {
-  width: 13px;
-  height: 13px;
-}
-.permissionHint {
-  min-height: 17px;
-  color: var(--secondary);
-  font-size: 11px;
-}
-.currentModel {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  padding: 7px 9px;
-  border-radius: 12px;
-  text-align: left;
-}
-.currentModel:is(:hover, :focus-visible),
-.currentModel[aria-expanded='true'] {
-  background: var(--selected);
-}
-.currentModel > .appIcon {
-  width: 22px;
-  height: 22px;
-  flex: none;
-}
-.currentModel > svg {
-  width: 15px;
-  height: 15px;
-  flex: none;
-}
-.currentModelText {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.currentModelText small {
-  margin-left: 7px;
-  color: var(--secondary);
-  font-size: 11px;
-  font-weight: 400;
 }
 .modelRows {
   max-height: min(280px, 34vh);
@@ -331,11 +289,8 @@
   .effortTrack {
     transition: none;
   }
-  .effortTrack:has(input[data-holding]) .effortKnob::before {
+  .permissionButton[data-holding]::after {
     background: conic-gradient(var(--red) 1turn, transparent 1turn);
     animation: none;
-  }
-  .effortKnob.pulse {
-    box-shadow: 0 0 0 6px color-mix(in srgb, var(--red) 35%, transparent);
   }
 }

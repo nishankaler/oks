@@ -81,7 +81,8 @@ module.exports = async ({
     },
   })
   if (!(await run('!!document.querySelector(".modelPanel:popover-open")'))) await click('.modelControl')
-  await click('.permissionSegments button:first-child')
+  if ((await run(el('.permissionButton') + '.getAttribute("aria-label")')) !== 'Permissions: Read Only')
+    await click('.permissionButton')
   const localApps = (await studio('connections')).rows
   await press('Plugins', '.side')
   await press('Scan this Mac', '.packLibrary')
@@ -107,11 +108,8 @@ module.exports = async ({
   await press('Use in chat')
   await wait(el('textarea[aria-label=Message]'))
   await wait(el('.selectedTags button') + '?.textContent.trim()==="explain"')
-  assert.equal(
-    await run(el('.permissionSegments button:first-child') + '.getAttribute("aria-pressed")'),
-    'true'
-  )
-  await click('.permissionSegments button:nth-child(2)')
+  assert.equal(await run(el('.permissionButton') + '.getAttribute("aria-label")'), 'Permissions: Read Only')
+  await click('.permissionButton')
   await press('Plugins', '.side')
   await press('Scan this Mac', '.packLibrary')
   await press('Review all local (1)', '.packLibrary')
@@ -346,8 +344,8 @@ module.exports = async ({
   const mockServer = require('./fixtures/language-server.cjs')
   // The helper has a restricted PATH. Use the test runner's actual Node,
   // including when a version manager installed it outside the system paths.
-  const nodePath = process.env.npm_node_execpath ||
-    execFileSync('/usr/bin/which', ['node'], { encoding: 'utf8' }).trim()
+  const nodePath =
+    process.env.npm_node_execpath || execFileSync('/usr/bin/which', ['node'], { encoding: 'utf8' }).trim()
   write('fixture-server', '#!' + nodePath + '\n(' + mockServer.toString() + ')()')
   const server = path.join(dir, 'fixture-server')
   fs.chmodSync(server, 0o700)

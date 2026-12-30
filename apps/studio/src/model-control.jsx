@@ -1,59 +1,36 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Check, ChevronDown, Plus, RefreshCw, Store, TriangleAlert } from 'lucide-react'
+import { Check, ChevronDown, Eye, Plus, RefreshCw, Shield, Store, TriangleAlert } from 'lucide-react'
 import { chatEffortNames } from './studio'
 import { SpecLine } from './model-specs'
 import './model-control.css'
 
-function EffortSlider({
-  levels,
-  value,
-  change,
-  fullAccess,
-  holdDisabled,
-  holdHint,
-  onFullHold,
-  input,
-  pulse,
-}) {
+function EffortSlider({ levels, value, change }) {
   const last = Math.max(1, levels.length - 1)
   const index = Math.max(0, levels.indexOf(value))
   // The knob follows the pointer freely, then glides to the nearest level.
   const [drag, move] = useState(null)
   const pick = (i) => change(levels[Math.max(0, Math.min(levels.length - 1, i))])
-  useEffect(() => {
-    const target = input.current
-    if (!target) return
-    target.addEventListener('studio:full-hold', onFullHold)
-    return () => target.removeEventListener('studio:full-hold', onFullHold)
-  }, [onFullHold])
   const steps = {
     ArrowRight: 1,
     ArrowLeft: -1,
+    ArrowUp: 1,
+    ArrowDown: -1,
     Home: -levels.length,
     End: levels.length,
   }
   return (
-    <div className="effort" data-dragging={drag !== null || undefined}>
-      <div className="row">
-        <strong className="grow">Effort</strong>
-        <span>{chatEffortNames[levels[index]]}</span>
-      </div>
+    <div className="effortInline" data-dragging={drag !== null || undefined}>
+      <span className="effortValue">{chatEffortNames[levels[Math.round(drag ?? index)]]}</span>
       <div className="effortTrack" style={{ '--at': (drag ?? index) / last }}>
         <div className="effortFill" />
         {levels.map((level, i) => (
           <i key={level} style={{ '--stop': i / last }} data-on={i <= (drag ?? index) || undefined} />
         ))}
-        <div className={'effortKnob' + (pulse ? ' pulse' : '')} data-full={fullAccess || undefined}>
-          {fullAccess && <TriangleAlert />}
-        </div>
+        <div className="effortKnob" />
         <input
-          ref={input}
           type="range"
           aria-label="Effort"
           aria-valuetext={chatEffortNames[levels[index]]}
-          title={holdHint}
-          aria-disabled={holdDisabled || undefined}
-          data-full-hold=""
           min="0"
           max={last}
           step="any"
@@ -67,16 +44,11 @@ function EffortSlider({
           onPointerCancel={() => move(null)}
           onBlur={() => move(null)}
           onKeyDown={(e) => {
-            // Up and Down move through the menu instead.
             if (!Object.hasOwn(steps, e.key)) return
             e.preventDefault()
             pick(index + steps[e.key])
           }}
         />
-      </div>
-      <div className="row effortEnds" aria-hidden="true">
-        <small className="grow">{levels.length < 2 ? 'This model has one level' : 'Faster'}</small>
-        {levels.length > 1 && <small>Smarter</small>}
       </div>
     </div>
   )
@@ -85,18 +57,39 @@ function EffortSlider({
 export function ModelControl({ options, value, choose, children, effort, permission, fullAccess }) {
   const id = useId()
   const panel = useRef(null)
-  const input = useRef(null)
-  const pulseTimer = useRef()
+  const permissionButton = useRef(null)
+  const holdStarted = useRef(null)
   const [expanded, expand] = useState(false)
-  const [pulse, setPulse] = useState(false)
-  useEffect(() => () => clearTimeout(pulseTimer.current), [])
+  useEffect(() => {
+    const target = permissionButton.current
+    if (!target) return
+    const grant = () => permission?.choose('full')
+    target.addEventListener('studio:full-hold', grant)
+    return () => target.removeEventListener('studio:full-hold', grant)
+  }, [permission])
   useEffect(() => {
     const open = () => {
+      expand(false)
       if (!panel.current?.matches(':popover-open')) panel.current?.showPopover()
     }
     window.addEventListener('openModelMenu', open)
     return () => window.removeEventListener('openModelMenu', open)
   }, [])
+  useEffect(() => {
+    if (!expanded) return
+    const outside = (event) => {
+      if (!event.target.closest?.('.modelControlWrap')) expand(false)
+    }
+    const escape = (event) => {
+      if (event.key === 'Escape') expand(false)
+    }
+    document.addEventListener('pointerdown', outside, true)
+    window.addEventListener('keydown', escape, true)
+    return () => {
+      document.removeEventListener('pointerdown', outside, true)
+      window.removeEventListener('keydown', escape, true)
+    }
+  }, [expanded])
   const models = options.filter((row) => row[4])
   const actions = options
     .filter((row) => row[0] && !row[4])
@@ -118,12 +111,6 @@ export function ModelControl({ options, value, choose, children, effort, permiss
       key === 'add' ? <RefreshCw /> : key === 'provider' ? <Plus /> : <Store />,
     ])
   const selected = models.find((option) => option[0] === value)
-  const pointToSlider = () => {
-    input.current?.focus()
-    clearTimeout(pulseTimer.current)
-    setPulse(true)
-    pulseTimer.current = setTimeout(() => setPulse(false), 600)
-  }
   const row = ([key, name, icon, detail, model]) => (
     <button
       key={key}
@@ -149,103 +136,83 @@ export function ModelControl({ options, value, choose, children, effort, permiss
       {model && key === value && <Check />}
     </button>
   )
+  const state = fullAccess ? 'Full Access' : permission?.value === 'read' ? 'Read Only' : 'Default'
+  const permissionTitle = fullAccess
+    ? 'Permissions: Full Access · Click to return to Default'
+    : 'Permissions: ' + state + ' · ' + (permission?.hint || 'Hold for 1.5 seconds to enable Full Access')
   return (
     <>
-      <button
-        type="button"
-        className="modelControl"
-        popoverTarget={id}
-        aria-label="Model and effort"
-        data-value={value}
-      >
-        {children}
-        {effort && <span className="effortName">{chatEffortNames[effort.value]}</span>}
-        {fullAccess && <TriangleAlert className="fullAccessIcon" />}
-        <ChevronDown />
-      </button>
+      {permission && (
+        <button
+          ref={permissionButton}
+          type="button"
+          className="permissionButton"
+          data-full-hold=""
+          aria-label={'Permissions: ' + state}
+          aria-pressed={fullAccess || undefined}
+          aria-disabled={permission.holdDisabled || undefined}
+          title={permissionTitle}
+          disabled={permission.disabled || permission.holdDisabled}
+          onPointerDown={() => {
+            holdStarted.current = performance.now()
+          }}
+          onKeyDown={(event) => {
+            if (['Enter', ' '].includes(event.key)) holdStarted.current = performance.now()
+            if (event.key === 'Escape') holdStarted.current = null
+          }}
+          onBlur={() => {
+            holdStarted.current = null
+          }}
+          onClick={() => {
+            const held = holdStarted.current !== null && performance.now() - holdStarted.current >= 1500
+            holdStarted.current = null
+            if (held) return
+            permission.choose(fullAccess ? 'edit' : permission.value === 'read' ? 'edit' : 'read')
+          }}
+        >
+          {fullAccess ? <TriangleAlert /> : permission.value === 'read' ? <Eye /> : <Shield />}
+        </button>
+      )}
+      <div className="modelControlWrap">
+        <div className={'modelPill' + (expanded ? ' sliderOpen' : '')}>
+          <button
+            type="button"
+            className="modelLabel"
+            aria-label={'Model: ' + (selected?.[1] || 'Choose model')}
+            onClick={() => expand((open) => !open)}
+          >
+            {children}
+            {effort && !expanded && <span className="effortName">{chatEffortNames[effort.value]}</span>}
+          </button>
+          {expanded && effort && <EffortSlider {...effort} />}
+          <button
+            type="button"
+            className="modelControl modelChevron"
+            data-value={value}
+            popoverTarget={id}
+            aria-label="Choose model"
+            onClick={() => expand(false)}
+          >
+            <ChevronDown />
+          </button>
+        </div>
+      </div>
       <div
         ref={panel}
         id={id}
         popover="auto"
         className="modelPanel"
         role="dialog"
-        aria-label="Model and effort"
+        aria-label="Choose model"
         onKeyDown={(e) => {
-          const step = { ArrowDown: 1, ArrowUp: -1 }[e.key]
-          if (!step) return
+          if (!['ArrowDown', 'ArrowUp'].includes(e.key)) return
+          const rows = [...panel.current.querySelectorAll('.modelRow')]
+          const step = e.key === 'ArrowDown' ? 1 : -1
           e.preventDefault()
-          const all = [
-            ...panel.current.querySelectorAll(
-              'input:enabled, .permissionSegments button:not(:disabled), .currentModel, .modelRow'
-            ),
-          ]
-          all[(all.indexOf(e.target) + step + all.length) % all.length].focus()
-        }}
-        onToggle={(e) => {
-          if (e.newState !== 'open') return
-          panel.current.querySelector('input:enabled')?.focus()
+          rows[(rows.indexOf(e.target) + step + rows.length) % rows.length]?.focus()
         }}
       >
-        {effort && (
-          <EffortSlider
-            {...effort}
-            input={input}
-            fullAccess={fullAccess}
-            holdDisabled={permission?.holdDisabled ?? true}
-            holdHint={permission?.hint}
-            onFullHold={() => permission?.choose('full')}
-            pulse={pulse}
-          />
-        )}
-        {permission && (
-          <div className="permissionControl">
-            <strong>Permissions</strong>
-            <div className="permissionSegments" role="group" aria-label="File permissions">
-              <button
-                type="button"
-                aria-pressed={permission.value === 'read'}
-                disabled={permission.disabled}
-                onClick={() => permission.choose('read')}
-              >
-                Read Only
-              </button>
-              <button
-                type="button"
-                aria-pressed={permission.value === 'edit'}
-                disabled={permission.disabled}
-                onClick={() => permission.choose('edit')}
-              >
-                Default
-              </button>
-              <button
-                type="button"
-                className="fullPermission"
-                aria-pressed={fullAccess}
-                aria-disabled="true"
-                title={permission.hint}
-                onClick={pointToSlider}
-              >
-                <TriangleAlert />
-                Full Access
-              </button>
-            </div>
-            <small className="permissionHint">{permission.hint}</small>
-          </div>
-        )}
-        <button
-          type="button"
-          className="currentModel"
-          aria-expanded={expanded}
-          onClick={() => expand(!expanded)}
-        >
-          {selected?.[2]}
-          <span className="currentModelText">
-            {selected?.[1] || 'Choose model'}
-            {selected?.[3] && <small>{selected[3]}</small>}
-          </span>
-          <ChevronDown />
-        </button>
-        {expanded && <div className="modelRows">{models.map(row)}</div>}
+        <div className="modelRows">{models.map(row)}</div>
         <div className="modelActions">{actions.map(row)}</div>
       </div>
     </>

@@ -1166,7 +1166,7 @@ export function Chat({
       case 'auto-accept':
         if (fullAccess) return choosePermission('edit')
         if (accessUnavailable) return notice(accessUnavailable)
-        return notice('Hold the effort slider for 1.5 seconds to enable Full Access.')
+        return notice('Hold the permission button for 1.5 seconds to enable Full Access.')
       case 'speed':
         if (fast) {
           setFast(false)
@@ -2064,13 +2064,13 @@ export function Chat({
                             accessUnavailable ||
                             (fullAccess
                               ? 'Full Access is on'
-                              : 'Hold the slider knob to turn on Full Access'),
+                              : 'Hold the permission button for 1.5 seconds to enable Full Access'),
                           choose: choosePermission,
                         }
                       : undefined
                   }
                   effort={
-                    !shell && selected
+                    !shell && selected && allowedEfforts.length
                       ? { levels: allowedEfforts, value: effort, change: setEffort }
                       : undefined
                   }

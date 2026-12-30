@@ -9,28 +9,16 @@ ipcRenderer.on('studio:screen-locked', (_, locked) => {
   document.dispatchEvent(new Event('studio:lockchange'))
 })
 
-// Full Access requires one continuous, trusted input on the open model panel.
+// Full Access requires one continuous, trusted hold on the permission button.
 // Only its synchronous event can request a grant through the bridge.
 let confirmed = false
 let holdingEnter = false
 const fullHoldTarget = (event) =>
-  event.target.closest?.('.modelPanel:popover-open [data-full-hold]:not([aria-disabled="true"])')
-
-function onKnob(target, event) {
-  const knob = target.parentElement?.querySelector('.effortKnob')
-  if (!knob) return false
-  const rect = knob.getBoundingClientRect()
-  return (
-    event.clientX >= rect.left &&
-    event.clientX <= rect.right &&
-    event.clientY >= rect.top &&
-    event.clientY <= rect.bottom
-  )
-}
+  event.target.closest?.('.permissionButton[data-full-hold]:not([aria-disabled="true"])')
 
 function hold(event) {
   const keyboard = event.type === 'keydown'
-  if (keyboard && event.key !== 'Enter') return
+  if (keyboard && !['Enter', ' '].includes(event.key)) return
   if (keyboard && event.repeat && holdingEnter) {
     // The composer may regain focus before the key comes up.
     event.preventDefault()
@@ -41,11 +29,9 @@ function hold(event) {
   if (!target || !event.isTrusted || event.isComposing || event.repeat || target.matches(':disabled'))
     return
   if (!keyboard && (!event.isPrimary || event.button !== 0)) return
-  if (!keyboard && !onKnob(target, event)) return
   if (keyboard) event.preventDefault()
   if (target.hasAttribute('data-holding')) return
   if (keyboard) holdingEnter = true
-  const panel = target.closest('.modelPanel')
   const controller = new AbortController()
   const listen = { signal: controller.signal, capture: true }
   const cancel = () => {
@@ -55,13 +41,7 @@ function hold(event) {
   }
   const timer = setTimeout(() => {
     cancel()
-    if (
-      !target.isConnected ||
-      !panel?.isConnected ||
-      !panel.matches(':popover-open') ||
-      target.matches(':disabled, [aria-disabled="true"]')
-    )
-      return
+    if (!target.isConnected || target.matches(':disabled, [aria-disabled="true"]')) return
     confirmed = true
     try {
       target.dispatchEvent(new Event('studio:full-hold', { bubbles: true }))
@@ -106,7 +86,7 @@ window.addEventListener('keydown', hold, true)
 window.addEventListener(
   'keyup',
   (e) => {
-    if (e.key === 'Enter') holdingEnter = false
+    if (e.key === 'Enter' || e.key === ' ') holdingEnter = false
   },
   true
 )
