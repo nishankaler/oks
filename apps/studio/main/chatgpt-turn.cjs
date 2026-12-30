@@ -57,12 +57,16 @@ function prepare(chat, row) {
   const effort = chat.reasoning_effort
   if (effort && !row.efforts.includes(effort))
     throw Error('Select Default effort or a supported effort for this ChatGPT model.')
+  const summary = chat.reasoningSummary || 'auto'
   if (chat.service_tier) throw Error('Turn off priority speed to use your ChatGPT plan.')
   return {
     instructions,
     ...(chat.outputSchema && { outputSchema: chat.outputSchema }),
     input: [{ type: 'text', text, text_elements: [] }, ...images],
     ...(effort && { effort }),
+    ...(row.protocol === 'chatgpt' &&
+      row.efforts?.length &&
+      ['auto', 'concise', 'detailed'].includes(summary) && { summary }),
   }
 }
 function tokens(usage) {
@@ -101,7 +105,6 @@ async function completeChatGPT(server, row, chat, signal, delta, usage, summary)
   signal?.throwIfAborted()
   if (server.apps || row.model !== chat.model) throw Error('Select the ChatGPT model again.')
   const { instructions, ...params } = prepare(chat, row)
-  if (summary && row.efforts?.length) params.summary = 'auto'
   const threadId = await server.newThread({ model: row.model, instructions, signal })
   try {
     signal?.throwIfAborted()

@@ -922,6 +922,7 @@ export function Chat({
     model: selected?.id,
     effort,
     fast,
+    reasoningSummary: prefs.reasoningSummary || 'auto',
     progressUpdates: updates,
     mode,
     plan,
@@ -1020,6 +1021,8 @@ export function Chat({
         images,
         accessToken: fullAccess && !bot ? grant.token : undefined,
         autoEdit: !fullAccess && autoEdit && !shell && mode === 'edit' && !plan,
+        commandAllow: prefs.commandAllow || '',
+        commandDeny: prefs.commandDeny || '',
         shell,
         ...(bot && fullAccess && { mode: 'edit' }),
         tags,
@@ -1259,7 +1262,9 @@ export function Chat({
       case 'reasoning':
         showSummaries(!summaries)
         return notice(
-          summaries ? 'Model summaries hidden.' : 'Showing public summaries when the model provides them.'
+          summaries
+            ? 'Thinking summaries hidden.'
+            : 'Showing public summaries when the model provides them.'
         )
       case 'ide-context':
         return share(!shareFile)

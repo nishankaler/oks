@@ -10,6 +10,7 @@ const { Engine } = require('./engine/index.cjs')
 const { controls, cloudRequest, builtinControls, controlStatus } = require('./turn-controls.cjs')
 const { checkKind, testCounts } = require('./shared/checks.cjs')
 const { modelLabel } = require('./model-label.cjs')
+const { commandDecision } = require('./command-rules.cjs')
 const { profiles, builtin, questions } = require('./profiles.cjs')
 const { searchHistory, batch, symbols } = require('./project.cjs')
 
@@ -483,12 +484,20 @@ class Agent {
       goal = false,
       fast = false,
       progressUpdates = true,
+      reasoningSummary,
+      commandAllow = '',
+      commandDeny = '',
       autoEdit = false,
       shell = false,
       refs = [],
       limited = false,
     } = options
     let { tags = [] } = options
+    if (
+      reasoningSummary !== undefined &&
+      !['auto', 'concise', 'detailed', 'off'].includes(reasoningSummary)
+    )
+      throw Error('Choose a supported reasoning summary.')
     const { root, noFolder } = this.library.project(project)
     const bot = this.crew?.of(project)
     if (bot && Array.isArray(tags) && !shell) {
@@ -569,6 +578,9 @@ class Agent {
     const fullAccess = bot
       ? !!bot.full && !limited && !scheduledName && !profile.readOnly && mode === 'edit'
       : accessToken !== undefined
+    const commandPolicy =
+      shell && mode === 'edit' && !fullAccess ? commandDecision(text, commandAllow, commandDeny) : 'ask'
+    if (commandPolicy === 'deny') throw Error('Command refused by a deny prefix.')
     if (
       fullAccess &&
       !bot &&
@@ -601,6 +613,7 @@ class Agent {
       plan: profile.id === 'plan',
       profile: profile.id,
       effort,
+      reasoningSummary: access?.protocol === 'chatgpt' ? reasoningSummary || 'auto' : undefined,
       fast: !!fast && !shell,
       updated: Date.now(),
     })
@@ -622,6 +635,9 @@ class Agent {
       fullAccess,
       autoEdit: autoEdit === true,
       progressUpdates: progressUpdates !== false,
+      commandAllow,
+      commandDeny,
+      commandPolicy,
       turns,
       text: redacted(text),
       tags,
@@ -659,6 +675,9 @@ class Agent {
     shell = false,
     child = false,
     progressUpdates = true,
+    commandAllow = '',
+    commandDeny = '',
+    commandPolicy = 'ask',
     fullAccess = false,
     autoEdit = false,
     unattendedEdits = false,
@@ -762,7 +781,7 @@ class Agent {
           check: checkKind(text),
           status: 'inProgress',
         }
-        await approve('Local shell · ' + root + '\n\n' + text, true)
+        if (commandPolicy !== 'allow') await approve('Local shell · ' + root + '\n\n' + text, true)
         item.started = Date.now()
         emit('item/started', { item: { ...item } })
         item.aggregatedOutput = await require('./snapshots.cjs').capture(projectRoot, item, () =>
@@ -1385,6 +1404,9 @@ class Agent {
         images,
         steering,
         mode,
+        fullAccess,
+        commandAllow,
+        commandDeny,
         child,
         emit,
         append,

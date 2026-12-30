@@ -6,6 +6,7 @@ const { agentTools } = require('../agent-tools.cjs')
 const { launch, modelRef, runtime, version } = require('./runtime.cjs')
 const { events, receiveEvents } = require('./events.cjs')
 const { gateway } = require('./gateway.cjs')
+const { commandPrefixes } = require('../command-rules.cjs')
 
 const builtin = new Set([
   'read',
@@ -26,7 +27,7 @@ const catalog = agentTools('edit', false, [
   { kind: 'builtin', id: 'computer' },
 ]).filter((tool) => !builtin.has(tool.name))
 
-function rules({ noFolder, mode, child, textOnly }) {
+function rules({ noFolder, mode, child, textOnly, fullAccess, commandAllow, commandDeny }) {
   const rule = (action, effect = 'allow', resource = '*') => ({ action, effect, resource })
   if (textOnly) return [rule('*', 'deny')]
   const list = [rule('*', 'deny'), rule('studio_*')]
@@ -40,7 +41,17 @@ function rules({ noFolder, mode, child, textOnly }) {
     list.push(rule('edit', 'ask'))
     for (const pattern of [...secrets, '.git', '.git/*', '*/.git', '*/.git/*'])
       list.push(rule('edit', 'deny', pattern))
-  } else list.push(rule('edit', 'ask'), rule('shell', 'ask'), rule('external_directory', 'ask'))
+  } else {
+    list.push(rule('edit', 'ask'), rule('shell', 'ask'), rule('external_directory', 'ask'))
+    if (mode === 'edit' && !fullAccess && !child) {
+      for (const prefix of commandPrefixes(commandAllow)) {
+        list.push(rule('shell', 'allow', prefix), rule('shell', 'allow', prefix + ' *'))
+      }
+      for (const prefix of commandPrefixes(commandDeny)) {
+        list.push(rule('shell', 'deny', prefix), rule('shell', 'deny', prefix + ' *'))
+      }
+    }
+  }
   return list
 }
 
@@ -338,4 +349,4 @@ class Engine {
     }
   }
 }
-module.exports = { Engine }
+module.exports = { Engine, rules }

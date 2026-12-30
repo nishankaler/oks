@@ -512,7 +512,7 @@ test('Only inline images and valid effort reach a text turn, history preserves r
     messages: [...chat.messages, { role: 'assistant', content: 'Earlier' }, image],
     reasoning_effort: 'high',
   }
-  const row = { images: true, efforts: ['high', 'minimal', 'none'] }
+  const row = { images: true, protocol: 'chatgpt', efforts: ['high', 'minimal', 'none'] }
   const prepared = prepare(input, row)
   assert.equal(prepared.input[1].url, url)
   assert.deepEqual(
@@ -522,6 +522,20 @@ test('Only inline images and valid effort reach a text turn, history preserves r
   assert.equal(prepared.effort, 'high')
   for (const effort of ['minimal', 'none'])
     assert.equal(prepare({ ...input, reasoning_effort: effort }, row).effort, effort)
+  for (const summary of ['auto', 'concise', 'detailed'])
+    assert.equal(prepare({ ...input, reasoningSummary: summary }, row).summary, summary)
+  assert.equal('summary' in prepare({ ...input, reasoningSummary: 'off' }, row), false)
+  assert.equal(
+    'summary' in
+      prepare(
+        { ...input, reasoning_effort: undefined, reasoningSummary: 'detailed' },
+        {
+          ...row,
+          efforts: [],
+        }
+      ),
+    false
+  )
   assert.throws(() => prepare(input, { images: false }), /images/)
   assert.throws(() => prepare({ ...input, reasoning_effort: 'low' }, row), /effort/)
   assert.throws(() => prepare({ ...input, service_tier: 'priority' }, row), /priority/)
@@ -533,7 +547,7 @@ test('account transport requests public summaries and ignores raw reasoning and 
   const parts = []
   const reply = completeChatGPT(
     rpc,
-    { ...item, efforts: ['high'] },
+    { ...item, protocol: 'chatgpt', efforts: ['high'] },
     chat,
     new AbortController().signal,
     undefined,

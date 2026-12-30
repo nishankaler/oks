@@ -159,7 +159,7 @@ const groups = [
           'Tool activity',
           'Progress updates',
           'Group inspections',
-          'Model summaries',
+          'Show thinking',
           'Speaking rate',
           'Dictation',
         ],
@@ -576,6 +576,22 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
       <h3>Conversation</h3>
       <label className="row entry">
         <span className="grow">
+          <strong>Reasoning summary</strong>
+          <small>For ChatGPT models with reasoning support.</small>
+        </span>
+        <select
+          aria-label="Reasoning summary"
+          value={prefs.reasoningSummary || 'auto'}
+          onChange={(e) => setPrefs({ ...prefs, reasoningSummary: e.target.value })}
+        >
+          <option value="auto">Auto</option>
+          <option value="concise">Concise</option>
+          <option value="detailed">Detailed</option>
+          <option value="off">Off</option>
+        </select>
+      </label>
+      <label className="row entry">
+        <span className="grow">
           <strong>Tool activity</strong>
           <small>Compact hides completed tools. Detailed expands the results.</small>
         </span>
@@ -602,8 +618,8 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
         change={group}
       />
       <SwitchRow
-        label="Model summaries"
-        description="Show live summaries when the model sends them. Uses the existing response stream."
+        label="Show thinking"
+        description="Show public reasoning summaries when the model provides them; private reasoning is never exposed."
         checked={summaries}
         change={showSummaries}
       />
@@ -618,8 +634,8 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
                 Edits cancel the request, but it can still use credits or quota. Tools wait for Send.
               </small>
               <small>
-                Balanced checks again when you pause. Aggressive starts sooner and may cost more.
-                A lightning bolt on Send means the model started early.
+                Balanced checks again when you pause. Aggressive starts sooner and may cost more. A
+                lightning bolt on Send means the model started early.
               </small>
             </span>
             <select
@@ -863,6 +879,47 @@ function SettingsContent({
     case 'computer':
       return (
         <>
+          <h3>Permissions</h3>
+          <label className="row entry">
+            <span className="grow">
+              <strong>Default permission for new chats</strong>
+              <small>Full Access is only enabled by holding the permission button.</small>
+            </span>
+            <select
+              aria-label="Default permission for new chats"
+              value={prefs.permissions === 'read' ? 'read' : 'edit'}
+              onChange={(e) => setPrefs({ ...prefs, permissions: e.target.value })}
+            >
+              <option value="read">Read Only</option>
+              <option value="edit">Default</option>
+            </select>
+          </label>
+          <label className="row entry commandRulesEntry">
+            <span className="grow">
+              <strong>Allowed command prefixes</strong>
+              <small>One prefix per line. Matching commands skip approval in Default mode.</small>
+            </span>
+            <textarea
+              aria-label="Allowed command prefixes"
+              value={prefs.commandAllow || ''}
+              onChange={(e) => setPrefs({ ...prefs, commandAllow: e.target.value })}
+              rows={3}
+              spellCheck={false}
+            />
+          </label>
+          <label className="row entry commandRulesEntry">
+            <span className="grow">
+              <strong>Denied command prefixes</strong>
+              <small>One prefix per line. Matching commands are refused in Default mode.</small>
+            </span>
+            <textarea
+              aria-label="Denied command prefixes"
+              value={prefs.commandDeny || ''}
+              onChange={(e) => setPrefs({ ...prefs, commandDeny: e.target.value })}
+              rows={3}
+              spellCheck={false}
+            />
+          </label>
           <button className="button" onClick={() => modal('studio-setup')}>
             Run setup again
           </button>

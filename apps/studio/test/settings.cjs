@@ -284,6 +284,10 @@ async function run() {
     assert.deepEqual(privacy, ['Privacy_Accessibility', 'Privacy_ScreenCapture'])
   }
   await shot('Computer')
+  await input('[aria-label="Default permission for new chats"]', 'read')
+  await wait('JSON.parse(localStorage.getItem("studio.prefs")).permissions==="read"')
+  await input('[aria-label="Default permission for new chats"]', 'edit')
+  await wait('JSON.parse(localStorage.getItem("studio.prefs")).permissions==="edit"')
   await key('f', true, 'KeyF')
   await wait('document.activeElement===' + find(search))
   await input(search, 'unknownsetting')
@@ -300,6 +304,8 @@ async function run() {
   await wait('JSON.parse(localStorage.getItem("studio.prefs")).alerts.replies === false')
   await click('[aria-label="Mac notifications"]')
   await section('chat')
+  await input('[aria-label="Reasoning summary"]', 'detailed')
+  await wait('JSON.parse(localStorage.getItem("studio.prefs")).reasoningSummary==="detailed"')
   await input('.dictationModel', 'local-transcription')
   await wait(
     'JSON.parse(localStorage["studio.mediaModels"])["provider-testdictation"]==="local-transcription"'
@@ -309,7 +315,7 @@ async function run() {
   await click('[aria-label="Group inspections"]')
   await click('[aria-label="Progress updates"]')
   await wait('localStorage["studio.progressUpdates"]==="false"')
-  await click('[aria-label="Model summaries"]')
+  await click('[aria-label="Show thinking"]')
   await wait(
     'JSON.parse(localStorage.getItem("studio.prefs")).speechRate===225 && localStorage.showSummaries==="false" && localStorage["studio.grouped"]==="true" && JSON.parse(localStorage["studio.verbosity"])==="detailed"'
   )
