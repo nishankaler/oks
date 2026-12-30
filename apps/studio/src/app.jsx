@@ -297,6 +297,7 @@ function App() {
   }, [
     inOpenBot,
     appearance.color,
+    appearance.isGrey,
     appearance.mode,
     prefs.accent,
     prefs.uiFont,

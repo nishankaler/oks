@@ -8,6 +8,9 @@
   --secondary: color-mix(in srgb, var(--bg) 22%, var(--fg));
   --faint: color-mix(in srgb, var(--bg) 32%, var(--fg));
 }
+:root[data-grey] {
+  --side: #1a1a1a;
+}
 .themeSwitch {
   background: var(--soft);
   border-radius: 10px;

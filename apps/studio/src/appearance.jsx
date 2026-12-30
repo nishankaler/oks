@@ -2,9 +2,10 @@ import { useLayoutEffect, useState } from 'react'
 import { Sun, Moon, Monitor, RotateCcw, Check } from 'lucide-react'
 import { Icon } from './ui'
 const modes = { system: Monitor, light: Sun, dark: Moon }
+const grey = '#131313'
 const palette = {
   light: ['#ffffff', '#f9f4ea', '#f4f1fc', '#edf5ff', '#eff7f0'],
-  dark: ['#000000', '#211f1d', '#24212d', '#192435', '#192b27'],
+  dark: ['#000000', grey, '#24212d', '#192435', '#192b27'],
 }
 const media = matchMedia('(prefers-color-scheme: dark)')
 function storedTheme() {
@@ -19,7 +20,8 @@ export function useAppearance() {
   const [dark, setDark] = useState(media.matches)
   const [colors, change] = useState(storedColors)
   const mode = theme === 'system' ? (dark ? 'dark' : 'light') : theme
-  const color = /^#[0-9a-f]{6}$/i.test(colors[mode]) ? colors[mode] : palette[mode][0]
+  const isGrey = mode === 'dark' && colors.dark === 'grey'
+  const color = isGrey ? grey : /^#[0-9a-f]{6}$/i.test(colors[mode]) ? colors[mode] : palette[mode][0]
   useLayoutEffect(() => {
     // Older builds saved the literal default on reset. Migrate it once so the
     // same charcoal can still be chosen deliberately as a custom color later.
@@ -29,6 +31,14 @@ export function useAppearance() {
         change(storedColors())
       }
       localStorage.setItem('studio.blackDefault', '1')
+    }
+    // Earlier builds stored the charcoal preset as a hex value. Keep later custom choices literal.
+    if (!localStorage.getItem('studio.greyPreset')) {
+      if (localStorage.getItem('background-dark') === '#211f1d') {
+        localStorage.setItem('background-dark', 'grey')
+        change(storedColors())
+      }
+      localStorage.setItem('studio.greyPreset', '1')
     }
     const update = () => setDark(media.matches)
     function sync({ key }) {
@@ -46,6 +56,7 @@ export function useAppearance() {
   useLayoutEffect(() => {
     const root = document.documentElement
     root.dataset.theme = theme
+    root.toggleAttribute('data-grey', isGrey)
     if (color === palette[mode][0]) {
       delete root.dataset.custom
       root.style.removeProperty('--bg')
@@ -61,7 +72,7 @@ export function useAppearance() {
       root.dataset.custom = 'true'
       root.style.colorScheme = 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? 'light' : 'dark'
     }
-  }, [theme, mode, color])
+  }, [theme, mode, color, isGrey])
   function setTheme(value) {
     localStorage.setItem('appearance', value)
     chooseTheme(value)
@@ -72,7 +83,7 @@ export function useAppearance() {
     else localStorage.setItem(key, value)
     change(storedColors())
   }
-  return { theme, setTheme, mode, color, setColor }
+  return { theme, setTheme, mode, color, setColor, isGrey }
 }
 export function ThemeSwitch({ appearance: { theme, setTheme }, compact = false }) {
   return (
@@ -97,7 +108,7 @@ export function ThemeSwitch({ appearance: { theme, setTheme }, compact = false }
   )
 }
 export function Appearance({ appearance }) {
-  const { mode, color, setColor } = appearance
+  const { mode, color, setColor, isGrey } = appearance
   return (
     <div className="listing appearance">
       <div className="row entry">
@@ -113,11 +124,11 @@ export function Appearance({ appearance }) {
             <button
               key={c}
               style={{ background: c }}
-              title={['Default', mode === 'dark' ? 'Studio charcoal' : 'Sand', 'Iris', 'Sky', 'Mint'][i]}
-              aria-pressed={c === color}
-              onClick={() => setColor(c)}
+              title={['Default', mode === 'dark' ? 'Grey' : 'Sand', 'Iris', 'Sky', 'Mint'][i]}
+              aria-pressed={c === grey ? isGrey : c === color}
+              onClick={() => setColor(c === grey ? 'grey' : c)}
             >
-              {c === color && <Check />}
+              {(c === grey ? isGrey : c === color) && <Check />}
             </button>
           ))}
           <input
