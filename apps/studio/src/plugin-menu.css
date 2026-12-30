@@ -1,0 +1,61 @@
+.pluginButton {
+  anchor-name: --plugin-menu;
+}
+.pluginMenu {
+  position-anchor: --plugin-menu;
+  inset: auto;
+  bottom: calc(anchor(top) + 8px);
+  left: anchor(left);
+  position-try-fallbacks: flip-block;
+  width: min(330px, 92vw);
+  padding: 8px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  color: var(--fg);
+  background: color-mix(in srgb, var(--surface) 94%, var(--soft));
+  box-shadow: 0 14px 44px light-dark(#00000024, #000a);
+}
+.pluginMenu input[type='search'] {
+  width: 100%;
+  border-radius: 99px;
+}
+.pluginRows {
+  max-height: min(300px, 40vh);
+  margin-block: 6px;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+.pluginRows p {
+  padding: 8px;
+  color: var(--secondary);
+}
+.pluginMenu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 12px;
+  font-size: 13px;
+  text-align: left;
+}
+.pluginMenu button:is(:hover, :focus-visible) {
+  background: var(--selected);
+}
+.pluginRows button > span:not(.connectorIcon) {
+  flex: 1;
+  min-width: 0;
+}
+.pluginRows small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--secondary);
+}
+.pluginMenu button > svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}

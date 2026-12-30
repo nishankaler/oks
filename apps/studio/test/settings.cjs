@@ -287,7 +287,7 @@ async function run() {
   await section('appearance')
   assert.equal(await evaluate(background('.settingsView')), 'rgb(39, 34, 30)')
   assert.equal(await evaluate(background('#settings-sidebar')), 'rgb(41, 36, 31)')
-  assert.equal(await evaluate(find('[aria-label="Custom background"]') + '.value'), '#29241f')
+  assert.equal(await evaluate(find('[aria-label="Custom background"]') + '.value'), '#000000')
   await shot('Appearance')
   await click('.appearance [aria-label="Light"]')
   await wait('document.documentElement.dataset.theme==="light"')

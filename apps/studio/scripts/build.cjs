@@ -14,7 +14,10 @@ fs.writeFileSync(
 // Client code can select only a bundled filename from this index. Do not load
 // arbitrary logo URLs, contact analytics hosts or include plugin assets in HTML.
 fs.mkdirSync('build/connectors', { recursive: true })
-for (const file of new Set(Object.values(require('../assets/connector-art.json')).map((row) => row.file))) {
+for (const file of new Set([
+  ...Object.values(require('../assets/connector-art.json')).map((row) => row.file),
+  ...Object.values(require('../assets/app-art.json')),
+])) {
   if (!/^[a-z0-9-]+\.(svg|png)$/.test(file)) throw Error('Invalid connector asset name')
   fs.copyFileSync('assets/connectors/' + file, 'build/connectors/' + file)
 }

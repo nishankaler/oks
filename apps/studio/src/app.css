@@ -1,15 +1,15 @@
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#fff, #29241f);
-  --surface: light-dark(var(--bg), #29241f);
-  --composer-bg: light-dark(var(--bg), #29241f);
+  --bg: light-dark(#fff, #000);
+  --surface: light-dark(var(--bg), #0b0b0b);
+  --composer-bg: light-dark(var(--bg), #0b0b0b);
   --fg: light-dark(#222, #ededed);
   --secondary: light-dark(#676767, #b5b5b5);
   --faint: light-dark(#858585, #949494);
-  --side: light-dark(#f7f7f7, #27221e);
-  --soft: light-dark(#f5f5f5, #342e29);
-  --border: light-dark(#e6e6e6, #453e39);
-  --line: light-dark(#dcdcdc, #58504a);
+  --side: light-dark(#f7f7f7, #000);
+  --soft: light-dark(#f5f5f5, #161616);
+  --border: light-dark(#e6e6e6, #1f1f1f);
+  --line: light-dark(#dcdcdc, #2c2c2c);
   --hover: light-dark(#0000000a, #ffffff13);
   --selected: light-dark(#00000010, #ffffff21);
   --green: light-dark(#20844c, #84d0a7);

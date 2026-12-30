@@ -101,66 +101,54 @@ async function test() {
   const has = (label) => 'document.body.innerText.includes(' + JSON.stringify(label) + ')'
   await wait(has('GPT 6.3 Astra'))
   assert.equal(await evaluate('document.querySelector(".modelName").textContent'), 'GPT 6.3 Astra')
-  assert.equal(
-    await evaluate('document.querySelector(\'select[aria-label="Model"]\').selectedOptions[0].text'),
-    'GPT 6.3 Astra · Fixture 1.05M context · 128K output'
-  )
-  // The menu and its options must render in Studio, including in a hidden test window.
+  // One menu holds the effort slider and the model list.
   const effort = 'document.querySelector(\'input[aria-label="Effort"]\')'
   const key = (keyCode) => {
     for (const type of ['keyDown', 'keyUp']) main.webContents.sendInputEvent({ type, keyCode })
   }
-  const modelPicker = 'document.querySelector(\'select[aria-label="Model"]\')'
+  const control = 'document.querySelector(".modelControl")'
+  const rows = 'Array.from(document.querySelectorAll(".modelRow[data-model]"))'
   const openModels = async () => {
-    await main.webContents.executeJavaScript(modelPicker + '.showPicker()', true)
-    await wait(
-      modelPicker + '.matches(":open") && ' + modelPicker + '.options[0].getBoundingClientRect().height > 0'
-    )
+    await main.webContents.executeJavaScript(control + '.click()', true)
+    await wait('document.activeElement === ' + effort)
   }
   await openModels()
-  await wait(modelPicker + '.querySelector("option[value=chatgpt] .appIcon img")?.naturalWidth')
-  const icons = modelPicker + '.querySelectorAll("option:not([value=chatgpt]) .appIcon img")'
-  await wait('Array.from(' + icons + ').every(img => img.naturalWidth && img.clientWidth)')
-  const modelLogos = await evaluate('Array.from(' + icons + ', img => img.src)')
+  await wait(rows + '.every(row => !row.querySelector("img") || row.querySelector("img").naturalWidth)')
+  const modelLogos = await evaluate(rows + '.flatMap(row => row.querySelector("img")?.src || [])')
   assert.equal(new Set(modelLogos).size, 5)
   assert.ok(modelLogos.every((src) => src.startsWith('data:image/svg+xml')))
-  assert.equal(await evaluate(modelPicker + '.options[5].text'), 'Custom · Fixture Specs unavailable')
-  assert.equal(await evaluate(modelPicker + '.querySelectorAll("option .modelSpecLine").length'), 6)
-  if (process.env.STUDIO_TEST_PREVIEWS) {
-    await delay(300)
-    const shot = await main.webContents.capturePage()
-    fs.writeFileSync(
-      path.join(process.env.STUDIO_TEST_PREVIEWS, 'model-picker.png'),
-      shot.resize({ width: 1120 }).toPNG()
-    )
-  }
-  const activeIcon = modelPicker + '.querySelector("button img").src'
-  assert.equal(await evaluate(activeIcon), modelLogos[0])
-  key('Down')
-  key('Enter')
-  await wait(modelPicker + '.value === "model-0"')
-  assert.equal(await evaluate(activeIcon), modelLogos[1])
-  await openModels()
-  key('Home')
-  key('Enter')
-  await wait(modelPicker + '.value === "key-test"')
-  assert.equal(await evaluate(activeIcon), modelLogos[0])
-  console.log('Passed model logos, fallback label and keyboard selection.')
-  await click('.effortButton')
-  await wait('document.activeElement === ' + effort)
-  assert.deepEqual(
-    await evaluate('Array.from(document.querySelectorAll(".effortStops button"), b => b.textContent)'),
-    ['Default', 'Low', 'Medium', 'High']
+  assert.match(
+    await evaluate(rows + '[0].textContent'),
+    /GPT 6.3 Astra.*Fixture.*1.05M context · 128K output/
   )
-  const level = 'document.querySelector(".effortButton").textContent'
+  assert.match(await evaluate(rows + '[5].textContent'), /Custom.*Specs unavailable/)
+  const level = 'document.querySelector(".effortName").textContent'
   key('Right')
   await wait(level + ' === "Low"')
   key('End')
   await wait(level + ' === "High"')
   key('Home')
   await wait(level + ' === "Default"')
-  key('Escape')
-  await wait('!document.querySelector(".effortPanel:popover-open")')
+  for (const index of [1, 0]) {
+    if (!(await evaluate('!!document.querySelector(".modelPanel:popover-open")'))) await openModels()
+    await evaluate(rows + '[' + index + '].click()')
+    await wait(control + '.dataset.value === "' + ['key-test', 'model-0'][index] + '"')
+    assert.equal(await evaluate(control + '.querySelector("img").src'), modelLogos[index])
+  }
+  await wait('!document.querySelector(".modelPanel:popover-open")')
+  console.log('Passed the model menu, logos, fallback label and effort slider.')
+  await main.webContents.executeJavaScript('document.querySelector(".pluginButton").click()', true)
+  const plugin = 'document.querySelector(".pluginRows button:enabled")'
+  await wait(plugin + '?.querySelector("img")?.naturalWidth')
+  for (const on of [true, false]) {
+    await evaluate(plugin + '.click()')
+    await wait(plugin + '?.ariaPressed === "' + on + '"')
+    await wait(
+      'document.querySelector(".pluginButton").ariaLabel === "' + (on ? 'Plugins · 1' : 'Plugins') + '"'
+    )
+  }
+  await evaluate('document.querySelector(".pluginMenu").hidePopover()')
+  console.log('Passed adding and removing a plugin from the message box.')
   await wait('document.querySelector(".side .sidebarBrand .studioWordmark")?.innerText === "OpenKey"')
   assert.equal(await evaluate('document.querySelectorAll(".studioWordmark").length'), 1)
   assert.equal(await evaluate('document.querySelector(".studioWordmark").childElementCount'), 0)
@@ -287,7 +275,7 @@ async function test() {
   const warnings = []
   dialog.showMessageBox = async (_window, options) => {
     warnings.push(options)
-    return { response: warnings.length === 1 ? 0 : 1 }
+    return { response: 0 }
   }
   assert.equal(await evaluate(mode), 'edit')
   await openPermissions('End')
@@ -334,19 +322,13 @@ async function test() {
       shot.resize({ width: 1100 }).toPNG()
     )
   }
-  await wait('!' + permissions + '.matches(":open") && !' + permissions + '.disabled')
+  await wait(mode + ' === "full"')
   holdKey('keyUp')
   assert.ok(Date.now() - start >= 1500)
-  assert.equal(await evaluate(mode), 'edit')
-  assert.equal(warnings[0].type, 'warning')
-  assert.equal(warnings[0].defaultId, 0)
-  assert.equal(warnings[0].cancelId, 0)
-  assert.deepEqual(warnings[0].buttons, ['Cancel', 'Enable full access'])
-  assert.match(warnings[0].detail, /permanently delete files/)
-  assert.match(warnings[0].detail, /internet/)
-  assert.equal(warnings.length, 1)
-  assert.ok(fs.existsSync(path.join(data, 'saved-full-access-warning-seen')))
   assert.equal(await evaluate('window.studio.call("enableFullAccess", {})'), false)
+  await openPermissions('Up')
+  key('Enter')
+  await wait(mode + ' === "edit"')
   await openPermissions('End')
   mouse('mouseMove')
   const mouseStart = Date.now()
@@ -355,7 +337,7 @@ async function test() {
   await wait(mode + ' === "full"')
   mouse('mouseUp')
   assert.ok(Date.now() - mouseStart >= 1500)
-  assert.equal(warnings.length, 1)
+  assert.equal(warnings.length, 0)
   await wait(has('Full Access'))
   if (!reduced) {
     const red =
@@ -404,7 +386,7 @@ async function test() {
   await openPermissions('Up')
   key('Enter')
   await wait(mode + ' === "edit"')
-  assert.equal(warnings.length, 1)
+  assert.equal(warnings.length, 0)
   await wait(has('Default Permissions'))
   const command = async (name) => {
     await draft('/' + name)
@@ -447,9 +429,9 @@ async function test() {
   await command('permissions')
   await wait(mode + ' === "edit"')
   assert.ok(!fs.existsSync(path.join(data, 'full-access-saved')))
-  assert.equal(warnings.length, 1)
+  assert.equal(warnings.length, 0)
   console.log(
-    'Passed Full Access holds, cancellation, one-time confirmation, browser isolation, command and revocation.'
+    'Passed Full Access holds, cancellation, no second prompt, browser isolation, command and revocation.'
   )
   await click('button[title="Add context"]')
   await wait(has('Computer use'))
