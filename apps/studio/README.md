@@ -32,7 +32,7 @@ Local agents use Studio’s OpenKey account and saved chat models without a seco
 
 Agents use Studio’s bundled OpenCode runtime. Provider keys stay in Studio. A per-launch local connection forwards the selected model’s messages, attachments and tool results to OpenKey. Requests, including background work, can use your OpenKey credits.
 
-Agents keep their own chats, permissions and workspace files. Review permissions before starting work. Agents default to full access. **Ask first** and **Workspace only** depend on the provider. Studio’s chat approvals do not carry over. Switching away keeps agents running. Quitting Studio shuts down both runtimes.
+Agents keep their own chats, permissions and workspace files. Review permissions before starting work. Agents default to full access. **Ask first** and **Workspace only** depend on the provider. Studio’s chat approvals do not carry over. Switching away keeps agents running. To let agents and scheduled checks continue after you close the last window, turn on **Settings → General → Keep running in the background**. Studio stays in the menu bar while this is on. Your Mac must stay awake. Quitting Studio shuts down both runtimes.
 
 ## Workspace essentials
 
