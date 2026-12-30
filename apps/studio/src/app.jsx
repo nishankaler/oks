@@ -513,10 +513,19 @@ function App() {
   }, [marketChoice])
   const project = library.projects.find((p) => p.id === library.current)
   const folder = project?.noFolder ? null : project
-  const live = usePreview(project, id, launch, terminalPicker, notice, () => {
-    toggle(false)
-    setBeside(null)
-  })
+  const live = usePreview(
+    project,
+    id,
+    launch,
+    terminalPicker,
+    notice,
+    () => {
+      toggle(false)
+      setBeside(null)
+    },
+    prefs.lastBrowserUrl,
+    (url) => setPrefs((old) => (old.lastBrowserUrl === url ? old : { ...old, lastBrowserUrl: url }))
+  )
   const active = library.chats.find((c) => c.id === id)
   const parentChat = active?.parent && library.chats.find((c) => c.id === active.parent)
   const current = id || project?.id || 'new'
@@ -1005,7 +1014,7 @@ function App() {
     setDraft('')
     addImages([])
     // Leave selected controls visible for follow-ups, scoped to this conversation.
-    const pinned = (options.tags || []).filter(t => t.kind === 'builtin')
+    const pinned = (options.tags || []).filter((t) => t.kind === 'builtin')
     setMention(advance ? [] : pinned)
     addRefs([])
     try {
@@ -1015,7 +1024,7 @@ function App() {
         compactWhen: prefs.compactWhen,
       })
       composerChoices.current.delete(current)
-      if (advance && pinned.length) tag(prev => ({...prev, [chat.id]: pinned}))
+      if (advance && pinned.length) tag((prev) => ({ ...prev, [chat.id]: pinned }))
       // A new chat starts under the project key until the host assigns its ID.
       if (chat.id !== current && !advance) {
         for (const set of [write, attach, tag, setPictures]) {
@@ -1335,7 +1344,11 @@ function App() {
   const browserVisible = !!live.page && !panelOpen && !beside && !chatOnly
   const slim = small || live.compact
   function toggleBrowser() {
-    if (!live.page) return runCommand('preview')
+    if (!live.page) {
+      if (slim) showDock(false)
+      live.openBrowser()
+      return
+    }
     toggle(false)
     setBeside(null)
     if (slim) showDock(false)
@@ -1344,7 +1357,7 @@ function App() {
   const browserTab = (
     <button
       className="browserTab"
-      title={!live.page ? 'Website previews' : browserVisible ? 'Hide side browser' : 'Show side browser'}
+      title={!live.page ? 'Show side browser' : browserVisible ? 'Hide side browser' : 'Show side browser'}
       aria-pressed={browserVisible}
       aria-controls={live.page ? 'side-browser' : undefined}
       disabled={slim && !!session.requests.length}

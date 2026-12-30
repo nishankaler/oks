@@ -83,7 +83,42 @@ async function test() {
   main.webContents.setBackgroundThrottling(false)
   await new Promise((resolve) => site.listen(0, '127.0.0.1', resolve))
   const host = 'studio-public.test:' + site.address().port
-  await click('[title="Website previews"]')
+  const remembered = 'http://' + host + '/remembered?private=value#fragment'
+  await run(`(() => {
+    const prefs = JSON.parse(localStorage.getItem('studio.prefs') || '{}')
+    prefs.lastBrowserUrl = ${JSON.stringify(remembered)}
+    localStorage.setItem('studio.prefs', JSON.stringify(prefs))
+    window.dispatchEvent(new StorageEvent('storage', { key: 'studio.prefs' }))
+  })()`)
+  assert.equal(await run('!!' + element('.livePane')), false)
+  await click('[title="Show side browser"]')
+  await wait(fits, 'Browser button opens the remembered page')
+  const browserPage = guest().webContents
+  assert.equal(browserPage.getURL(), 'http://' + host + '/remembered')
+  assert.equal(await run('!!' + element('.modal, .previewSource')), false)
+  const browserVisits = visits
+  await click('[title="Hide side browser"]')
+  await wait(() => !guest().getVisible(), 'Hide the side browser')
+  await click('[title="Show side browser"]')
+  await wait(fits, 'Show the same side browser page again')
+  assert.equal(guest().webContents, browserPage)
+  assert.equal(browserPage.getURL(), 'http://' + host + '/remembered')
+  assert.equal(visits, browserVisits, 'Reopening the side browser must not reload its page')
+  await click('[title="Close website preview"]')
+  await wait(() => browserPage.isDestroyed() && !guest(), 'Close the remembered browser page')
+  visits = 0
+  await click('[title^="Commands"]')
+  await wait(() => run('!!' + element('.palette')), 'Open the command palette')
+  await run(`{
+    const input = document.querySelector('textarea[aria-label="Message"]')
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, '/preview')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  }`)
+  await wait(
+    () => run('document.querySelector(".palette [aria-selected=true] strong")?.innerText === "/preview"'),
+    'Keep Website previews in the command palette'
+  )
+  await click('.palette [aria-selected=true]')
   await wait(() => run('!!' + element('.previewSource input[type=url]')), 'Address box')
   await address('javascript:alert(1)')
   await wait(() => run('!!' + element('.previewSource [role=alert]')), 'Reject non-HTTP URLs')

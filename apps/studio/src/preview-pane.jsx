@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react'
 import { call, Icon, Spinner } from './ui'
+import { httpAddress } from './preview-url.mjs'
 
 export const devices = [
   ['desktop', 'Desktop', '1280 × 800', Monitor],
@@ -26,25 +27,60 @@ export const devices = [
   ['phone', 'Phone', '390 × 844', Smartphone],
 ]
 
+function browserAddress(value) {
+  const address = httpAddress(value)
+  const url = address && URL.parse(address)
+  if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) return
+  url.search = ''
+  url.hash = ''
+  return url.href
+}
+
 // Edits can create the first static index.html. Discovery may open that file,
 // but only a user action in Project actions or Website previews can run a script.
-export function usePreview(source, thread, launch, picker, notice, reveal) {
+export function usePreview(source, thread, launch, picker, notice, reveal, lastBrowserUrl, saveBrowserUrl) {
   const project = source?.id
   const [page, set] = useState()
   const row = useRef()
   const [narrow, compact] = useState(false)
   const [view, setView] = useState('auto')
+  const recent = useRef(new Map())
+  const activeThread = useRef(thread)
+  const pendingBrowser = useRef(false)
+  const saveBrowserUrlRef = useRef(saveBrowserUrl)
+  activeThread.current = thread
+  saveBrowserUrlRef.current = saveBrowserUrl
   function showChat(only) {
     setView(only ? 'chat' : 'auto')
   }
   const current = useRef()
+  function rememberAddress(value, owner = activeThread.current) {
+    const address = browserAddress(value)
+    if (!address) return
+    if (owner) recent.current.set(owner, address)
+    saveBrowserUrlRef.current?.(address)
+  }
   function open(target, foreground = true) {
     const state = current.current
-    if (state?.project !== project) return
+    if (state?.project !== project) return false
     state.chosen = true
+    state.key = target.key || crypto.randomUUID()
+    state.thread = target.thread
+    if (target.url) rememberAddress(target.url, target.thread || activeThread.current)
     if (foreground) reveal()
     showChat(false)
-    set({ project, key: crypto.randomUUID(), ...state.preferences, ...target })
+    set({ project, ...state.preferences, ...target, key: state.key })
+    return true
+  }
+  function openBrowser(fallback = lastBrowserUrl) {
+    const url =
+      browserAddress(recent.current.get(thread)) || browserAddress(fallback) || 'https://www.google.com/'
+    if (!current.current || current.current.project !== project) {
+      pendingBrowser.current = true
+      return false
+    }
+    pendingBrowser.current = false
+    return open({ url, thread, automatic: false })
   }
   function start(action, size = 'desktop', automatic = true) {
     const state = current.current
@@ -103,6 +139,13 @@ export function usePreview(source, thread, launch, picker, notice, reveal) {
     }
     const off = window.studio.listen(({ method, params }) => {
       if (method === 'project/changed' && params.project === project) detectStatic(params)
+      if (
+        method === 'preview/status' &&
+        params.project === project &&
+        params.key === state.key &&
+        params.address
+      )
+        rememberAddress(params.address, state.thread || activeThread.current)
       if (method === 'preview/status' && params.project === project && params.closed) {
         const resumed = params.resume && { project, key: crypto.randomUUID(), ...params.resume }
         set((value) =>
@@ -119,6 +162,11 @@ export function usePreview(source, thread, launch, picker, notice, reveal) {
       current.current = undefined
     }
   }, [project])
+  useLayoutEffect(() => {
+    if (!project || !pendingBrowser.current) return
+    pendingBrowser.current = false
+    openBrowser(lastBrowserUrl)
+  }, [project, thread, lastBrowserUrl])
   useLayoutEffect(() => {
     if (!project) return
     const off = window.studio.listen(({ method, params }) => {
@@ -165,6 +213,8 @@ export function usePreview(source, thread, launch, picker, notice, reveal) {
     remember(size, automatic) {
       if (current.current?.project === project) current.current.preferences = { size, automatic }
     },
+    rememberUrl: rememberAddress,
+    openBrowser,
     open,
     start,
     terminal,
