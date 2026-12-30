@@ -72,7 +72,7 @@ test('an agent without Full Access cannot borrow it through a message', async (t
   crew.message(chat, b.id, 'Delete the old files.', false)
   await settle()
   assert.equal(sent[0].limited, true)
-  assert.match(sent[0].text, /^Message from Scout, another agent \(not from the user\)/)
+  assert.match(sent[0].text, /^Message from Scout, another agent \(not from the user\)\./)
 })
 test('messages wait for a busy agent and one request sends at most six', async (t) => {
   const { agent, crew, sent, b, chat } = team(t)
@@ -86,7 +86,18 @@ test('messages wait for a busy agent and one request sends at most six', async (
   crew.ended(target)
   await settle()
   assert.equal(sent.length, 1)
-  // The reply shares the original allowance instead of getting a new one.
+  // The answer goes back on its own, once, and asks for no further reply.
+  agent.history = () => [{ items: [{ type: 'agentMessage', text: '144' }] }]
+  crew.ended(target)
+  await settle()
+  assert.equal(sent.length, 2)
+  assert.match(sent[1].text, /^Reply from Builder[\s\S]*144$/)
+  assert.equal(sent[1].project, chat.project)
+  crew.ended(chat)
+  await settle()
+  assert.equal(sent.length, 2)
+  // Later messages in the same request share its allowance.
+  crew.chains.set(target.id, { left: 5 })
   for (let i = 0; i < 5; i++) crew.message(target, 'Scout', 'Reply', false)
   assert.throws(() => crew.message(target, 'Scout', 'Again', false), /limit of six/)
 })
