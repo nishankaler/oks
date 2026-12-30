@@ -61,18 +61,27 @@ export function LocalAgentRows({ usage, firstTime }) {
           <div key={row.id} className="row entry">
             {row.id === 'devin' ? <SquareTerminal /> : <ModelIcon model="claude" />}
             <div className="grow">
-              <strong>{row.name}{row.plan ? ' · ' + row.plan : ''}</strong>
+              <strong>
+                {row.name}
+                {row.plan ? ' · ' + row.plan : ''}
+              </strong>
               <small>
-                {row.connected
-                  ? 'Connected through the CLI'
-                  : row.connected === false
-                    ? <>Sign in with <code>{row.id} auth login</code> in Terminal.</>
-                    : 'Couldn’t verify the CLI sign-in.'}
+                {row.connected ? (
+                  'Connected through the CLI'
+                ) : row.connected === false ? (
+                  <>
+                    Sign in with <code>{row.id} auth login</code> in Terminal.
+                  </>
+                ) : (
+                  'Couldn’t verify the CLI sign-in.'
+                )}
               </small>
               {usage && (
                 <small>
                   {turns ? turns.toLocaleString() + (turns === 1 ? ' turn · ' : ' turns · ') : ''}
-                  {tokens ? tokens.toLocaleString() + ' tokens reported in Studio' : 'No tokens reported in Studio for this range'}
+                  {tokens
+                    ? tokens.toLocaleString() + ' tokens reported in Studio'
+                    : 'No tokens reported in Studio for this range'}
                 </small>
               )}
             </div>

@@ -1,8 +1,7 @@
 // Saved shape and expression IDs stay stable when an agent moves between views.
 type Portrait = { shape: string; expression: string; color: string; flat?: boolean }
 
-// Each outline includes the crown, ears or aerials. The visor sits at the same
-// height so that the face stays legible in an 18px sidebar row.
+// The sidebar uses just the silhouette and eyes of each full portrait.
 const shells: Record<string, string> = {
   cercle: 'M22 12V8a4 4 0 1 1 4 0v4Q43 13 43 28T24 45 5 28Q5 13 22 12Z',
   squircle: 'M6 24 5 9Q5 4 10 7L18 12H30L38 7Q43 4 43 9L42 24Q46 45 24 45T6 24Z',
@@ -38,10 +37,16 @@ const faces: Record<string, string> = {
   somnolent: 'M15 27q3 2 6 0m6 0q3 2 6 0',
 }
 
+export function agentPaths(portrait: Portrait) {
+  return {
+    shell: Object.hasOwn(shells, portrait.shape) ? shells[portrait.shape] : shells.cercle,
+    eyes: Object.hasOwn(faces, portrait.expression) ? faces[portrait.expression] : faces.attentif,
+  }
+}
+
 export function agentArt(portrait: Portrait) {
   const color = /^#[0-9a-f]{6}$/i.test(portrait.color) ? portrait.color : '#5185ef'
-  const shell = Object.hasOwn(shells, portrait.shape) ? shells[portrait.shape] : shells.cercle
-  const eyes = Object.hasOwn(faces, portrait.expression) ? faces[portrait.expression] : faces.attentif
+  const paths = agentPaths(portrait)
   const flat = portrait.flat
   return `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" aria-hidden="true">
     <defs>
@@ -52,11 +57,11 @@ export function agentArt(portrait: Portrait) {
         <stop offset="1" stop-color="#241447" stop-opacity=".36"/>
       </linearGradient>
     </defs>
-    <path d="${shell}" fill="${color}"/>
-    ${flat ? '' : `<path d="${shell}" fill="url(#case)" stroke="white" stroke-width=".85" stroke-opacity=".35"/>`}
+    <path d="${paths.shell}" fill="${color}"/>
+    ${flat ? '' : `<path d="${paths.shell}" fill="url(#case)" stroke="white" stroke-width=".85" stroke-opacity=".35"/>`}
     <rect x="9" y="18" width="30" height="17" rx="${flat ? 5 : 8.5}" fill="#121324" stroke="#fff" stroke-opacity=".34"/>
     ${flat ? '' : '<path d="M11 26Q12 19 19 19H30Q35 19 37 23Q22 21 11 26" fill="#fff" opacity=".15"/>'}
-    <path d="${eyes}" stroke="#fff" stroke-width="${portrait.expression === 'surpris' ? 2.2 : 3}" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <path d="${paths.eyes}" stroke="#fff" stroke-width="${portrait.expression === 'surpris' ? 2.2 : 3}" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
   </svg>`
 }
 

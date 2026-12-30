@@ -79,6 +79,9 @@ function configuration(origin, token, tools) {
     // does not need a second model catalog or native provider discovery.
     // Keep the SDK loader, built-in tools and guarded policy plugins.
     plugins: [
+      // Studio forks only disposable draft snapshots. A fork notice would
+      // change the model input compared to the live session at Send.
+      '-opencode.fork-notice',
       '-opencode.models.dev',
       '-opencode.provider.*',
       'opencode.provider.dynamic',

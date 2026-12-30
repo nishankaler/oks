@@ -1,11 +1,25 @@
 import { useEffect, useState } from 'react'
 import { Bot, ChevronLeft, ChevronRight, Ellipsis, Hash, PanelRight, Plus, Puzzle, Search } from 'lucide-react'
 import { ThemeSwitch } from './appearance'
-import { agentIcon } from './agent-art'
+import { agentIcon, agentPaths } from './agent-art'
 import { call, Icon } from './ui'
 
-export function AgentPortrait({ portrait }) {
-  return <img className="agentPortrait" alt="" src={agentIcon(portrait)} draggable={false} />
+function SidebarFace({ item }) {
+  if (!item.portrait) return <span className="agentInitial">{Array.from(item.name)[0]}</span>
+  const paths = agentPaths(item.portrait)
+  return (
+    <svg
+      className="agentOutline"
+      viewBox="-1 -1 50 50"
+      fill="none"
+      stroke="currentColor"
+      strokeLinejoin="round"
+      strokeLinecap="round"
+    >
+      <path d={paths.shell} />
+      <path d={paths.eyes} strokeWidth="4.3" />
+    </svg>
+  )
 }
 
 function menu(event, kind, id) {
@@ -107,13 +121,9 @@ function AgentList({ nav, active, go }) {
                       aria-current={selected ? 'page' : undefined}
                       onClick={() => go(kind, item.id)}
                     >
-                      {agent ? (
-                        item.portrait ? (
-                          <AgentPortrait portrait={item.portrait} />
-                        ) : (
-                          <span className="agentInitial" aria-hidden="true">{Array.from(item.name)[0]}</span>
-                        )
-                      ) : <Hash />}
+                      <span className="agentSymbol" aria-hidden="true">
+                        {agent ? <SidebarFace item={item} /> : <Hash />}
+                      </span>
                       <span className="grow">{item.name}</span>
                       {(waiting || working || item.unread) && (
                         <span
@@ -158,7 +168,9 @@ export function AgentBar({ workspace, go, back, sidebar, small, appearance, conn
       >
         <ChevronLeft />
       </Icon>
-      {current?.portrait && <AgentPortrait portrait={current.portrait} />}
+      {current?.portrait && (
+        <img className="agentPortrait" alt="" src={agentIcon(current.portrait)} draggable={false} />
+      )}
       {panel ? (
         <button className="agentTitle" title="Conversation settings" onClick={() => go('details')}>
           <b>{current.name}</b>

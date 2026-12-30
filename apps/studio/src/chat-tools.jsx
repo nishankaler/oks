@@ -301,8 +301,7 @@ export function TemplateDialog({ row, project, insert, close }) {
         onSubmit={async (e) => {
           e.preventDefault()
           try {
-            const useAgent = e.target.elements.useAgent?.checked
-            insert(await call('template', project, row.id, e.target.elements.args.value), useAgent)
+            insert(await call('template', project, row.id, e.target.elements.args.value))
             close()
           } catch (e) {
             setError(e.message)
@@ -313,12 +312,6 @@ export function TemplateDialog({ row, project, insert, close }) {
           Arguments
           <input autoFocus name="args" placeholder="Optional · quote multiword arguments" />
         </label>
-        {row.agent && (
-          <label className="row agentOption">
-            <input type="checkbox" name="useAgent" />
-            Use the {row.agent} agent for this prompt
-          </label>
-        )}
         <p>Check the expanded prompt in the composer before sending it.</p>
         {error && <p className="error">{error}</p>}
         <div className="row footer">

@@ -388,18 +388,6 @@ export function OrganizeDialog({ org, library, sessions, models }) {
             ))}
           </select>
         </label>
-        <label>
-          Agent
-          <select
-            value={prefs.agent || 'build'}
-            onChange={(e) => update({ ...prefs, agent: e.target.value })}
-          >
-            <option value="build">Build</option>
-            <option value="plan">Plan</option>
-            <option value="explore">Explore</option>
-            <option value="review">Review</option>
-          </select>
-        </label>
         <div className="row footer">
           <button
             className="button primary"

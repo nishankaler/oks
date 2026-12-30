@@ -331,7 +331,12 @@ export function Keys({ account, keys: models, updateKeys, addKey, notice, browse
         <OpenKeyAction account={account} onClick={addKey} />
       </div>
       {account.connected && <Profile account={account} syncing={syncing} notice={notice} />}
-      <AccountConnections openKey={account.connected} keys={models} updateKeys={updateKeys} onChoose={useAccountModel} />
+      <AccountConnections
+        openKey={account.connected}
+        keys={models}
+        updateKeys={updateKeys}
+        onChoose={useAccountModel}
+      />
       <div className="row settingsHeading accountHeading">
         <h3 className="grow">OpenKey models</h3>
         <button className="button" onClick={browse}>

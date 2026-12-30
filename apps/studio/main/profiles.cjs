@@ -4,7 +4,8 @@ const { files, preview } = require('./library.cjs')
 const { redact } = require('./stream.cjs')
 
 // These IDs are also used by saved chats, schedules and the command-line bridge.
-const builtin = require('./shared/studio-agents.json')
+const { builtin } = require('./shared/studio-agents.cjs')
+
 async function profiles(dir, root) {
   const result = root
     ? [...builtin]

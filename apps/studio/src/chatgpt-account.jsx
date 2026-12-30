@@ -161,7 +161,10 @@ export function ChatGPTPanel({ usageOnly = false, detectedOnly = false, onChoose
         <div className="grow">
           <strong>ChatGPT{plan ? ' · ' + plan : ''}</strong>
           {connected && !usageOnly && (
-            <small>{[local && 'Connected through Codex', email, workspace].filter(Boolean).join(' · ') || 'Connected'}</small>
+            <small>
+              {[local && 'Connected through Codex', email, workspace].filter(Boolean).join(' · ') ||
+                'Connected'}
+            </small>
           )}
           {usageOnly && connected && <small>Account usage across Codex</small>}
           {!connected && !busy && <small>Use your ChatGPT plan’s Codex allowance.</small>}

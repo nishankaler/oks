@@ -2,7 +2,7 @@ const { createHash } = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
 const { setTimeout: delay } = require('node:timers/promises')
-const { ChatGPTServer, findCodex, loginFailure } = require('./chatgpt-rpc.cjs')
+const { ChatGPTServer, findCodex, loginFailure, supportsIsolation } = require('./chatgpt-rpc.cjs')
 const { completeChatGPT } = require('./chatgpt-turn.cjs')
 const { declaredSpecs } = require('./shared/model-specs.cjs')
 const { redact } = require('./stream.cjs')
@@ -431,9 +431,7 @@ class ChatGPTAccount {
         this.enabled = true
       }
       this.account = account
-      // Older servers ignore unknown thread options. They can still report
-      // account usage, but must never run with the CLI's inherited tools.
-      if (this.local && (!rpc.version || (legacy && Number(legacy[1]) < 180))) {
+      if (this.local && !supportsIsolation(rpc.version)) {
         this.rows = []
         this.emit('refreshing', '', true)
         await this.usage(rpc, signal)
@@ -524,9 +522,12 @@ class ChatGPTAccount {
       this.clear()
       this.emit('idle', '', true)
     } catch (error) {
-      this.emit('error', this.local
-        ? 'Studio couldn’t save the disconnect preference. Try again.'
-        : 'Unable to sign out. Check the Codex CLI and Keychain access.')
+      this.emit(
+        'error',
+        this.local
+          ? 'Studio couldn’t save the disconnect preference. Try again.'
+          : 'Unable to sign out. Check the Codex CLI and Keychain access.'
+      )
       throw Error(this.message)
     } finally {
       if (this.busy === controller) this.busy = null

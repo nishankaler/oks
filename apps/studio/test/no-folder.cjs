@@ -188,7 +188,7 @@ async function test() {
     fileRequest({ project: () => group }, assert.fail, ['read', group.id, 'sample.txt']),
     /Open a project folder/
   )
-  await wait(el('.agentChoice') + '?.innerText.trim()==="Pico"')
+  assert.equal(await run(el('.agentChoice') + ' != null'), false)
   assert.equal(await run(el('[title="Project settings · No folder"]') + ' != null'), false)
   await screenshot('no-folder')
   await command('guide')
@@ -268,7 +268,7 @@ async function test() {
   await click('.marketRow[data-instruction="review"] .instructionDetail')
   await click('.modal .footer .button.primary')
   await wait(el('.chips') + '?.textContent.includes("Code review")')
-  await wait(el('.agentChoice') + '?.textContent.trim()==="Atlas"')
+  await wait(has('Plan only'))
   assert.equal(await run(message + '.value'), 'Tell me more ')
   assert.equal(await run(el('select[aria-label="Model"]') + '.value'), 'alternate')
   assert.equal(await run(el('select[aria-label="File permissions"]') + '.value'), 'read')
@@ -286,6 +286,7 @@ async function test() {
   assert.equal(sent.model, 'alternate')
   assert.equal(sent.mode, 'read')
   assert.equal(sent.profile, 'plan')
+  assert.doesNotMatch(JSON.stringify(prompts.at(-1)), /You are (Pico|Atlas|Scout|Iris|Quill)\b/)
   assert.match(JSON.stringify(prompts.at(-1)), /Selected plugin Code review/)
   await assert.rejects(studio('command', 'cd', chat.id, group.id, null), /queued messages/)
   await click('[title="Edit queued message"]')

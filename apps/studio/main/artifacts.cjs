@@ -53,7 +53,7 @@ async function manageArtifact(op, { item, items, root, signal, approve, remove }
       : JSON.stringify(bundle.files.map((f) => ({ name: f.name, length: f.text.length })))
   }
   if (action === 'delete') {
-    if (!remove) throw Error('Delete artifacts in Build or from /artifacts.')
+    if (!remove) throw Error('Use default permissions or /artifacts to delete artifacts.')
     await remove(previous)
     return 'Removed the saved artifact.'
   }

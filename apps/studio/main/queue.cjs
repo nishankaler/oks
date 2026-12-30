@@ -29,11 +29,12 @@ class Queue {
     }
     this.agent.disableFullAccess(id)
   }
-  async send(options) {
+  async send(options, candidate) {
     const { id, project } = options
     const chat = id ? this.agent.library.chat(id) : null
     if (chat && chat.project !== project) throw Error('Choose a chat in this project.')
     if (chat && (this.agent.active.has(id) || this.rows.has(id))) {
+      candidate?.cancel()
       const row = this.rows.get(id) || { items: [], paused: false }
       if (row.items.length >= 10) throw Error('Up to ten messages can wait in a chat.')
       if (!options.text?.trim() || options.text.length > 100000) throw Error('Check your message.')
@@ -42,7 +43,7 @@ class Queue {
       this.notify(id)
       return chat
     }
-    return this.agent.send(options)
+    return this.agent.send(options, undefined, candidate)
   }
   completed({ threadId, turn }) {
     if (!this.rows.has(threadId)) return

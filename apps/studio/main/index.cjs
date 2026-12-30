@@ -62,6 +62,9 @@ async function refreshChatGPTApps() {
   return appDirectoryRequest
 }
 const { Agent } = require('./agent.cjs')
+const { Preemptive } = require('./preemptive.cjs')
+const preemptive = new Preemptive()
+const prompterInstalled = fs.existsSync(path.join(__dirname, '../build/prompter.js'))
 const { Toolkit } = require('./toolkit.cjs')
 const { Connections, providers } = require('./connections.cjs')
 const { links } = require('./shared/apps.cjs')
@@ -109,6 +112,7 @@ const broadcast = (message) => {
 openBot.on('agents', (nav) => broadcast({ method: 'openbot/agents', params: nav }))
 function setScreenLocked(locked) {
   screenLocked = locked
+  if (locked) for (const win of windows) preemptive.cancel(win)
   for (const win of windows)
     if (!win.isDestroyed()) win.webContents.send('studio:screen-locked', locked)
 }
@@ -365,6 +369,7 @@ function projectContext(id) {
   return { project, root: project.root, dir: app.getPath('userData') }
 }
 const handlers = {
+  prompterInstalled: () => prompterInstalled,
   async projectReplace(id, action, value) {
     const result = await require('./project-replace.cjs').projectReplace(
       { ...projectContext(id), ask },
@@ -402,7 +407,8 @@ const handlers = {
   installedAgents: () => require('./cli-provider.cjs').installed(),
   localAgents(refresh) {
     if (process.env.STUDIO_DATA_DIR) return []
-    if (refresh) chatgpt.discover()
+    if (refresh && chatgpt.local) chatgpt.scheduleUsage()
+    if (refresh && !chatgpt.local) chatgpt.discover()
     return require('./cli-provider.cjs').localAgents()
   },
   devinModels: () => (process.env.STUDIO_DATA_DIR ? [] : require('./cli-provider.cjs').devinModels()),
@@ -645,7 +651,7 @@ const handlers = {
               model.name +
               ' · ' +
               (m.base || 'OpenKey') +
-              '\nThis browser can run up to ten new Explore chats, read this project and incur model charges. It cannot approve actions or run shell commands.',
+              '\nThis browser can run up to ten new read-only chats with Scout, read this project and incur model charges. It cannot approve actions or run shell commands.',
             'Allow Questions'
           ))
         )
@@ -1395,10 +1401,10 @@ const handlers = {
           detail:
             'This can damage your Mac or permanently delete files.\n\n' +
             (library.project(scope.project).noFolder
-              ? 'The agent can control Mac apps, type, click, send screenshots to this model, browse and use selected connections without asking again. Direct shell and project tools remain unavailable. Mac apps can still change files.\n\n'
-              : 'The agent can run commands, change files anywhere your account can access, control the mouse and keyboard, send screenshots to the selected model, use selected connections and access the internet without asking again.\n\n') +
+              ? 'Studio can control Mac apps, type, click, send screenshots to this model, browse and use selected connections without asking again. Direct shell and project tools remain unavailable. Mac apps can still change files.\n\n'
+              : 'Studio can run commands, change files anywhere your account can access, control the mouse and keyboard, send screenshots to the selected model, use selected connections and access the internet without asking again.\n\n') +
             'A malicious file or website could trick it into sharing private data with the model or other sites. Only proceed if you trust the task and its sources.\n\n' +
-            'Access ends when you turn it off, switch models or agents, or quit Studio.\n\n' +
+            'Access ends when you turn it off, switch models, enter plan mode or quit Studio.\n\n' +
             'This warning appears once. Future holds enable Full Access immediately.\n\n' +
             profile.name +
             ' · ' +
@@ -1423,7 +1429,8 @@ const handlers = {
       { library, models, queue, ask, dir: app.getPath('userData') },
       options
     ),
-  async send(options) {
+  async send(options, source) {
+    const candidate = preemptive.submit(source, options)
     // Validate plugin attachments before the renderer clears a draft or enqueues it.
     if (options.tags?.some((t) => t.kind === 'plugin')) {
       const tags =
@@ -1442,7 +1449,10 @@ const handlers = {
       else if (!accountSync.needsSignIn && !accountSync.busy && !agent.active.size && !agent.consults.size)
         await accountSync.sync().catch(() => {})
     }
-    return queue.send(options)
+    return queue.send(options, candidate).catch((error) => {
+      candidate?.cancel()
+      throw error
+    })
   },
   history: (id) => agent.history(id),
   stop: (id) => agent.stop(id),
@@ -1620,11 +1630,16 @@ function createWindow(view = { key: '', current: library.data.current }) {
     syncFullscreen()
     if (screenLocked) win.webContents.send('studio:screen-locked', true)
   })
-  win.webContents.on('render-process-gone', () => panes.forget(win))
+  win.webContents.on('render-process-gone', () => {
+    preemptive.cancel(win)
+    panes.forget(win)
+  })
   win.webContents.on('did-start-navigation', (event) => {
     if (event.isMainFrame && !event.isSameDocument) panes.forget(win)
   })
+  win.on('blur', () => preemptive.cancel(win))
   win.on('closed', () => {
+    preemptive.cancel(win)
     panes.forget(win)
     windows.delete(win)
     closed.push(view)
@@ -2054,10 +2069,27 @@ else {
         if (
           (!isPrefs && (!source || event.senderFrame !== source.webContents.mainFrame)) ||
           (!Object.hasOwn(handlers, key) &&
-            !['openBot', 'previewPane', 'editorAssist', 'projectDebug', 'languageTools'].includes(key))
+            !['openBot', 'previewPane', 'editorAssist', 'projectDebug', 'languageTools', 'preemptive'].includes(key))
         )
           return { error: 'Unknown operation' }
         try {
+          if (key === 'preemptive') {
+            const [action, options] = args
+            if (
+              action === 'start' &&
+              source.preemptive &&
+              !screenLocked &&
+              source.isFocused() &&
+              source.view.current === options.project &&
+              !queue.rows.has(options.id)
+            ) {
+              return { value: await preemptive.start(source, agent, options) }
+            }
+            preemptive.cancel(source)
+            if (action === 'configure')
+              source.preemptive = prompterInstalled && ['balanced', 'aggressive'].includes(options)
+            return { value: action === 'configure' && source.preemptive }
+          }
           if (key === 'openBot') {
             if (args[0] === 'list') return { value: await openBot.list(models) }
             if (args[0] === 'theme') return { value: await openBot.theme(source, args[1]) }
@@ -2136,7 +2168,9 @@ else {
           const value =
             key === 'enableFullAccess'
               ? await handlers.enableFullAccess(args[0], source)
-              : await handlers[key](...args)
+              : key === 'send'
+                ? await handlers.send(args[0], source)
+                : await handlers[key](...args)
           for (const id of guests.rooms.keys())
             if (!library.data.chats.some((c) => c.id === id && !c.archived)) guests.stop(id)
           if (key === 'terminal' && value) {

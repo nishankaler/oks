@@ -35,7 +35,7 @@
   transform: rotate(90deg);
 }
 .agentSection + .sideTitle {
-  margin-top: 6px;
+  margin-top: 9px;
 }
 .agentList > small {
   padding: 7px 20px;
@@ -45,25 +45,72 @@
   margin-inline: 10px;
 }
 .agentList .sideTitle {
-  margin-top: 14px;
+  margin-top: 9px;
+  padding-bottom: 1px;
 }
 
+.agentList .folder {
+  position: relative;
+  height: 30px;
+  font-size: 13px;
+}
 .agentRow {
   text-align: left;
   gap: 9px;
   min-width: 0;
+  padding-right: 24px;
 }
-
-.agentRow > .grow {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.agentDot {
-  width: 7px;
-  height: 7px;
+/* Use the same leading column as the project folder toggle. */
+.agentSymbol {
+  display: grid;
+  place-items: center;
+  width: 18px;
   flex: none;
+  color: var(--secondary);
+}
+.agentSymbol svg {
+  width: 16px;
+  height: 16px;
+}
+.agentSymbol .agentOutline {
+  stroke-width: 3.4;
+}
+.agentRow:is(:hover, :focus-visible, [aria-current]) .agentSymbol {
+  color: var(--fg);
+}
+.agentInitial {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 5px;
+  border: 1px solid currentColor;
+  font-size: 9px;
+  font-weight: 500;
+  line-height: 1;
+  text-transform: uppercase;
+  overflow: hidden;
+}
+.agentPortrait {
+  display: block;
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+/* Reserve the same space for status and actions so the label never jumps. */
+.agentList .folder .icon {
+  position: absolute;
+  right: 6px;
+}
+.agentList .folder:is(:hover, :has(:focus-visible)) .agentDot {
+  opacity: 0;
+}
+.agentDot {
+  position: absolute;
+  right: 14.5px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: var(--studio-accent);
 }

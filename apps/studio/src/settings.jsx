@@ -74,7 +74,8 @@ const groups = [
           'Unlock model',
           'Get more models',
         ],
-        keywords: 'ChatGPT Codex Claude Anthropic Devin CLI balance plan billing top up purchases marketplace',
+        keywords:
+          'ChatGPT Codex Claude Anthropic Devin CLI balance plan billing top up purchases marketplace',
       },
       {
         id: 'providers',
@@ -151,6 +152,7 @@ const groups = [
         title: 'Chat & voice',
         description: 'Customize chat activity, spoken replies and dictation.',
         topics: [
+          'Preemptive generation',
           'Tool activity',
           'Progress updates',
           'Group inspections',
@@ -159,7 +161,7 @@ const groups = [
           'Dictation',
         ],
         keywords:
-          'steps verbosity compact detailed reasoning read aloud speed speech microphone transcription',
+          'experimental drafts steps verbosity compact detailed reasoning read aloud speed speech microphone transcription',
       },
       {
         id: 'shortcuts',
@@ -206,7 +208,7 @@ const groups = [
         title: 'Projects',
         description: 'Manage local folders and defaults for new chats.',
         topics: ['Project repositories', 'Sidebar views', 'Local projects', 'Git worktrees', 'Automations'],
-        keywords: 'filter model agent effort pin remove folders',
+        keywords: 'filter model effort pin remove folders',
       },
       {
         id: 'instructions',
@@ -520,6 +522,7 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
   const { grouped, group, level, verbosity, updates, showUpdates, summaries, showSummaries, concise } =
     useChatDisplay()
   const [media, setMedia] = useStored('mediaModels', {})
+  const prompter = useLoad(() => call('prompterInstalled'))
   const providers = keys.filter((key) => key.base && ['chat', 'responses'].includes(key.protocol || 'chat'))
   return (
     <>
@@ -557,6 +560,33 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
         checked={summaries}
         change={showSummaries}
       />
+      {prompter.data && (
+        <>
+          <h3>Experimental</h3>
+          <label className="row entry">
+            <span className="grow">
+              <strong>Preemptive generation</strong>
+              <small>
+                Send likely complete drafts and chat context to the selected model before you press Send.
+                Edits cancel the request, but it can still use credits or quota. Tools wait for Send.
+              </small>
+              <small>
+                Balanced checks again when you pause. Aggressive starts sooner and may cost more.
+                A lightning bolt on Send means the model started early.
+              </small>
+            </span>
+            <select
+              aria-label="Preemptive generation"
+              value={prefs.preemptive || 'off'}
+              onChange={(e) => setPrefs({ ...prefs, preemptive: e.target.value })}
+            >
+              <option value="off">Off</option>
+              <option value="balanced">Balanced</option>
+              <option value="aggressive">Aggressive</option>
+            </select>
+          </label>
+        </>
+      )}
       <h3>Read aloud</h3>
       <label className="row entry">
         <span className="grow">
@@ -788,7 +818,7 @@ function SettingsContent({
             <div className="grow">
               <strong>Start a control session</strong>
               <small>
-                Type /computer in chat for Mac controls and browsing. Use Build with Default Permissions and
+                Type /computer in chat for Mac controls and browsing. Use Default Permissions outside plan mode and
                 review each action before approving it.
               </small>
             </div>
@@ -802,7 +832,12 @@ function SettingsContent({
     case 'connections':
       return (
         <>
-          <AccountConnections openKey={account.connected} keys={keys} updateKeys={updateKeys} onChoose={useAccountModel} />
+          <AccountConnections
+            openKey={account.connected}
+            keys={keys}
+            updateKeys={updateKeys}
+            onChoose={useAccountModel}
+          />
           <h3>Apps and tools</h3>
           <Action
             title="Plugins and connected apps"
@@ -873,7 +908,7 @@ function SettingsContent({
           <Personalization {...options} />
           <h3>Personal folders</h3>
           {[
-            ['agents', 'Agents', 'Edit personal agents or create one with /agent.'],
+            ['agents', 'Agents', 'Open your personal agent instruction files.'],
             [
               'skills',
               'Skills',

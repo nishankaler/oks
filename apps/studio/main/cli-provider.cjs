@@ -59,7 +59,10 @@ async function localAgents() {
         // Claude returns 1 with a valid JSON status when signed out.
         const response = await result.catch((error) => error)
         const account = JSON.parse(response.stdout)
-        if (typeof account.loggedIn !== 'boolean' || (response.code && (response.code !== 1 || account.loggedIn)))
+        if (
+          typeof account.loggedIn !== 'boolean' ||
+          (response.code && (response.code !== 1 || account.loggedIn))
+        )
           return unknown
         return { id, name, connected: account.loggedIn }
       } catch {

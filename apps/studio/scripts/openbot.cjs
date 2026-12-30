@@ -66,7 +66,7 @@ function buildOpenBot(verify = false) {
       ':(exclude)packages/ui/src/features/agents/AgentAvatar.tsx',
       ':(exclude)packages/ui/src/bloub-avatar.tsx'
     )
-    // Share the exact same artwork and starter instructions as Studio's chat picker.
+    // Keep the sidebar, organizer and agent editor on the same artwork and starter roles.
     fs.copyFileSync(art, path.join(source, 'packages/ui/src/studio-art.ts'))
     fs.copyFileSync(agents, path.join(source, 'src/renderer/src/studio-agents.json'))
 

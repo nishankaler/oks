@@ -250,6 +250,8 @@ test('steering before an action skips the stale edit and continues the same turn
   await agent.send({ id: chat.id, project, model: 'key', mode: 'edit', text: 'Start working' })
   const turn = await finish(agent, chat.id)
   assert.equal(sent.length, 2)
+  for (const request of sent)
+    assert.ok(!request.tools.some((tool) => /^studio_(delegate|orchestrate|research)$/.test(tool.function.name)))
   assert.equal(turn.tokens, 14)
   assert.equal(turn.context.used, 7)
   assert.equal(turn.context.model, 'key')
@@ -260,7 +262,7 @@ test('steering before an action skips the stale edit and continues the same turn
   assert.ok(!events.some((e) => e.method === 'approval'))
   await assert.rejects(() => agent.steer(chat.id, 'late'), /follow-up/)
 })
-test('research chats require approval, obey read-only access and report back to the parent', async (t) => {
+test('explicit agents can request approved read-only research and report back to the parent', async (t) => {
   const { agent, events, chat, project, root } = fixture(t, (a, e) => a.respond(e.id, true))
   const replies = [
     { studio: 'delegate', agent: 'explore', prompt: 'Inspect this folder' },
@@ -273,13 +275,15 @@ test('research chats require approval, obey read-only access and report back to 
     bodies.push(opts.body)
     return chatCompletion(replies.shift())
   })
-  await agent.send({ id: chat.id, project, mode: 'edit', model: 'key', text: 'Research' })
+  await agent.send({ id: chat.id, project, profile: 'build', mode: 'edit', model: 'key', text: 'Research' })
   const done = await finish(agent, chat.id)
   assert.equal(done.status, 'completed')
   const child = agent.library.chat(done.items.find((i) => i.child).child)
   assert.equal(child.parent, chat.id)
   assert.equal(child.mode, 'read')
   assert.equal(agent.history(child.id)[0].status, 'completed')
+  assert.match(bodies[0], /You are Pico/)
+  assert.match(bodies[1], /You are Scout/)
   assert.match(bodies[3], /Found the module/)
   assert.equal(events.filter((e) => e.method === 'approval').length, 1)
   assert.equal(fs.existsSync(path.join(root, 'bad')), false)

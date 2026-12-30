@@ -1,11 +1,10 @@
 import { SpecLine, ModelInfo, modelSummary } from './model-specs'
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
-import { ArrowRight, Check, File, Plus, ShieldCheck, Eye, Trash2, FolderOpen } from 'lucide-react'
+import { ArrowRight, Check, File, Plus, Trash2 } from 'lucide-react'
 import { call, useLoad, Modal, Filter, Icon, Load, Spinner } from './ui'
 import { modelLabel } from '../main/model-label.cjs'
 import { AppIcon } from './app-icon'
 import { ModelIcon } from './model-icon'
-import { AgentPortrait } from './agents'
 
 // Discovered IDs are suggestions. A provider can also accept a manually entered ID.
 function ModelId({ ids }) {
@@ -240,109 +239,6 @@ export function Provider({ keys, save, close, choose }) {
   )
 }
 
-export function Agents({ current, agents, select, close, refresh }) {
-  const [creating, create] = useState(false),
-    [error, fail] = useState('')
-  return (
-    <Modal title={creating ? 'Create an agent' : 'Choose an agent'} close={close}>
-      {creating ? (
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault()
-            const { name, prompt, access } = Object.fromEntries(new FormData(e.currentTarget))
-            try {
-              const id = await call('saveProfile', name, prompt, access)
-              refresh()
-              select(id)
-              close()
-            } catch (e) {
-              fail(e.message)
-            }
-          }}
-        >
-          <label>
-            Name
-            <input required name="name" maxLength={40} placeholder="Documentation editor" autoFocus />
-          </label>
-          <label>
-            Instructions
-            <textarea
-              name="prompt"
-              required
-              maxLength={15000}
-              rows={5}
-              placeholder="What should this agent focus on?"
-            />
-          </label>
-          <label>
-            Access
-            <select name="access">
-              <option value="read">Read Only</option>
-              <option value="edit">Request Permission for Changes</option>
-            </select>
-          </label>
-          <small>
-            Personal agents are available across projects. Edit their Markdown files from Settings.
-          </small>
-          {error && <p className="error">{error}</p>}
-          <div className="row footer">
-            <button type="button" className="button" onClick={() => create(false)}>
-              Back
-            </button>
-            <button className="button primary">Save agent</button>
-          </div>
-        </form>
-      ) : (
-        <>
-          {agents.map((a) => (
-            <div key={a.id}>
-              <button
-                className="row entry full left"
-                onClick={() => {
-                  select(a.id)
-                  close()
-                }}
-              >
-                {a.portrait ? <AgentPortrait portrait={a.portrait} /> : a.readOnly ? <Eye /> : <ShieldCheck />}
-                <span className="grow">
-                  <strong>{a.name}</strong>
-                  {a.role && <span className="agentRole">{a.role}</span>}
-                  <small>
-                    {a.description}
-                    {a.file ? ' · ' + a.file : ''}
-                  </small>
-                </span>
-                {a.portrait && (
-                  <small className="agentAccess">{a.readOnly ? 'Read only' : 'Can edit'}</small>
-                )}
-                {current === a.id && <Check />}
-              </button>
-              {a.source && (
-                <details className="action">
-                  <summary>View instructions</summary>
-                  <pre>{a.prompt}</pre>
-                </details>
-              )}
-            </div>
-          ))}
-          <div className="row footer">
-            <button className="button" onClick={refresh}>
-              Reload
-            </button>
-            <button className="button" onClick={() => call('revealFolder', 'agents')}>
-              <FolderOpen />
-              Agents folder
-            </button>
-            <button className="button primary" onClick={() => create(true)}>
-              <Plus />
-              New agent
-            </button>
-          </div>
-        </>
-      )}
-    </Modal>
-  )
-}
 import { findThreadSearchOccurrences } from '../main/shared/threadSearch.mjs'
 export function Jump({ items, jump, close }) {
   const [q, filter] = useState('')
@@ -747,8 +643,8 @@ export function Help({ close }) {
     <Modal title="Studio shortcuts" close={close}>
       {[
         ['Commands', '⇧⌘P'],
-        ['Choose an agent', '/agent'],
-        ['Cycle agents', '⇧Tab'],
+        ['Open Agents', '/agents'],
+        ['Toggle plan mode', '/plan'],
         ['Cycle effort', '⌃T'],
         ['Favorite models', '/model · F2'],
         ['Search conversations', '⌘K'],

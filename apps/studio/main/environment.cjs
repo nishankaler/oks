@@ -28,7 +28,19 @@ delete env.OP_CONNECT_TOKEN
 // API keys and Studio's environment out of both.
 function agentEnvironment() {
   return Object.fromEntries(
-    ['PATH', 'HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG', 'LC_ALL', 'SHELL', 'TERM', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME']
+    [
+      'PATH',
+      'HOME',
+      'USER',
+      'LOGNAME',
+      'TMPDIR',
+      'LANG',
+      'LC_ALL',
+      'SHELL',
+      'TERM',
+      'XDG_CONFIG_HOME',
+      'XDG_DATA_HOME',
+    ]
       .filter((k) => env[k])
       .map((k) => [k, env[k]])
   )

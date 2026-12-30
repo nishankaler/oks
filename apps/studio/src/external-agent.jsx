@@ -27,7 +27,8 @@ export function ExternalAgent({ project, active, draft, done, close, initial = '
   const local = useLocalAgents()
   const id = native ? provider : preset
   const account = local.rows.find((row) => row.id === id)
-  const connected = account?.connected && program === tools.data?.[id] && (native ? !folder : args === '["acp"]')
+  const standard = program === tools.data?.[id] && (native ? !folder : args === '["acp"]')
+  const connected = standard && account?.connected
   const devin = !!connected && id === 'devin'
   const models = useLoad(() => (devin && !resume ? call('devinModels') : []), [devin, resume])
   const profiles = folders[provider] || []
@@ -107,18 +108,24 @@ export function ExternalAgent({ project, active, draft, done, close, initial = '
       </div>
       {connected ? (
         <p role="status">
-          Connected through {account.name}{account.plan ? ' · ' + account.plan : ''}.{' '}
+          Connected through {account.name}
+          {account.plan ? ' · ' + account.plan : ''}.{' '}
           {devin ? 'Uses your Devin credits.' : 'Claude Code can read, search and list files.'}
         </p>
-      ) : !native && preset === 'devin' ? (
+      ) : id === 'devin' ? (
         <p>
-          Uses your Devin account and credits.{' '}
-          {tools.loading || local.checking ? 'Checking Devin…' : !tools.data?.devin ? 'Install Devin CLI first.' : account?.connected === false ? (
-            <>Sign in with <code>devin auth login</code> in Terminal.</>
-          ) : 'Uses the sign-in for the selected executable.'}
+          Uses the selected CLI’s Devin account and credits.{' '}
+          {!program && !tools.loading && 'Install Devin CLI or choose its executable.'}
+          {standard && account?.connected === false && (
+            <>
+              Sign in with <code>devin auth login</code> in Terminal.
+            </>
+          )}
         </p>
-      ) : native && (
-        <p>Requests only Read, Glob and Grep tools from Claude Code. No Studio credentials are passed.</p>
+      ) : (
+        native && (
+          <p>Requests only Read, Glob and Grep tools from Claude Code. No Studio credentials are passed.</p>
+        )
       )}
       <form onSubmit={submit}>
         {native && (
@@ -221,79 +228,89 @@ export function ExternalAgent({ project, active, draft, done, close, initial = '
           <>
             <details open={!connected}>
               <summary>Launch settings</summary>
-            {!native && (
-              <>
-                <label>
-                  Agent Setup
-                  <select
-                    aria-label="ACP template"
-                    value={preset}
-                    onChange={(e) => setup(e.target.value)}
-                    disabled={busy || tools.loading}
-                  >
-                    <option value="">Custom ACP Agent</option>
-                    {presets.map((row) => (
-                      <option key={row.id} value={row.id}>
-                        {row.name}
-                        {tools.data?.[row.id] ? ' · Found' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {preset && (
-                  <small>
-                    {!program ? 'Choose the installed ' + preset + ' executable. ' : ''}Check that your
-                    version supports these ACP arguments. Agents that support session loading can resume
-                    while Studio stays open.
-                  </small>
-                )}
-              </>
-            )}
-            <label>
-              Executable
-              <div className="row">
-                <input
-                  className="grow"
-                  required
-                  value={program}
-                  onChange={(e) => choose(e.target.value)}
-                  placeholder="/absolute/path/to/agent"
-                />
-                <button
-                  type="button"
-                  className="button"
-                  onClick={async () => {
-                    try {
-                      const value = await call('chooseAgent')
-                      if (value) choose(value)
-                    } catch (e) {
-                      fail(e.message)
-                    }
-                  }}
-                >
-                  Choose…
-                </button>
-              </div>
-            </label>
-            {!native && (
+              {!native && (
+                <>
+                  <label>
+                    Agent Setup
+                    <select
+                      aria-label="ACP template"
+                      value={preset}
+                      onChange={(e) => setup(e.target.value)}
+                      disabled={busy || tools.loading}
+                    >
+                      <option value="">Custom ACP Agent</option>
+                      {presets.map((row) => (
+                        <option key={row.id} value={row.id}>
+                          {row.name}
+                          {tools.data?.[row.id] ? ' · Found' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {preset && (
+                    <small>
+                      {!program ? 'Choose the installed ' + preset + ' executable. ' : ''}Check that your
+                      version supports these ACP arguments. Agents that support session loading can resume
+                      while Studio stays open.
+                    </small>
+                  )}
+                </>
+              )}
               <label>
-                Arguments · JSON array
-                <input
-                  name="args"
-                  value={args}
-                  onChange={(e) => changeArgs(e.target.value)}
-                  placeholder='["acp"]'
-                  autoComplete="off"
-                />
+                Executable
+                <div className="row">
+                  <input
+                    className="grow"
+                    required
+                    value={program}
+                    onChange={(e) => choose(e.target.value)}
+                    placeholder="/absolute/path/to/agent"
+                  />
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={async () => {
+                      try {
+                        const value = await call('chooseAgent')
+                        if (value) choose(value)
+                      } catch (e) {
+                        fail(e.message)
+                      }
+                    }}
+                  >
+                    Choose…
+                  </button>
+                </div>
               </label>
-            )}
+              {!native && (
+                <label>
+                  Arguments · JSON array
+                  <input
+                    name="args"
+                    value={args}
+                    onChange={(e) => changeArgs(e.target.value)}
+                    placeholder='["acp"]'
+                    autoComplete="off"
+                  />
+                </label>
+              )}
             </details>
             <label>
               {devin ? 'Devin model' : 'Model ID'}
-              <input key={id} name="model" list={devin ? 'devin-models' : undefined} placeholder={devin && models.loading ? 'Loading models…' : 'Agent default'} autoComplete="off" />
+              <input
+                key={id}
+                name="model"
+                list={devin ? 'devin-models' : undefined}
+                placeholder={devin && models.loading ? 'Loading models…' : 'Agent default'}
+                autoComplete="off"
+              />
               {devin && (
                 <datalist id="devin-models">
-                  {models.data?.map((row) => <option key={row.id} value={row.id}>{row.label}</option>)}
+                  {models.data?.map((row) => (
+                    <option key={row.id} value={row.id}>
+                      {row.label}
+                    </option>
+                  ))}
                 </datalist>
               )}
             </label>
@@ -329,8 +346,9 @@ export function ExternalAgent({ project, active, draft, done, close, initial = '
           </label>
         )}
         <small>
-          Studio saves this turn in {active ? 'the current chat' : 'a new chat'}. Use /{id === 'devin' ? 'devin' : provider} for each
-          external turn. Keep secrets out of arguments and prompts.
+          Studio saves this turn in {active ? 'the current chat' : 'a new chat'}. Use /
+          {id === 'devin' ? 'devin' : provider} for each external turn. Keep secrets out of arguments and
+          prompts.
         </small>
         {error && (
           <div role="alert" className="error">

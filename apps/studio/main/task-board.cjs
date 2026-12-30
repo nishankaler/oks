@@ -5,6 +5,7 @@ const { redact } = require('./stream.cjs')
 const { git } = require('./library.cjs')
 const { createTree } = require('./workspaces.cjs')
 const { modelLabel } = require('./model-label.cjs')
+const { agentNames } = require('./shared/studio-agents.cjs')
 
 // One main process serves all Studio windows. Never restore in-flight approvals or replay paid work.
 const editing = new Set()
@@ -158,14 +159,14 @@ async function taskBoard(ctx, action, value = {}) {
         root,
         [label, target[1] || 'OpenKey', target[3]].filter(Boolean).join(' · '),
         build
-          ? 'Start a Build chat in a new Git worktree. Project text goes to the selected model. ' +
+          ? 'Start a task in a new Git worktree. Project text goes to the selected model. ' +
             'Model usage can cost money. Studio asks before changing files or running commands. ' +
             'Keep the new worktree and branch for review, even if the run stops.'
           : 'Each task starts a separate read-only chat. Project text can go to this model. ' +
             'Each chat may use six paid steps and two extra requests to correct invalid responses.',
         ...batch.map((task) => {
           const checked = fields(task)
-          return (build ? 'Build' : checked.profile) + ' · ' + prompt(checked)
+          return agentNames[build ? 'build' : checked.profile] + ' · ' + prompt(checked)
         }),
       ].join('\n\n')
       const verify = () => {

@@ -3,6 +3,7 @@ const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { redact } = require('./stream.cjs')
 const { modelLabel } = require('./model-label.cjs')
+const { agentNames } = require('./shared/studio-agents.cjs')
 
 // A completed step stays linked to its original turn even when the user continues the chat.
 class Sequences {
@@ -93,7 +94,7 @@ class Sequences {
         const model = this.agent.vault.list().find((m) => m.id === row.model)
         if (!model) throw Error('Reconnect the selected model.')
         const steps = row.automatic ? row.steps.slice(row.index) : [row.steps[row.index]]
-        const summary = steps.map((s) => s.profile + ' · ' + s.text).join('\n\n')
+        const summary = steps.map((s) => agentNames[s.profile] + ' · ' + s.text).join('\n\n')
         if (
           await this.ask(
             'Run ' + steps.length + ' workflow step(s)?',
@@ -102,7 +103,7 @@ class Sequences {
               modelLabel(model.model) +
               ' · ' +
               (model.base || 'OpenKey') +
-              '\n\nEach step starts a chat that may incur charges and receives the preceding answer. Build requests edits and commands for review.\n\n' +
+              '\n\nEach step starts a chat that may incur charges and receives the preceding answer. Studio asks before making edits or running commands.\n\n' +
               summary,
             'Run'
           )
@@ -146,7 +147,7 @@ class Sequences {
         profile: step.profile,
       })
       step.chat = chat.id
-      chat.title = row.name + ' · ' + (row.index + 1) + '/' + row.steps.length + ' · ' + step.profile
+      chat.title = row.name + ' · ' + (row.index + 1) + '/' + row.steps.length + ' · ' + agentNames[step.profile]
       agent.library.save()
       agent.emit({ method: 'chat/updated', params: { threadId: chat.id, chat } })
     } catch (e) {

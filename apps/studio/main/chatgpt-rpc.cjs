@@ -41,7 +41,10 @@ function findCodex(home = os.homedir(), search = process.env.PATH || '') {
 // A local connection lets Codex resolve its own credentials. Only Studio-owned
 // profiles configure credential storage or participate in browser login.
 function launchOptions(dir, cwd, apps, program, sessionOnly = false, codexHome) {
-  const profile = path.join(dir, codexHome ? 'chatgpt-local' : sessionOnly ? 'chatgpt-session' : 'chatgpt-profile')
+  const profile = path.join(
+    dir,
+    codexHome ? 'chatgpt-local' : sessionOnly ? 'chatgpt-session' : 'chatgpt-profile'
+  )
   fs.mkdirSync(profile, { mode: 0o700, recursive: true })
   if (!fs.lstatSync(profile).isDirectory()) throw Error('Invalid Studio sign-in directory.')
   const settings = {
@@ -166,8 +169,21 @@ function rpcError(method, error) {
   return Error('ChatGPT could not complete the request. Check your access and the Codex CLI version.')
 }
 
+// Earlier app servers ignore unknown thread options, including isolatedDynamicTools.
+function supportsIsolation(version) {
+  const match = /^(\d+)\.(\d+)\./.exec(version)
+  return !!match && (Number(match[1]) > 0 || Number(match[2]) >= 180)
+}
+
 class ChatGPTServer extends EventEmitter {
-  constructor({ dir, apps = false, program = findCodex(), launch = spawn, sessionOnly = false, codexHome }) {
+  constructor({
+    dir,
+    apps = false,
+    program = findCodex(),
+    launch = spawn,
+    sessionOnly = false,
+    codexHome,
+  }) {
     super()
     if (!program) throw Error('Install the Codex CLI to sign in with ChatGPT.')
     this.apps = apps
@@ -290,6 +306,8 @@ class ChatGPTServer extends EventEmitter {
     })
   }
   async newThread({ model, instructions, signal } = {}) {
+    if (this.local && !supportsIsolation(this.version))
+      throw Error('Update Codex to use this account for isolated Studio chats.')
     const result = await this.request(
       'thread/start',
       {
@@ -355,4 +373,4 @@ class ChatGPTServer extends EventEmitter {
   }
 }
 
-module.exports = { ChatGPTServer, findCodex, launchOptions, loginFailure }
+module.exports = { ChatGPTServer, findCodex, launchOptions, loginFailure, supportsIsolation }

@@ -96,9 +96,12 @@ global.fetch = async (url, opts) => {
     assert.equal(body.model, 'native-test')
     assert.equal(body.reasoning_effort, 'high')
     assert.match(body.messages[0].content, /Read only/)
+    assert.doesNotMatch(body.messages[0].content, /You are (Pico|Atlas|Scout|Iris|Quill)\b/)
+    assert.doesNotMatch(opts.body, /"studio_(delegate|orchestrate|research)"/)
     return realFetch(url, opts)
   }
   assert.equal(url, 'https://openkey.site/v1/chat/completions')
+  assert.doesNotMatch(JSON.parse(opts.body).messages[0].content, /You are (Pico|Atlas|Scout|Iris|Quill)\b/)
   const message = replies.shift()
   return Response.json({
     usage: {
@@ -583,14 +586,11 @@ async function test() {
   await click('[title="Favorite model"]')
   await click('[title="Remove favorite"]')
   await click('.modal [title="Close"]')
-  await command('agent')
-  await wait(has('Choose an agent'))
-  assert.deepEqual(
-    await run('Array.from(document.querySelectorAll(".modal .agentPortrait"), img => img.closest("button").querySelector("strong").textContent)'),
-    ['Pico', 'Atlas', 'Scout', 'Iris', 'Quill']
-  )
-  await screenshot('agents')
-  await run("[...document.querySelectorAll('.modal .entry')].find(b=>b.innerText.includes('Atlas')).click()")
+  assert.equal(await run(el('.agentChoice') + ' != null'), false)
+  await set('@')
+  await wait(el('.palette [role=option]'))
+  assert.doesNotMatch(await run(el('.palette') + '.innerText'), /\b(Pico|Atlas|Scout|Iris|Quill)\b/)
+  await command('plan')
   await wait(has('Plan only'))
   await set('high', 'select[aria-label="Effort"]')
   await command('provider')
@@ -727,7 +727,7 @@ async function test() {
   dialog.showMessageBoxSync = () => 1
   assert.deepEqual(errors, [])
   console.log(
-    'Passed native agents, provider streaming, effort, chat tabs, shell commands, fork and two PTYs.'
+    'Passed plain chat, planning, provider streaming, effort, chat tabs, shell commands, fork and two PTYs.'
   )
 }
 const timeout = setTimeout(() => {

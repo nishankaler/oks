@@ -31,7 +31,7 @@ index d370e4a6..976cdce7 100644
  import { documentStillFaces } from "../../document-rendering";
  import { observeOnScreen } from "../../on-screen";
 +import { agentIcon } from "../../studio-art";
- 
+
  const AVATAR_FPS = 80;
  const BACKGROUND_AVATAR_FPS = 30;
 @@ -223,6 +224,20 @@ function GeneratedAvatar(props: {
@@ -711,7 +711,7 @@ index bcd8bb4b..e9060f95 100644
  } from "electron";
 @@ -353,6 +353,7 @@ export function createMainWindowController({
    }
- 
+
    function applyMainWindowZoom(window: BrowserWindow): void {
 +    if (studio) return;
      const interfaceSize = getServices()?.interfaceSize;
@@ -1337,7 +1337,7 @@ index 62778a9c..91113912 100644
    edge: "right",
    autoHide: false,
 diff --git a/src/renderer/src/features/agents/WorkspaceAgentSetup.tsx b/src/renderer/src/features/agents/WorkspaceAgentSetup.tsx
-index 810102b2..c0bd262d 100644
+index 810102b2..ba5d429e 100644
 --- a/src/renderer/src/features/agents/WorkspaceAgentSetup.tsx
 +++ b/src/renderer/src/features/agents/WorkspaceAgentSetup.tsx
 @@ -1,12 +1,18 @@
@@ -1363,10 +1363,10 @@ index 810102b2..c0bd262d 100644
 @@ -19,6 +25,12 @@ import { useAgentActions } from "./agent-actions";
  import { useAgents } from "./agents-context";
  import { withHostAccountUsage } from "./host-provider-accounts";
- 
+
 +const starters = agents.map((agent) => ({
 +  ...agent,
-+  seed: avatarSeedForFace("openkey-" + agent.id, agent.portrait as BloubAvatarProfile),
++  seed: avatarSeedForFace("first-bot", agent.portrait as BloubAvatarProfile),
 +  color: agent.portrait.color as `#${string}`,
 +}));
 +

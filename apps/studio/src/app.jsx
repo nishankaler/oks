@@ -284,8 +284,15 @@ function App() {
       accent: style.getPropertyValue('--studio-accent'),
     }).catch((error) => notice(error.message))
   }, [
-    inOpenBot, appearance.color, appearance.mode, prefs.accent, prefs.uiFont, prefs.codeFont,
-    prefs.uiSize, prefs.codeSize, prefs.noPointer,
+    inOpenBot,
+    appearance.color,
+    appearance.mode,
+    prefs.accent,
+    prefs.uiFont,
+    prefs.codeFont,
+    prefs.uiSize,
+    prefs.codeSize,
+    prefs.noPointer,
   ])
   useEffect(() => {
     call('behavior', {
@@ -1108,7 +1115,6 @@ function App() {
         setLibrary(data)
         updateKeys(await call('keys'))
         branch.refresh()
-        window.dispatchEvent(new Event('refreshProfiles'))
         if (active && !session.busy)
           dispatch({
             method: 'history',
@@ -2491,7 +2497,11 @@ function App() {
       )}
     </div>
   )
-  return <LocalAgents open={askLocalAgent} hasFolder={!!folder}>{workspace}</LocalAgents>
+  return (
+    <LocalAgents open={askLocalAgent} hasFolder={!!folder}>
+      {workspace}
+    </LocalAgents>
+  )
 }
 function PreferenceWindow() {
   const [prefs, set] = usePreferences()

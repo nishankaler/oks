@@ -108,8 +108,8 @@ function acp(model) {
       modes: {
         currentModeId: row.mode || 'explore',
         availableModes: [
-          { id: 'explore', name: 'Explore', description: 'Read only' },
-          { id: 'build', name: 'Build', description: 'Review actions in Studio' },
+          { id: 'explore', name: 'Scout', description: 'Read only' },
+          { id: 'build', name: 'Pico', description: 'Review actions in Studio' },
         ],
       },
       configOptions: [
@@ -197,7 +197,7 @@ function acp(model) {
     const session = sessions.get(id)
     if (!session || running.has(id)) throw Error('Open an idle session first.')
     if (method === 'session/set_mode') {
-      if (!['explore', 'build'].includes(p.modeId)) throw Error('Choose Explore or Build.')
+      if (!['explore', 'build'].includes(p.modeId)) throw Error('Choose Scout or Pico.')
       session.mode = p.modeId
       return {}
     }

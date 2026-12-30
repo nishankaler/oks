@@ -529,6 +529,14 @@ export function UsagePanel({ project }) {
     [scope, choose] = useState(project?.id || '')
   const [prices, setPrices] = useStored('modelRates', {})
   const usage = useLoad(() => call('usage', scope, days), [scope, days])
+  // The reply can be visible before the agent saves its final token counts.
+  useEffect(
+    () =>
+      window.studio.listen(({ method, params }) => {
+        if (method === 'turn/completed' && (!scope || params.turn.project === scope)) usage.refresh()
+      }),
+    [scope]
+  )
   return (
     <>
       <ChatGPTPanel usageOnly />

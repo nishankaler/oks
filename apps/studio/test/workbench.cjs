@@ -180,8 +180,14 @@ async function test() {
     '23,23,23,255'
   )
   await click('[title="Remove image"]')
+  const composer = 'textarea[aria-label=Message]'
   await click('[title="Add context"]')
-  await press('External Agents')
+  assert.equal(await evaluate(has('Choose agent')), false)
+  assert.equal(await evaluate(has('External Agents')), false)
+  await click('[title="Add context"]')
+  await field(composer, '/acp')
+  await wait('document.querySelector(".palette [aria-selected=true] strong")?.innerText === "/acp"')
+  await click('.palette [aria-selected=true]')
   await wait('document.querySelector(".modal select")?.disabled===false')
   await field('[aria-label="ACP template"]', 'kiro-cli')
   await wait('document.querySelector("input[name=args]").value.includes("--auth-method=cli")')
@@ -197,7 +203,6 @@ async function test() {
   await press('Forget Profile')
   dialog.showOpenDialog = chooseFolder
   await close()
-  const composer = 'textarea[aria-label=Message]'
   await field(composer, '/triage')
   await wait('document.querySelector(".palette [aria-selected=true] strong")?.innerText === "/triage"')
   await click('.palette [aria-selected=true]')

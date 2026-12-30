@@ -243,7 +243,7 @@ class LocalCommands {
           existing?.title,
           model.model + ' · ' + (model.base || 'OpenKey'),
           edit
-            ? 'A local client requested Build mode. Studio will review commands and edits. Replies go to that client. Model requests may incur charges.'
+            ? 'A local client requested edits with Pico. Studio will review commands and edits. Replies go to that client. Model requests may incur charges.'
             : 'A local command requested a read-only chat. The response will go to that process. Model requests may incur charges.',
           images.length ? images.length + ' image attachments' : '',
           text,
