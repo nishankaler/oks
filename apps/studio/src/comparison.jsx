@@ -102,10 +102,11 @@ export function Compare({ models, preferred, project, initial, update, close, li
   )
   const [busy, setBusy] = useState(false),
     [error, fail] = useState('')
-  const first = models.length > 1 && ids[0]
+  const warm = models.length > 1 && (ids.find((id) => /^(key|cli)-/.test(id)) || ids[0])
+  const composing = !!prompt.trim()
   useEffect(() => {
-    if (first) call('prepareOpenKey', project.id, first).catch(() => {})
-  }, [project.id, first])
+    if (warm) call('prepareOpenKey', project.id, warm, composing).catch(() => {})
+  }, [project.id, warm, composing])
   const rows = library.chats.filter((c) => c.comparison?.batch && !c.archived)
   const batches = [
     ...new Set(

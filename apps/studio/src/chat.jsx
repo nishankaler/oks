@@ -563,9 +563,16 @@ export function Chat({
     if (shell || !project || !selected || (value !== undefined && !/^[^/!\s]/.test(value))) return
     const now = performance.now()
     const last = prepared.current
-    if (last?.project === project.id && last.model === selected.id && now - last.time < 30000) return
-    prepared.current = { project: project.id, model: selected.id, time: now }
-    call('prepareOpenKey', project.id, selected.id).catch(() => {})
+    const composing = value !== undefined
+    if (
+      last?.project === project.id &&
+      last.model === selected.id &&
+      (!composing || last.composing) &&
+      now - last.time < 30000
+    )
+      return
+    prepared.current = { project: project.id, model: selected.id, time: now, composing }
+    call('prepareOpenKey', project.id, selected.id, composing).catch(() => {})
   }
   // Let the welcome screen paint first. Also cover paste-and-send and opening
   // a previously hidden window after the local server's idle timeout.

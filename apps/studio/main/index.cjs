@@ -512,12 +512,12 @@ const handlers = {
     return true
   },
   engineStatus: () => agent.engine.status(),
-  prepareOpenKey(projectId, modelId) {
+  prepareOpenKey(projectId, modelId, composing) {
     if (typeof modelId !== 'string' || !/^(key|cli|provider|chatgpt)-/.test(modelId)) return
     const project = library.project(projectId)
     // Warming is opportunistic. No draft, attachments or credentials enter it.
     agent.engine.warm(project.root).catch(() => {})
-    if (/^(key|cli)-/.test(modelId)) require('./openkey.cjs').preconnect()
+    if (/^(key|cli)-/.test(modelId)) require('./openkey.cjs').preconnect(composing === true)
   },
   behavior: (options) => {
     keepAwake = options.awake === true
