@@ -110,7 +110,6 @@ const groups = [
           'Open at login',
           'Coding engine',
           'OpenCode',
-          'New chat permissions',
           'Follow-up messages',
           'Send messages with',
           'Enter',

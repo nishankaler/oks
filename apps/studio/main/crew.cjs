@@ -167,7 +167,7 @@ class Crew {
       const row = this.rows.find((r) => r.id === mail.to)
       if (row && (this.working(row) || this.starting?.has(row.id))) continue
       this.mail = this.mail.filter((m) => m !== mail)
-      if (row) this.launch(row, mail)
+      if (row) this.launch(row, mail).catch((e) => console.error('Agent message failed', e.message))
     }
   }
   async launch(row, mail) {

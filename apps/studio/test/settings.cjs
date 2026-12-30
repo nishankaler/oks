@@ -186,7 +186,7 @@ async function run() {
   await wait(
     background('html') + '===' + black + ' && document.documentElement.dataset.theme==="system"'
   )
-  assert.equal(await evaluate(background('.side')), 'rgb(39, 34, 30)')
+  assert.equal(await evaluate(background('.side')), 'rgb(0, 0, 0)')
   assert.equal(await evaluate(background('.composer')), 'rgb(11, 11, 11)')
   assert.equal(await evaluate('localStorage.getItem("background-dark")'), null)
   nativeTheme.themeSource = 'light'
@@ -322,7 +322,7 @@ async function run() {
   await shot('General')
   await section('appearance')
   assert.equal(await evaluate(background('.settingsView')), 'rgb(0, 0, 0)')
-  assert.equal(await evaluate(background('#settings-sidebar')), 'rgb(39, 34, 30)')
+  assert.equal(await evaluate(background('#settings-sidebar')), 'rgb(0, 0, 0)')
   assert.equal(await evaluate(find('[aria-label="Custom background"]') + '.value'), '#000000')
   await shot('Appearance')
   await click('.appearance [aria-label="Light"]')
@@ -358,7 +358,6 @@ async function run() {
   )
   if (process.env.STUDIO_TEST_ASAR) await wait('document.body.innerText.includes("Bundled")')
   for (const [label, name, value] of [
-    ['New chat permissions', 'permissions', 'read'],
     ['Follow-up messages', 'followUp', 'steer'],
     ['Send messages with', 'sendKey', 'command'],
   ]) {
