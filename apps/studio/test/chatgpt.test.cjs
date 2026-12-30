@@ -277,6 +277,43 @@ test('After browser approval Studio waits for the matching ChatGPT account to be
   assert.ok(events.some((e) => e.state === 'verifying' && !e.connected))
   assert.ok(!events.some((e) => e.state === 'error'))
 })
+test('An older Codex keeps its sign-in while Studio runs a newer copy, downloaded only when asked', async (t) => {
+  const dir = tmp(t)
+  const started = []
+  let downloaded = false
+  const service = new ChatGPTAccount({
+    dir,
+    codexHome: dir,
+    executable: () => '/older',
+    runtimes: {
+      size: () => 1,
+      find: () => (downloaded ? '/newer' : undefined),
+      install: async () => {
+        downloaded = true
+        return '/newer'
+      },
+    },
+    createServer: ({ program, codexHome }) => {
+      started.push([program, codexHome])
+      const rpc = new Fake()
+      rpc.auth = auth
+      rpc.version = program === '/newer' ? '0.180.0' : '0.174.0'
+      return rpc
+    },
+  })
+  t.after(() => service.shutdown())
+  await service.discover()
+  assert.equal(downloaded, false)
+  assert.equal(service.status().models.length, 0)
+  assert.match(service.status().message, /Select Refresh/)
+  const status = await service.refresh()
+  assert.equal(status.models.length, 1)
+  assert.equal(status.local, true)
+  assert.deepEqual(started, [
+    ['/older', dir],
+    ['/newer', dir],
+  ])
+})
 test('Codex versions missing isolation metadata are detected before browser sign-in', async (t) => {
   const { server, service } = setup(t)
   server.version = '0.107.0'

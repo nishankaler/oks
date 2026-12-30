@@ -129,7 +129,7 @@ Choose a model and leave plan mode. Open the permissions menu at the top right o
 
 On launch, Studio asks the [Codex CLI](https://developers.openai.com/codex/cli/) for the ChatGPT account in `CODEX_HOME` (normally `~/.codex`). A saved Studio sign-in takes precedence. Studio can also find Codex inside the Codex or ChatGPT Mac app. Codex handles the credentials. Studio does not import browser cookies or ChatGPT conversations. You don’t need Codex installed. If Studio can’t find it, connecting downloads OpenAI’s official Codex component (about 150 MB) into Studio’s data folder and checks it against a fixed digest.
 
-- Choose a ChatGPT model in the composer or in **Settings → Account**. Local chat requires Codex 0.180 or later for tool isolation. Earlier compatible versions can still report usage.
+- Choose a ChatGPT model in the composer or in **Settings → Account**. Local chat requires Codex 0.180 or later for tool isolation. If yours is older, choose **Refresh** and Studio downloads its own copy, which uses the same sign-in. Earlier compatible versions can still report usage.
 - Choose **Disconnect** to stop using the account in Studio. Your Codex sign-in stays active. **Use Codex sign-in** reconnects Studio and restores automatic detection.
 - To keep a separate account in Studio, disconnect the local account and choose **Sign in to ChatGPT separately**. This uses a dedicated Codex profile and the Mac Keychain. ChatGPT app connections require this saved Studio sign-in.
 - If Keychain blocks your first sign-in, unlock it and retry or choose **Sign in for this session**. Codex keeps that login in memory until you sign out, close Studio or the connection ends. ChatGPT apps require a saved login.

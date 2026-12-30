@@ -261,7 +261,7 @@ class ChatGPTAccount {
     if (!task) {
       const rpc = this.create({
         dir: this.dir,
-        program: this.executable(),
+        program: this.program || this.executable(),
         apps,
         sessionOnly: this.sessionOnly,
         codexHome: this.local ? this.codexHome : undefined,
@@ -369,6 +369,16 @@ class ChatGPTAccount {
     }, 1200)
     this.timer.unref?.()
   }
+  async download(signal) {
+    const progress = (percent) => {
+      this.progress = percent
+      this.emit('downloading', '')
+    }
+    progress(0)
+    const program = await this.runtimes.install('codex', { signal, progress })
+    this.emit('connecting', '')
+    return program
+  }
   start() {
     if (this.enabled) return this.refresh().catch(() => {})
     return this.discover()
@@ -397,17 +407,24 @@ class ChatGPTAccount {
     const epoch = this.epoch
     this.emit('connecting', '')
     try {
-      if (!this.executable() && this.runtimes?.size('codex')) {
-        const progress = (percent) => {
-          this.progress = percent
-          this.emit('downloading', '')
-        }
-        progress(0)
-        await this.runtimes.install('codex', { signal, progress })
-        this.emit('connecting', '')
-      }
-      const rpc = await this.server()
+      if (!this.executable() && this.runtimes?.size('codex')) await this.download(signal)
+      let rpc = await this.server()
       signal.throwIfAborted()
+      if (this.local && !this.program && !supportsIsolation(rpc.version)) {
+        // Studio's own copy reads the same sign-in, so an older Codex on this Mac doesn't need
+        // an update. A launch only uses a copy that is already here.
+        const program =
+          this.runtimes?.find('codex') ||
+          (discover !== 'auto' && this.runtimes?.size('codex') && (await this.download(signal)))
+        if (program) {
+          const older = [...this.servers.values()]
+          this.servers.clear()
+          for (const task of older) task.then((server) => server.close()).catch(() => {})
+          this.program = program
+          rpc = await this.server()
+          signal.throwIfAborted()
+        }
+      }
       this.codexVersion = rpc.version
       // Older servers cannot report the read-only sandbox's network policy.
       // Reject known incompatible clients before asking for a browser grant.
@@ -449,7 +466,12 @@ class ChatGPTAccount {
         this.emit('refreshing', '', true)
         await this.usage(rpc, signal)
         signal.throwIfAborted()
-        this.emit('ready', 'Update Codex to use this account for isolated Studio chats.')
+        this.emit(
+          'ready',
+          this.runtimes?.size('codex')
+            ? 'Select Refresh to download the newer Codex that Studio needs for chat.'
+            : 'Update Codex to use this account for isolated Studio chats.'
+        )
         return this.status()
       }
       this.emit('loadingModels', '')

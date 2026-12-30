@@ -7,7 +7,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 
 const codex = (target, vendor, size, digest) => ({
-  url: `https://registry.npmjs.org/@openai/codex/-/codex-0.179.0-${target}.tgz`,
+  url: `https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-${target}.tgz`,
   size,
   digest,
   root: `package/vendor/${vendor}`,
@@ -51,7 +51,7 @@ const releases = {
   },
   codex: {
     label: 'Codex',
-    version: '0.179.0',
+    version: '0.180.0',
     program: 'bin/codex',
     // Voice support and the bundled search program are not used by the app server.
     keep: ['bin', 'codex-package.json'],
@@ -62,26 +62,26 @@ const releases = {
       'darwin-arm64': codex(
         'darwin-arm64',
         'aarch64-apple-darwin',
-        146070789,
-        'JOzMa/uSwC1HH4qnyNtWF9Mr5cwjF1ZEyC+JlahIja13aBw8K1rEKdSJhYSUddG2aprUwlaIPHAtjs8QSQjnMg=='
+        147801584,
+        '19IG8fNGmwNPqdkP9EusfDJKCP1iexr+WqpgUMSBD5fSstK25p4G+g4w43G1Mlu286PI+nFEDWyA1bjVSTxAJA=='
       ),
       'darwin-x64': codex(
         'darwin-x64',
         'x86_64-apple-darwin',
-        157476698,
-        'k0UcN5+YNcOD7MsRSP8mhhKRid82/rRrsIRgEmxRv2rm6pek7rOQVFe7uwWyCLpQPQt+H2xpKC+u1oYSHaNSkQ=='
+        159255419,
+        'ActayWiZ1sOVQCZkZEMFzRB5eEYi8Baiesav+QLZSkwjH8ZTPMRVVM/9mRkHRXv0LYdsjYrEr8okKSPNiqmHCA=='
       ),
       'linux-x64': codex(
         'linux-x64',
         'x86_64-unknown-linux-musl',
-        161972582,
-        '4+3scHuHLyLkwveuIEifTvBeNJq+P66Y1S/e/b6DhJ07egobs0yjfLqDt4eLgrKHqGjjZOZGPC7D6ExlGWBMqA=='
+        163489578,
+        'J4NDVus5omTCK+onN+a8KFUcXmP2ddc3FB/FPikrGQfIU5eJyMZ/5gu5bvp49+9pbbvx2YwO6VDMqmT+arcyQg=='
       ),
       'linux-arm64': codex(
         'linux-arm64',
         'aarch64-unknown-linux-musl',
-        164365594,
-        'lC8ru79BqsM45MgS5GD7oRYKucRp7KrKrSPkk9WMecOZPJ2M9HQc/RAHn7kujvevS5UDQG1d+eBAExAvL9jTzg=='
+        165824016,
+        '8biBqj5XLrjfB1PKB5/WlZjKUGhQ8koRBVi5CIRwg97ZXlcd039vizJ3gOfr/3z/0sUaI+9Rx8GVEtS+fsQ5sA=='
       ),
     },
   },
