@@ -56,4 +56,4 @@ const finish = (home, root, folder, token, apply) =>
       })
     await reset(folder)
   })
-module.exports = { read, finish }
+module.exports = { read, finish, withPatch }

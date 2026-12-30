@@ -2205,6 +2205,9 @@ function App() {
         <SourceControl
           key={project.id}
           project={project}
+          models={models}
+          preferred={preferred}
+          open={(key) => runCommand('child', key)}
           close={() => modal('')}
           repositories={() => modal('repositories')}
           branches={() => modal('branch')}
