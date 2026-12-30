@@ -119,6 +119,30 @@ function setup(t, openExternal = assert.fail) {
   )
   return { server, events, service, models, dir }
 }
+test('signing in downloads Codex only when it is missing and the user asks', async (t) => {
+  const { server, events, service } = setup(t)
+  server.auth = auth
+  let program
+  let downloads = 0
+  service.executable = () => program
+  service.runtimes = {
+    size: () => 100,
+    async install(name, { progress }) {
+      downloads++
+      progress(50)
+      program = '/downloaded/' + name
+    },
+  }
+  assert.equal(service.status().downloadSize, 100)
+  await service.start()
+  await service.refresh()
+  assert.equal(downloads, 0)
+  await service.refresh(true)
+  assert.ok(events.some((e) => e.state === 'downloading' && e.progress === 50))
+  assert.equal(service.status().connected, true)
+  await service.refresh(true)
+  assert.equal(downloads, 1)
+})
 test('ChatGPT stays opt-in, accepts only a matching managed browser login and shares no credentials', async (t) => {
   const { server, events, service, models, dir } = setup(t, async (url) => {
     assert.equal(url, address)

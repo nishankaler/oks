@@ -81,6 +81,7 @@ function Windows({ group }) {
   )
 }
 const progress = {
+  downloading: 'Downloading Codex…',
   connecting: 'Checking Codex…',
   browser: 'Finish in your browser',
   verifying: 'Verifying account…',
@@ -130,6 +131,7 @@ export function ChatGPTPanel({ usageOnly = false, onChoose }) {
     email,
     workspace,
     installed,
+    downloadSize,
     models,
     limits,
     summary,
@@ -157,7 +159,8 @@ export function ChatGPTPanel({ usageOnly = false, onChoose }) {
           <div className="row gptBusy" role="status">
             <Spinner />
             {progress[state] || 'Updating…'}
-            {['browser', 'verifying'].includes(state) && (
+            {state === 'downloading' && ' ' + account.progress + '%'}
+            {['downloading', 'browser', 'verifying'].includes(state) && (
               <button
                 className="button"
                 onClick={() => call('cancelChatGPT').catch((e) => fail(e.message))}
@@ -171,7 +174,7 @@ export function ChatGPTPanel({ usageOnly = false, onChoose }) {
             <RefreshCw />
             Refresh
           </button>
-        ) : installed ? (
+        ) : installed || downloadSize ? (
           <button className="button gptSignIn" onClick={() => run('connectChatGPT')}>
             Sign in with ChatGPT
           </button>
@@ -197,7 +200,9 @@ export function ChatGPTPanel({ usageOnly = false, onChoose }) {
           <small className="gptNote">
             {installed
               ? 'Sign in through your browser. Studio uses a separate Codex profile and saves this sign-in in your Mac Keychain.'
-              : 'Install or update the official Codex CLI, then reopen Account. Studio checks the standard Codex and Homebrew locations.'}
+              : downloadSize
+                ? `Studio downloads OpenAI’s official Codex component first (${Math.round(downloadSize / 1e6)} MB), then opens your browser to sign in. You don’t need to install Codex.`
+                : 'Install or update the official Codex CLI, then reopen Account. Studio checks the standard Codex and Homebrew locations.'}
           </small>
         )
       )}

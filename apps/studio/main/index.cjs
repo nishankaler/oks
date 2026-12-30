@@ -1843,6 +1843,7 @@ else {
       tools.computer.invoke = desktopInvoker(computer, windows)
       chatgpt = new (require('./chatgpt-account.cjs').ChatGPTAccount)({
         dir: data,
+        runtimes: new (require('./runtimes.cjs').Runtimes)(data),
         openExternal: (url) => {
           if (!app.isPackaged || process.platform !== 'darwin' || process.env.STUDIO_DATA_DIR)
             return shell.openExternal(url)
