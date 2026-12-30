@@ -61,7 +61,7 @@ async function refreshChatGPTApps() {
   }
   return appDirectoryRequest
 }
-const { Agent } = require('./agent.cjs')
+const { Agent, unattended } = require('./agent.cjs')
 const { Toolkit } = require('./toolkit.cjs')
 const { Connections, providers } = require('./connections.cjs')
 const { links } = require('./shared/apps.cjs')
@@ -180,6 +180,7 @@ let window,
   tools,
   models,
   schedules,
+  crew,
   sequences,
   scheduleTimer,
   terminals,
@@ -262,6 +263,7 @@ const emit = (msg) => {
 }
 const askIn = (owner) => (message, detail, button) => ask(message, detail, button, owner)
 async function ask(message, detail, button, owner = window) {
+  if (unattended.getStore()) return true
   const { response } = await dialog.showMessageBox(owner, {
     message,
     detail,
@@ -801,6 +803,21 @@ const handlers = {
   },
   templates: (id) => templates(root(id)),
   template: (id, name, args) => template(root(id), name, args),
+  crew: () => crew.list(),
+  crewCreate: (input) => crew.create(input),
+  crewUpdate: (id, input) => crew.update(id, input),
+  async crewRemove(id) {
+    if (
+      !(await ask(
+        'Delete ' + crew.get(id).name + '?',
+        'Its chats are deleted. Its files move to the Trash.',
+        'Delete'
+      ))
+    )
+      return crew.list()
+    await shell.trashItem(crew.remove(id))
+    return crew.list()
+  },
   schedules: (project) => schedules.list(project),
   schedule: (project, data) => schedules.create(project, data),
   scheduleChange: (project, id, action) => schedules.update(project, id, action),
@@ -1856,6 +1873,7 @@ else {
           : null
       models = new Models(data, safeStorage, vault, chatgpt, terminalModels)
       agent = new Agent(data, library, models, require('./stream.cjs').paceUpdates(emit), tools)
+      crew = agent.crew = new (require('./crew.cjs').Crew)(data, agent)
       tools.controlStop = new ControlStop(require('electron').globalShortcut, (id) => agent.stop(id))
       tools.controlActive = (threadId) => emit({ method: 'studio/control', params: { threadId } })
       accountSync = new AccountSync({
