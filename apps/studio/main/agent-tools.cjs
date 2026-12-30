@@ -212,12 +212,14 @@ const browser = tool(
 )
 const computer = tool(
   'computer',
-  'Control the Mac. Inspect the target app first. Prefer current accessibility refs and window actions. Reinspect after changes to verify results. Stop on unexpected focus changes or user intervention.',
+  'Control the Mac. Inspect the target app first. Prefer current accessibility refs and window actions. Changes return the updated controls, so verify there. Stop on unexpected focus changes or user intervention.',
   {
     action: { type: 'string', enum: require('./mac-input.cjs').computerActions },
     app: str,
     menu: str,
+    query: str,
     ref: str,
+    refs: array(str),
     path: str,
     label: str,
     text: str,

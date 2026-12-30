@@ -1000,6 +1000,11 @@ const handlers = {
   },
   checkBrowser,
   computerApps: () => tools.appGrants.list(),
+  macAppIcon: async (name) => {
+    if (process.platform !== 'darwin' || typeof name !== 'string') return null
+    const match = await computer({ action: 'resolve', name })
+    return (await app.getFileIcon(match.path, { size: 'normal' })).toDataURL()
+  },
   removeComputerApp: (app) => tools.appGrants.remove(app),
   computerStatus: async (request = false) => {
     const action = request === 'screen' ? 'authorizeScreen' : request === true ? 'authorize' : 'status'
@@ -1921,6 +1926,11 @@ else {
       tools.browsers.embed = (tab, thread, url) =>
         panes.browser(tab, thread, library.chat(thread).project, url)
       tools.computer.invoke = desktopInvoker(computer, windows)
+      if (process.platform === 'darwin')
+        tools.computer.pointer = new (require('./pointer.cjs').Pointer)({
+          BrowserWindow,
+          screen: require('electron').screen,
+        })
       runtimes = new (require('./runtimes.cjs').Runtimes)(data)
       claude = new (require('./claude-account.cjs').ClaudeAccount)({
         runtimes,

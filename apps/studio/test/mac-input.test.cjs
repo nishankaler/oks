@@ -12,20 +12,20 @@ test('review exactly the allowed input, excluding permission actions and untrust
     { action: 'authorizeScreen' },
     { action: 'authorize' },
     { action: 'screenshot', region: {} },
-    { action: 'screenshot', app: 'test' },
+    { action: 'screenshot', app: 'test.app' },
     { action: 'click', x: 0, y: 0, count: 5 },
     { action: 'drag', x: 0, y: 0, toX: 40, toY: -1 },
     { action: 'scroll', x: 0, y: 0, deltaX: null },
     { action: 'move', display: 0, x: 0, y: 0 },
     { action: 'key', key: 'x' },
-    { action: 'type', app: 'test', text: '' },
-    { action: 'key', app: 'test', key: 'x', modifiers: ['weird'] },
+    { action: 'type', app: 'test.app', text: '' },
+    { action: 'key', app: 'test.app', key: 'x', modifiers: ['weird'] },
   ])
     await assert.rejects(control.run(op, t.signal, review))
   assert.equal(review.mock.callCount(), 0)
   const drag = {
     action: 'drag',
-    app: 'test',
+    app: 'test.app',
     display: 2,
     x: 0,
     y: 8,
@@ -107,7 +107,7 @@ test('window screenshots bind to reviewed app metadata and cannot fall back to a
   const review = t.mock.fn(async () => {})
   await control.run({ action: 'windows', app }, t.signal, review)
   await assert.rejects(control.run(shot, new AbortController().signal, assert.fail), /List windows/)
-  await assert.rejects(control.run({ ...shot, app: 'wrong' }, t.signal, assert.fail), /List windows/)
+  await assert.rejects(control.run({ ...shot, app: 'wrong.app' }, t.signal, assert.fail), /List windows/)
   await assert.rejects(control.run({ ...shot, region: {} }, t.signal, assert.fail), /window or a display/)
   const result = await control.run(shot, t.signal, review, (image) =>
     assert.equal(image, 'data:image/jpeg;base64,jpeg')
@@ -172,7 +172,7 @@ test('browser and computer capabilities are available through OpenKey alone', as
     await assert.rejects(
       tools.direct(
         'test',
-        { studio, action: studio === 'browser' ? 'tabs' : 'windows', app: 'a' },
+        { studio, action: studio === 'browser' ? 'tabs' : 'windows', app: 'a.app' },
         tags,
         'edit',
         t.signal,
@@ -212,4 +212,137 @@ test('tool discovery shows only the selected built-ins and their allowed actions
     assert.match(mac.description, /press/)
   }
   assert.doesNotMatch(await toolkit.context([computer], '.', 'read'), /windowClick|newTab/)
+})
+
+const controls = (labels, window = 9) => ({
+  pid: 5,
+  name: 'Calculator',
+  windows: { 0: window },
+  controls: [
+    { path: '0', label: 'AXWindow • Calculator' },
+    ...labels.map((name, i) => ({
+      path: '0.' + i,
+      label: 'AXButton • ' + name,
+      actions: ['press'],
+      frame: { x: i * 10, y: 20, width: 10, height: 10 },
+    })),
+  ],
+})
+
+test('an app name resolves to the bundle that is reviewed, opened and read', async (t) => {
+  const invoke = t.mock.fn(async ({ action }) =>
+    action === 'resolve'
+      ? { app: 'com.apple.calculator', name: 'Calculator', path: '/' }
+      : action === 'launch'
+        ? { launched: 'com.apple.calculator' }
+        : controls(['7'])
+  )
+  const reviews = []
+  const result = await new Computer(invoke).run(
+    { action: 'launch', app: 'Calculator' },
+    t.signal,
+    async (r) => reviews.push(r)
+  )
+  assert.equal(reviews[0].computer.app, 'com.apple.calculator')
+  assert.match(reviews[0].share, /selected model/)
+  assert.equal(result.controls[1].label, 'AXButton • 7')
+  assert.equal(result.controls[1].path, undefined)
+})
+
+test('one reviewed request presses several controls, points at each and returns the new state', async (t) => {
+  const pressed = [],
+    shown = [],
+    steps = [],
+    reviews = []
+  const control = new Computer(async (op) => {
+    if (op.action === 'inspect') return controls(['7', '×', '6', '='])
+    pressed.push(op.label)
+    return { completed: true }
+  })
+  control.pointer = { show: async (target) => shown.push(target), hide() {} }
+  const app = 'com.apple.calculator'
+  const run = (op) =>
+    control.run(
+      { app, ...op },
+      t.signal,
+      async (r) => reviews.push(r),
+      undefined,
+      (p) => steps.push(p.step)
+    )
+  const rows = await run({ action: 'inspect' })
+  const refs = rows.slice(1).map((row) => row.ref)
+  for (const bad of [{ refs: [] }, { refs: ['@a999'] }, { refs, ref: refs[0] }, { action: 'raise', refs }])
+    await assert.rejects(run({ action: 'press', ...bad }))
+  assert.equal(pressed.length, 0)
+  const result = await run({ action: 'press', refs })
+  assert.deepEqual(pressed, ['AXButton • 7', 'AXButton • ×', 'AXButton • 6', 'AXButton • ='])
+  assert.deepEqual(reviews.at(-1).computer.controls, pressed)
+  assert.equal(steps.at(-1).target, '7, ×, 6, =')
+  assert.deepEqual([shown[1].x, shown[1].y, shown[1].window, shown[1].text], [15, 25, 9, '×'])
+  await assert.rejects(run({ action: 'press', refs }), /current control ref/)
+  await run({ action: 'press', ref: result.controls[1].ref })
+  assert.equal(pressed.length, 5)
+})
+
+test('a moved control is followed only when it is unmistakably the reviewed one', async (t) => {
+  const app = 'com.apple.calculator'
+  for (const [next, window, ok] of [
+    [['new', 'Save'], 9, true],
+    [['Save', 'Save'], 9, false],
+    [['new', 'Delete'], 9, false],
+    [['new', 'Save'], 10, false],
+  ]) {
+    let view = controls(['Save'])
+    const paths = []
+    const control = new Computer(async (op) => {
+      if (op.action === 'inspect') return view
+      paths.push(op.path)
+      if (op.path === '0.0') throw Error('Control changed. Inspect the app again.')
+      return { completed: true }
+    })
+    const [, save] = await control.run({ action: 'inspect', app }, t.signal, async () => {})
+    view = controls(next, window)
+    const press = control.run({ action: 'press', app, ref: save.ref }, t.signal, async () => {})
+    if (ok) await press
+    else await assert.rejects(press, /Control changed.*Current controls/)
+    assert.deepEqual(paths, ok ? ['0.0', '0.1'] : ['0.0'])
+  }
+})
+
+test('the pointer overlay is click-through, sits above the target and never blocks an action', async (t) => {
+  const { Pointer } = require('../main/pointer.cjs')
+  const calls = []
+  class Win {
+    webContents = {
+      setWindowOpenHandler() {},
+      executeJavaScript: async (code) => calls.push(code),
+    }
+    constructor(options) {
+      assert.equal(options.focusable, false)
+    }
+    isDestroyed = () => !!this.dead
+    setIgnoreMouseEvents = (value) => assert.equal(value, true)
+    loadURL = async () => {}
+    setBounds() {}
+    getBounds = () => ({ x: 0, y: 25 })
+    setAlwaysOnTop() {}
+    showInactive() {}
+    moveAbove = (id) => {
+      calls.push(id)
+      if (id.includes(':0:')) throw Error('gone')
+    }
+    hide = () => calls.push('hide')
+    destroy = () => (this.dead = true)
+  }
+  const bounds = { x: 0, y: 0, width: 800, height: 600 }
+  const pointer = new Pointer({
+    BrowserWindow: Win,
+    screen: { getDisplayNearestPoint: () => ({ bounds }) },
+  })
+  await pointer.show({ x: 40, y: 65, window: 9, text: '</script>', tap: true }, t.signal)
+  assert.deepEqual(calls, ['window:9:0', 'move(...[40,40,"</script>",true])'])
+  await pointer.show({ x: 1, y: 1, window: '0', text: '' }, t.signal)
+  const { win } = pointer
+  pointer.end(t.signal)
+  assert.equal(win.dead, true)
 })

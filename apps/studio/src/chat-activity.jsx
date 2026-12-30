@@ -19,6 +19,7 @@ import {
   Terminal,
 } from 'lucide-react'
 import { AppIcon } from './app-icon'
+import { call } from './ui'
 import { checkUpdate } from './chat-progress.mjs'
 import './chat-activity.css'
 
@@ -42,6 +43,55 @@ const operations = {
   mcp: [Plug, 'Calling', 'Called'],
   connect: [Plug, 'Connecting', 'Connected'],
   tools: [Plug, 'Finding tools', 'Checked tools'],
+}
+// Say what computer use did in plain words, as [doing, did, failed].
+const macSteps = {
+  launch: ['Opening', 'Opened', 'Couldn’t open'],
+  inspect: ['Looking at', 'Looked at', 'Couldn’t read'],
+  windows: ['Finding windows in', 'Found windows in', 'Couldn’t list windows in'],
+  menus: ['Checking menus in', 'Checked menus in', 'Couldn’t read menus in'],
+  screenshot: ['Taking a screenshot', 'Took a screenshot', 'Couldn’t take a screenshot'],
+  press: ['Pressing', 'Pressed', 'Couldn’t press'],
+  windowClick: ['Clicking', 'Clicked', 'Couldn’t click'],
+  click: ['Clicking', 'Clicked', 'Couldn’t click'],
+  setText: ['Filling in', 'Filled in', 'Couldn’t fill in'],
+  insertText: ['Adding text to', 'Added text to', 'Couldn’t add text to'],
+  type: ['Typing', 'Typed', 'Couldn’t type'],
+  key: ['Pressing a key', 'Pressed a key', 'Couldn’t press a key'],
+  scroll: ['Scrolling', 'Scrolled', 'Couldn’t scroll'],
+  scrollTo: ['Scrolling', 'Scrolled', 'Couldn’t scroll'],
+  drag: ['Dragging', 'Dragged', 'Couldn’t drag'],
+  move: ['Moving the pointer', 'Moved the pointer', 'Couldn’t move the pointer'],
+  showMenu: ['Opening the menu for', 'Opened the menu for', 'Couldn’t open the menu for'],
+  raise: ['Bringing up', 'Brought up', 'Couldn’t bring up'],
+  focus: ['Switching to', 'Switched to', 'Couldn’t switch to'],
+  apps: ['Checking open apps', 'Checked open apps', 'Couldn’t list open apps'],
+  displays: ['Checking displays', 'Checked displays', 'Couldn’t list displays'],
+}
+const named = ['launch', 'inspect', 'windows', 'menus', 'focus']
+export function macStep({ step, status }) {
+  const verbs = Object.hasOwn(macSteps, step.action) && macSteps[step.action]
+  if (!verbs) return ''
+  const verb = verbs[status === 'inProgress' ? 0 : status === 'completed' ? 1 : 2]
+  const app = step.name || step.app?.split('.').at(-1)
+  if (named.includes(step.action)) return verb + ' ' + app
+  return [verb, step.target, app && 'in ' + app].filter(Boolean).join(' ')
+}
+const macIcons = new Map()
+function MacIcon({ app }) {
+  const [src, setSrc] = useState()
+  useEffect(() => {
+    if (!app) return
+    if (!macIcons.has(app))
+      macIcons.set(
+        app,
+        call('macAppIcon', app).catch(() => null)
+      )
+    let current = true
+    macIcons.get(app).then((value) => current && setSrc(value))
+    return () => (current = false)
+  }, [app])
+  return src ? <img className="macIcon" src={src} alt="" draggable={false} /> : <Monitor />
 }
 const icons = { tool: Plug, browser: Globe, computer: Monitor, file: FilePenLine }
 
@@ -87,6 +137,7 @@ export function phase(session) {
     return session.progress || 'Starting OpenCode'
   }
   if (isCommand(item)) return 'Running command'
+  if (item.step) return macStep(item) || 'Using your Mac'
   if (item.progress) return item.progress
   if (item.operation === 'connect') return session.progress
   if (item.operation === 'skill' && !item.title) return 'Listing skills'
@@ -208,12 +259,21 @@ export function ToolActivity({ item, detailed, indicator, approval, check }) {
   if (!live && item.status !== 'completed') label = op
   if (op === 'artifact' && title === 'artifact list')
     title = live ? 'Checking saved files' : 'Checked saved files'
+  const mac = item.step && macStep(item)
+  if (mac) {
+    label = ''
+    title = mac
+  }
   const status =
-    item.exit != null ? 'Exit ' + item.exit : !live && item.status !== 'completed' ? item.status : ''
+    item.exit != null
+      ? 'Exit ' + item.exit
+      : !live && item.status !== 'completed' && !(mac && failed)
+        ? item.status
+        : ''
   const expandable = !!item.detail || !!item.progress
   const header = (
     <>
-      {item.provider ? <AppIcon app={item} /> : <Glyph />}
+      {item.step ? <MacIcon app={item.step.app} /> : item.provider ? <AppIcon app={item} /> : <Glyph />}
       {label && <span>{label}</span>}
       <span className="grow toolTarget" title={title}>
         {title}

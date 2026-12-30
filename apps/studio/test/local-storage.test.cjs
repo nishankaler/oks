@@ -174,7 +174,7 @@ test('computer controls reject changed labels, other turns and model permission 
   const control = new Computer(async () => ({ pid: 1, controls: [{ path: '0', label: 'Test' }] }))
   const signal = new AbortController().signal
   const approve = async () => {}
-  const op = { action: 'raise', app: 'fixture', path: '0', label: 'Test' }
+  const op = { action: 'raise', app: 'test.fixture', path: '0', label: 'Test' }
   await control.run({ ...op, action: 'inspect' }, signal, approve)
   await assert.rejects(control.run({ ...op, label: 'Stale' }, signal, approve), /Inspect/)
   await assert.rejects(control.run(op, new AbortController().signal, approve), /Inspect/)

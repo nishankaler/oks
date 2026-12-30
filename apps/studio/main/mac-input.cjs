@@ -27,12 +27,13 @@ function request(input) {
   const { action, app, text, modifiers, region, button, key } = input
   if (!allowed.includes(action)) throw Error('Unsupported computer action.')
   const op = { action }
+  if (input.query !== undefined && typeof input.query !== 'string') throw Error('Use text for query.')
   const mouse = pointer.includes(action)
   const windowTarget =
     action === 'windowClick' ||
     (action === 'screenshot' && (app !== undefined || input.window !== undefined))
   if (mouse ? app !== undefined : windowTarget || !['apps', 'displays', 'screenshot'].includes(action)) {
-    if (typeof app !== 'string' || !app.trim()) throw Error('Choose a bundle ID from apps.')
+    if (typeof app !== 'string' || !app.trim()) throw Error('Choose an app by name or bundle ID.')
     op.app = app
   }
   if (action === 'menus' && input.menu !== undefined) {
@@ -83,6 +84,19 @@ function request(input) {
     if (input.axis !== undefined && !['horizontal', 'vertical'].includes(input.axis))
       throw Error('Choose a horizontal or vertical scroll bar.')
     op.axis = input.axis || 'vertical'
+  }
+  if (input.refs !== undefined) {
+    const { refs } = input
+    if (action !== 'press') throw Error('Use refs only with press.')
+    if (
+      !Array.isArray(refs) ||
+      !refs.length ||
+      refs.length > 20 ||
+      !refs.every((r) => typeof r === 'string')
+    )
+      throw Error('Use 1–20 current control refs.')
+    if (input.ref !== undefined) throw Error('Use ref or refs, not both.')
+    op.refs = [...refs]
   }
   if (action === 'type' || action === 'insertText') {
     if (typeof text !== 'string' || !text.length || text.length > 4096)
@@ -161,4 +175,4 @@ class ControlStop {
     if (this.turns.delete(signal) && !this.turns.size) this.shortcuts.unregister(this.key)
   }
 }
-module.exports = { computerActions: [...allowed], request, desktopInvoker, ControlStop }
+module.exports = { foreground, computerActions: [...allowed], request, desktopInvoker, ControlStop }

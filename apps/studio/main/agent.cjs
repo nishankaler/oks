@@ -945,7 +945,11 @@ class Agent {
                 screenshot = image
               emit('studio/preview', { itemId: item.id, image })
             },
-            (p) => output(redacted(String(p.message || p.progress)) + '\n')
+            (p) => {
+              if (!p.step) return output(redacted(String(p.message || p.progress)) + '\n')
+              item.step = JSON.parse(redacted(JSON.stringify(p.step)))
+              emit('item/started', { item: { ...item } })
+            }
           )
         try {
           if (call) nativeTools.validateCall(tools, call)
@@ -1415,6 +1419,7 @@ class Agent {
       candidate?.cancel()
       if (!speculation) {
         this.tools?.controlStop?.end(signal)
+        this.tools?.computer?.pointer?.end(signal)
         if (fullAccess) this.tools?.browsers?.close(signal, turn.status === 'completed')
         this.steering.delete(threadId)
         turn.finished = Date.now()

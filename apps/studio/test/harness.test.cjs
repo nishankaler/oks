@@ -353,7 +353,8 @@ test('an interrupted turn never runs an action while approval is pending', async
 test('computer use works without being selected, asks for each operation and stays off in read only', async (t) => {
   const inspect = { studio: 'computer', action: 'inspect', app: 'test.app' }
   const press = { ...inspect, action: 'press', path: '0.1', label: 'OK', pid: 999, lineage: ['wrong'] }
-  const ctx = await harness(t, [inspect, press, press, 'Done', inspect, 'Inspected', inspect, 'Read only'])
+  const stale = { ...press, label: 'Cancel' }
+  const ctx = await harness(t, [inspect, press, stale, 'Done', inspect, 'Inspected', inspect, 'Read only'])
   const calls = []
   const kit = new Toolkit(ctx.dir)
   kit.computer = new Computer(async (op) => {
@@ -381,12 +382,14 @@ test('computer use works without being selected, asks for each operation and sta
     pid: 123,
     lineage: ['Window', 'OK'],
   })
+  assert.match(ctx.actions[2].messages.at(-1).content, /"completed":true.*"controls"/)
   assert.match(ctx.actions[3].messages.at(-1).content, /Inspect the app first/)
+  assert.equal(turn.items.filter((item) => item.step?.action === 'press').length, 1)
   await ctx.send({ id: chat.id })
   await ctx.send({ id: chat.id, mode: 'read', tags })
   assert.deepEqual(
     calls.map((op) => op.action),
-    ['inspect', 'press', 'inspect']
+    ['inspect', 'press', 'inspect', 'inspect']
   )
   const approvals = ctx.events.filter((e) => e.method === 'approval')
   assert.equal(approvals.length, 3)

@@ -168,3 +168,8 @@
     }
   }
 }
+.toolHeader .macIcon {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}
