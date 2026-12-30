@@ -8,35 +8,26 @@ function computer(op, signal) {
   if (process.platform !== 'darwin') throw Error('Computer control requires macOS.')
   signal?.throwIfAborted()
   return new Promise((resolve, reject) => {
-    const child = execFile(
-      binary,
-      [],
-      { signal, timeout: 20000, maxBuffer: 8 * 1024 * 1024 },
-      (err, out) => {
-        if (signal?.aborted) return reject(signal.reason)
-        if (['ENOENT', 'ENOEXEC', 'EACCES'].includes(err?.code))
-          return reject(
-            Error('Studio’s Mac control helper is missing or can’t run. Reinstall the app for this Mac.')
+    const child = execFile(binary, [], { signal, timeout: 20000, maxBuffer: 8 * 1024 * 1024 }, (err, out) => {
+      if (signal?.aborted) return reject(signal.reason)
+      if (['ENOENT', 'ENOEXEC', 'EACCES'].includes(err?.code))
+        return reject(Error('Studio’s Mac control helper is missing or can’t run. Reinstall the app for this Mac.'))
+      if (err)
+        return reject(
+          Error(
+            err.killed
+              ? 'Computer action timed out.'
+              : 'Could not complete the Mac action. Check Studio permissions and try again.'
           )
-        if (err)
-          return reject(
-            Error(
-              err.killed
-                ? 'Computer action timed out.'
-                : 'Could not complete the Mac action. Check Studio permissions and try again.'
-            )
-          )
-        try {
-          const result = JSON.parse(out)
-          if (result.error) return reject(Error(result.error))
-          resolve(result)
-        } catch {
-          reject(
-            Error('The Mac control helper didn’t respond correctly. Reopen Studio and check permissions.')
-          )
-        }
+        )
+      try {
+        const result = JSON.parse(out)
+        if (result.error) return reject(Error(result.error))
+        resolve(result)
+      } catch {
+        reject(Error('The Mac control helper didn’t respond correctly. Reopen Studio and check permissions.'))
       }
-    )
+    })
     child.stdin.on('error', () => {})
     child.stdin.end(JSON.stringify(op))
   })
@@ -145,18 +136,13 @@ class Computer {
   target(snapshot, app, { ref, path, label }) {
     if (ref !== undefined) {
       const match = snapshot?.refs.get(ref)
-      if (
-        !match ||
-        (path !== undefined && path !== match.path) ||
-        (label !== undefined && label !== match.label)
-      )
+      if (!match || (path !== undefined && path !== match.path) || (label !== undefined && label !== match.label))
         throw Error('Inspect the app again and use only a current control ref.')
       path = match.path
       label = match.label
     }
     const row = snapshot && snapshot.app === app && typeof path === 'string' && snapshot.rows.get(path)
-    if (!row || !label || row.label !== label)
-      throw Error('Inspect the app first and use the exact path and label.')
+    if (!row || !label || row.label !== label) throw Error('Inspect the app first and use the exact path and label.')
     return row
   }
   // Do every reviewed control in order, then return what the app shows now so
@@ -192,9 +178,7 @@ class Computer {
     })
     return {
       completed: true,
-      ...(unconfirmed
-        ? { note: 'The app did not confirm this. Check the controls before repeating it.' }
-        : {}),
+      ...(unconfirmed ? { note: 'The app did not confirm this. Check the controls before repeating it.' } : {}),
       controls,
     }
   }
@@ -285,9 +269,7 @@ class Computer {
     })
     const useful = rows
       .filter((row) => row.actions || row.value || !/^AX\w+$/.test(row.label))
-      .filter(
-        (row) => !query || (row.label + ' ' + (row.value || '')).toLowerCase().includes(query.toLowerCase())
-      )
+      .filter((row) => !query || (row.label + ' ' + (row.value || '')).toLowerCase().includes(query.toLowerCase()))
       .map(({ ref, label, value, actions, frame }) => ({ ref, label, value, actions, frame }))
     let size = 0
     const shown = useful.filter((row) => (size += JSON.stringify(row).length + 1) < 14000)
@@ -301,12 +283,7 @@ function loopback(url) {
 }
 function browserURL(value, internet = false) {
   const url = new URL(value)
-  if (
-    !['http:', 'https:'].includes(url.protocol) ||
-    (!internet && !loopback(url)) ||
-    url.username ||
-    url.password
-  )
+  if (!['http:', 'https:'].includes(url.protocol) || (!internet && !loopback(url)) || url.username || url.password)
     throw Error(
       internet
         ? 'Enter an HTTP or HTTPS URL without credentials.'
@@ -352,10 +329,7 @@ function createSurface(url, internet, staticPage, embedded = false) {
       if (u.protocol === 'ws:') u.protocol = 'http:'
       if (u.protocol === 'wss:') u.protocol = 'https:'
       return (
-        (internet || u.origin === url.origin) &&
-        !u.username &&
-        !u.password &&
-        ['http:', 'https:'].includes(u.protocol)
+        (internet || u.origin === url.origin) && !u.username && !u.password && ['http:', 'https:'].includes(u.protocol)
       )
     } catch {
       return false
@@ -393,7 +367,13 @@ function createSurface(url, internet, staticPage, embedded = false) {
     close: () => (embedded ? wc.close() : win.destroy()),
     onClose: (fn) => (embedded ? wc.once('destroyed', fn) : win.once('closed', fn)),
   }
-  wc.setWindowOpenHandler(() => ({ action: 'deny' }))
+  wc.setWindowOpenHandler(({ url: target }) => {
+    if (allowed(target))
+      queueMicrotask(() => {
+        if (!wc.isDestroyed()) wc.loadURL(target).catch(() => {})
+      })
+    return { action: 'deny' }
+  })
   wc.on('will-navigate', (e) => {
     if (staticPage || !allowed(e.url)) e.preventDefault()
   })
@@ -457,6 +437,9 @@ class Browsers {
     })
     return tab
   }
+  shouldEmbed(thread, url) {
+    return !!this.embed && (this.canEmbed ? this.canEmbed(thread) : loopback(url))
+  }
   tabFor(id, tab) {
     if (tab === undefined) return this.windows.get(id)
     const target = this.groups.get(id)?.get(tab)
@@ -466,7 +449,7 @@ class Browsers {
   openTab(id, url, internet, thread) {
     const group = this.groups.get(id) || new Map()
     if (group.size >= 8) throw Error('Close a browser tab first. Each chat supports eight tabs.')
-    const embedded = !!this.embed && loopback(url)
+    const embedded = this.shouldEmbed(thread, url)
     const tab = this.create(id, url, internet, false, embedded)
     if (embedded) {
       try {
@@ -487,8 +470,7 @@ class Browsers {
     return tab
   }
   changed(id) {
-    for (const tab of this.groups.get(id)?.values() || [])
-      if (!tab.internet) tab.version = (tab.version || 0) + 1
+    for (const tab of this.groups.get(id)?.values() || []) if (!tab.internet) tab.version = (tab.version || 0) + 1
   }
   async run(id, op, signal, preview, internet = false, thread = id) {
     signal.throwIfAborted()
@@ -535,14 +517,13 @@ class Browsers {
       (op.newTab === true ||
         !tab ||
         tab.internet !== internet ||
-        !!tab.pane !== (!!this.embed && loopback(url)) ||
+        !!tab.pane !== this.shouldEmbed(thread, url) ||
         ((!internet || tab.pane) && tab.origin !== url.origin))
     ) {
       if (op.newTab !== true) tab?.close()
       tab = this.openTab(id, url, internet, thread)
     }
-    if (!tab || tab.internet !== internet)
-      throw Error(internet ? 'Open a web URL first.' : 'Open a local URL first.')
+    if (!tab || tab.internet !== internet) throw Error(internet ? 'Open a web URL first.' : 'Open a local URL first.')
     this.windows.set(id, tab)
     const { win, logs } = tab,
       wc = win.webContents
@@ -562,10 +543,7 @@ class Browsers {
       if (url && !wc.getURL()) await wc.loadURL('about:blank')
       if (tab.pane) {
         tab.input ??= new BrowserInput(wc)
-        tab.pane.prepare(
-          device || (action === 'resize' ? 'desktop' : undefined),
-          !!url || action === 'switch'
-        )
+        tab.pane.prepare(device || (action === 'resize' ? 'desktop' : undefined), !!url || action === 'switch')
       } else if (device || action === 'resize') emulate(win, device || 'desktop')
       if (url || action === 'reload') {
         const version = tab.version
@@ -609,8 +587,7 @@ class Browsers {
           const shot = image.resize({ width: Math.max(1, Math.round(width * scale)) })
           snapshot.image = shot.getSize()
           preview('data:image/jpeg;base64,' + shot.toJPEG(85).toString('base64'))
-        } else if (!image.isEmpty())
-          preview(image.resize({ width: Math.min(image.getSize().width, 720) }).toDataURL())
+        } else if (!image.isEmpty()) preview(image.resize({ width: Math.min(image.getSize().width, 720) }).toDataURL())
       }
       // Keep tab IDs, valid JSON and actionable refs within the agent output limit.
       const data = { ...snapshot, console: logs.slice(-6) }
@@ -644,7 +621,7 @@ class Browsers {
 const descriptions = {
   browser: [
     'Browse public internet HTTP/HTTPS sites or localhost in an isolated browser.',
-    'For local sites and web simulations, use open with the loopback URL to show the live page beside chat. Use resize to switch devices. Only launch an external browser if requested.',
+    'Open HTTP/HTTPS pages in the side pane when Studio is available; use resize to switch devices. The isolated browser falls back to a window when no Studio pane is available. Only launch an external browser if requested.',
     'open (url, optional newTab:true), tabs, switch (tab), close, back, forward, reload, resize (device phone/tablet/desktop). Actions can target a numeric tab ID.',
     'inspect returns page text, viewport and accessible controls. Use the newest ref like @e7, especially in frames. Each page result replaces earlier refs.',
     'click (ref or selector or viewport x,y, optional count 1-2), hover (same targets), drag (x,y,toX,toY), fill (ref or selector,text) replaces, type (ref or selector,text) inserts, key (key e.g. Enter/Tab/Escape/Space/Left/Right/Up/Down, optional ref or selector), submit (form control), scroll (direction up/down), waitFor (selector).',

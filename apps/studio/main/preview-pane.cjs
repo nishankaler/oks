@@ -1,5 +1,5 @@
 const { randomUUID } = require('node:crypto')
-const { createSurface, fitDevice, sizes, localURL } = require('./control.cjs')
+const { browserURL, createSurface, fitDevice, loopback, sizes } = require('./control.cjs')
 const { hostSite } = require('./site-files.cjs')
 const { PreviewInspector } = require('./preview-inspect.cjs')
 const { setTimeout: delay } = require('node:timers/promises')
@@ -47,6 +47,11 @@ class PreviewPanes {
     const pane = this.browsers.get(thread)
     if (pane && !pane.owner) this.offer(owner, pane)
   }
+  canEmbed(thread) {
+    for (const [owner, watching] of this.watching)
+      if (!owner.isDestroyed() && owner.isVisible() && watching.thread === thread) return true
+    return false
+  }
   offer(owner, pane) {
     const watching = this.watching.get(owner)
     if (owner.isDestroyed() || watching?.project !== pane.project || watching.thread !== pane.thread) return
@@ -76,6 +81,7 @@ class PreviewPanes {
     const pane = {
       thread,
       project,
+      internet: tab.internet,
       key: randomUUID(),
       size: 'desktop',
       rotated: false,
@@ -123,7 +129,7 @@ class PreviewPanes {
     // route can continue in a fresh, origin-locked manual preview.
     pane.finish = () => {
       const location = URL.parse(wc.getURL())
-      if (pane.loaded && pane.active() && location?.origin === url.origin)
+      if (!pane.internet && pane.loaded && pane.active() && location?.origin === url.origin)
         pane.resume = {
           ...(pane.server
             ? { folder: pane.server.folder, route: location.pathname }
@@ -184,8 +190,8 @@ class PreviewPanes {
         if (route) local.pathname = route
         url = local.href
       }
-      const target = localURL(url)
-      const { win: view } = createSurface(target, false, false, true)
+      const target = browserURL(url, true)
+      const { win: view } = createSurface(target, !loopback(target), false, true)
       pane.view = view
       pane.target = target.href
       const wc = view.webContents
@@ -231,8 +237,7 @@ class PreviewPanes {
     wc.on('did-navigate', pane.location)
     wc.on('did-navigate-in-page', pane.location)
     wc.on('found-in-page', (_, result) => {
-      if (result.requestId === pane.search)
-        pane.notify({ found: result.matches, ordinal: result.activeMatchOrdinal })
+      if (result.requestId === pane.search) pane.notify({ found: result.matches, ordinal: result.activeMatchOrdinal })
     })
     wc.on('before-input-event', (event, input) => {
       if (!pane.active()) return
@@ -261,8 +266,7 @@ class PreviewPanes {
   }
   async load(pane) {
     const revision = ++pane.revision
-    const current = () =>
-      pane.active() && revision === pane.revision && !pane.view.webContents.isDestroyed()
+    const current = () => pane.active() && revision === pane.revision && !pane.view.webContents.isDestroyed()
     const wc = pane.view.webContents
     pane.notify({ loading: true, error: '' })
     // Server startup and hot restarts can take several seconds. Never
@@ -280,12 +284,9 @@ class PreviewPanes {
         if (!current()) return
         if (
           i >= 12 ||
-          ![
-            'ERR_CONNECTION_REFUSED',
-            'ERR_CONNECTION_RESET',
-            'ERR_EMPTY_RESPONSE',
-            'ERR_CONNECTION_CLOSED',
-          ].includes(error.code)
+          !['ERR_CONNECTION_REFUSED', 'ERR_CONNECTION_RESET', 'ERR_EMPTY_RESPONSE', 'ERR_CONNECTION_CLOSED'].includes(
+            error.code
+          )
         ) {
           pane.notify({
             loading: false,
@@ -354,6 +355,7 @@ class PreviewPanes {
     }
     if (!pane.ready) return
     const wc = pane.view.webContents
+    if (action === 'openExternal') return require('electron').shell.openExternal(browserURL(wc.getURL(), true).href)
     if (action === 'inspect') {
       if (data.enabled !== true) return pane.inspector.stop()
       if (!pane.loaded || !pane.view.getVisible())

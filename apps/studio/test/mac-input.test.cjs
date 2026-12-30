@@ -1,6 +1,8 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { Computer } = require('../main/control.cjs')
+const { EventEmitter } = require('node:events')
+const Module = require('node:module')
+const { Browsers, Computer } = require('../main/control.cjs')
 const { desktopInvoker } = require('../main/mac-input.cjs')
 const { Toolkit } = require('../main/toolkit.cjs')
 
@@ -93,13 +95,114 @@ test('web browsing reviews the actual origin and retains loopback preview restri
   )
 })
 
+test('public browser tabs embed when a visible pane exists, deny unsafe popups and fall back without one', async () => {
+  const sessions = []
+  const surfaces = []
+  class WebContents extends EventEmitter {
+    loads = []
+    setWindowOpenHandler(handler) {
+      this.openWindow = handler
+    }
+    isDestroyed() {
+      return !!this.destroyed
+    }
+    loadURL(url) {
+      this.loads.push(url)
+      return Promise.resolve()
+    }
+    close() {
+      this.destroyed = true
+      this.emit('destroyed')
+    }
+  }
+  const surface = () =>
+    class extends EventEmitter {
+      constructor(options) {
+        super()
+        this.options = options
+        this.webContents = new WebContents()
+        surfaces.push(this)
+      }
+      setTitle() {}
+      destroy() {
+        this.emit('closed')
+      }
+    }
+  class Session extends EventEmitter {
+    webRequest = {
+      onBeforeRequest: (handler) => {
+        this.request = handler
+      },
+    }
+    setPermissionRequestHandler(handler) {
+      this.permissionRequest = handler
+    }
+    setPermissionCheckHandler(handler) {
+      this.permissionCheck = handler
+    }
+    clearStorageData() {
+      return Promise.resolve()
+    }
+  }
+  const electron = {
+    BrowserWindow: surface(),
+    WebContentsView: surface(),
+    session: {
+      fromPartition: (partition, options) => {
+        const session = new Session()
+        sessions.push({ partition, options, session })
+        return session
+      },
+    },
+  }
+  const original = Module.prototype.require
+  Module.prototype.require = function (id) {
+    return id === 'electron' ? electron : original.call(this, id)
+  }
+  try {
+    const browsers = new Browsers()
+    const pane = {}
+    browsers.embed = () => pane
+    browsers.canEmbed = () => true
+    const tab = browsers.openTab('visible', new URL('https://example.test/'), true, 'thread')
+    assert.ok(tab.win instanceof electron.WebContentsView)
+    assert.equal(tab.pane, pane)
+    assert.equal(tab.win.options.webPreferences.sandbox, true)
+    assert.equal(tab.win.options.webPreferences.contextIsolation, true)
+    assert.equal(tab.win.options.webPreferences.nodeIntegration, false)
+    assert.equal(tab.win.options.webPreferences.webviewTag, false)
+    assert.deepEqual(sessions[0].options, { cache: false })
+    assert.match(sessions[0].partition, /^studio-preview-/)
+    let permission
+    sessions[0].session.permissionRequest(null, 'media', (value) => (permission = value))
+    assert.equal(permission, false)
+    let request
+    sessions[0].session.request({ url: 'file:///tmp/private' }, (value) => (request = value))
+    assert.deepEqual(request, { cancel: true })
+    const wc = tab.win.webContents
+    assert.deepEqual(wc.openWindow({ url: 'https://other.test/path' }), { action: 'deny' })
+    await new Promise(setImmediate)
+    assert.deepEqual(wc.loads, ['https://other.test/path'])
+    wc.loads.length = 0
+    assert.deepEqual(wc.openWindow({ url: 'javascript:alert(1)' }), { action: 'deny' })
+    await new Promise(setImmediate)
+    assert.deepEqual(wc.loads, [])
+    browsers.canEmbed = () => false
+    const fallback = browsers.openTab('hidden', new URL('https://example.test/'), true, 'background')
+    assert.ok(fallback.win instanceof electron.BrowserWindow)
+    assert.equal(fallback.pane, undefined)
+    browsers.closeAll()
+    assert.equal(surfaces.length, 2)
+  } finally {
+    Module.prototype.require = original
+  }
+})
+
 test('window screenshots bind to reviewed app metadata and cannot fall back to a screen', async (t) => {
   const app = 'example.fixture'
   const row = { window: 7, title: 'Draft', bounds: { x: -800, y: 45, width: 640, height: 500 } }
   const invoke = t.mock.fn(async (op) =>
-    op.action === 'windows'
-      ? { pid: 77, windows: [row] }
-      : { jpeg: 'jpeg', imageWidth: 640, imageHeight: 500 }
+    op.action === 'windows' ? { pid: 77, windows: [row] } : { jpeg: 'jpeg', imageWidth: 640, imageHeight: 500 }
   )
   const control = new Computer(invoke)
   const shot = { action: 'screenshot', app, window: 7, pid: 11, title: 'fake', bounds: {} }
@@ -238,10 +341,8 @@ test('an app name resolves to the bundle that is reviewed, opened and read', asy
         : controls(['7'])
   )
   const reviews = []
-  const result = await new Computer(invoke).run(
-    { action: 'launch', app: 'Calculator' },
-    t.signal,
-    async (r) => reviews.push(r)
+  const result = await new Computer(invoke).run({ action: 'launch', app: 'Calculator' }, t.signal, async (r) =>
+    reviews.push(r)
   )
   assert.equal(reviews[0].computer.app, 'com.apple.calculator')
   assert.match(reviews[0].share, /selected model/)

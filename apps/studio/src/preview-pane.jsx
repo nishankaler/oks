@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
-  Copy,
+  ExternalLink,
   Globe,
   CircleAlert,
   Maximize2,
@@ -105,9 +105,7 @@ export function usePreview(source, thread, launch, picker, notice, reveal) {
       if (method === 'project/changed' && params.project === project) detectStatic(params)
       if (method === 'preview/status' && params.project === project && params.closed) {
         const resumed = params.resume && { project, key: crypto.randomUUID(), ...params.resume }
-        set((value) =>
-          value?.key !== params.key ? value : resumed && { ...resumed, thread: value.thread }
-        )
+        set((value) => (value?.key !== params.key ? value : resumed && { ...resumed, thread: value.thread }))
       }
     })
     const link = (e) => open({ url: e.detail })
@@ -251,8 +249,7 @@ export function PreviewPane({ page, hidden: covered, close, options, notice, liv
       if (['inspect', 'acceptElement', 'captureLogs', 'clearLogs'].includes(action)) {
         chooseTool('')
         notice(e.message)
-      } else if (action !== 'close')
-        update({ loading: false, error: e.message, retryOpen: action === 'open' })
+      } else if (action !== 'close') update({ loading: false, error: e.message, retryOpen: action === 'open' })
     })
   }
   function reload() {
@@ -349,11 +346,7 @@ export function PreviewPane({ page, hidden: covered, close, options, notice, liv
       if (frame) return
       const overlayChanged = (child) =>
         child.nodeType === 1 && (child.matches(overlays) || child.querySelector(overlays))
-      if (
-        mutations.some(
-          (m) => m.type === 'attributes' || [...m.addedNodes, ...m.removedNodes].some(overlayChanged)
-        )
-      )
+      if (mutations.some((m) => m.type === 'attributes' || [...m.addedNodes, ...m.removedNodes].some(overlayChanged)))
         frame = requestAnimationFrame(() => {
           frame = null
           layout()
@@ -412,17 +405,8 @@ export function PreviewPane({ page, hidden: covered, close, options, notice, liv
             <Globe />
             <span>{address?.replace(/^https?:\/\//, '').replace(/\/$/, '') || 'Starting localhost…'}</span>
           </button>
-          <Icon
-            title="Copy local address"
-            disabled={!address}
-            onClick={() =>
-              navigator.clipboard.writeText(address).then(
-                () => notice('Address copied.'),
-                () => notice('Could not copy address.')
-              )
-            }
-          >
-            <Copy />
+          <Icon title="Open in default browser" disabled={!address} onClick={() => control('openExternal')}>
+            <ExternalLink />
           </Icon>
         </div>
         {!live.compact && (
@@ -461,10 +445,14 @@ export function PreviewPane({ page, hidden: covered, close, options, notice, liv
             onChange={(event) => setFit(event.target.value === 'fit')}
           >
             <option value="fit">Fit to pane</option>
-            <option value="fixed">{width} × {height}</option>
+            <option value="fixed">
+              {width} × {height}
+            </option>
           </select>
         ) : (
-          <small>{width} × {height}</small>
+          <small>
+            {width} × {height}
+          </small>
         )}
         <Icon title="Rotate viewport" active={rotated} onClick={() => rotate(!rotated)}>
           <RotateCw />
@@ -496,10 +484,7 @@ export function PreviewPane({ page, hidden: covered, close, options, notice, liv
           <small>
             {status.ordinal || 0} / {status.found || 0}
           </small>
-          <Icon
-            title="Previous match"
-            onClick={() => control('find', { text, next: true, forward: false })}
-          >
+          <Icon title="Previous match" onClick={() => control('find', { text, next: true, forward: false })}>
             <ChevronUp />
           </Icon>
           <Icon title="Next match" onClick={() => control('find', { text, next: true })}>
@@ -538,12 +523,7 @@ export function PreviewPane({ page, hidden: covered, close, options, notice, liv
         </div>
       </div>
       {tool === 'element' && (
-        <ElementDetails
-          status={status}
-          pick={() => tools('element')}
-          insert={insert}
-          close={() => tools('')}
-        />
+        <ElementDetails status={status} pick={() => tools('element')} insert={insert} close={() => tools('')} />
       )}
       {tool === 'console' && (
         <PreviewConsole

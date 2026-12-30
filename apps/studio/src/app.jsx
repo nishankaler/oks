@@ -135,9 +135,7 @@ function SearchChats({ library, rows, describe, close, select }) {
           </button>
         ))
       ) : (
-        <div className="empty">
-          {term !== query || results.loading ? 'Searching…' : 'No matching chats'}
-        </div>
+        <div className="empty">{term !== query || results.loading ? 'Searching…' : 'No matching chats'}</div>
       )}
     </Modal>
   )
@@ -274,7 +272,19 @@ function App() {
     const probe = document.createElement('span')
     root.append(probe)
     const colors = [
-      'bg', 'side', 'fg', 'secondary', 'faint', 'soft', 'border', 'line', 'hover', 'selected', 'red', 'green', 'composer',
+      'bg',
+      'side',
+      'fg',
+      'secondary',
+      'faint',
+      'soft',
+      'border',
+      'line',
+      'hover',
+      'selected',
+      'red',
+      'green',
+      'composer',
     ]
     const theme = Object.fromEntries(
       colors.map((key) => {
@@ -419,8 +429,7 @@ function App() {
     for (let index = trail.index + step; index >= 0 && index < trail.list.length; index += step) {
       const row = trail.list[index],
         chat = library.chats.find((c) => c.id === row.id)
-      if (!library.projects.some((p) => p.id === row.project) || (row.id && chat?.project !== row.project))
-        continue
+      if (!library.projects.some((p) => p.id === row.project) || (row.id && chat?.project !== row.project)) continue
       navigate({ ...trail, index })
       await switchTo(row.project, chat)
       return
@@ -439,9 +448,7 @@ function App() {
   }, [library.current])
   const [sessions, dispatch] = useReducer(timeline, {})
   const [lifecycle, suggestActions] = useState(null)
-  const org = useOrganizer(library, sessions, unread, (project) =>
-    suggestActions({ project, kind: 'cleanup' })
-  )
+  const org = useOrganizer(library, sessions, unread, (project) => suggestActions({ project, kind: 'cleanup' }))
   useEffect(() => {
     if (!lifecycle || lifecycle.project !== library.current) return
     let alive = true
@@ -539,8 +546,7 @@ function App() {
     const save = () => {
       for (const [key, value] of Object.entries(drafts)) {
         if (key === 'new' || pending[key] || persisted.current.get(key) === value) continue
-        if (!library.projects.some((p) => p.id === key) && !library.chats.some((c) => c.id === key))
-          continue
+        if (!library.projects.some((p) => p.id === key) && !library.chats.some((c) => c.id === key)) continue
         call('saveDraft', key, value)
           .then(() => {
             persisted.current.set(key, value)
@@ -574,8 +580,7 @@ function App() {
       return notice('Open a project folder to use this command.')
     if (page !== 'Chat' && (chatPanels.includes(name) || name === 'find' || name === 'diff'))
       return notice('Open Chat to use this command.')
-    if (chatPanels.includes(name))
-      return window.dispatchEvent(new CustomEvent('commands', { detail: name }))
+    if (chatPanels.includes(name)) return window.dispatchEvent(new CustomEvent('commands', { detail: name }))
     if (name === 'tabs' || name === 'cd') return modal(name)
     if (name === 'mcp') return go('MCP servers')
     if (name === 'plugins') return go('Plugins')
@@ -735,8 +740,7 @@ function App() {
     call('library')
       .then((data) => {
         const saved = stored(workspaceKey, {})
-        const valid = (ids) =>
-          Array.isArray(ids) ? ids.filter((k) => data.chats.some((c) => c.id === k)) : []
+        const valid = (ids) => (Array.isArray(ids) ? ids.filter((k) => data.chats.some((c) => c.id === k)) : [])
         remember(valid(saved.closed))
         mark(valid(saved.unread))
         if (prefs.restore) {
@@ -753,10 +757,7 @@ function App() {
           show(saved.sidebar !== false)
         }
         const popped = new URLSearchParams(location.search).get('chat')
-        if (
-          popped &&
-          data.chats.some((c) => c.id === popped && c.project === data.current && !c.archived)
-        ) {
+        if (popped && data.chats.some((c) => c.id === popped && c.project === data.current && !c.archived)) {
           select(popped)
           show(false)
         }
@@ -779,20 +780,17 @@ function App() {
     const stop = window.studio.listen((event) => {
       if (event.method === 'openbot/dismiss') return pull(false)
       if (event.method === 'openbot/sidebar') return (innerWidth < 768 ? pull : show)((value) => !value)
-      if (event.method === 'openbot/status')
-        return setOpenBot(event.params.state === 'closed' ? null : event.params)
+      if (event.method === 'openbot/status') return setOpenBot(event.params.state === 'closed' ? null : event.params)
       if (event.method === 'chat/new') return showComposer()
       if (event.method === 'settings/open') return go('Settings')
       if (event.method === 'panel/open') return openPanel.current(event.params.name)
       if (event.method === 'pr/changed') return event.params.message && notice(event.params.message)
-      if (['project/changed', 'preview/status', 'preview/browser', 'tasks/changed'].includes(event.method))
-        return
+      if (['project/changed', 'preview/status', 'preview/browser', 'tasks/changed'].includes(event.method)) return
       if (event.method === 'draft/link') return receiveLink()
       if (event.method === 'companion/state') return setRemote(event.params)
       if (event.method === 'guest/changed') return guests(event.params.rooms)
       if (event.method === 'connection/event') return notice(event.params.message)
-      if (event.method === 'service/state')
-        return setPrefs({ ...stored('prefs', {}), cli: event.params.enabled })
+      if (event.method === 'service/state') return setPrefs({ ...stored('prefs', {}), cli: event.params.enabled })
       if (event.method === 'model/select') {
         chooseModel(event.params.id)
         window.dispatchEvent(new CustomEvent('chooseModel', { detail: event.params.id }))
@@ -889,9 +887,7 @@ function App() {
         return
       }
       if (isChat && !e.defaultPrevented && !e.isComposing && !e.target.closest?.('.xterm')) {
-        const binding = Object.entries({ ...shortcuts, ...prefs.keys }).find(
-          ([, code]) => code === chord(e)
-        )?.[0]
+        const binding = Object.entries({ ...shortcuts, ...prefs.keys }).find(([, code]) => code === chord(e))?.[0]
         if (binding && project && (binding !== 'close' || active)) {
           e.preventDefault()
           if (binding === 'dictation') {
@@ -1005,7 +1001,7 @@ function App() {
     setDraft('')
     addImages([])
     // Leave selected controls visible for follow-ups, scoped to this conversation.
-    const pinned = (options.tags || []).filter(t => t.kind === 'builtin')
+    const pinned = (options.tags || []).filter((t) => t.kind === 'builtin')
     setMention(advance ? [] : pinned)
     addRefs([])
     try {
@@ -1015,7 +1011,7 @@ function App() {
         compactWhen: prefs.compactWhen,
       })
       composerChoices.current.delete(current)
-      if (advance && pinned.length) tag(prev => ({...prev, [chat.id]: pinned}))
+      if (advance && pinned.length) tag((prev) => ({ ...prev, [chat.id]: pinned }))
       // A new chat starts under the project key until the host assigns its ID.
       if (chat.id !== current && !advance) {
         for (const set of [write, attach, tag, setPictures]) {
@@ -1076,8 +1072,7 @@ function App() {
         server(messageId || terminalPicker.current?.server || '')
         return modal('preview')
       }
-      if (project?.noFolder && folderCommands.has(name))
-        return notice('Open a project folder to use this command.')
+      if (project?.noFolder && folderCommands.has(name)) return notice('Open a project folder to use this command.')
       if (name === 'cd' && project?.noFolder) messageId = null
       if (isProjectTool(name)) return folder ? modal(name) : notice('Open a project first.')
       if (name === 'workflows') return project ? modal(name) : notice('Open a project first.')
@@ -1123,8 +1118,7 @@ function App() {
         await call('logs', 'clear')
         return notice('Console cleared.')
       }
-      if (name === 'window' || name === 'reopen-window')
-        return await call('newWindow', name === 'reopen-window')
+      if (name === 'window' || name === 'reopen-window') return await call('newWindow', name === 'reopen-window')
       if (name === 'delete') {
         const next = await call('deleteChat', target.id)
         if (next) setLibrary(next)
@@ -1208,8 +1202,7 @@ function App() {
       if (name === 'companion') return modal(name)
       if (name === 'guests') return modal('guests')
       if (name === 'views') return org.open({ filters: true })
-      if (name === 'project-defaults')
-        return project ? org.open({ project }) : notice('Open a project first.')
+      if (name === 'project-defaults') return project ? org.open({ project }) : notice('Open a project first.')
       if (name === 'organize' && target) return org.open({ ids: [target.id] })
       if (name === 'compare') return project ? modal('compare') : notice('Open a project first.')
       if (name === 'beside') return alongside(!target || target.id === id ? besideChoices[0] : target)
@@ -1334,9 +1327,8 @@ function App() {
   const chatOnly = live.chatOnly || (live.compact && session.requests.length > 0)
   const browserVisible = !!live.page && !panelOpen && !beside && !chatOnly
   const slim = small || live.compact
-  const chooseSite = !live.page || (live.compact && browserVisible)
   function toggleBrowser() {
-    if (chooseSite) return runCommand('preview', live.page?.url)
+    if (!live.page) return runCommand('preview')
     toggle(false)
     setBeside(null)
     if (slim) showDock(false)
@@ -1345,7 +1337,7 @@ function App() {
   const browserTab = (
     <button
       className="browserTab"
-      title={chooseSite ? 'Website previews' : browserVisible ? 'Hide side browser' : 'Show side browser'}
+      title={!live.page ? 'Website previews' : browserVisible ? 'Hide side browser' : 'Show side browser'}
       aria-pressed={browserVisible}
       aria-controls={live.page ? 'side-browser' : undefined}
       disabled={slim && !!session.requests.length}
@@ -1671,11 +1663,7 @@ function App() {
               <Icon title="Terminal (⌃`)" active={dock} onClick={() => launch.current()}>
                 <SquareTerminal />
               </Icon>
-              <button
-                className="openFinder"
-                onClick={() => call('reveal', project.id)}
-                title="Open in Finder"
-              >
+              <button className="openFinder" onClick={() => call('reveal', project.id)} title="Open in Finder">
                 <FolderOpen />
                 Open
               </button>
@@ -1734,11 +1722,7 @@ function App() {
                   onMouseDown={leaveTab}
                   onClick={() => selectChat(c)}
                 >
-                  {sessions[c.id]?.busy ? (
-                    <Spinner />
-                  ) : unread.includes(c.id) ? (
-                    <span className="dot" />
-                  ) : null}
+                  {sessions[c.id]?.busy ? <Spinner /> : unread.includes(c.id) ? <span className="dot" /> : null}
                   <span>{c.title}</span>
                 </button>
                 <Icon title={'Close tab · ' + c.title} onClick={() => closeTab(c)}>
@@ -1948,13 +1932,8 @@ function App() {
         />
       )}
       {dialog?.type === 'projectEvent' && dialog.project === project?.id && (
-        <Modal
-          title={dialog.kind === 'setup' ? 'Set Up Worktree' : 'Project Cleanup'}
-          close={() => modal('')}
-        >
-          <p>
-            {project.name} has project actions for this step. Review a command before it runs in Terminal.
-          </p>
+        <Modal title={dialog.kind === 'setup' ? 'Set Up Worktree' : 'Project Cleanup'} close={() => modal('')}>
+          <p>{project.name} has project actions for this step. Review a command before it runs in Terminal.</p>
           {dialog.running.map((tab) => (
             <button
               className="row entry full left"
@@ -2060,8 +2039,8 @@ function App() {
           }}
         >
           <p>
-            Save your edits in the text editor, then bring the draft back here. Closing this dialog removes
-            the temporary file.
+            Save your edits in the text editor, then bring the draft back here. Closing this dialog removes the
+            temporary file.
           </p>
           <div className="row footer">
             <button
@@ -2082,9 +2061,7 @@ function App() {
         </Modal>
       )}
       {dialog === 'play' && <Pairs close={() => modal('')} />}
-      {dialog === 'preferences' && (
-        <Preferences prefs={prefs} set={setPrefs} close={() => modal('')} notice={notice} />
-      )}
+      {dialog === 'preferences' && <Preferences prefs={prefs} set={setPrefs} close={() => modal('')} notice={notice} />}
       {dialog === 'wrapped' && <Recap close={() => modal('')} />}
       {dialog === 'usage' && <Usage project={project} close={() => modal('')} />}
       {dialog === 'diagnostics' && (
@@ -2117,13 +2094,7 @@ function App() {
         />
       )}
       {active && dialog === 'artifacts' && (
-        <Outputs
-          active={active}
-          session={session}
-          selected={media}
-          close={() => modal('')}
-          notice={notice}
-        />
+        <Outputs active={active} session={session} selected={media} close={() => modal('')} notice={notice} />
       )}
       {linked && ready && !dialog && !org.dialog && (
         <Modal title="Review Linked Prompt" close={() => previewLink('')}>
@@ -2210,8 +2181,8 @@ function App() {
           {destinations.data?.some((row) => row.folder !== project.root) && (
             <>
               <p>
-                Move this chat and its history to a Git worktree. Existing checkpoints remain tied to the
-                original project.
+                Move this chat and its history to a Git worktree. Existing checkpoints remain tied to the original
+                project.
               </p>
               {destinations.data
                 .filter((row) => row.folder !== project.root)
