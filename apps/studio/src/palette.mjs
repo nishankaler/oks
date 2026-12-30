@@ -56,7 +56,7 @@ export function commands({ active, plan, noFolder = false }) {
     cmd('problems', 'Inspect diagnostics and navigate to source'),
     cmd('review-notes', 'Comment on changes and track your review'),
     cmd('workflows', 'Chain model steps, review answers and resume saved work'),
-    cmd('automations', 'Schedule read-only checks for this project'),
+    cmd('automations', 'Schedule tasks for this project'),
     cmd('claude', 'Ask Claude Code using your installed CLI'),
     cmd('acp', 'Run an installed external coding agent with optional chat context'),
     cmd('agent', 'Choose or create a personal coding agent'),

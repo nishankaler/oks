@@ -454,8 +454,8 @@ export function Automations({ project, models, preferred, close, open }) {
   return (
     <Modal title={creating ? 'Schedule a task' : 'Project automations'} close={close}>
       <p>
-        Run read-only project checks while Studio is open. Each run starts a chat and can use up to six
-        model requests. Missed runs are combined into one.
+        Run project tasks while Studio is running. Each run starts a chat. Read-only tasks use up to six
+        model requests, and tasks that edit use up to 30. Missed runs are combined into one.
       </p>
       {error && <p className="error">{error}</p>}
       {creating ? (
@@ -465,6 +465,7 @@ export function Automations({ project, models, preferred, close, open }) {
             const data = Object.fromEntries(new FormData(e.currentTarget))
             if (creating.id) data.id = creating.id
             data.when = new Date(data.when).getTime()
+            data.edits = data.edits === 'yes'
             set(true)
             fail('')
             try {
@@ -529,6 +530,17 @@ export function Automations({ project, models, preferred, close, open }) {
               </select>
             </label>
           </div>
+          <label>
+            Changes
+            <select name="edits" defaultValue={creating.edits ? 'yes' : 'no'}>
+              <option value="no">Read only</option>
+              <option value="yes">Edit files in a separate copy</option>
+            </select>
+            <small>
+              Edits start from your last commit and go in a new Git worktree. Your own files don’t change
+              until you merge them. Tasks can’t run commands.
+            </small>
+          </label>
           <div className="row footer">
             <button className="button" type="button" onClick={() => create(false)}>
               Cancel
@@ -555,7 +567,7 @@ export function Automations({ project, models, preferred, close, open }) {
                             : r.error || (r.count && r.frequency === 'once' ? 'Completed' : 'Paused')}
                       </small>
                       <small>
-                        {r.frequency} · {r.count} runs
+                        {r.frequency} · {r.edits ? 'Edits files' : 'Read only'} · {r.count} runs
                       </small>
                       <details className="action">
                         <summary>Instructions</summary>
@@ -576,6 +588,11 @@ export function Automations({ project, models, preferred, close, open }) {
                           <button key={h.id} className="entry full left" onClick={() => open(h.id)}>
                             {new Date(h.time).toLocaleString()} · {h.status || 'Started'}
                             {h.manual ? ' · Manual' : ''}
+                            {h.files > 0
+                              ? ' · ' + h.files + (h.files === 1 ? ' file' : ' files') + ' to review'
+                              : h.files === 0
+                                ? ' · No changes'
+                                : ''}
                           </button>
                         ))}
                       </details>
