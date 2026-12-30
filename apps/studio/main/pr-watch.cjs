@@ -55,12 +55,14 @@ class Watches {
         number,
         time,
         summary: errors ? 'Retrying…' : last?.summary || 'Checking…',
+        fix: this.fixes?.view(project, number),
       }))
   }
   remove(row, message = '') {
     if (this.rows.get(row.key) !== row) return
     this.rows.delete(row.key)
     clearTimeout(row.timer)
+    this.fixes?.stop(row.project, row.number)
     this.notify(row.project, row.number, message)
   }
   close() {
@@ -84,6 +86,13 @@ class Watches {
       this.rows.set(key, row)
       await this.poll(row)
     }
+    return this.list(project)
+  }
+  async fix(project, action, { number, model } = {}) {
+    const row = this.rows.get(JSON.stringify([project, number]))
+    if (!row) throw Error('Watch this pull request first.')
+    if (action === 'stop') this.fixes.stop(project, number)
+    else if (await this.fixes.start(project, row.repo, number, model)) this.fixes.check(project, number)
     return this.list(project)
   }
   async poll(row) {
@@ -113,6 +122,7 @@ class Watches {
       row.time = Date.now()
       row.errors = 0
       this.notify(project, number, message)
+      this.fixes?.check(project, number)
     } catch {
       if (this.rows.get(row.key) !== row) return
       if (++row.errors >= 8) return this.remove(row, 'Watch stopped after repeated GitHub errors')

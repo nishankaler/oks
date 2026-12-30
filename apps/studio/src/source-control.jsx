@@ -181,16 +181,17 @@ function Checks({ project, number, prs, repo, lab, insert, run, busy }) {
   )
 }
 
-function ReviewList({ project, tab, branch, insert, repo, lab, run, busy }) {
+function ReviewList({ project, fixing, tab, branch, insert, repo, lab, run, busy }) {
   const prs = tab === 'Pull Requests'
   const noun = prs && lab ? 'merge requests' : tab.toLowerCase()
-  const watches = useWatches(project)
+  const watches = useWatches(project, fixing)
   const state = useLoad(
     () => call('sourceControl', project, prs ? 'pulls' : 'issues', { lab }),
     [project, tab, lab]
   )
   const [query, filter] = useState('')
   const [selected, select] = useState()
+  if (prs && watches.review) return watches.review
   return (
     <>
       {prs && !lab && watches.section}
@@ -273,7 +274,17 @@ function ReviewList({ project, tab, branch, insert, repo, lab, run, busy }) {
   )
 }
 
-export function SourceControl({ project, close, insert, branches, changed, repositories }) {
+export function SourceControl({
+  project,
+  models,
+  preferred,
+  open,
+  close,
+  insert,
+  branches,
+  changed,
+  repositories,
+}) {
   const [tab, choose] = useState('Changes')
   const [busy, loading] = useState(false),
     [error, fail] = useState(''),
@@ -441,6 +452,14 @@ export function SourceControl({ project, close, insert, branches, changed, repos
                   <ReviewList
                     {...{ insert, tab, branch: s.branch, run, busy, repo: s.repo, lab: s.lab }}
                     project={project.id}
+                    fixing={{
+                      models,
+                      preferred,
+                      open: (id) => {
+                        close()
+                        open(id)
+                      },
+                    }}
                     key={tab}
                   />
                 )}

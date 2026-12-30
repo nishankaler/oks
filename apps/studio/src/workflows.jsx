@@ -5,6 +5,7 @@ import { call, useLoad, Modal, Filter, Icon, Load, Spinner } from './ui'
 import { modelLabel } from '../main/model-label.cjs'
 import { AppIcon } from './app-icon'
 import { ModelIcon } from './model-icon'
+import { ReviewChanges } from './review-changes'
 
 // Discovered IDs are suggestions. A provider can also accept a manually entered ID.
 function ModelId({ ids }) {
@@ -337,71 +338,6 @@ export function QuickOpen({ project, open, close }) {
   )
 }
 
-function ScheduleReview({ project, row, run, back, open }) {
-  const state = useLoad(() => call('scheduleReview', project, row.id, run.id), [run.id])
-  const [busy, set] = useState(false)
-  const [error, fail] = useState('')
-  async function finish(action) {
-    set(true)
-    fail('')
-    try {
-      if (await call('scheduleReview', project, row.id, run.id, action, state.data.token)) back()
-    } catch (e) {
-      fail(e.message)
-    } finally {
-      set(false)
-    }
-  }
-  return (
-    <>
-      <p>
-        {row.name} · {new Date(run.time).toLocaleString()}. Apply adds these changes to your project without
-        committing them.
-      </p>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-      <Load state={state}>
-        {(data) => (
-          <>
-            <pre className="patchPreview scroll" style={{ maxHeight: '50vh' }}>
-              {data.patch.split('\n').map((line, i) => (
-                <div key={i} className={lineClass(line)}>
-                  {line || ' '}
-                </div>
-              ))}
-            </pre>
-            {data.truncated && (
-              <p>This is only the first part. Open the chat to see every file before you apply.</p>
-            )}
-          </>
-        )}
-      </Load>
-      <div className="row footer">
-        <button className="button" onClick={back}>
-          Back
-        </button>
-        <button className="button" onClick={() => open(run.id)}>
-          Open chat
-        </button>
-        <button className="button" disabled={busy || !state.data} onClick={() => finish('discard')}>
-          Discard
-        </button>
-        <button className="button primary" disabled={busy || !state.data} onClick={() => finish('apply')}>
-          Apply to project
-        </button>
-      </div>
-    </>
-  )
-}
-function lineClass(line) {
-  if (line.startsWith('diff --git ')) return 'fileRow'
-  if (line.startsWith('+++') || line.startsWith('---')) return ''
-  return line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : ''
-}
-
 export function Automations({ project, models, preferred, close, open }) {
   const state = useLoad(() => call('schedules', project), [project])
   const [creating, create] = useState(false)
@@ -421,12 +357,19 @@ export function Automations({ project, models, preferred, close, open }) {
   if (reviewing)
     return (
       <Modal title="Review scheduled changes" close={close}>
-        <ScheduleReview
-          project={project}
-          {...reviewing}
-          open={(id) => {
+        <ReviewChanges
+          request={['scheduleReview', project, reviewing.row.id, reviewing.run.id]}
+          intro={
+            reviewing.row.name +
+            ' · ' +
+            new Date(reviewing.run.time).toLocaleString() +
+            '. Apply adds these changes to your project without committing them.'
+          }
+          action="apply"
+          label="Apply to project"
+          open={() => {
             close()
-            open(id)
+            open(reviewing.run.id)
           }}
           back={() => {
             review(null)
