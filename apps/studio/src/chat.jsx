@@ -911,6 +911,8 @@ export function Chat({
       linkApp({ name: directApp, request: draft })
       return
     }
+    if (draft.trim() && !selected && !shell && !historyLoading && !changing)
+      return notice(options.length ? 'Choose a model to send.' : 'Connect a model to send. Your draft stays here.')
     if (
       !draft.trim() ||
       pending ||
@@ -2047,7 +2049,6 @@ export function Chat({
                   </button>
                   <button className="modelAdd" onClick={addKey}>
                     Sign in to OpenKey
-                    <ChevronDown />
                   </button>
                 </>
               )}
@@ -2107,7 +2108,7 @@ export function Chat({
                 <button
                   className="send"
                   aria-label="Send message"
-                  title="Send message"
+                  title={shell || selected || directApp ? 'Send message' : 'Connect a model to send'}
                   disabled={
                     !!appLink ||
                     !draft.trim() ||

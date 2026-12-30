@@ -42,6 +42,7 @@ class Terminals {
   run(tab) {
     // node-pty rewrites its own helper path from app.asar to app.asar.unpacked.
     // Require the JS through Electron's virtual path so that happens exactly once.
+    if (process.platform !== 'darwin') throw Error('Studio’s terminal needs a Mac.')
     const pty = require('../build/runtime/lib/index.js')
     const { id, command, shell, cols, rows } = tab
     const proc = pty.spawn(command ? '/bin/zsh' : shell, command ? ['-lc', command] : ['-l'], {
