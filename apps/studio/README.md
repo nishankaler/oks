@@ -128,6 +128,10 @@ In **Settings → Chats & storage**, enable **Automatic compaction** to summariz
 
 Studio prefers numeric metadata from the selected service. It also uses published model cards, sizes in model IDs and an offline [Models.dev](https://models.dev/) reference under the [MIT license](main/shared/models-dev-LICENSE.txt). Availability, request limits and settings may vary by route or plan. A range from other providers is for comparison only. Undisclosed values read **Not reported**. Listing a setting means the model advertises it. Studio exposes a subset of settings in the composer.
 
+## Claude account
+
+Choose **Settings → Account → Sign in with Claude**. Studio runs `claude auth login` from your installed [Claude Code](https://code.claude.com/docs/en/setup), which opens your browser. Select **Ask Claude Code** to send a prompt from the open project. Claude Code keeps the sign-in, and Studio never reads its tokens. Your terminal uses the same sign-in, so **Sign out** applies to both.
+
 ## Agents and models
 
 Use the agent button below the composer, `/agent`, or Shift-Tab to choose an agent. You can also pick one from the `@` menu.
