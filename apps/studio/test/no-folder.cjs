@@ -45,6 +45,7 @@ global.fetch = async (url, options) => {
 }
 require('./marketplace-plugins.cjs').install()
 let win
+let reveal
 const ready = Promise.withResolvers(),
   errors = []
 app.on('browser-window-created', (_e, w) => {
@@ -53,6 +54,7 @@ app.on('browser-window-created', (_e, w) => {
     return
   }
   win = w
+  reveal = w.show.bind(w)
   w.show = () => {}
   w.webContents.on('console-message', (event) => {
     if (event.level === 'error') errors.push(event.message)
@@ -97,10 +99,14 @@ async function set(value, sel = 'textarea[aria-label=Message]') {
 }
 async function screenshot(name) {
   if (!process.env.STUDIO_TEST_PREVIEWS) return
+  if (name === 's1-composer') {
+    reveal?.()
+    reveal = null
+  }
   if (name.startsWith('plugin-catalog')) {
-    win.webContents.invalidate()
     await delay(850)
   }
+  win.webContents.invalidate()
   await delay(300)
   const shot = await win.webContents.capturePage()
   fs.writeFileSync(
@@ -127,21 +133,43 @@ async function command(name, prefix = '') {
 const studio = (name, ...args) => run('window.studio.call(...' + JSON.stringify([name, ...args]) + ')')
 async function test() {
   await ready.promise
-  nativeTheme.themeSource = 'dark'
+  nativeTheme.themeSource = 'light'
   await run('window.addEventListener("error", e => console.error(e.error?.stack || e.message))')
   await wait(has('Studio Test'))
   await wait(el('textarea[aria-label=Message]'))
   await wait(has('No folder · Open folder'))
   await wait(el('.modelControl'))
-  await screenshot('composer-dark')
-  await click('[title="Add context"]')
-  await run(
-    '[...document.querySelectorAll(".menu button")].find(b => b.textContent.trim() === "Plugins").click()'
+  await click('header [aria-label="Dark"]')
+  await wait(
+    'localStorage.getItem("appearance")==="dark" && document.documentElement.dataset.theme==="dark" && !matchMedia("(prefers-color-scheme: dark)").matches'
   )
+  await click('[title="Add context"]')
+  const pluginAction =
+    '[...document.querySelectorAll(".menu button")].find(b => b.textContent.trim() === "Plugins")'
+  const contextMenu = el('.pluginMenuAnchor .menu')
+  await wait(contextMenu + ' && !!(' + pluginAction + ')')
+  await run(pluginAction + '.click()')
+  await wait(el('.pluginMenu input'))
+  await wait(
+    '!document.querySelector(".pluginRows [role=status]") && document.querySelectorAll(".pluginRows button").length > 0'
+  )
+  await wait(
+    'localStorage.getItem("appearance")==="dark" && document.documentElement.dataset.theme==="dark" && getComputedStyle(document.documentElement).backgroundColor==="rgb(0, 0, 0)"'
+  )
+  await run(el('.pluginMenu') + '.hidePopover()')
+  await wait('!document.querySelector(".pluginMenu:popover-open")')
+  await wait('!' + contextMenu)
+  await screenshot('s1-composer')
+  await click('[title="Add context"]')
+  await wait(contextMenu + ' && !!(' + pluginAction + ')')
+  await screenshot('s1-plus')
+  await run(pluginAction + '.click()')
   await wait(el('.pluginMenu input'))
   await set('zzzunknownplugin', '.pluginMenu input')
   await wait(has('No matching plugins'))
   await run(el('.pluginMenu') + '.hidePopover()')
+  await wait('!document.querySelector(".pluginMenu:popover-open")')
+  await wait('!' + contextMenu)
   const initial = await studio('library')
   const group = initial.projects.find((p) => p.id === initial.current)
   assert.equal(group.noFolder, true)
@@ -160,7 +188,13 @@ async function test() {
   const panel = el('.modelPanel')
   await run(el('.modelControl') + '.click()')
   await wait(panel + '.matches(":popover-open")')
-  await screenshot('model-panel-dark')
+  await screenshot('s1-panel')
+  await click('.fullPermission')
+  await wait(
+    'document.activeElement.matches("input[data-full-hold]") && document.querySelector(".effortKnob").classList.contains("pulse")'
+  )
+  assert.equal(await run(el('.fullPermission') + '.getAttribute("aria-pressed")'), 'false')
+  await wait('!document.querySelector(".effortKnob").classList.contains("pulse")')
   const holding = el('.modelPanel input[data-full-hold]') + '.hasAttribute("data-holding")'
   const position = await run(`(() => {
     const rect = document.querySelector('.effortKnob').getBoundingClientRect()
@@ -169,8 +203,8 @@ async function test() {
   await mouse('mouseMoved', position)
   await mouse('mousePressed', position)
   await wait(holding)
-  await delay(200)
-  await screenshot('full-hold-ring-dark')
+  await delay(600)
+  await screenshot('s1-hold')
   await mouse('mouseReleased', position)
   await wait('!' + holding)
   assert.equal(await run(el('.fullPermission') + '.getAttribute("aria-pressed")'), 'false')
@@ -178,8 +212,18 @@ async function test() {
   await mouse('mousePressed', position)
   await wait(holding)
   await wait(el('.fullPermission') + '.getAttribute("aria-pressed") === "true"')
+  await wait(panel + '.matches(":popover-open")')
   await mouse('mouseReleased', position)
-  await screenshot('full-access-dark')
+  await wait('!' + holding)
+  await click('.modelControl')
+  await wait('!' + panel + '.matches(":popover-open")')
+  await click('.modelControl')
+  await wait(panel + '.matches(":popover-open")')
+  await wait(el('.fullPermission') + '.getAttribute("aria-pressed") === "true"')
+  await screenshot('s1-full')
+  await click('.modelControl')
+  await wait('!' + panel + '.matches(":popover-open")')
+  await screenshot('s1-button')
   await click('.permissionSegments button:nth-child(2)')
   await wait(el('.fullPermission') + '.getAttribute("aria-pressed") === "false"')
   for (const op of ['branch', 'repoGroup', 'launchers', 'previewOptions', 'projectTools', 'projectDebug'])
@@ -199,7 +243,6 @@ async function test() {
   )
   assert.equal(await run(el('.agentChoice') + ' != null'), false)
   assert.equal(await run(el('[title="Project settings · No folder"]') + ' != null'), false)
-  await screenshot('no-folder')
   await command('guide')
   await set('declarative data', '[aria-label="Search the guide"]')
   await wait(el('.studioGuide article[aria-label="Bring your plugins"]'))

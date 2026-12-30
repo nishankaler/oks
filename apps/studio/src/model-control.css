@@ -120,6 +120,19 @@
   width: 16px;
   height: 16px;
 }
+.effortKnob.pulse {
+  animation: holdHintPulse 600ms ease-out;
+}
+@keyframes holdHintPulse {
+  35% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--red) 35%, transparent);
+    transform: scale(1.12);
+  }
+  to {
+    box-shadow: 0 1px 4px #0005;
+    transform: scale(1);
+  }
+}
 .effortTrack:has(input[data-holding]) .effortKnob::before {
   content: '';
   position: absolute;
@@ -127,7 +140,7 @@
   border-radius: 50%;
   background: conic-gradient(var(--red) var(--hold-angle), transparent var(--hold-angle));
   animation: fullHold 1.5s linear forwards;
-  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
   pointer-events: none;
 }
 @keyframes fullHold {
@@ -321,5 +334,8 @@
   .effortTrack:has(input[data-holding]) .effortKnob::before {
     background: conic-gradient(var(--red) 1turn, transparent 1turn);
     animation: none;
+  }
+  .effortKnob.pulse {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--red) 35%, transparent);
   }
 }

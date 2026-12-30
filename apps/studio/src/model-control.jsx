@@ -4,10 +4,19 @@ import { chatEffortNames } from './studio'
 import { SpecLine } from './model-specs'
 import './model-control.css'
 
-function EffortSlider({ levels, value, change, fullAccess, holdDisabled, holdHint, onFullHold }) {
+function EffortSlider({
+  levels,
+  value,
+  change,
+  fullAccess,
+  holdDisabled,
+  holdHint,
+  onFullHold,
+  input,
+  pulse,
+}) {
   const last = Math.max(1, levels.length - 1)
   const index = Math.max(0, levels.indexOf(value))
-  const input = useRef(null)
   // The knob follows the pointer freely, then glides to the nearest level.
   const [drag, move] = useState(null)
   const pick = (i) => change(levels[Math.max(0, Math.min(levels.length - 1, i))])
@@ -34,7 +43,7 @@ function EffortSlider({ levels, value, change, fullAccess, holdDisabled, holdHin
         {levels.map((level, i) => (
           <i key={level} style={{ '--stop': i / last }} data-on={i <= (drag ?? index) || undefined} />
         ))}
-        <div className="effortKnob" data-full={fullAccess || undefined}>
+        <div className={'effortKnob' + (pulse ? ' pulse' : '')} data-full={fullAccess || undefined}>
           {fullAccess && <TriangleAlert />}
         </div>
         <input
@@ -76,7 +85,11 @@ function EffortSlider({ levels, value, change, fullAccess, holdDisabled, holdHin
 export function ModelControl({ options, value, choose, children, effort, permission, fullAccess }) {
   const id = useId()
   const panel = useRef(null)
+  const input = useRef(null)
+  const pulseTimer = useRef()
   const [expanded, expand] = useState(false)
+  const [pulse, setPulse] = useState(false)
+  useEffect(() => () => clearTimeout(pulseTimer.current), [])
   const models = options.filter((row) => row[4])
   const actions = options
     .filter((row) => row[0] && !row[4])
@@ -87,13 +100,23 @@ export function ModelControl({ options, value, choose, children, effort, permiss
           ? 'Reconnect'
           : name.startsWith('Sync')
             ? 'Sync'
-            : 'Sign in'
+            : name.startsWith('Add')
+              ? 'Add key'
+              : name.startsWith('Sign in')
+                ? 'Sign in'
+                : name
         : key === 'provider'
           ? 'Add model'
           : 'Get more',
       key === 'add' ? <RefreshCw /> : key === 'provider' ? <Plus /> : <Store />,
     ])
   const selected = models.find((option) => option[0] === value)
+  const pointToSlider = () => {
+    input.current?.focus()
+    clearTimeout(pulseTimer.current)
+    setPulse(true)
+    pulseTimer.current = setTimeout(() => setPulse(false), 600)
+  }
   const row = ([key, name, icon, detail, model]) => (
     <button
       key={key}
@@ -159,10 +182,12 @@ export function ModelControl({ options, value, choose, children, effort, permiss
         {effort && (
           <EffortSlider
             {...effort}
+            input={input}
             fullAccess={fullAccess}
             holdDisabled={permission?.holdDisabled ?? true}
             holdHint={permission?.hint}
             onFullHold={() => permission?.choose('full')}
+            pulse={pulse}
           />
         )}
         {permission && (
@@ -191,6 +216,7 @@ export function ModelControl({ options, value, choose, children, effort, permiss
                 aria-pressed={fullAccess}
                 aria-disabled="true"
                 title={permission.hint}
+                onClick={pointToSlider}
               >
                 <TriangleAlert />
                 Full Access

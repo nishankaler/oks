@@ -365,12 +365,7 @@ const PickerOptions = memo(function PickerOptions({ options }) {
 })
 function Picker({ label, value, change, children, options }) {
   return (
-    <select
-      className="picker"
-      aria-label={label}
-      onChange={(e) => change(e.target.value)}
-      value={value}
-    >
+    <select className="picker" aria-label={label} onChange={(e) => change(e.target.value)} value={value}>
       <button type="button">
         {children}
         <ChevronDown />
@@ -494,7 +489,8 @@ export function Chat({
   // Older read-only chats can have mode "edit" and rely on their saved role for the restriction.
   const restricted = active?.profile && !['build', 'plan'].includes(active.profile)
   const [mode, permission] = useState(
-    !session.grant && (choices?.mode ?? (restricted ? 'read' : active?.mode) ?? prefs.permissions) === 'read'
+    !session.grant &&
+      (choices?.mode ?? (restricted ? 'read' : active?.mode) ?? prefs.permissions) === 'read'
       ? 'read'
       : 'edit'
   )
@@ -990,7 +986,9 @@ export function Chat({
       return
     }
     if (draft.trim() && !selected && !shell && !historyLoading && !changing)
-      return notice(options.length ? 'Choose a model to send.' : 'Connect a model to send. Your draft stays here.')
+      return notice(
+        options.length ? 'Choose a model to send.' : 'Connect a model to send. Your draft stays here.'
+      )
     if (
       !draft.trim() ||
       pending ||
@@ -1002,15 +1000,11 @@ export function Chat({
       return
     if (
       shell &&
-      (mode === 'read' ||
-        plan ||
-        refs.length ||
-        images.length ||
-        tags.length ||
-        shareFile ||
-        goal)
+      (mode === 'read' || plan || refs.length || images.length || tags.length || shareFile || goal)
     )
-      return notice('Use default permissions outside plan mode and remove attachments before running a command.')
+      return notice(
+        'Use default permissions outside plan mode and remove attachments before running a command.'
+      )
     if (delivery === 'auto' && steerOnEnter) return steer()
     textarea.current?.focus()
     historyIndex.current = -1
@@ -1375,11 +1369,7 @@ export function Chat({
             warning={warning}
             onWarningEnd={showWarning}
           />
-          {greetingKey !== null && (
-            <h1>
-              {bot ? bot.name : <Greeting key={greetingKey} idle={!draft} />}
-            </h1>
-          )}
+          {greetingKey !== null && <h1>{bot ? bot.name : <Greeting key={greetingKey} idle={!draft} />}</h1>}
           {bot?.instructions && <p className="agentJob">{bot.instructions}</p>}
         </div>
       ) : (
@@ -1659,13 +1649,7 @@ export function Chat({
                 onClose={() => popup(null)}
               />
             )}
-            {(autoEdit ||
-              fast ||
-              shareFile ||
-              shell ||
-              plan ||
-              goal ||
-              refs.length > 0) && (
+            {(autoEdit || fast || shareFile || shell || plan || goal || refs.length > 0) && (
               <div className="row chips">
                 {autoEdit && (
                   <button className="modeChip" onClick={() => allow(false)}>
@@ -2055,7 +2039,9 @@ export function Chat({
                           holdDisabled: !!(plan || changing || accessUnavailable),
                           hint:
                             accessUnavailable ||
-                            (fullAccess ? 'Full Access is on' : 'Hold the slider for 1.5 seconds'),
+                            (fullAccess
+                              ? 'Full Access is on'
+                              : 'Hold the slider knob to turn on Full Access'),
                           choose: choosePermission,
                         }
                       : undefined
