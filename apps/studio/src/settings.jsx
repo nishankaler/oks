@@ -60,7 +60,7 @@ const groups = [
         id: 'account',
         Glyph: CircleUserRound,
         title: 'Account',
-        description: 'Manage ChatGPT and OpenKey accounts, models and usage.',
+        description: 'Manage ChatGPT, Claude and OpenKey accounts, models and usage.',
         topics: [
           'Profile',
           'Switch account',
@@ -72,7 +72,7 @@ const groups = [
           'Unlock model',
           'Get more models',
         ],
-        keywords: 'ChatGPT Codex balance plan billing top up purchases marketplace',
+        keywords: 'ChatGPT Codex Claude Anthropic balance plan billing top up purchases marketplace',
       },
       {
         id: 'providers',
@@ -644,7 +644,7 @@ function SettingsContent({
   }
   switch (section) {
     case 'account':
-      return <Keys {...{ keys, updateKeys, addKey, notice, browse, useAccountModel }} />
+      return <Keys {...{ keys, updateKeys, addKey, notice, browse, useAccountModel, modal, project }} />
     case 'providers': {
       const direct = keys.filter((key) => key.base && key.protocol !== 'chatgpt')
       return (
