@@ -46,6 +46,7 @@ export function PluginCard({
   card,
   markets,
   localIcon,
+  selecting,
   checked,
   toggle,
   choose,
@@ -159,12 +160,12 @@ export function PluginCard({
             <small className="connectorMeta">
               {accountConnection || connection
                 ? status(accountConnection || connection)
-                : metadata.join(' · ') || (account ? 'App' : listing?.reason ? 'Setup required' : 'Plugin')}
+                : (!card.installed && details) || metadata.join(' · ') || (account ? 'App' : listing?.reason ? 'Setup required' : 'Plugin')}
             </small>
           </span>
           <ChevronDown className="pluginChevron" aria-hidden="true" />
         </button>
-        {listing && !listing.reason && (
+        {selecting && listing && !listing.reason && (
           <input
             type="checkbox"
             aria-label={'Select ' + name}
