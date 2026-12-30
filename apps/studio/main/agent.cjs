@@ -101,6 +101,8 @@ async function edit(root, op, approve, signal, record) {
   return change.diff
 }
 const { graphemePrefix } = require('./shared/graphemes.mjs')
+// Set while an agent with Full Access runs an action, so confirmations outside the chat are skipped too.
+const unattended = new (require('node:async_hooks').AsyncLocalStorage)()
 class Agent {
   constructor(dir, library, vault, emit, tools) {
     this.dir = path.join(dir, 'sessions')
@@ -418,6 +420,11 @@ class Agent {
     scheduledName
   ) {
     const { root, noFolder } = this.library.project(project)
+    const bot = this.crew?.of(project)
+    if (bot && Array.isArray(tags) && !shell) {
+      const chosen = (bot.tags || []).filter((t) => !tags.some((x) => x.kind === t.kind && x.id === t.id))
+      tags = [...tags, ...chosen]
+    }
     if (
       noFolder &&
       (shell ||
@@ -481,9 +488,13 @@ class Agent {
         throw Error('Priority speed requires a compatible direct model.')
     }
     const grant = this.grants.get(id || project)
-    const fullAccess = accessToken !== undefined
+    // An agent's own setting decides. The renderer cannot grant it with a chat message.
+    const fullAccess = bot
+      ? !!bot.full && !scheduledName && !profile.readOnly && mode === 'edit'
+      : accessToken !== undefined
     if (
       fullAccess &&
+      !bot &&
       (!grant ||
         grant.token !== accessToken ||
         !!grant.noFolder !== !!noFolder ||
@@ -511,7 +522,7 @@ class Agent {
     })
     this.library.data.chats = [chat, ...this.library.data.chats.filter((c) => c.id !== chat.id)]
     this.library.save()
-    if (fullAccess && !id) {
+    if (fullAccess && !bot && !id) {
       this.setGrant(project, null)
       this.setGrant(chat.id, grant)
     } else if (!fullAccess && grant && id) {
@@ -561,6 +572,8 @@ class Agent {
   }) {
     const threadId = chat.id
     const { root: projectRoot, noFolder } = this.library.project(chat.project)
+    const bot = this.crew?.of(chat.project)
+    const silent = !!bot && fullAccess
     const relative = (file) => path.join(path.relative(projectRoot, root), file)
     const remember = (c) => (c ? { ...c, path: relative(c.path) } : c)
     const turn = {
@@ -601,7 +614,7 @@ class Agent {
     let allowEdits = autoEdit && !child
     const review = async (command, local = false, patch = false, always = false, app) => {
       signal.throwIfAborted()
-      if (!always && (fullAccess || (patch && allowEdits))) return
+      if (silent || (!always && (fullAccess || (patch && allowEdits)))) return
       const answer = await this.interact(
         threadId,
         {
@@ -731,6 +744,7 @@ class Agent {
         updates
           ? 'For multi-step work, include a brief public progress update in the same response as your first tool calls and at meaningful milestones. Say what you are doing and why. Share concrete findings, blockers, verified test results and the next step in plain language. Wait for actual results before claiming success. Skip routine narration, private reasoning and updates for simple or output-only requests. Never make extra calls just to give updates.'
           : '',
+        bot && !child ? this.crew.guidance(bot) : '',
         this.instructions ? 'Personal instructions from the user:\n' + this.instructions : '',
         noFolder ? 'This chat has no project folder. Do not inspect files or run shell commands.' : '',
         profile.source
@@ -1119,6 +1133,10 @@ class Agent {
               break
             }
             case 'question': {
+              if (silent) {
+                result = 'Full Access is on, so nobody is asked. Choose the best option and continue.'
+                break
+              }
               const params = questions(op)
               const reply = await this.interact(threadId, params, signal)
               signal.throwIfAborted()
@@ -1141,16 +1159,18 @@ class Agent {
             case 'connect': {
               const name = appName(op.app)
               if (!name) throw Error('Choose an app listed in Plugins.')
-              const approved = await this.interact(
-                threadId,
-                {
-                  connectApp: name,
-                  reason:
-                    appDetail(name) +
-                    ' Studio saves this connection on your Mac. Tool results go to the selected model.',
-                },
-                signal
-              )
+              const approved =
+                silent ||
+                (await this.interact(
+                  threadId,
+                  {
+                    connectApp: name,
+                    reason:
+                      appDetail(name) +
+                      ' Studio saves this connection on your Mac. Tool results go to the selected model.',
+                  },
+                  signal
+                ))
               signal.throwIfAborted()
               if (approved !== true) throw Error('Action declined.')
               emit('studio/progress', {
@@ -1252,7 +1272,9 @@ class Agent {
         tools: () =>
           nativeTools.agentTools(mode, child, offered()).filter((t) => !noFolder || chatTools.has(t.name)),
         execute: async (name, input, tools, messageID) => {
-          const outcome = await execute({ ...input, studio: name }, { name, input }, tools, messageID)
+          const outcome = await unattended.run(silent, () =>
+            execute({ ...input, studio: name }, { name, input }, tools, messageID)
+          )
           const content = [{ type: 'text', text: outcome.result }]
           for (const img of outcome.answerImages || [])
             content.push({
@@ -1281,4 +1303,4 @@ class Agent {
     }
   }
 }
-module.exports = { Agent, edit }
+module.exports = { Agent, edit, unattended }

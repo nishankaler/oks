@@ -1,0 +1,31 @@
+.crewList {
+  flex: none;
+  max-height: 34vh;
+  overflow-y: auto;
+  padding: 0 10px;
+}
+.crewList .sideTitle {
+  padding: 0 2px 5px 10px;
+}
+.crewList .folder button:hover {
+  background: transparent;
+}
+.agentJob {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  max-width: 560px;
+  color: var(--secondary);
+}
+.crewEditor {
+  display: grid;
+  gap: 14px;
+}
+.crewEditor label {
+  display: grid;
+  gap: 6px;
+}
+.crewEditor textarea {
+  resize: vertical;
+}

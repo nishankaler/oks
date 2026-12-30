@@ -426,6 +426,7 @@ export function Chat({
   greetingKey,
   composerChoices,
   project,
+  bot,
   projects,
   chats,
   switchTo,
@@ -474,6 +475,7 @@ export function Chat({
     session.grant?.model ||
       choices?.model ||
       active?.model ||
+      models.find((m) => m.id === bot?.model)?.id ||
       (!active && models.find((m) => m.id === defaults?.model)?.id) ||
       preferred ||
       ''
@@ -834,7 +836,7 @@ export function Chat({
   }, [])
   const duplicate = selected?.keyLabel && options.filter((m) => m.label === selected.label).length > 1
   const grant = session.grant
-  const fullAccess =
+  const fullAccess = bot ? bot.full && !currentAgent?.readOnly :
     !!grant && grant.model === selected?.id && grant.profile === agent && !currentAgent?.readOnly
   const accessMode = fullAccess ? 'full' : currentAgent?.readOnly ? 'read' : mode
   const accessUnavailable = !selected
@@ -854,7 +856,7 @@ export function Chat({
   }, [grant, fullAccess, threadId])
   // Full Access stays on for the next chat, model or launch once it is chosen.
   useEffect(() => {
-    if (grant || !project || accessUnavailable || mode === 'read') return
+    if (bot || grant || !project || accessUnavailable || mode === 'read') return
     call('restoreFullAccess', {
       project: project.id,
       id: active?.id,
@@ -864,6 +866,19 @@ export function Chat({
   }, [grant, threadId, selected?.id, agent, accessUnavailable, mode])
   async function choosePermission(nextMode) {
     if (changing || !project || nextMode === accessMode) return
+    if (bot) {
+      change(true)
+      try {
+        await call('crewUpdate', bot.id, { full: nextMode === 'full' })
+        permission(nextMode === 'full' ? 'edit' : nextMode)
+        if (nextMode === 'full') showWarning(true)
+      } catch (e) {
+        notice(e.message)
+      } finally {
+        change(false)
+      }
+      return
+    }
     if (nextMode !== 'full' && !grant) {
       if (nextMode === 'read') allow(false)
       call('leaveFullAccess', threadId).catch((e) => notice(e.message))
@@ -976,10 +991,10 @@ export function Chat({
         effort,
         fast,
         progressUpdates: updates,
-        accessToken: fullAccess ? grant.token : undefined,
+        accessToken: fullAccess && !bot ? grant.token : undefined,
         autoEdit: !fullAccess && autoEdit && !shell && mode === 'edit' && !currentAgent?.readOnly,
         shell,
-        mode,
+        mode: bot && fullAccess ? 'edit' : mode,
         tags,
         plan,
         goal,
@@ -1347,9 +1362,10 @@ export function Chat({
           />
           {greetingKey !== null && (
             <h1>
-              <Greeting key={greetingKey} idle={!draft} />
+              {bot ? bot.name : <Greeting key={greetingKey} idle={!draft} />}
             </h1>
           )}
+          {bot?.instructions && <p className="agentJob">{bot.instructions}</p>}
         </div>
       ) : (
         <div
@@ -2145,7 +2161,7 @@ export function Chat({
             </div>
           </div>
           <div className="row location">
-            {project.noFolder ? (
+            {bot ? null : project.noFolder ? (
               <button
                 title={active ? 'Attach a folder to this chat' : 'Open a project folder'}
                 onClick={() => (active ? command('cd', null) : open())}
@@ -2160,7 +2176,7 @@ export function Chat({
                 change={(value) => (value === 'no-folder' ? command('chat') : switchTo(value))}
                 options={[
                   ...projects
-                    .filter((p) => !p.noFolder)
+                    .filter((p) => !p.noFolder && !p.agent)
                     .map((p) => [p.id, projectName(p.name), <FolderOpen />]),
                   ['no-folder', 'No folder'],
                 ]}
