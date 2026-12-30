@@ -210,6 +210,8 @@ During an approved browser or Mac control turn, press **Control–Option–Escap
 
 Studio runs the controls locally with Swift and Electron. No Codex, T3 Code, OpenCode or Agent Device installation, hosted browser or external control server is required. Your chosen model still processes tool results. Offline imports can still read older transcripts.
 
+Choose **Settings → Projects → Import from another editor**, or type `/import-editor`, to add recent local projects and MCP connections from VS Code, Cursor, Windsurf, Antigravity or VSCodium. Studio only reads the other editor’s files. Imported connections start turned off. Connections with environment variables, headers or apparent secrets are listed for manual setup instead of copied.
+
 ## Plugins, skills and direct connections
 
 Open **Plugins** to find apps, Studio tools, instructions and compatible contributions from public Claude Code and Codex listings. The bundled snapshot groups 2,925 entries from 18 sources into 2,533 catalog rows and preserves 2,875 listing IDs. Choose a name to expand the tile. If multiple listings are available, select the source before choosing **Inspect**. Verify the publisher and repository even when you recognize the connector icon.

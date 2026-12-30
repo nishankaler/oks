@@ -193,6 +193,18 @@ class Connections {
       this.linking.delete(name)
     }
   }
+  importDisabled(configs) {
+    const names = new Set(this.list().map((r) => r.name.toLowerCase()))
+    const rows = configs.filter((config) => {
+      const name = config.name.toLowerCase()
+      if (names.has(name) || (config.url && !providerURL(new URL(config.url)))) return false
+      names.add(name)
+      return true
+    })
+    this.rows.push(...rows.map((config) => ({ id: 'studio-' + randomUUID(), ...config, tools: [], disabled: true })))
+    if (rows.length) this.save()
+    return rows.length
+  }
   async add(input, signal) {
     const name = input.name?.trim()
     if (!name || name.length > 80 || /[\x00-\x1f]/.test(name)) throw Error('Enter a connection name.')
