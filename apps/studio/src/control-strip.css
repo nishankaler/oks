@@ -1,5 +1,4 @@
-.controlStrip,
-.controlLive {
+.controlStrip {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -8,8 +7,7 @@
   margin-bottom: 10px;
   border-bottom: 1px solid var(--line);
 }
-.controlStrip button,
-.controlLive button {
+.controlStrip > button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -22,56 +20,8 @@
   width: 14px;
   height: 14px;
 }
-.controlStrip button:hover,
-.quickResults button:hover {
+.controlStrip > button:hover {
   background: light-dark(#00000009, #ffffff12);
-}
-.controlStrip button[aria-pressed='true'],
-.quickResults button[aria-pressed='true'] {
-  background: light-dark(#e1efff, #153556);
-  color: light-dark(#164b83, #b3d9ff);
-}
-.controlStrip .fullToggle {
-  margin-left: auto;
-}
-.controlStrip .fullToggle[aria-pressed='true'],
-.controlLive {
-  background: light-dark(#fff1da, #462a0f);
-  color: light-dark(#834000, #ffc98d);
-}
-.controlLive {
-  font-size: 12px;
-  justify-content: space-between;
-}
-.quickPlugins {
-  display: grid;
-  gap: 12px;
-}
-.quickPlugins input {
-  width: 100%;
-}
-.quickResults {
-  max-height: 42vh;
-  overflow: auto;
-}
-.quickResults button {
-  display: flex;
-  align-items: center;
-  text-align: left;
-  width: 100%;
-  padding: 10px;
-  border-radius: 9px;
-  gap: 10px;
-}
-.quickResults button span {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.quickResults small {
-  display: block;
-  line-height: 1.4;
-  margin-top: 3px;
 }
 .stepResume {
   display: flex;
@@ -86,19 +36,6 @@
 .stepResume span {
   flex: 1;
   min-width: 180px;
-}
-.stepBudget {
-  font-size: 11px;
-  opacity: 0.78;
-  padding: 0 4px;
-  cursor: help;
-}
-@container chat (max-width: 720px) {
-  .controlStrip .stepBudget {
-    order: 1;
-    flex-basis: 100%;
-    padding-inline: 7px;
-  }
 }
 @container chat (max-width: 535px) {
   .controlStrip .controlLabel {

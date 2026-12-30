@@ -19,6 +19,7 @@ import parallel from '../assets/apps/parallel.svg'
 import tavily from '../assets/apps/tavily.svg'
 import tinyfish from '../assets/apps/tinyfish.svg'
 import artwork from '../assets/connector-art.json'
+import apps from '../assets/app-art.json'
 import { presets } from '../main/shared/apps.cjs'
 
 export const logos = {
@@ -44,13 +45,19 @@ export const logos = {
   Zoom: zoom,
 }
 
+// Matched on the exact catalog name, so an unrelated plugin called "Craft" never borrows a logo.
+export const appArt = (provider) =>
+  Object.hasOwn(apps, provider) ? './connectors/' + apps[provider] : undefined
+
 // Only bundled artwork is eligible. A custom connection can have any display name.
 export function AppIcon({ app, tile = false }) {
   const entry =
     Object.hasOwn(presets, app.provider) && artwork[app.provider.toLowerCase().replace(/[._ &]+/g, '-')]
   const logo = Object.hasOwn(logos, app.provider)
     ? logos[app.provider]
-    : entry?.file && './connectors/' + entry.file
+    : entry
+      ? './connectors/' + entry.file
+      : appArt(app.provider)
   return <BrandIcon logo={logo} name={app.name} tile={tile} />
 }
 

@@ -1,5 +1,6 @@
 import { Dictation } from './dictation'
 import { ControlStrip } from './control-strip'
+import { ModelControl } from './model-control'
 import { ChatModelDetails, ContextMeter, SpecLine } from './model-specs'
 import { PluginIcon } from './plugin-icon'
 import { Markup } from './markup'
@@ -14,7 +15,7 @@ import { ReplyControls, useReadAloud } from './reply-controls'
 import { markdownEdit, quoteMessage } from './writing.mjs'
 import { markdownProseDirection } from '../main/shared/textDirection.mjs'
 import { cool, warm } from './cold.mjs'
-import { effortNames, Presets, useChatDisplay, useStored } from './studio'
+import { chatEffortNames, Presets, useChatDisplay, useStored } from './studio'
 import { WelcomeMark } from './logo/WelcomeMark'
 import { nextGreeting, timeOfDay } from './greetings.mjs'
 import { Agents, Jump, WebSearch, Help } from './workflows'
@@ -69,8 +70,7 @@ import {
   readImages,
   imageUrl,
 } from './chat-tools'
-const effortLevels = Object.keys(effortNames)
-const effortOptions = effortLevels.map((level) => [level, effortNames[level] + ' Effort'])
+const effortLevels = Object.keys(chatEffortNames)
 const permissionNames = { read: 'Read Only', edit: 'Default Permissions', full: 'Full Access' }
 const markdown = {
   pre: CodeBlock,
@@ -117,9 +117,6 @@ function Activity({ session, inline = false }) {
     <span className="row activity" role="status" aria-label={inline ? phase(session) : undefined}>
       <Spinner />
       {!inline && <span className="phase">{phase(session)}</span>}
-      {session.controlStop && (
-        <small title="Stop all active computer and browser turns">⌃⌥Esc to stop</small>
-      )}
       {session.step && <small>Step {session.step}</small>}
       {session.started && (
         <small aria-hidden="true">
@@ -464,6 +461,7 @@ export function Chat({
   branch,
   chooseModel,
   prefs,
+  savePermissions,
 }) {
   const { grouped, group, level, verbosity, updates, summaries, showSummaries, concise, hideTools } =
     useChatDisplay()
@@ -542,7 +540,7 @@ export function Chat({
   const accountModel = selected?.protocol === 'chatgpt'
   const allowedEfforts = accountModel
     ? effortLevels.filter((level) => level === 'default' || selected.efforts?.includes(level))
-    : effortLevels
+    : effortLevels.filter((level) => level !== 'xhigh')
   const [changing, change] = useState(false)
   const list = useLoad(() => (project ? call('profiles', project.id) : []), [project?.id])
   const agents = list.data || []
@@ -567,7 +565,7 @@ export function Chat({
     if (prior?.effort !== defaults?.effort) setEffort(defaults?.effort || 'default')
   }, [defaults])
   useEffect(() => {
-    if (accountModel && !allowedEfforts.includes(effort)) setEffort('default')
+    if (selected && !allowedEfforts.includes(effort)) setEffort('default')
   }, [selected?.id, effort, selected?.efforts])
   const currentAgent = agents.find((a) => a.id === agent)
   const plan = agent === 'plan'
@@ -854,17 +852,30 @@ export function Chat({
       if (grant) call('disableFullAccess', threadId).catch((e) => notice(e.message))
     }
   }, [grant, fullAccess, threadId])
+  // Full Access stays on for the next chat, model or launch once it is chosen.
+  useEffect(() => {
+    if (grant || !project || accessUnavailable || mode === 'read') return
+    call('restoreFullAccess', {
+      project: project.id,
+      id: active?.id,
+      model: selected.id,
+      profile: agent,
+    }).catch(() => {})
+  }, [grant, threadId, selected?.id, agent, accessUnavailable, mode])
   async function choosePermission(nextMode) {
     if (changing || !project || nextMode === accessMode) return
     if (nextMode !== 'full' && !grant) {
       if (nextMode === 'read') allow(false)
+      call('leaveFullAccess', threadId).catch((e) => notice(e.message))
+      savePermissions(nextMode)
       return permission(nextMode)
     }
     if (nextMode === 'full' && accessUnavailable) return notice(accessUnavailable)
     change(true)
     try {
       if (nextMode !== 'full') {
-        await call('disableFullAccess', threadId)
+        await call('leaveFullAccess', threadId)
+        savePermissions(nextMode)
         permission(nextMode)
       } else if (
         await call('enableFullAccess', {
@@ -874,6 +885,7 @@ export function Chat({
           profile: agent,
         })
       ) {
+        savePermissions('edit')
         permission('edit')
         allow(false)
         showWarning(true)
@@ -1257,7 +1269,7 @@ export function Chat({
     return () => obs.disconnect()
   }, [home])
   const request = session.requests[0]
-  const inline = running && !request && last?.status === 'inProgress' && !session.controlStop
+  const inline = running && !request && last?.status === 'inProgress'
   async function resolve(allow) {
     try {
       await call('respond', request.id, allow)
@@ -1556,14 +1568,32 @@ export function Chat({
             }}
           >
             {!shell && (
-              <ControlStrip
-                {...{ fullAccess, changing, accessUnavailable, choosePermission, tags, setTags, notice }}
-                readOnly={accessMode === 'read'}
-                unlimited={!running && !active?.parent && !/Max model calls:\s*\d+\s*$/i.test(draft)}
-                controlling={!!session.controlStop && running}
-                stop={() => call('stop', threadId).catch((e) => notice(e.message))}
-                manage={() => go('Plugins')}
-              />
+              <ControlStrip {...{ tags, setTags }} manage={() => go('Plugins')}>
+                {/* Replacing the picker cancels a hold if its permission scope changes. */}
+                <Picker
+                  key={JSON.stringify([
+                    project.id,
+                    selected?.id,
+                    agent,
+                    accessMode,
+                    accessUnavailable,
+                    changing,
+                  ])}
+                  permissions={permissions}
+                  label="File permissions"
+                  value={accessMode}
+                  disabled={!!currentAgent?.readOnly || changing}
+                  change={choosePermission}
+                  options={[
+                    ['read', permissionNames.read, <Eye />],
+                    ['edit', permissionNames.edit, <ShieldCheck />],
+                    ['full', permissionNames.full, <TriangleAlert />],
+                  ]}
+                >
+                  {fullAccess ? <TriangleAlert /> : accessMode === 'edit' ? <ShieldCheck /> : <Eye />}
+                  <span className="permissionName">{permissionNames[accessMode]}</span>
+                </Picker>
+              </ControlStrip>
             )}
             {!home && warning && (
               <WelcomeMark idle={false} warning={warning} onWarningEnd={showWarning} transient />
@@ -1995,36 +2025,11 @@ export function Chat({
                   </>
                 )}
               </div>
-              {/* Replacing the picker cancels a hold if its permission scope changes. */}
-              <Picker
-                key={JSON.stringify([
-                  project.id,
-                  selected?.id,
-                  agent,
-                  accessMode,
-                  accessUnavailable,
-                  changing,
-                ])}
-                permissions={permissions}
-                label="File permissions"
-                value={accessMode}
-                disabled={!!currentAgent?.readOnly || changing}
-                change={choosePermission}
-                options={[
-                  ['read', permissionNames.read, <Eye />],
-                  ['edit', permissionNames.edit, <ShieldCheck />],
-                  ['full', permissionNames.full, <TriangleAlert />],
-                ]}
-              >
-                {fullAccess ? <TriangleAlert /> : accessMode === 'edit' ? <ShieldCheck /> : <Eye />}
-                <span className="permissionName">{permissionNames[accessMode]}</span>
-              </Picker>
               <span className="grow" />
               {options.length ? (
-                <Picker
-                  label="Model"
+                <ModelControl
                   value={selected?.id || ''}
-                  change={(v) => {
+                  choose={(v) => {
                     if (v === 'add') return addKey()
                     if (v === 'market') return browse()
                     if (v === 'chatgpt') return modal('chatgpt')
@@ -2033,6 +2038,11 @@ export function Chat({
                     chooseModel(v)
                   }}
                   options={modelOptions}
+                  effort={
+                    !shell && selected
+                      ? { levels: allowedEfforts, value: effort, change: setEffort }
+                      : undefined
+                  }
                 >
                   {selected && <ModelIcon model={selected.model} />}
                   <span className="modelName">
@@ -2043,7 +2053,7 @@ export function Chat({
                         ? ' · OpenKey™'
                         : ''}
                   </span>
-                </Picker>
+                </ModelControl>
               ) : (
                 <>
                   <Icon title="Get more models" onClick={browse}>
@@ -2172,14 +2182,6 @@ export function Chat({
               {currentAgent?.name || agent}
               <ChevronDown />
             </button>
-            <Picker
-              label="Effort"
-              value={effort}
-              change={setEffort}
-              options={effortOptions.filter(([key]) => allowedEfforts.includes(key))}
-            >
-              {effortNames[effort]} Effort
-            </Picker>
             {!shell && selected && (
               <button
                 type="button"
@@ -2412,7 +2414,7 @@ export function Chat({
                 modal('')
               }}
             >
-              {effortNames[v]}
+              {chatEffortNames[v]}
               {v === effort && <Check />}
             </button>
           ))}

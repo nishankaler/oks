@@ -91,7 +91,7 @@ To use a provider instead, configure a transcription model in **Settings → Cha
 
 ## Chat controls
 
-Choose **Browser**, **Computer use** or **Plugins** above the message to select tools. The shield opens the browser test and Mac permission checks. Explicit selections stay in the current chat. Asking directly to use the browser or Mac can select it for one message. Read Only disables both. Requests for a hosted computer do not select the local Mac.
+The browser and computer use are ready in every chat. The model uses them when a task needs a website or a Mac app, and Default Permissions still asks before each new app or browser action. Choose **Plugins** above the message to select other tools. The browser test and Mac permission checks are in **Settings → Computer use**. Read Only disables both controls. Requests for a hosted computer do not select the local Mac.
 
 Interactive tasks run until they finish or you press **Stop**. Each model request can use credit. To set a limit, put `Max model calls: 4` on the last line of a message. This also disables delegation and media generation for the request. Delegated and scheduled tasks keep a six-call limit. **Draft continuation** prepares a follow-up after a previous step limit. Review it before sending.
 
@@ -99,14 +99,14 @@ Start a message with `Text only: ` to turn tools off for that reply. When a writ
 
 ## Full access
 
-Choose a model and **Build** or another agent that can edit. Use the shortcut above the message or open the permissions menu. Press and hold **Full Access** for 1.5 seconds. You can also highlight it with the arrow keys and hold **Enter**. Release early to cancel. The first completed hold shows a one-time warning for this Studio profile. **Cancel** keeps your current permissions. Each later hold enables Full Access directly. The dots turn red and form a warning triangle before resuming their usual motion. The permissions label stays red while access is on.
+Choose a model and **Build** or another agent that can edit. Open the permissions menu at the top right of the message box. Press and hold **Full Access** for 1.5 seconds. You can also highlight it with the arrow keys and hold **Enter**. Release early to cancel. Completing the hold is the confirmation. No second prompt appears. The dots turn red and form a warning triangle before resuming their usual motion. The permissions label stays red while access is on.
 
 **This can permanently delete files, damage your Mac’s setup or expose private data.** The agent can act without individual approvals, including running commands outside the project, controlling Mac apps, browsing the internet and using connections you select. A file or web page can contain misleading instructions. Use this mode only with trusted tasks, models and sources.
 
 - Without a folder, Full Access covers Mac controls, browser and selected connections. Direct file tools and shell commands remain unavailable. Mac apps can still access your data.
 - Commands run as your macOS user. macOS privacy and Accessibility permissions still apply. Direct file tools stay project-relative. The agent can use commands for other paths.
 - Computer use and an isolated HTTP/HTTPS browser are included automatically. The internet browser closes at the end of the reply. The regular local preview remains separate.
-- Choose **Default permissions** or **Read only** to turn it off. This stops the active reply and removes full access from queued messages. It cannot undo previous actions. Switching models or agents, or quitting Studio, also ends access. New chats, forks, read-only helpers and scheduled tasks never inherit it.
+- Choose **Default permissions** or **Read only** to turn it off. This stops the active reply and removes full access from queued messages. It cannot undo previous actions. Studio remembers your last choice for the chats you open, new chats, other models and after a restart. Leaving Full Access turns it off in every chat that is not already working. Plan, read-only helpers and scheduled tasks never use it.
 
 ## ChatGPT account
 
@@ -135,7 +135,7 @@ Use the agent button below the composer, `/agent`, or Shift-Tab to choose an age
 - **Build** can propose changes and commands. **Plan**, **Explore**, **Review** and **General** are read-only. The composer displays the effective permission level. The `/review` command also prepares a review prompt.
 - **New agent** saves instructions in a personal Markdown file. **Settings → Personalization** opens the folder. Projects can supply `.openkey/agents/*.md` and compatible `.opencode/agents/*.md` files. Add a simple frontmatter header with `description` and `access: read` or `access: edit`. Custom agents default to read only. Check the instructions before selecting a project agent. Project instructions cannot turn off approval prompts.
 - The agent can propose a separate research chat. In Default permissions, approve the assignment to let a read-only helper inspect the project and report back. Up to three helpers can work concurrently. Assignments and follow-ups can use additional requests on the selected model. Background helpers continue after the parent finishes. Select **Open research chat** to view its work. Stopping the parent also stops its running helper.
-- Use `/model` to star models. F2 and Shift-F2 cycle favorites, or all models when there are no favorites. The effort picker and Control-T change the requested reasoning effort. Default leaves it up to the model. Other choices require provider support. Use default effort for Anthropic Messages and Gemini.
+- Use `/model` to star models. F2 and Shift-F2 cycle favorites, or all models when there are no favorites. The effort slider in the model menu and Control-T change the requested reasoning effort. Default leaves it up to the model. Other choices require provider support. Use default effort for Anthropic Messages and Gemini.
 - **Settings → Model providers** or `/provider` connects a Chat Completions, Responses, Anthropic Messages or Gemini Generate Content API. Include the version in the base URL. Studio appends the API-specific route. Use HTTPS for remote hosts or a loopback URL such as `http://127.0.0.1:1234/v1`. Use **Find models** to request a list from the endpoint or enter the exact ID. Gemini uses the ID without `models/`. API keys are optional for local services. Direct APIs receive your messages, history, attachments and tool results. OpenKey account credentials are never sent there. Only Chat Completions currently streams on direct connections.
 - The bent arrow sends a steering message to the current turn. Studio applies it on the next model step, dropping an outstanding proposal if it arrives after you steer. An action already running may still finish. The list button queues a new turn.
 
@@ -194,7 +194,7 @@ Open **Build and run project** in the chat toolbar or type `/actions`. Select a 
 
 ## Computer use and web browsing
 
-Choose **+ → Computer use** or type `/computer`. In **Settings → Computer use**, allow **Accessibility** for mouse, keyboard and app controls. Allow **Screen Recording** for desktop screenshots on macOS 14 or later. Reopen Studio if macOS asks and check both indicators again. The isolated browser works without either permission. **Test browser** checks page inspection and clicks without sharing the page or using your account. Choose Web browser or Computer use for each new request that needs it.
+Choose **+ → Computer use** or type `/computer`. In **Settings → Computer use**, allow **Accessibility** for mouse, keyboard and app controls. Allow **Screen Recording** for desktop screenshots on macOS 14 or later. Reopen Studio if macOS asks and check both indicators again. The isolated browser works without either permission. **Test browser** checks page inspection and clicks without sharing the page or using your account. You do not need to select either one before asking.
 
 Try “Open TextEdit, create a blank document, type a short checklist, then select the first line.” Studio’s Swift helper can launch and focus apps by bundle ID, inspect windows, raise a window, press a control and replace text. It checks the process and control path after approval. Studio can also move the pointer, click up to three times with the left, right or middle button, drag between displays, scroll in both directions, type Unicode text and use keyboard shortcuts. It checks the target app before typing and refuses fields identified as secure. Handle passwords and system prompts yourself.
 

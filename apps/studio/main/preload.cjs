@@ -14,9 +14,7 @@ ipcRenderer.on('studio:screen-locked', (_, locked) => {
 let confirmed = false
 let holdingEnter = false
 const accessOption = (event) =>
-  event.target.closest?.(
-    'select[data-permissions]:open:enabled option[value="full"]:enabled:not(:checked), button[data-grant]:enabled'
-  )
+  event.target.closest?.('select[data-permissions]:open:enabled option[value="full"]:enabled:not(:checked)')
 
 function hold(event) {
   const keyboard = event.type === 'keydown'
@@ -33,7 +31,6 @@ function hold(event) {
   event.preventDefault()
   if (option.hasAttribute('data-holding')) return
   if (keyboard) holdingEnter = true
-  const direct = option.hasAttribute('data-grant')
   const select = option.closest('.composer')?.querySelector('select[data-permissions]')
   if (!select?.matches(':enabled')) return
   const controller = new AbortController()
@@ -46,7 +43,7 @@ function hold(event) {
   const timer = setTimeout(() => {
     cancel()
     if (!option.isConnected || !select.isConnected || !select.matches(':enabled') || option.disabled) return
-    if (direct ? !option.hasAttribute('data-grant') : !select.matches(':open')) return
+    if (!select.matches(':open')) return
     confirmed = true
     try {
       select.value = 'full'

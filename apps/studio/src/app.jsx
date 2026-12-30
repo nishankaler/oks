@@ -1661,6 +1661,7 @@ function App() {
               composerChoices={composerChoices}
               greetingKey={ready ? greetingKey : null}
               prefs={prefs}
+              savePermissions={(permissions) => setPrefs((old) => ({ ...old, permissions }))}
               stashed={savedDrafts[current] || []}
               stash={(next) => setSavedDrafts((rows) => ({ ...rows, [current]: next }))}
               project={project}

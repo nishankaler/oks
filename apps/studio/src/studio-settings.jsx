@@ -52,13 +52,6 @@ export function EngineSettings({ prefs, set }) {
           <RefreshCw />
         </Icon>
       </div>
-      <Choice
-        {...{ prefs, set }}
-        label="New chat permissions"
-        name="permissions"
-        hint="To enable Full Access in a chat, hold the option or press and hold Enter for 1.5 seconds."
-        choices={{ edit: 'Default permissions', read: 'Read only' }}
-      />
       <h3>Composer</h3>
       <Choice
         {...{ prefs, set }}

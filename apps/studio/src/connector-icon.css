@@ -50,3 +50,7 @@
 .packApp .connectorHeading strong {
   font-size: 14px;
 }
+.connectorIcon.tinted {
+  color: #fff;
+  background: linear-gradient(145deg, oklch(0.68 0.15 var(--hue)), oklch(0.52 0.17 var(--hue)));
+}
