@@ -135,18 +135,25 @@
   color: var(--secondary);
   margin: 6px 0 38px;
   font-size: 14px;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .settingsContent h3,
 .settingsHeading {
-  font-size: 14.5px;
-  font-weight: 550;
-  margin: 34px 0 0;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--settings-rule);
+  color: var(--secondary);
+  font-size: 13px;
+  font-weight: 500;
+  margin: 28px 0 6px;
+  padding-bottom: 0;
+  border: 0;
+}
+.settingsContent .accountConnections > h3 {
+  margin: 0 0 6px;
 }
 .settingsHeading {
-  margin-top: 26px;
-  padding-bottom: 10px;
+  margin-top: 22px;
 }
 .settingsHeading h3 {
   margin: 0;
@@ -161,8 +168,8 @@
 }
 .settingsContent .entry {
   gap: 14px;
-  padding: 15px 0;
-  min-height: 58px;
+  padding: 12px 0;
+  min-height: 54px;
   font-size: 13.5px;
   border: none;
   white-space: normal;
@@ -170,6 +177,25 @@
 .settingsContent .entry + .entry,
 .settingsContent .accountProfile {
   border-top: 1px solid var(--settings-rule);
+}
+.settingsContent .gptPanel,
+.settingsContent .claudePanel,
+.settingsContent .localAgents {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  margin: 10px 0 18px;
+}
+.settingsContent .accountProviderDetails > .gptPanel,
+.settingsContent .accountProviderDetails > .claudePanel,
+.settingsContent .accountProviderDetails > .localAgents {
+  margin: 0;
+}
+.settingsContent .accountProviderDetails > .gptPanel > .gptTop {
+  display: none;
+}
+.settingsContent .accountProviderDetails > .localAgents {
+  padding: 0;
 }
 .settingsContent .entry :is(.grow, small, strong) {
   white-space: normal;

@@ -63,14 +63,14 @@ const groups = [
         id: 'account',
         Glyph: CircleUserRound,
         title: 'Account',
-        description: 'Manage your OpenKey account, models and optional connections.',
+        description: 'Manage your OpenKey account, models and connected accounts.',
         topics: [
           'Profile',
           'Switch account',
           'Sign in',
           'Sign out',
           'Sync models',
-          'Optional connections',
+          'Connected accounts',
           'Membership',
           'OpenKey wallet',
           'Unlock model',
@@ -496,7 +496,9 @@ export function Settings(props) {
         >
           <div className="settingsContent" key={section}>
             <h1 id="settings-title">{title}</h1>
-            <p className="settingsDescription">{description}</p>
+            <p className="settingsDescription" title={description}>
+              {description}
+            </p>
             <SettingsContent {...props} />
           </div>
         </section>
@@ -890,6 +892,8 @@ function SettingsContent({
             keys={keys}
             updateKeys={updateKeys}
             onChoose={useAccountModel}
+            claudeReady={!!project && !project.noFolder}
+            openClaude={() => modal('claude')}
           />
           <h3>Apps and tools</h3>
           <Action
@@ -904,7 +908,7 @@ function SettingsContent({
             onClick={() => go('MCP servers')}
           />
           {action('extensions', 'Extensions', 'Manage local Studio extensions.')}
-          <h3>Accounts</h3>
+          <h3>Other accounts</h3>
           <GitHubAccount />
         </>
       )

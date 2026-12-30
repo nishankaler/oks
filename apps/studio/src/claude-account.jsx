@@ -4,7 +4,7 @@ import { ModelIcon } from './model-icon'
 import { call, Link, Spinner } from './ui'
 import './chatgpt-account.css'
 
-export function ClaudePanel({ ready, onChoose }) {
+export function ClaudePanel({ ready, onChoose, compact = false, expanded = false, onToggle, onExpand }) {
   const [account, set] = useState(null)
   const [error, fail] = useState('')
   const [pending, request] = useState(false)
@@ -40,6 +40,78 @@ export function ClaudePanel({ ready, onChoose }) {
   const busy = pending || signingIn || downloading
   const available = account?.installed || !!account?.downloadSize
   const message = error || account?.message
+  if (compact) {
+    const status = !account
+      ? 'Checking Claude Code…'
+      : account.connected
+        ? 'Signed in · ' + (account.plan || 'Claude plan')
+        : busy
+          ? 'Updating…'
+          : available
+            ? message || 'Not connected'
+            : message || 'Not installed'
+    const action = !account ? (
+      <button className="button" disabled>
+        <Spinner />
+      </button>
+    ) : busy ? (
+      <div className="row gptBusy" role="status">
+        <Spinner />
+        {downloading ? 'Downloading Claude Code…' : signingIn ? 'Finish in your browser' : 'Updating…'}
+      </div>
+    ) : account?.connected ? (
+      <button className="button" onClick={onToggle}>
+        Manage
+      </button>
+    ) : available ? (
+      <button
+        className="button claudePlanSignIn"
+        onClick={() => {
+          onExpand()
+          run('connectClaude')
+        }}
+      >
+        Sign in
+      </button>
+    ) : (
+      <Link url="https://code.claude.com/docs/en/setup">
+        Install
+        <ArrowUpRight />
+      </Link>
+    )
+    return (
+      <section className="accountProvider" aria-label="Claude plan">
+        <div className="accountProviderRow">
+          <ModelIcon model="claude" />
+          <button
+            className="accountIdentity"
+            aria-label={(expanded ? 'Collapse' : 'Expand') + ' Claude plan details'}
+            aria-expanded={expanded}
+            onClick={onToggle}
+          >
+            <strong>Claude plan</strong>
+            <small title={status}>{status}</small>
+          </button>
+          {action}
+        </div>
+        {expanded && (
+          <div className="accountProviderDetails">
+            {message && (
+              <p className="gptAlert" role="alert">
+                {message}
+              </p>
+            )}
+            <ClaudePanel ready={ready} onChoose={onChoose} />
+            {!account?.connected && !message && (
+              <small className="accountDetailStatus">
+                Sign in to use your Claude plan through Claude Code.
+              </small>
+            )}
+          </div>
+        )}
+      </section>
+    )
+  }
   return (
     <section className="gptPanel" aria-label="Claude account">
       <div className="row gptTop">

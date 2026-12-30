@@ -111,6 +111,10 @@ async function click(sel) {
   await wait(el(sel) + ' && !' + el(sel) + '.disabled')
   await run(el(sel) + '.click()')
 }
+async function expandChatGPT() {
+  if (!(await run('!!document.querySelector(".settingsDetail .accountProviderDetails .gptPanel")')))
+    await click('[aria-label="Expand ChatGPT details"]')
+}
 async function set(value, sel = 'textarea[aria-label=Message]') {
   await wait(el(sel))
   await run(
@@ -307,6 +311,7 @@ async function test() {
   await wait(has('The launch note was found.'))
   assert.equal(trace().split('mcpServer/tool/call').length, 2)
   await click('.bottomnav button')
+  await expandChatGPT()
   await wait(el('.settingsDetail .gptRefresh'))
   await click('.gptRefresh')
   await wait(el('.gptChoose') + ' && !' + el('.gptChoose') + '.disabled')
@@ -327,6 +332,7 @@ async function test() {
   await wait(has('Codex allowance'))
   assert.ok(!(await run('document.querySelector(".usageModel details")')))
   await click('[data-section=account]')
+  await expandChatGPT()
   await wait(el('.settingsDetail .gptChoose'))
   win.setContentSize(550, 700)
   await wait('innerWidth===550')
@@ -341,6 +347,7 @@ async function test() {
   await click('.gptChoose')
   await wait(el(model) + '.dataset.value===' + JSON.stringify(option.id))
   await click('.bottomnav button')
+  await expandChatGPT()
   await wait(el('.gptSignOut'))
   await click('.gptSignOut')
   await wait(el('.gptSignIn'))
@@ -365,7 +372,8 @@ async function test() {
   assert.ok(!fs.existsSync(path.join(dir, 'chatgpt-session', 'fixture-login')))
   await click('.settingsDetail .button[title="Sign out"]')
   await wait(el('.settingsDetail .openKeySignIn'))
-  assert.equal(await run('!!document.querySelector(".accountConnections, .gptSignIn")'), false)
+  assert.equal(await run('!!document.querySelector(".accountConnections[aria-label=Accounts]")'), true)
+  assert.equal(await run('!!document.querySelector(".accountConnections .gptSignIn")'), false)
   await wait(el('.settingsDetail .gptSignOut'))
   await click('.gptSignOut')
   await wait('!' + el('.gptSignOut'))
@@ -397,7 +405,7 @@ async function test() {
   await click('.bottomnav button')
   await click('.settingsDetail .button[title="Sign out"]')
   await wait(el('.settingsDetail .openKeySignIn'))
-  assert.equal(await run('!!document.querySelector(".gptSignIn, .claudePanel")'), false)
+  assert.equal(await run('!!document.querySelector(".accountConnections[aria-label=Accounts]")'), true)
   await click('.settingsBack')
   await click(model)
   await wait(el('.modelRow[data-action=provider]'))

@@ -53,6 +53,102 @@
   margin-top: 12px;
   color: var(--secondary);
 }
+.accountConnections {
+  display: grid;
+  gap: 0;
+  margin: 18px 0 24px;
+}
+.accountConnections > h3 {
+  margin: 0 0 6px;
+}
+.accountProvider {
+  min-width: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--fg) 10%, transparent);
+}
+.accountConnections > .accountProvider {
+  margin: 0;
+}
+.accountProviderRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 54px;
+}
+.accountProviderRow > svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--secondary);
+}
+.accountIdentity {
+  display: grid;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 2px;
+  padding: 8px 0;
+  text-align: left;
+  background: transparent;
+  border: 0;
+}
+.accountIdentity:hover:not(:disabled) {
+  background: transparent;
+}
+.accountIdentity strong {
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.accountIdentity small {
+  display: block;
+  min-width: 0;
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.accountProviderRow > .button,
+.accountProviderRow > .link {
+  flex: none;
+  margin-left: auto;
+}
+.accountProviderDetails {
+  display: grid;
+  gap: 12px;
+  padding: 0 0 14px 32px;
+}
+.accountProviderDetails > .row {
+  min-width: 0;
+}
+.accountProviderDetails .accountProviderDetails {
+  padding-left: 0;
+}
+.accountProviderDetails .link {
+  justify-self: start;
+}
+.accountProviderDetails .gptRefresh {
+  justify-self: start;
+}
+.accountDetailStatus {
+  display: block;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.accountProviderDetails .localAgents {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+.accountProviderDetails .localAgents > .row:first-child {
+  border-bottom: 0;
+  padding: 0;
+}
+.accountProviderDetails .localAgents .row.entry {
+  border-top: 1px solid color-mix(in srgb, var(--fg) 10%, transparent);
+  padding: 10px 0;
+}
 .localAgents {
   margin: 14px 0;
   padding: 14px 16px;

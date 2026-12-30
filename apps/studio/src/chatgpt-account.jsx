@@ -89,7 +89,15 @@ const progress = {
   refreshing: 'Updating usage…',
   disconnecting: 'Signing out…',
 }
-export function ChatGPTPanel({ usageOnly = false, detectedOnly = false, onChoose }) {
+export function ChatGPTPanel({
+  usageOnly = false,
+  detectedOnly = false,
+  onChoose,
+  compact = false,
+  expanded = false,
+  onToggle,
+  onExpand,
+}) {
   const [attempt, retry] = useState(0)
   const account = useChatGPT(attempt)
   const [selected, pick] = useState('')
@@ -110,13 +118,44 @@ export function ChatGPTPanel({ usageOnly = false, detectedOnly = false, onChoose
   }
   const canReuse = account?.installed && account.canDiscover && !account.enabled
   if ((usageOnly || detectedOnly) && !connected && !canReuse && !account?.enabled) return null
-  if (!account)
+  if (!account) {
+    if (compact)
+      return (
+        <section className="accountProvider" aria-label="ChatGPT account">
+          <div className="accountProviderRow">
+            <ModelIcon model="gpt" />
+            <div className="accountIdentity">
+              <strong>ChatGPT</strong>
+              <small>Checking connection…</small>
+            </div>
+            <button className="button" disabled>
+              <Spinner />
+            </button>
+          </div>
+        </section>
+      )
     return (
       <div role="status">
         <Spinner /> Checking ChatGPT…
       </div>
     )
-  if (account.unavailable)
+  }
+  if (account.unavailable) {
+    if (compact)
+      return (
+        <section className="accountProvider" aria-label="ChatGPT account">
+          <div className="accountProviderRow">
+            <ModelIcon model="gpt" />
+            <div className="accountIdentity">
+              <strong>ChatGPT</strong>
+              <small>Couldn’t check the connection.</small>
+            </div>
+            <button className="button" onClick={() => retry(attempt + 1)}>
+              Retry
+            </button>
+          </div>
+        </section>
+      )
     return (
       <section className="gptPanel" aria-label="ChatGPT account">
         <p className="gptAlert" role="alert">
@@ -127,6 +166,7 @@ export function ChatGPTPanel({ usageOnly = false, detectedOnly = false, onChoose
         </button>
       </section>
     )
+  }
   const {
     state,
     plan,
@@ -145,6 +185,88 @@ export function ChatGPTPanel({ usageOnly = false, detectedOnly = false, onChoose
   } = account
   const busy = !!pending || !!progress[state]
   const choice = models.find((m) => m.id === selected) || models[0]
+  if (compact) {
+    const status = connected
+      ? ['Signed in', plan || (local ? 'Codex' : '')].filter(Boolean).join(' · ')
+      : busy
+        ? progress[state] || 'Updating…'
+        : error || message || (installed ? 'Codex available · Not connected' : 'Not connected')
+    const action = busy ? (
+      <div className="row gptBusy" role="status">
+        <Spinner />
+        {progress[state] || 'Updating…'}
+      </div>
+    ) : connected ? (
+      <button className="button" onClick={onToggle}>
+        Manage
+      </button>
+    ) : canReuse ? (
+      <button
+        className="button gptLocal"
+        onClick={() => {
+          onExpand()
+          run('connectChatGPT', 'local')
+        }}
+      >
+        Sign in
+      </button>
+    ) : !installed && showInstall ? (
+      <button className="button" onClick={() => retry(attempt + 1)}>
+        <RefreshCw /> Check again
+      </button>
+    ) : (
+      <button
+        className="button gptSignIn"
+        onClick={() => {
+          onExpand()
+          if (installed || downloadSize) run('connectChatGPT')
+          else setShowInstall(true)
+        }}
+      >
+        Sign in
+      </button>
+    )
+    return (
+      <section className="accountProvider" aria-label="ChatGPT account">
+        <div className="accountProviderRow">
+          <ModelIcon model="gpt" />
+          <button
+            className="accountIdentity"
+            aria-label={(expanded ? 'Collapse' : 'Expand') + ' ChatGPT details'}
+            aria-expanded={expanded}
+            onClick={onToggle}
+          >
+            <strong>ChatGPT</strong>
+            <small title={status}>{status}</small>
+          </button>
+          {action}
+        </div>
+        {expanded && (
+          <div className="accountProviderDetails">
+            {connected && (
+              <button className="button gptRefresh" onClick={() => run('refreshChatGPT')}>
+                <RefreshCw /> Refresh
+              </button>
+            )}
+            <ChatGPTPanel onChoose={onChoose} />
+            {!connected && !busy && (
+              <small className="accountDetailStatus">
+                Sign in with ChatGPT to see available models and plan usage.
+              </small>
+            )}
+            {!installed && !downloadSize && showInstall && (
+              <small>
+                <Link url="https://developers.openai.com/codex/cli/">
+                  Install Codex CLI <ArrowUpRight />
+                </Link>{' '}
+                to sign in with your ChatGPT plan, then choose Check again.
+              </small>
+            )}
+          </div>
+        )}
+      </section>
+    )
+  }
   const signOut = (
     <button
       className="button gptSignOut"
