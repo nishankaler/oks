@@ -804,6 +804,7 @@ const handlers = {
   template: (id, name, args) => template(root(id), name, args),
   schedules: (project) => schedules.list(project),
   schedule: (project, data) => schedules.create(project, data),
+  scheduleReview: (project, id, run, action, token) => schedules.review(project, id, run, action, token),
   scheduleChange: (project, id, action) => schedules.update(project, id, action),
   profiles: (id) => profiles(tools.dir, contextRoot(id)),
   saveProfile: (...args) => saveProfile(tools.dir, ...args),

@@ -436,9 +436,75 @@ export function QuickOpen({ project, open, close }) {
   )
 }
 
+function ScheduleReview({ project, row, run, back, open }) {
+  const state = useLoad(() => call('scheduleReview', project, row.id, run.id), [run.id])
+  const [busy, set] = useState(false)
+  const [error, fail] = useState('')
+  async function finish(action) {
+    set(true)
+    fail('')
+    try {
+      if (await call('scheduleReview', project, row.id, run.id, action, state.data.token)) back()
+    } catch (e) {
+      fail(e.message)
+    } finally {
+      set(false)
+    }
+  }
+  return (
+    <>
+      <p>
+        {row.name} · {new Date(run.time).toLocaleString()}. Apply adds these changes to your project without
+        committing them.
+      </p>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      <Load state={state}>
+        {(data) => (
+          <>
+            <pre className="patchPreview scroll" style={{ maxHeight: '50vh' }}>
+              {data.patch.split('\n').map((line, i) => (
+                <div key={i} className={lineClass(line)}>
+                  {line || ' '}
+                </div>
+              ))}
+            </pre>
+            {data.truncated && (
+              <p>This is only the first part. Open the chat to see every file before you apply.</p>
+            )}
+          </>
+        )}
+      </Load>
+      <div className="row footer">
+        <button className="button" onClick={back}>
+          Back
+        </button>
+        <button className="button" onClick={() => open(run.id)}>
+          Open chat
+        </button>
+        <button className="button" disabled={busy || !state.data} onClick={() => finish('discard')}>
+          Discard
+        </button>
+        <button className="button primary" disabled={busy || !state.data} onClick={() => finish('apply')}>
+          Apply to project
+        </button>
+      </div>
+    </>
+  )
+}
+function lineClass(line) {
+  if (line.startsWith('diff --git ')) return 'fileRow'
+  if (line.startsWith('+++') || line.startsWith('---')) return ''
+  return line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : ''
+}
+
 export function Automations({ project, models, preferred, close, open }) {
   const state = useLoad(() => call('schedules', project), [project])
   const [creating, create] = useState(false)
+  const [reviewing, review] = useState(null)
   const [error, fail] = useState('')
   const [busy, set] = useState(false)
   const first = new Date(creating?.when > Date.now() ? creating.when : Date.now() + 3600000)
@@ -451,6 +517,23 @@ export function Automations({ project, models, preferred, close, open }) {
       fail(e.message)
     }
   }
+  if (reviewing)
+    return (
+      <Modal title="Review scheduled changes" close={close}>
+        <ScheduleReview
+          project={project}
+          {...reviewing}
+          open={(id) => {
+            close()
+            open(id)
+          }}
+          back={() => {
+            review(null)
+            state.refresh()
+          }}
+        />
+      </Modal>
+    )
   return (
     <Modal title={creating ? 'Schedule a task' : 'Project automations'} close={close}>
       <p>
@@ -538,7 +621,7 @@ export function Automations({ project, models, preferred, close, open }) {
             </select>
             <small>
               Edits start from your last commit and go in a new Git worktree. Your own files don’t change
-              until you merge them. Tasks can’t run commands.
+              until you review and apply them. Tasks can’t run commands.
             </small>
           </label>
           <div className="row footer">
@@ -591,12 +674,23 @@ export function Automations({ project, models, preferred, close, open }) {
                             {h.files > 0
                               ? ' · ' + h.files + (h.files === 1 ? ' file' : ' files') + ' to review'
                               : h.files === 0
-                                ? ' · No changes'
+                                ? h.review
+                                  ? ' · Changes ' + h.review
+                                  : ' · No changes'
                                 : ''}
                           </button>
                         ))}
                       </details>
                     </span>
+                    {r.history?.some((h) => h.files > 0) && (
+                      <button
+                        className="button primary"
+                        disabled={r.running}
+                        onClick={() => review({ row: r, run: r.history.find((h) => h.files > 0) })}
+                      >
+                        Review changes
+                      </button>
+                    )}
                     {r.chat && (
                       <button
                         className="button"
