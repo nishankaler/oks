@@ -62,7 +62,7 @@ async function runCase(t, protocol, native, limit = 4, stopAt = 0) {
     actions = [],
     reviews = []
   tools.computer.run = async (op, signal, approve) => {
-    await approve(op)
+    await approve({ computer: op })
     actions.push(op.action)
     if (actions.length === stopAt) agent.stop([...agent.active.keys()][0])
     return { title: actions.length === 3 ? 'Confirmed' : 'Fixture', ref: '@a2', label: 'Test button' }

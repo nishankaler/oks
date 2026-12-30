@@ -956,6 +956,8 @@ const handlers = {
     return !!filePath
   },
   checkBrowser,
+  computerApps: () => tools.appGrants.list(),
+  removeComputerApp: (app) => tools.appGrants.remove(app),
   computerStatus: async (request = false) => {
     const action = request === 'screen' ? 'authorizeScreen' : request === true ? 'authorize' : 'status'
     const result = await computer({ action })

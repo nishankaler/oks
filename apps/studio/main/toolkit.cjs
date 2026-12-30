@@ -17,6 +17,7 @@ class Toolkit extends WorkspaceTools {
     this.integrations = integrations
     this.browsers = new Browsers()
     this.computer = new Computer()
+    this.appGrants = new (require('./app-grants.cjs').AppGrants)(dir)
   }
   async context(tags, root, mode, strict = false, native = false) {
     const fullAccess = mode === 'full'
@@ -44,7 +45,12 @@ class Toolkit extends WorkspaceTools {
               'Replace placeholders with actual values. Send one JSON action at a time. ' +
               'Use accessibility text for verification. Only request screenshots if needed and supported.'
           )
-        if (!fullAccess) notes.push('Each action requires approval.')
+        if (!fullAccess)
+          notes.push(
+            id === 'computer'
+              ? 'The user can approve background actions for a whole app. Mouse, keyboard and display actions are approved one at a time.'
+              : 'Each action requires approval.'
+          )
       } else if (kind === 'web') {
         const search = native
           ? 'call studio_websearch'
@@ -225,8 +231,23 @@ class Toolkit extends WorkspaceTools {
       signal.throwIfAborted()
       if (this.controlStop?.begin(id, signal)) this.controlActive?.(id)
     }
-    if (key === 'computer')
-      return JSON.stringify(await this.computer.run(op, signal, reviewControl, preview))
+    if (key === 'computer') {
+      const reviewComputer = async (details) => {
+        const target = details.computer
+        if (!fullAccess && !this.appGrants.has(target, signal)) {
+          const app = this.appGrants.eligible(target) && {
+            app: target.app,
+            name: this.computer.names.get(target.app) || target.app,
+          }
+          const command = redact(JSON.stringify(details, null, 2))
+          const answer = await approve(command, false, false, false, app || undefined)
+          if (app) this.appGrants.add(answer, app, signal)
+        }
+        signal.throwIfAborted()
+        if (this.controlStop?.begin(id, signal)) this.controlActive?.(id)
+      }
+      return JSON.stringify(await this.computer.run(op, signal, reviewComputer, preview))
+    }
     // Full access stays turn-scoped. A normal chat can open a public site with
     // approval, while a local development page stays locked to its own origin.
     const browserId = fullAccess ? signal : id
