@@ -480,6 +480,7 @@ function App() {
   const parentChat = active?.parent && library.chats.find((c) => c.id === active.parent)
   const current = id || project?.id || 'new'
   const persisted = useRef(new Map())
+  const draftWarning = useRef(false)
   // Keep unsent choices across navigation. Never copy grants or one-turn approvals.
   const composerChoices = useRef(new Map())
   useEffect(() => {
@@ -499,8 +500,16 @@ function App() {
         if (key === 'new' || pending[key] || persisted.current.get(key) === value) continue
         if (!library.projects.some((p) => p.id === key) && !library.chats.some((c) => c.id === key))
           continue
-        persisted.current.set(key, value)
-        call('saveDraft', key, value).catch((e) => notice(e.message))
+        call('saveDraft', key, value)
+          .then(() => {
+            persisted.current.set(key, value)
+            draftWarning.current = false
+          })
+          .catch((e) => {
+            if (draftWarning.current) return
+            draftWarning.current = true
+            notice('Drafts aren’t being saved. ' + e.message)
+          })
       }
     }
     const timer = setTimeout(save, 250)
@@ -1476,7 +1485,9 @@ function App() {
               <div className="openBotProgress" role="status">
                 <Bot size={30} />
                 {openBot.state === 'failed'
-                  ? 'Agents could not start. Restart Studio to try again.'
+                  ? window.studio.platform === 'darwin'
+                    ? 'Agents could not start. Restart Studio to try again.'
+                    : 'Agents need a Mac.'
                   : 'Opening Agents…'}
               </div>
             )}
