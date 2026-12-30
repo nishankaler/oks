@@ -78,21 +78,15 @@
   margin: 16px 0 12px;
   gap: 8px;
 }
-.marketPaging {
-  font-size: 12px;
-  color: var(--secondary);
-  font-variant-numeric: tabular-nums;
-  gap: 4px;
-}
-.marketPageEnd {
-  justify-content: flex-end;
-  margin-top: 12px;
-}
 .marketRows {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 276px), 1fr));
   align-items: start;
   gap: 7px;
+}
+.marketSentinel {
+  grid-column: 1 / -1;
+  height: 1px;
 }
 .marketRow {
   display: grid;
@@ -171,7 +165,7 @@
   margin: 0 2px 0 8px;
   cursor: pointer;
 }
-.marketRow .pluginIdentity :is(.appIcon.tile, .connectorIcon) {
+.marketRow .pluginIdentity .connectorIcon {
   width: 32px;
   height: 32px;
   flex: 0 0 32px;

@@ -1,9 +1,7 @@
-import { PluginIcon, pluginWebsite } from './plugin-icon'
-import { useState } from 'react'
-import { ChevronDown, Check, Globe, Monitor } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ChevronDown, Check } from 'lucide-react'
 import { appDetail, connectionStatus, links, publicApp } from '../main/shared/apps.cjs'
 import { ConnectorIcon } from './connector-icon'
-import { AppIcon } from './app-icon'
 
 function sourceName(row, markets) {
   const origin = row.repo
@@ -20,8 +18,7 @@ function ConnectionActions({ item, manage, usePlugin, quick, account = false }) 
     <>
       <button
         className={
-          (account ? 'button accountManage' : 'button connectionManage') +
-          quick(account ? 'accountManage' : 'manage')
+          (account ? 'button accountManage' : 'button connectionManage') + quick(account ? 'accountManage' : 'manage')
         }
         onClick={() => manage(item.id)}
       >
@@ -29,10 +26,7 @@ function ConnectionActions({ item, manage, usePlugin, quick, account = false }) 
       </button>
       {!item.disabled && (
         <button
-          className={
-            (account ? 'button primary accountUse' : 'button primary') +
-            quick(account ? 'accountUse' : 'use')
-          }
+          className={(account ? 'button primary accountUse' : 'button primary') + quick(account ? 'accountUse' : 'use')}
           onClick={() => usePlugin({ ...item, kind: 'connection' })}
         >
           Use in chat
@@ -46,6 +40,7 @@ export function PluginCard({
   card,
   markets,
   localIcon,
+  loadArtwork,
   selecting,
   checked,
   toggle,
@@ -61,19 +56,27 @@ export function PluginCard({
   busy,
   services,
 }) {
-  const {
-    listing,
-    variants,
-    plugin,
-    provider,
-    tool,
-    pack,
-    account,
-    accountConnection,
-    connection,
-    changed,
-  } = card
+  const { listing, variants, plugin, provider, tool, pack, account, accountConnection, connection, changed } = card
+  const row = useRef(null)
   const [expanded, expand] = useState(false)
+  useEffect(() => {
+    if (!listing?.local || localIcon || !loadArtwork) return
+    if (typeof IntersectionObserver === 'undefined') {
+      loadArtwork(listing.id)
+      return
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          loadArtwork(listing.id)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '120px' }
+    )
+    if (row.current) observer.observe(row.current)
+    return () => observer.disconnect()
+  }, [listing?.id, listing?.local, localIcon, loadArtwork])
   const name = pack?.name || card.name
   const primary = pack
     ? 'pack'
@@ -130,6 +133,7 @@ export function PluginCard({
   const status = (row) => connectionStatus(row) + ' · ' + row.tools.length + ' tools'
   return (
     <article
+      ref={row}
       className={'marketRow' + (expanded ? ' isOpen' : '')}
       data-plugin={listing?.name || name}
       data-account-id={account?.id}
@@ -146,21 +150,15 @@ export function PluginCard({
           onClick={() => expand(!expanded)}
           title={name + (details ? ' · ' + details : '')}
         >
-          {tool ? (
-            <span className="connectorIcon">{tool.id === 'browser' ? <Globe /> : <Monitor />}</span>
-          ) : plugin && pluginWebsite(plugin.id) ? (
-            <PluginIcon plugin={plugin} tile />
-          ) : provider || connection ? (
-            <AppIcon app={provider ? { provider: provider.name, name: provider.name } : connection} tile />
-          ) : (
-            <ConnectorIcon item={item} localIcon={localIcon} />
-          )}
+          <ConnectorIcon item={item} localIcon={localIcon} />
           <span className="grow">
             <strong>{name}</strong>
             <small className="connectorMeta">
               {accountConnection || connection
                 ? status(accountConnection || connection)
-                : (!card.installed && details) || metadata.join(' · ') || (account ? 'App' : listing?.reason ? 'Setup required' : 'Plugin')}
+                : (!card.installed && details) ||
+                  metadata.join(' · ') ||
+                  (account ? 'App' : listing?.reason ? 'Setup required' : 'Plugin')}
             </small>
           </span>
           <ChevronDown className="pluginChevron" aria-hidden="true" />
@@ -206,9 +204,7 @@ export function PluginCard({
         )}
         {account && (
           <div className="row marketRowButtons">
-            <small className="grow">
-              ChatGPT{accountConnection ? ' · ' + status(accountConnection) : ''}
-            </small>
+            <small className="grow">ChatGPT{accountConnection ? ' · ' + status(accountConnection) : ''}</small>
             {accountConnection ? (
               <ConnectionActions item={accountConnection} {...{ manage, usePlugin, quick }} account />
             ) : account.available || account.canInstall ? (
@@ -238,10 +234,7 @@ export function PluginCard({
               </button>
             )}
             {plugin && (
-              <button
-                className={'button instructionDetail' + quick('instruction')}
-                onClick={() => select(plugin)}
-              >
+              <button className={'button instructionDetail' + quick('instruction')} onClick={() => select(plugin)}>
                 {plugin.installed ? 'Manage' : expanded ? 'View instructions' : 'View'}
               </button>
             )}
@@ -296,9 +289,7 @@ export function PluginCard({
                 <button
                   className={'button primary appConnect' + quick('connect')}
                   onClick={() =>
-                    links[provider.name]
-                      ? link(provider.name)
-                      : connect({ name: provider.name, preset: provider.name })
+                    links[provider.name] ? link(provider.name) : connect({ name: provider.name, preset: provider.name })
                   }
                 >
                   {links[provider.name] ? 'Connect' : 'Set up'}
