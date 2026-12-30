@@ -8,7 +8,9 @@ function install() {
   const sha = 'b'.repeat(40)
   const listing = {
     name: 'studio-demo',
-    plugins: [{ name: 'public-example', displayName: 'Public example', source: './plugins/public-example' }],
+    plugins: [
+      { name: 'public-example', displayName: 'Public example', source: './plugins/public-example' },
+    ],
   }
   const base = 'https://api.github.com/repos/studio-test/sample'
   const raw = 'https://raw.githubusercontent.com/studio-test/sample/' + sha + '/'
@@ -36,7 +38,10 @@ function install() {
           size: Buffer.byteLength(text),
         })),
       })
-    if (url === raw + '.agents/plugins/marketplace.json' || url === raw + '.agents/plugins/api_marketplace.json')
+    if (
+      url === raw + '.agents/plugins/marketplace.json' ||
+      url === raw + '.agents/plugins/api_marketplace.json'
+    )
       return new Response(null, { status: 404 })
     if (url.startsWith(raw) && Object.hasOwn(documents, url.slice(raw.length)))
       return new Response(documents[url.slice(raw.length)])
@@ -69,13 +74,12 @@ module.exports = async ({
     await wait('document.querySelectorAll(".marketRows .marketRow").length > 12')
     assert.equal(await run('document.querySelectorAll(".pluginMarkets .filter input").length'), 1)
     assert.equal(
-      await run('document.querySelectorAll(".marketPaging, .marketPageEnd, [title=\\"Next page\\"]").length'),
+      await run(
+        'document.querySelectorAll(".marketPaging, .marketPageEnd, [title=\\"Next page\\"]").length'
+      ),
       0
     )
-    assert.equal(
-      await run('document.querySelectorAll(".page .tabs:not(.pluginViews), .marketHost, .marketHosts").length'),
-      0
-    )
+    assert.equal(await run('document.querySelectorAll(".page .tabs:not(.pluginViews), .marketHost, .marketHosts").length'), 0)
     await set('Web browser', search)
     await wait(el('.marketRow .pluginIdentity') + '?.title.startsWith("Web browser")')
     await click('.marketRow .pluginIdentity')
@@ -133,7 +137,9 @@ module.exports = async ({
     await wait(el('.marketRow .connectorIcon img') + '?.naturalWidth > 0')
     await set('Linear', search)
     await wait(el('.marketRow[data-provider="Linear"] img') + '?.naturalWidth > 0')
-    const grouped = publicList.rows.find((row) => row.variants?.length > 1 && row.variants.every((v) => !v.reason))
+    const grouped = publicList.rows.find(
+      (row) => row.variants?.length > 1 && row.variants.every((v) => !v.reason)
+    )
     assert.ok(grouped)
     await set(grouped.name, search)
     const variants = '.marketRow[data-plugin="' + grouped.name + '"] .variantChoice select'
@@ -157,7 +163,9 @@ module.exports = async ({
     await wait(el('.studioApps'))
     await wait(el('.marketRow .pluginIdentity') + '?.title.startsWith("Web browser")')
     console.log(
-      'Passed renderer decoding for ' + assets.length + ' bundled connector images plus the existing app logos.'
+      'Passed renderer decoding for ' +
+        assets.length +
+        ' bundled connector images plus the existing app logos.'
     )
     await run('document.querySelector(".marketSentinel")?.scrollIntoView({ block: "end" })')
     await wait('document.querySelectorAll(".marketRows .marketRow").length > 60')
@@ -193,7 +201,12 @@ module.exports = async ({
     await wait(el('.marketRow[data-plugin="public-example"]'))
     assert.equal(traffic.length, 4)
     await click('.marketRow[data-plugin="public-example"] .marketInspect')
-    await wait(has('Use the approved public example.').replace('document.body.innerText', 'document.body.textContent'))
+    await wait(
+      has('Use the approved public example.').replace(
+        'document.body.innerText',
+        'document.body.textContent'
+      )
+    )
     await click('.packContents summary')
     await screenshot('plugin-catalog-review')
     assert.equal((await studio('pluginPacks', 'list')).length, baseline)
@@ -208,7 +221,9 @@ module.exports = async ({
     await wait(el('.marketRow .packManage'))
     assert.equal(await run('document.querySelectorAll(".marketRow .packManage").length'), 1)
     await set('', search)
-    const installed = (await studio('pluginPacks', 'list')).find((p) => p.catalog?.repo === 'studio-test/sample')
+    const installed = (await studio('pluginPacks', 'list')).find(
+      (p) => p.catalog?.repo === 'studio-test/sample'
+    )
     assert.equal(installed.catalog.revision, sha)
     const selected = await studio('pluginPacks', 'installed', installed.id)
     assert.equal(

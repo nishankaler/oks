@@ -1,7 +1,17 @@
 import { useEffect, useState } from 'react'
 import { devices } from './preview-pane'
 import { httpAddress, localAddress } from './preview-url.mjs'
-import { Play, RefreshCw, Globe, Hammer, X, FolderOpen, Repeat2, PanelRightOpen, ArrowUpRight } from 'lucide-react'
+import {
+  Play,
+  RefreshCw,
+  Globe,
+  Hammer,
+  X,
+  FolderOpen,
+  Repeat2,
+  PanelRightOpen,
+  ArrowUpRight,
+} from 'lucide-react'
 import { call, Icon, Filter, Modal, Load, useLoad } from './ui'
 import './launchers.css'
 
@@ -84,10 +94,13 @@ export function Launchers({ project, close, launch, preview }) {
                 )}
               </div>
               {rows.some((r) => r.build) && (
-                <p>Auto-build repeats the reviewed build after project edits. Close its terminal tab to stop.</p>
+                <p>
+                  Auto-build repeats the reviewed build after project edits. Close its terminal tab to stop.
+                </p>
               )}
               <small>
-                Studio checks package scripts, Swift packages, Xcode projects, .openkey/actions.json and t3.json.
+                Studio checks package scripts, Swift packages, Xcode projects, .openkey/actions.json and
+                t3.json.
               </small>
             </>
           )
@@ -109,7 +122,13 @@ export function LocalPreview({ project, initial, close, actions, live }) {
     [size, pick] = useState(live.preferences?.size || live.page?.size || 'desktop')
   const [source, choose] = useState()
   const folder =
-    source === undefined ? (!initial ? state.data?.folders[0] : undefined) : source === null ? undefined : source
+    source === undefined
+      ? !initial
+        ? state.data?.folders[0]
+        : undefined
+      : source === null
+        ? undefined
+        : source
   const [automatic, toggle] = useState(live.preferences?.automatic !== false)
   const [error, set] = useState(''),
     [busy, wait] = useState(false)
@@ -161,7 +180,8 @@ export function LocalPreview({ project, initial, close, actions, live }) {
               }}
             >
               <Play />
-              {state.data.auto.watch ? 'Build and preview' : 'Start and preview'} · {state.data.auto.command}
+              {state.data.auto.watch ? 'Build and preview' : 'Start and preview'} ·{' '}
+              {state.data.auto.command}
             </button>
           )}
           {!!state.data?.folders.length && (
@@ -171,7 +191,12 @@ export function LocalPreview({ project, initial, close, actions, live }) {
                 Server
               </button>
               {state.data.folders.map((path) => (
-                <button key={path} type="button" aria-pressed={folder === path} onClick={() => choose(path)}>
+                <button
+                  key={path}
+                  type="button"
+                  aria-pressed={folder === path}
+                  onClick={() => choose(path)}
+                >
                   <FolderOpen />
                   {path ? path + '/' : ''}index.html
                 </button>
@@ -198,7 +223,13 @@ export function LocalPreview({ project, initial, close, actions, live }) {
           )}
           <div className="row deviceChoices">
             {devices.map(([key, label, dimensions, Glyph]) => (
-              <button type="button" key={key} aria-label={label} aria-pressed={size === key} onClick={() => pick(key)}>
+              <button
+                type="button"
+                key={key}
+                aria-label={label}
+                aria-pressed={size === key}
+                onClick={() => pick(key)}
+              >
                 <Glyph />
                 {label}
                 <small>{key === 'desktop' ? 'Fit to pane' : dimensions}</small>

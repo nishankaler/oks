@@ -97,12 +97,20 @@ const aliases = {
 function lookup(value) {
   const normalized = normalize(String(value || '').split(' · ')[0])
   const id = Object.hasOwn(aliases, normalized) ? aliases[normalized] : normalized
-  const plain = id.replace(/-(?:mcp(-server)?|skills?|plugin|cli|connector|integration|lsp|for-claude|for-codex)$/, '')
+  const plain = id.replace(
+    /-(?:mcp(-server)?|skills?|plugin|cli|connector|integration|lsp|for-claude|for-codex)$/,
+    ''
+  )
   const family =
     /^(aws|azure|cloudflare|grafana|shopify|stripe|figma|firebase|atlassian|huggingface|microsoft|google-cloud|google-ads|google|postgresql|datadog|slack|salesforce|oracle|twilio|sentry|terraform|playwright|supabase|cloudinary|resend|databricks|clickhouse|redis|qdrant|newrelic|github|linear|notion|discord|openai)-/.exec(
       id
     )?.[1]
-  return bundled.get(id) || bundled.get(plain) || bundled.get(aliases[plain]) || bundled.get(aliases[family] || family)
+  return (
+    bundled.get(id) ||
+    bundled.get(plain) ||
+    bundled.get(aliases[plain]) ||
+    bundled.get(aliases[family] || family)
+  )
 }
 export function connectorName(row) {
   const match = lookup(row.name)

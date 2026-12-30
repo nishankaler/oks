@@ -32,6 +32,11 @@ test('website addresses accept only credential-free HTTP(S) URLs while preservin
   assert.equal(httpAddress('https://example.test/path'), 'https://example.test/path')
   assert.equal(httpAddress('http://example.test:8080/'), 'http://example.test:8080/')
   assert.equal(httpAddress('localhost:5173'), 'http://localhost:5173/')
-  for (const url of ['file:///tmp/file', 'javascript:alert(1)', 'https://user:pass@example.test/', 'example.test'])
+  for (const url of [
+    'file:///tmp/file',
+    'javascript:alert(1)',
+    'https://user:pass@example.test/',
+    'example.test',
+  ])
     assert.equal(httpAddress(url), undefined, url)
 })

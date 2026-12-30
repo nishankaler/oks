@@ -132,7 +132,8 @@ async function test() {
   ]) {
     await click('.liveSizes [aria-label="' + device + '"]')
     await wait(
-      async () => (await fits()) && (await page.executeJavaScript('innerWidth===' + w + ' && innerHeight===' + h)),
+      async () =>
+        (await fits()) && (await page.executeJavaScript('innerWidth===' + w + ' && innerHeight===' + h)),
       device
     )
     assert.equal(await page.executeJavaScript('document.querySelector("input").value'), 'First idea')

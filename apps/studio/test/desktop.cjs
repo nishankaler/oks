@@ -28,7 +28,10 @@ fs.mkdirSync(project)
 process.argv.push('--project=' + project)
 const fakeModel = { id: 'key-test', model: 'gpt-6.3-astra', label: 'Fixture' }
 const modelIds = ['claude-sonnet-4', 'google/gemini-2.5-pro', 'deepseek-r1', 'ollama/llama3.2', 'custom']
-Vault.prototype.list = () => [fakeModel, ...modelIds.map((model, i) => ({ id: 'model-' + i, model, label: 'Fixture' }))]
+Vault.prototype.list = () => [
+  fakeModel,
+  ...modelIds.map((model, i) => ({ id: 'model-' + i, model, label: 'Fixture' })),
+]
 Vault.prototype.read = () => ({ model: fakeModel.model, key: 'ok_live_p1.' + 'z'.repeat(80) })
 Vault.prototype.verify = async function () {
   return this.read()
@@ -86,7 +89,9 @@ async function test() {
       if (await evaluate(code)) return
       await delay(50)
     }
-    throw Error('Timed out on ' + code + '\n' + (await evaluate('document.body.innerText')) + '\n' + errors.join('\n'))
+    throw Error(
+      'Timed out on ' + code + '\n' + (await evaluate('document.body.innerText')) + '\n' + errors.join('\n')
+    )
   }
   const click = async (selector) => {
     const el = 'document.querySelector(' + JSON.stringify(selector) + ')'
@@ -119,12 +124,17 @@ async function test() {
   const signIn = 'document.querySelector(".modelRow[data-action=add]")'
   assert.ok(['Sign in', 'Reconnect', 'Sync'].includes(await evaluate(signIn + '.textContent.trim()')))
   assert.ok(
-    !(await evaluate('!!document.querySelector(".modelRow[data-action=connections],.modelRow[data-action=chatgpt]")'))
+    !(await evaluate(
+      '!!document.querySelector(".modelRow[data-action=connections],.modelRow[data-action=chatgpt]")'
+    ))
   )
   const modelLogos = await evaluate(rows + '.flatMap(row => row.querySelector("img")?.src || [])')
   assert.equal(new Set(modelLogos).size, 5)
   assert.ok(modelLogos.every((src) => src.startsWith('data:image/svg+xml')))
-  assert.match(await evaluate(rows + '[0].textContent'), /GPT 6.3 Astra.*Fixture.*1.05M context · 128K output/)
+  assert.match(
+    await evaluate(rows + '[0].textContent'),
+    /GPT 6.3 Astra.*Fixture.*1.05M context · 128K output/
+  )
   assert.match(await evaluate(rows + '[5].textContent'), /Custom.*Specs unavailable/)
   const level = 'document.querySelector(".effortName").textContent'
   key('Right')
@@ -166,7 +176,10 @@ async function test() {
         })()`
       )
   }
-  assert.equal(await evaluate('document.querySelector(".pluginBrowse")?.textContent.trim()'), 'Browse all plugins')
+  assert.equal(
+    await evaluate('document.querySelector(".pluginBrowse")?.textContent.trim()'),
+    'Browse all plugins'
+  )
   await evaluate('document.querySelector(".pluginMenu").hidePopover()')
   console.log('Passed adding and removing a plugin from the message box.')
   await wait('document.querySelector(".side .sidebarBrand .studioWordmark")?.innerText === "OpenKey"')
@@ -187,7 +200,10 @@ async function test() {
   await click('.sidebarBrand [title^="Search chats"]')
   await wait('!!document.querySelector(\'.modal[aria-label="Search chats"]\')')
   await click('.modal [title="Close"]')
-  assert.equal(await evaluate('document.querySelector("header").innerText.includes("OpenKey Studio")'), false)
+  assert.equal(
+    await evaluate('document.querySelector("header").innerText.includes("OpenKey Studio")'),
+    false
+  )
   await click('.traffic .icon')
   await wait('document.querySelector("header.noSide .studioWordmark")?.innerText === "OpenKey"')
   await click('header.noSide .icon')
@@ -242,7 +258,10 @@ async function test() {
   assert.equal(attempts, 0)
   await click('.appLink button:not(.primary)')
   await wait('!document.querySelector(".appLink")')
-  assert.equal(await evaluate('document.querySelector("textarea[aria-label=Message]").value'), 'Connect Vercel')
+  assert.equal(
+    await evaluate('document.querySelector("textarea[aria-label=Message]").value'),
+    'Connect Vercel'
+  )
   await draft('List deployments @Vercel')
   await wait('document.querySelector(".palette [aria-selected=true] strong")?.textContent === "Vercel"')
   await click('.palette [aria-selected=true]')
@@ -272,7 +291,8 @@ async function test() {
     'document.querySelector(".permissionSegments button[aria-pressed=true]").textContent.trim() === "Read Only" ? "read" : "edit"'
   const permissionDisabled = permissions + '.querySelector("button:nth-child(2)").disabled'
   const openPermissions = async () => {
-    if (!(await evaluate('!!document.querySelector(".modelPanel:popover-open")'))) await click('.modelControl')
+    if (!(await evaluate('!!document.querySelector(".modelPanel:popover-open")')))
+      await click('.modelControl')
     await wait('!!document.querySelector(".modelPanel input[aria-label=Effort]")')
   }
   const input = 'document.querySelector(".modelPanel input[data-full-hold]")'
@@ -327,7 +347,10 @@ async function test() {
   assert.equal(warnings.length, 0)
   if (process.env.STUDIO_TEST_PREVIEWS) {
     const shot = await main.webContents.capturePage()
-    fs.writeFileSync(path.join(process.env.STUDIO_TEST_PREVIEWS, 'Hold.png'), shot.resize({ width: 1100 }).toPNG())
+    fs.writeFileSync(
+      path.join(process.env.STUDIO_TEST_PREVIEWS, 'Hold.png'),
+      shot.resize({ width: 1100 }).toPNG()
+    )
   }
   await wait(mode + ' === "full"')
   await mouse('mouseReleased', position)
@@ -337,10 +360,13 @@ async function test() {
   await wait(mode + ' === "edit"')
   await wait(has('Full Access'))
   if (!reduced) {
-    const red = 'Array.from(' + mark + '.children).filter(d => d.style.fill === "var(--warning-red)").length'
+    const red =
+      'Array.from(' + mark + '.children).filter(d => d.style.fill === "var(--warning-red)").length'
     await wait(red + ' > 0 && ' + red + ' < 72')
     await wait(red + ' === 72')
-    await wait('Array.from(' + mark + '.children).filter(d => Math.abs(d.cx.baseVal.value) < 0.35).length >= 8')
+    await wait(
+      'Array.from(' + mark + '.children).filter(d => Math.abs(d.cx.baseVal.value) < 0.35).length >= 8'
+    )
     await wait('Array.from(' + mark + '.children).every(d => !d.style.fill)')
     await wait(moving + ' !== 24')
   }
@@ -364,7 +390,9 @@ async function test() {
   assert.ok(local?.getVisible(), 'A local preview should remain beside the completed answer')
   assert.deepEqual(await local.webContents.executeJavaScript('[innerWidth, innerHeight]'), [768, 1024])
   hits = 0
-  await local.webContents.executeJavaScript(`fetch("http://127.0.0.1:${other.address().port}/after").catch(() => {})`)
+  await local.webContents.executeJavaScript(
+    `fetch("http://127.0.0.1:${other.address().port}/after").catch(() => {})`
+  )
   assert.equal(hits, 0, 'Completion must discard Full Access browser permissions')
   assert.equal(BrowserWindow.getAllWindows().length, 1)
   await click('[title="Close website preview"]')
@@ -382,13 +410,17 @@ async function test() {
   await wait(has('Default Permissions'))
   const command = async (name) => {
     await draft('/' + name)
-    await wait('document.querySelector(\'.palette [aria-selected="true"] strong\')?.innerText === "/' + name + '"')
+    await wait(
+      'document.querySelector(\'.palette [aria-selected="true"] strong\')?.innerText === "/' + name + '"'
+    )
     await click('.palette [aria-selected="true"]')
   }
   await command('effort')
   await wait(has('Reasoning Effort'))
   assert.deepEqual(
-    await evaluate('Array.from(document.querySelectorAll(".modal button.entry"), b => b.textContent.trim())'),
+    await evaluate(
+      'Array.from(document.querySelectorAll(".modal button.entry"), b => b.textContent.trim())'
+    ),
     ['Default', 'Low', 'Medium', 'High']
   )
   await click('.modal button.entry')
@@ -431,10 +463,14 @@ async function test() {
   await wait(mode + ' === "edit"')
   assert.ok(!fs.existsSync(path.join(data, 'full-access-saved')))
   assert.equal(warnings.length, 0)
-  console.log('Passed Full Access holds, cancellation, no second prompt, browser isolation, command and revocation.')
+  console.log(
+    'Passed Full Access holds, cancellation, no second prompt, browser isolation, command and revocation.'
+  )
   await click('button[title="Add context"]')
   await wait(has('Computer use'))
-  await evaluate("[...document.querySelectorAll('.menu button')].find(b=>b.innerText.includes('Computer use')).click()")
+  await evaluate(
+    "[...document.querySelectorAll('.menu button')].find(b=>b.innerText.includes('Computer use')).click()"
+  )
   await wait(has('Computer use'))
   await draft('Test the approval flow')
   await click('button[title="Send message"]')
@@ -468,7 +504,8 @@ async function test() {
   const sources = [teamLogo]
   for (const name of Object.keys(providers)) {
     await searchPlugins(name)
-    const card = 'document.querySelector(' + JSON.stringify('.marketRow[data-provider="' + name + '"]') + ')'
+    const card =
+      'document.querySelector(' + JSON.stringify('.marketRow[data-provider="' + name + '"]') + ')'
     await wait(card + '?.querySelector(".appIcon img")?.naturalWidth > 0')
     sources.push(await evaluate(card + '.querySelector(".appIcon img").src'))
     if (Object.hasOwn(publicTools, name)) {
@@ -579,13 +616,17 @@ async function test() {
   await wait('!document.documentElement.dataset.custom')
   await click('[data-section="connections"]')
   await wait(has('MCP servers'))
-  await evaluate("[...document.querySelectorAll('button')].find(b=>b.innerText.includes('MCP servers')).click()")
+  await evaluate(
+    "[...document.querySelectorAll('button')].find(b=>b.innerText.includes('MCP servers')).click()"
+  )
   await wait(has('Add server'))
   await click('.pageHead .primary')
   await wait(has('Provider MCP URL'))
   await click('.modal input[type=checkbox]')
   await wait(has('1Password Field'))
-  await wait('document.querySelector("input[name=opRef]").required && !document.querySelector("input[name=token]")')
+  await wait(
+    'document.querySelector("input[name=opRef]").required && !document.querySelector("input[name=token]")'
+  )
   await click('.modal input[type=checkbox]')
   await wait('!!document.querySelector("input[name=token]")')
   assert.deepEqual(errors, [])

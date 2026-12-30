@@ -33,8 +33,8 @@ function Sources({ data, close, mutate, busy, error, choose }) {
     >
       <div className="marketSource">
         <p className="sub">
-          Add a public GitHub repository with a plugin or marketplace manifest. Studio detects the format and saves the
-          public index on this Mac. Local scans last until Studio closes.
+          Add a public GitHub repository with a plugin or marketplace manifest. Studio detects the format
+          and saves the public index on this Mac. Local scans last until Studio closes.
         </p>
         <form
           onSubmit={async (e) => {
@@ -74,7 +74,12 @@ function Sources({ data, close, mutate, busy, error, choose }) {
             <FolderOpen />
             Choose local source
           </button>
-          <button type="button" className="button" disabled={busy} onClick={() => mutate('catalog-refresh')}>
+          <button
+            type="button"
+            className="button"
+            disabled={busy}
+            onClick={() => mutate('catalog-refresh')}
+          >
             <RefreshCw />
             Refresh public indexes
           </button>
@@ -108,12 +113,20 @@ function Sources({ data, close, mutate, busy, error, choose }) {
                 </small>
               </button>
               {!m.local && (
-                <Icon title={'Refresh ' + m.label} disabled={busy} onClick={() => mutate('catalog-refresh', m.id)}>
+                <Icon
+                  title={'Refresh ' + m.label}
+                  disabled={busy}
+                  onClick={() => mutate('catalog-refresh', m.id)}
+                >
                   <RefreshCw />
                 </Icon>
               )}
               {!m.builtin && (
-                <Icon title={'Remove ' + m.label} disabled={busy} onClick={() => mutate('catalog-remove', m.id)}>
+                <Icon
+                  title={'Remove ' + m.label}
+                  disabled={busy}
+                  onClick={() => mutate('catalog-remove', m.id)}
+                >
                   <Trash2 />
                 </Icon>
               )}
@@ -210,7 +223,8 @@ export function PluginCatalog({
     if (!node) return
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (entry.isIntersecting) setRendered((previous) => Math.min(filtered.length, previous + initialRows))
+        if (entry.isIntersecting)
+          setRendered((previous) => Math.min(filtered.length, previous + initialRows))
       },
       { rootMargin: '480px 0px' }
     )
@@ -462,8 +476,8 @@ export function PluginCatalog({
       </div>
       {!!selectedRows.length && (
         <p className={tooMany ? 'marketWarning' : 'marketNote'}>
-          {remote} GitHub · {selectedRows.length - remote} local. Review up to 12 GitHub plugins and 1,024 total per
-          batch.
+          {remote} GitHub · {selectedRows.length - remote} local. Review up to 12 GitHub plugins and 1,024
+          total per batch.
         </p>
       )}
       {rows.length === 0 && !busy && (
@@ -490,7 +504,9 @@ export function PluginCatalog({
             selecting={selecting}
             checked={selected.includes(card.listing?.id)}
             toggle={(value) =>
-              check(value ? [...selected, card.listing.id] : selected.filter((id) => id !== card.listing.id))
+              check(
+                value ? [...selected, card.listing.id] : selected.filter((id) => id !== card.listing.id)
+              )
             }
             choose={(value) => {
               check(selected.filter((id) => id !== card.listing.id))
@@ -498,13 +514,17 @@ export function PluginCatalog({
             }}
           />
         ))}
-        {filtered.length > rows.length && <div className="marketSentinel" ref={sentinel} aria-hidden="true" />}
+        {filtered.length > rows.length && (
+          <div className="marketSentinel" ref={sentinel} aria-hidden="true" />
+        )}
       </div>
       <p className="marketNote">
-        Inspect reads files from this Mac or public GitHub. Review before importing. Scripts and hooks stay off.
-        Connections require separate approval.
+        Inspect reads files from this Mac or public GitHub. Review before importing. Scripts and hooks stay
+        off. Connections require separate approval.
       </p>
-      {modal && <Sources {...{ data, mutate, busy, error }} close={() => manage(false)} choose={changeSource} />}
+      {modal && (
+        <Sources {...{ data, mutate, busy, error }} close={() => manage(false)} choose={changeSource} />
+      )}
       {connection && (
         <Modal title="Manage connection" close={() => manageConnection('')}>
           <Services

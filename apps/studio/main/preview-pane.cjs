@@ -237,7 +237,8 @@ class PreviewPanes {
     wc.on('did-navigate', pane.location)
     wc.on('did-navigate-in-page', pane.location)
     wc.on('found-in-page', (_, result) => {
-      if (result.requestId === pane.search) pane.notify({ found: result.matches, ordinal: result.activeMatchOrdinal })
+      if (result.requestId === pane.search)
+        pane.notify({ found: result.matches, ordinal: result.activeMatchOrdinal })
     })
     wc.on('before-input-event', (event, input) => {
       if (!pane.active()) return
@@ -266,7 +267,8 @@ class PreviewPanes {
   }
   async load(pane) {
     const revision = ++pane.revision
-    const current = () => pane.active() && revision === pane.revision && !pane.view.webContents.isDestroyed()
+    const current = () =>
+      pane.active() && revision === pane.revision && !pane.view.webContents.isDestroyed()
     const wc = pane.view.webContents
     pane.notify({ loading: true, error: '' })
     // Server startup and hot restarts can take several seconds. Never
@@ -284,9 +286,12 @@ class PreviewPanes {
         if (!current()) return
         if (
           i >= 12 ||
-          !['ERR_CONNECTION_REFUSED', 'ERR_CONNECTION_RESET', 'ERR_EMPTY_RESPONSE', 'ERR_CONNECTION_CLOSED'].includes(
-            error.code
-          )
+          ![
+            'ERR_CONNECTION_REFUSED',
+            'ERR_CONNECTION_RESET',
+            'ERR_EMPTY_RESPONSE',
+            'ERR_CONNECTION_CLOSED',
+          ].includes(error.code)
         ) {
           pane.notify({
             loading: false,
@@ -355,7 +360,8 @@ class PreviewPanes {
     }
     if (!pane.ready) return
     const wc = pane.view.webContents
-    if (action === 'openExternal') return require('electron').shell.openExternal(browserURL(wc.getURL(), true).href)
+    if (action === 'openExternal')
+      return require('electron').shell.openExternal(browserURL(wc.getURL(), true).href)
     if (action === 'inspect') {
       if (data.enabled !== true) return pane.inspector.stop()
       if (!pane.loaded || !pane.view.getVisible())

@@ -18,7 +18,8 @@ function ConnectionActions({ item, manage, usePlugin, quick, account = false }) 
     <>
       <button
         className={
-          (account ? 'button accountManage' : 'button connectionManage') + quick(account ? 'accountManage' : 'manage')
+          (account ? 'button accountManage' : 'button connectionManage') +
+          quick(account ? 'accountManage' : 'manage')
         }
         onClick={() => manage(item.id)}
       >
@@ -26,7 +27,10 @@ function ConnectionActions({ item, manage, usePlugin, quick, account = false }) 
       </button>
       {!item.disabled && (
         <button
-          className={(account ? 'button primary accountUse' : 'button primary') + quick(account ? 'accountUse' : 'use')}
+          className={
+            (account ? 'button primary accountUse' : 'button primary') +
+            quick(account ? 'accountUse' : 'use')
+          }
           onClick={() => usePlugin({ ...item, kind: 'connection' })}
         >
           Use in chat
@@ -56,7 +60,18 @@ export function PluginCard({
   busy,
   services,
 }) {
-  const { listing, variants, plugin, provider, tool, pack, account, accountConnection, connection, changed } = card
+  const {
+    listing,
+    variants,
+    plugin,
+    provider,
+    tool,
+    pack,
+    account,
+    accountConnection,
+    connection,
+    changed,
+  } = card
   const row = useRef(null)
   const [expanded, expand] = useState(false)
   useEffect(() => {
@@ -156,9 +171,7 @@ export function PluginCard({
             <small className="connectorMeta">
               {accountConnection || connection
                 ? status(accountConnection || connection)
-                : (!card.installed && details) ||
-                  metadata.join(' · ') ||
-                  (account ? 'App' : listing?.reason ? 'Setup required' : 'Plugin')}
+                : (!card.installed && details) || metadata.join(' · ') || (account ? 'App' : listing?.reason ? 'Setup required' : 'Plugin')}
             </small>
           </span>
           <ChevronDown className="pluginChevron" aria-hidden="true" />
@@ -204,7 +217,9 @@ export function PluginCard({
         )}
         {account && (
           <div className="row marketRowButtons">
-            <small className="grow">ChatGPT{accountConnection ? ' · ' + status(accountConnection) : ''}</small>
+            <small className="grow">
+              ChatGPT{accountConnection ? ' · ' + status(accountConnection) : ''}
+            </small>
             {accountConnection ? (
               <ConnectionActions item={accountConnection} {...{ manage, usePlugin, quick }} account />
             ) : account.available || account.canInstall ? (
@@ -234,7 +249,10 @@ export function PluginCard({
               </button>
             )}
             {plugin && (
-              <button className={'button instructionDetail' + quick('instruction')} onClick={() => select(plugin)}>
+              <button
+                className={'button instructionDetail' + quick('instruction')}
+                onClick={() => select(plugin)}
+              >
                 {plugin.installed ? 'Manage' : expanded ? 'View instructions' : 'View'}
               </button>
             )}
@@ -289,7 +307,9 @@ export function PluginCard({
                 <button
                   className={'button primary appConnect' + quick('connect')}
                   onClick={() =>
-                    links[provider.name] ? link(provider.name) : connect({ name: provider.name, preset: provider.name })
+                    links[provider.name]
+                      ? link(provider.name)
+                      : connect({ name: provider.name, preset: provider.name })
                   }
                 >
                   {links[provider.name] ? 'Connect' : 'Set up'}

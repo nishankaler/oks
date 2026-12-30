@@ -128,13 +128,19 @@ function Status({ session, active, selected, mode, close }) {
       </p>
       <ChatModelDetails model={selected} context={session.context} />
       <small>{otherModel ? 'Last turn · Previous model' : active?.id || 'New chat'}</small>
-      <p>{session.tokens ? session.tokens.toLocaleString() + ' tokens reported' : 'No usage reported yet'}</p>
+      <p>
+        {session.tokens ? session.tokens.toLocaleString() + ' tokens reported' : 'No usage reported yet'}
+      </p>
       {!!(session.input || session.output) && (
         <p>
           {session.input?.toLocaleString() || 0} input · {session.output?.toLocaleString() || 0} output
         </p>
       )}
-      {selected?.protocol === 'chatgpt' ? <ChatGPTPanel usageOnly /> : selected?.base && <p>{selected.base}</p>}
+      {selected?.protocol === 'chatgpt' ? (
+        <ChatGPTPanel usageOnly />
+      ) : (
+        selected?.base && <p>{selected.base}</p>
+      )}
       {!!session.total && <small>{session.total.toLocaleString()} tokens across completed turns</small>}
       {selected?.keyLabel && !selected.base && <Link url="https://openkey.site/">OpenKey usage ↗</Link>}
     </Modal>
@@ -298,7 +304,13 @@ function Approval({ request, resolve }) {
             <div
               key={i}
               className={
-                line.startsWith('--- ') ? 'fileRow' : line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : ''
+                line.startsWith('--- ')
+                  ? 'fileRow'
+                  : line.startsWith('+')
+                    ? 'add'
+                    : line.startsWith('-')
+                      ? 'del'
+                      : ''
               }
             >
               {line || ' '}
@@ -437,7 +449,8 @@ export function Chat({
   prefs,
   savePermissions,
 }) {
-  const { grouped, group, level, verbosity, updates, summaries, showSummaries, concise, hideTools } = useChatDisplay()
+  const { grouped, group, level, verbosity, updates, summaries, showSummaries, concise, hideTools } =
+    useChatDisplay()
   const messageCommand = useMessageAction(command)
   const reuseMessage = useMessageAction(reuse)
   const threadId = active?.id || project?.id
@@ -476,7 +489,8 @@ export function Chat({
   // Older read-only chats can have mode "edit" and rely on their saved role for the restriction.
   const restricted = active?.profile && !['build', 'plan'].includes(active.profile)
   const [mode, permission] = useState(
-    !session.grant && (choices?.mode ?? (restricted ? 'read' : active?.mode) ?? prefs.permissions) === 'read'
+    !session.grant &&
+      (choices?.mode ?? (restricted ? 'read' : active?.mode) ?? prefs.permissions) === 'read'
       ? 'read'
       : 'edit'
   )
@@ -524,7 +538,9 @@ export function Chat({
     ? effortLevels.filter((level) => level === 'default' || selected.efforts?.includes(level))
     : effortLevels.filter((level) => !['xhigh', 'minimal', 'none'].includes(level))
   const [changing, change] = useState(false)
-  const [effort, setEffort] = useState(choices?.effort || active?.effort || (!active && defaults?.effort) || 'default')
+  const [effort, setEffort] = useState(
+    choices?.effort || active?.effort || (!active && defaults?.effort) || 'default'
+  )
   const previousDefaults = useRef(defaults)
   useEffect(() => {
     const prior = previousDefaults.current
@@ -625,7 +641,8 @@ export function Chat({
     [session.items, session.preview?.itemId, first, interim, grouped, updates, summaries, concise]
   )
   const latestReply = rows.findLast(
-    (row) => row.type === 'agentMessage' && row.turn?.status === 'completed' && !interim.has(row.id) && row.text
+    (row) =>
+      row.type === 'agentMessage' && row.turn?.status === 'completed' && !interim.has(row.id) && row.text
   )
   const loadingPage = useRef(false)
   useEffect(() => {
@@ -676,7 +693,8 @@ export function Chat({
       unpack(session.items.length - index + 20)
     }
     const turn = session.items[index].turn
-    if (turn && (index < first ? progressMessages(session.items, index) : interim).has(id)) setActivity(turn.id, true)
+    if (turn && (index < first ? progressMessages(session.items, index) : interim).has(id))
+      setActivity(turn.id, true)
     requestAnimationFrame(() => {
       const node = scroll.current?.querySelector('[data-message="' + CSS.escape(id) + '"]')
       if (!node) return
@@ -685,7 +703,8 @@ export function Chat({
     })
   }
   useEffect(() => {
-    if (dialog === 'jump' && session.items.some((i) => i.cold)) restoreRows(0).catch((e) => notice(e.message))
+    if (dialog === 'jump' && session.items.some((i) => i.cold))
+      restoreRows(0).catch((e) => notice(e.message))
   }, [dialog, session.items])
   useEffect(() => {
     function show() {
@@ -698,14 +717,21 @@ export function Chat({
   function stepMessage(name) {
     if (first && name.startsWith('previous') && session.items[first]?.id === lastJump.current) earlier()
     const nodes = [
-      ...(scroll.current?.querySelectorAll(name.endsWith('User') ? '.userBlock[data-message]' : '[data-message]') ||
-        []),
+      ...(scroll.current?.querySelectorAll(
+        name.endsWith('User') ? '.userBlock[data-message]' : '[data-message]'
+      ) || []),
     ]
     if (!nodes.length) return
     const step = name.startsWith('previous') ? -1 : 1
     const index = nodes.findIndex((n) => n.dataset.message === lastJump.current)
     const next =
-      nodes[index < 0 ? (step === 1 ? 0 : nodes.length - 1) : Math.max(0, Math.min(nodes.length - 1, index + step))]
+      nodes[
+        index < 0
+          ? step === 1
+            ? 0
+            : nodes.length - 1
+          : Math.max(0, Math.min(nodes.length - 1, index + step))
+      ]
     lastJump.current = next.dataset.message
     jump(lastJump.current)
   }
@@ -886,7 +912,8 @@ export function Chat({
   const [unlocking, setUnlocking] = useState(false)
   const [appLink, linkApp] = useState(null)
   const [goal, setGoal] = useState(!!choices?.goal)
-  const canSteer = running && !shell && !tags.length && !refs.length && !images.length && !shareFile && !goal
+  const canSteer =
+    running && !shell && !tags.length && !refs.length && !images.length && !shareFile && !goal
   const steerOnEnter = canSteer && prefs.followUp === 'steer' && !session.queue?.length
   const directApp = !shell && !running && requestedApp(draft)
   const message = {
@@ -924,7 +951,13 @@ export function Chat({
     ),
   })
   const canStart =
-    !bot && project && selected && writing && !fullAccess && !predict.open && (!dialog || dialog === 'compose')
+    !bot &&
+    project &&
+    selected &&
+    writing &&
+    !fullAccess &&
+    !predict.open &&
+    (!dialog || dialog === 'compose')
   const preemptive = usePreemptive(
     prefs.preemptive,
     draft,
@@ -953,10 +986,25 @@ export function Chat({
       return
     }
     if (draft.trim() && !selected && !shell && !historyLoading && !changing)
-      return notice(options.length ? 'Choose a model to send.' : 'Connect a model to send. Your draft stays here.')
-    if (!draft.trim() || pending || session.compacting || (!selected && !shell) || historyLoading || changing) return
-    if (shell && (mode === 'read' || plan || refs.length || images.length || tags.length || shareFile || goal))
-      return notice('Use default permissions outside plan mode and remove attachments before running a command.')
+      return notice(
+        options.length ? 'Choose a model to send.' : 'Connect a model to send. Your draft stays here.'
+      )
+    if (
+      !draft.trim() ||
+      pending ||
+      session.compacting ||
+      (!selected && !shell) ||
+      historyLoading ||
+      changing
+    )
+      return
+    if (
+      shell &&
+      (mode === 'read' || plan || refs.length || images.length || tags.length || shareFile || goal)
+    )
+      return notice(
+        'Use default permissions outside plan mode and remove attachments before running a command.'
+      )
     if (delivery === 'auto' && steerOnEnter) return steer()
     textarea.current?.focus()
     historyIndex.current = -1
@@ -1023,7 +1071,8 @@ export function Chat({
     textarea.current.focus()
   }
   function reuse(item) {
-    if (draft || refs.length || images.length || tags.length) return notice('Clear your draft before reusing a prompt.')
+    if (draft || refs.length || images.length || tags.length)
+      return notice('Clear your draft before reusing a prompt.')
     restore(item)
   }
   function addTag(tag) {
@@ -1129,9 +1178,12 @@ export function Chat({
         return modal(row.id)
       case 'recent-model-back':
       case 'recent-model': {
-        const ids = [...new Set([...recentModels, selected?.id])].filter((id) => models.some((m) => m.id === id))
+        const ids = [...new Set([...recentModels, selected?.id])].filter((id) =>
+          models.some((m) => m.id === id)
+        )
         if (ids.length < 2) return notice('Select a second model first.')
-        const other = ids[(ids.indexOf(selected?.id) + ids.length + (row.id === 'recent-model' ? 1 : -1)) % ids.length]
+        const other =
+          ids[(ids.indexOf(selected?.id) + ids.length + (row.id === 'recent-model' ? 1 : -1)) % ids.length]
         setRecent(ids)
         model(other, false)
         return chooseModel(other)
@@ -1163,7 +1215,8 @@ export function Chat({
         return choosePermission('read')
       case 'stash': {
         const text = before + after
-        if (!text.trim() && !refs.length && !tags.length && !images.length) return notice('Type a draft first.')
+        if (!text.trim() && !refs.length && !tags.length && !images.length)
+          return notice('Type a draft first.')
         stash([...stashed.slice(-4), { text, refs, images, tags }])
         setDraft('')
         addRefs([])
@@ -1205,7 +1258,9 @@ export function Chat({
         return setPlan(!plan)
       case 'reasoning':
         showSummaries(!summaries)
-        return notice(summaries ? 'Model summaries hidden.' : 'Showing public summaries when the model provides them.')
+        return notice(
+          summaries ? 'Model summaries hidden.' : 'Showing public summaries when the model provides them.'
+        )
       case 'ide-context':
         return share(!shareFile)
       case 'persistent':
@@ -1251,7 +1306,12 @@ export function Chat({
     if (item.type === 'activity') {
       const open = expanded.has(item.id)
       return (
-        <ActivityGroup key={'activity-' + item.id} group={item} open={open} toggle={() => setActivity(item.id, !open)}>
+        <ActivityGroup
+          key={'activity-' + item.id}
+          group={item}
+          open={open}
+          toggle={() => setActivity(item.id, !open)}
+        >
           {open && groupItems(item.steps, grouped).map(renderRow)}
         </ActivityGroup>
       )
@@ -1304,7 +1364,11 @@ export function Chat({
     <div className={'chat ' + (home ? 'home' : 'conversation')}>
       {home ? (
         <div className="welcome">
-          <WelcomeMark idle={prefs.motion !== false && !draft} warning={warning} onWarningEnd={showWarning} />
+          <WelcomeMark
+            idle={prefs.motion !== false && !draft}
+            warning={warning}
+            onWarningEnd={showWarning}
+          />
           {greetingKey !== null && <h1>{bot ? bot.name : <Greeting key={greetingKey} idle={!draft} />}</h1>}
           {bot?.instructions && <p className="agentJob">{bot.instructions}</p>}
         </div>
@@ -1313,7 +1377,13 @@ export function Chat({
           className="scroll messages"
           tabIndex={0}
           onKeyDown={(e) => {
-            if (e.target !== e.currentTarget || !['d', 'u'].includes(e.key) || e.metaKey || e.ctrlKey || e.altKey)
+            if (
+              e.target !== e.currentTarget ||
+              !['d', 'u'].includes(e.key) ||
+              e.metaKey ||
+              e.ctrlKey ||
+              e.altKey
+            )
               return
             e.preventDefault()
             e.currentTarget.scrollBy(0, e.currentTarget.clientHeight * (e.key === 'd' ? 0.5 : -0.5))
@@ -1353,11 +1423,13 @@ export function Chat({
             <CodeActions.Provider value={predict.codeActions}>{rows.map(renderRow)}</CodeActions.Provider>
             {pending && !session.busy && <div className="userMsg">{pending}</div>}
             {session.error &&
-              (/^(Step|Action) limit reached\./.test(session.error) && !active?.memoryOff && !active?.parent ? (
+              (/^(Step|Action) limit reached\./.test(session.error) &&
+              !active?.memoryOff &&
+              !active?.parent ? (
                 <div className="stepResume">
                   <span>
-                    The previous turn reached its limit. You can now continue without a step limit. Paid calls still use
-                    credit.
+                    The previous turn reached its limit. You can now continue without a step limit. Paid
+                    calls still use credit.
                   </span>
                   <button
                     className="button"
@@ -1368,10 +1440,14 @@ export function Chat({
                       )
                       const actions = recent
                         .filter(
-                          (i) => i.status === 'completed' && ['browser', 'computer'].includes(i.operation || i.type)
+                          (i) =>
+                            i.status === 'completed' &&
+                            ['browser', 'computer'].includes(i.operation || i.type)
                         )
                         .map(
-                          (i) => (i.title || i.command)?.match(/^(browser|computer) [a-zA-Z]+\b/)?.[0] || i.operation
+                          (i) =>
+                            (i.title || i.command)?.match(/^(browser|computer) [a-zA-Z]+\b/)?.[0] ||
+                            i.operation
                         )
                         .filter(Boolean)
                       const summary = actions.length
@@ -1512,7 +1588,9 @@ export function Chat({
               }
             }}
           >
-            {!home && warning && <WelcomeMark idle={false} warning={warning} onWarningEnd={showWarning} transient />}
+            {!home && warning && (
+              <WelcomeMark idle={false} warning={warning} onWarningEnd={showWarning} transient />
+            )}
             <input
               hidden
               type="file"
@@ -1562,7 +1640,11 @@ export function Chat({
                 noFolder={project.noFolder}
                 commands={available}
                 models={shell ? [] : options}
-                chats={shell ? [] : chats.filter((c) => c.project === project.id && !c.archived && c.id !== active?.id)}
+                chats={
+                  shell
+                    ? []
+                    : chats.filter((c) => c.project === project.id && !c.archived && c.id !== active?.id)
+                }
                 textarea={textarea}
                 onClose={() => popup(null)}
               />
@@ -1681,7 +1763,9 @@ export function Chat({
                       command('prompt-preview', linked)
                       return
                     }
-                    collapse(prefs.collapsePaste && !shell && (text.length > 500 || text.split('\n').length > 8))
+                    collapse(
+                      prefs.collapsePaste && !shell && (text.length > 500 || text.split('\n').length > 8)
+                    )
                   }
                 }}
                 aria-label="Message"
@@ -1702,7 +1786,9 @@ export function Chat({
                   prepareOpenKey(e.target.value)
                   popup(trigger(e.target.value, e.target.selectionStart, shell, project.noFolder))
                 }}
-                onClick={(e) => popup(trigger(e.target.value, e.target.selectionStart, shell, project.noFolder))}
+                onClick={(e) =>
+                  popup(trigger(e.target.value, e.target.selectionStart, shell, project.noFolder))
+                }
                 onBlur={() => {
                   if (draft) predict.dismiss()
                   popup(null)
@@ -1738,7 +1824,8 @@ export function Chat({
                       ? options.filter((o) => favorites.includes(o.id))
                       : options
                     const i = picks.findIndex((o) => o.id === selected?.id)
-                    const next = picks[i < 0 ? 0 : (i + (e.shiftKey ? -1 : 1) + picks.length) % picks.length]
+                    const next =
+                      picks[i < 0 ? 0 : (i + (e.shiftKey ? -1 : 1) + picks.length) % picks.length]
                     model(next.id)
                     chooseModel(next.id)
                     return
@@ -1777,7 +1864,12 @@ export function Chat({
                       return
                     }
                   }
-                  if (match?.global && !e.metaKey && !e.ctrlKey && (e.key.length === 1 || e.key === 'Backspace')) {
+                  if (
+                    match?.global &&
+                    !e.metaKey &&
+                    !e.ctrlKey &&
+                    (e.key.length === 1 || e.key === 'Backspace')
+                  ) {
                     e.preventDefault()
                     popup({
                       ...match,
@@ -1793,7 +1885,8 @@ export function Chat({
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                     if (
                       !(e.metaKey || e.ctrlKey) &&
-                      (prefs.sendKey === 'command' || (prefs.sendKey === 'multiline' && draft.includes('\n')))
+                      (prefs.sendKey === 'command' ||
+                        (prefs.sendKey === 'multiline' && draft.includes('\n')))
                     )
                       return
                     e.preventDefault()
@@ -1946,12 +2039,18 @@ export function Chat({
                           holdDisabled: !!(plan || changing || accessUnavailable),
                           hint:
                             accessUnavailable ||
-                            (fullAccess ? 'Full Access is on' : 'Hold the slider knob to turn on Full Access'),
+                            (fullAccess
+                              ? 'Full Access is on'
+                              : 'Hold the slider knob to turn on Full Access'),
                           choose: choosePermission,
                         }
                       : undefined
                   }
-                  effort={!shell && selected ? { levels: allowedEfforts, value: effort, change: setEffort } : undefined}
+                  effort={
+                    !shell && selected
+                      ? { levels: allowedEfforts, value: effort, change: setEffort }
+                      : undefined
+                  }
                 >
                   {selected && <ModelIcon model={selected.model} />}
                   <span className="modelName">{selected?.label || 'Choose model'}</span>
@@ -2034,7 +2133,11 @@ export function Chat({
                         : 'Connect a model to send'
                   }
                   disabled={
-                    !!appLink || !draft.trim() || (!shell && !selected && !directApp) || historyLoading || changing
+                    !!appLink ||
+                    !draft.trim() ||
+                    (!shell && !selected && !directApp) ||
+                    historyLoading ||
+                    changing
                   }
                   onClick={submit}
                 >
@@ -2118,7 +2221,9 @@ export function Chat({
           choose={(row) => setTags([...tags.filter((t) => t.kind !== 'web'), row])}
         />
       )}
-      {dialog === 'jump' && <Jump items={session.items.filter((i) => !i.cold)} jump={jump} close={() => modal('')} />}
+      {dialog === 'jump' && (
+        <Jump items={session.items.filter((i) => !i.cold)} jump={jump} close={() => modal('')} />
+      )}
       {filesToReview && !shell && (
         <ReviewTextFiles
           files={filesToReview}
@@ -2131,7 +2236,12 @@ export function Chat({
         />
       )}
       {editImage && (
-        <Markup image={editImage.image} adding={editImage.index < 0} close={() => editPhoto(null)} save={saveImage} />
+        <Markup
+          image={editImage.image}
+          adding={editImage.index < 0}
+          close={() => editPhoto(null)}
+          save={saveImage}
+        />
       )}
       {dialog === 'compose' && (
         <Modal title="Edit prompt" close={() => modal('')}>
@@ -2161,13 +2271,17 @@ export function Chat({
         </Modal>
       )}
       {dialog === 'presets' && (
-        <Presets {...{ models, presets, selected, effort, apply }} save={savePresets} close={() => modal('')} />
+        <Presets
+          {...{ models, presets, selected, effort, apply }}
+          save={savePresets}
+          close={() => modal('')}
+        />
       )}
       {dialog === 'auto' && (
         <Modal title="Allow direct edits" close={() => modal('')}>
           <p>
-            Studio can apply direct file edits without another prompt for the next reply in this project. Commands,
-            external tools and other actions still need approval.
+            Studio can apply direct file edits without another prompt for the next reply in this project.
+            Commands, external tools and other actions still need approval.
           </p>
           <div className="row footer">
             <button
@@ -2195,8 +2309,9 @@ export function Chat({
       {dialog === 'speed' && (
         <Modal title="Model speed" close={() => modal('')}>
           <p>
-            Priority service may cost more or use more credits. OpenKey and compatible direct providers receive a
-            priority request. The selected endpoint may decline or ignore it. Switching models resets speed.
+            Priority service may cost more or use more credits. OpenKey and compatible direct providers
+            receive a priority request. The selected endpoint may decline or ignore it. Switching models
+            resets speed.
           </p>
           <div className="row footer">
             <button
@@ -2251,8 +2366,8 @@ export function Chat({
       {dialog === 'effort' && (
         <Modal title="Reasoning Effort" close={() => modal('')}>
           <p>
-            Default uses the model’s normal behavior. Choose an effort level only if the model supports it. Higher
-            levels can use more tokens.
+            Default uses the model’s normal behavior. Choose an effort level only if the model supports it.
+            Higher levels can use more tokens.
           </p>
           {allowedEfforts.map((v) => (
             <button
@@ -2273,7 +2388,9 @@ export function Chat({
         <Consult command={command} id={active.id} model={selected} kind={dialog} close={() => modal('')} />
       )}
       {custom && <TemplateDialog {...custom} project={project.id} close={() => template(null)} />}
-      {dialog === 'status' && <Status {...{ session, active, selected, mode: accessMode }} close={() => modal('')} />}
+      {dialog === 'status' && (
+        <Status {...{ session, active, selected, mode: accessMode }} close={() => modal('')} />
+      )}
       {dialog === 'feedback' && (
         <Modal title="Feedback" close={() => modal('')}>
           <form
@@ -2450,7 +2567,13 @@ function Consult({ id, model, kind, close, command }) {
                 : 'Ask about this chat without adding a turn or using tools.'}
           </p>
           {!compact && !title && (
-            <textarea name="question" autoFocus required placeholder="Ask a quick question…" maxLength={10000} />
+            <textarea
+              name="question"
+              autoFocus
+              required
+              placeholder="Ask a quick question…"
+              maxLength={10000}
+            />
           )}
           <small>
             Uses one request on {model.label} · {model.keyLabel}

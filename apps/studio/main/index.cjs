@@ -117,7 +117,8 @@ function setScreenLocked(locked) {
     predict.stop()
   }
   if (locked) for (const win of windows) preemptive.cancel(win)
-  for (const win of windows) if (!win.isDestroyed()) win.webContents.send('studio:screen-locked', locked)
+  for (const win of windows)
+    if (!win.isDestroyed()) win.webContents.send('studio:screen-locked', locked)
 }
 function projectChanged(project, edits = true, built = false) {
   if (!project) return
@@ -196,7 +197,11 @@ let window,
   queue,
   searchController
 const busy = () =>
-  extra?.busy() || projectBusy() || agent?.active.size > 0 || agent?.consults.size > 0 || terminals?.tabs.size > 0
+  extra?.busy() ||
+  projectBusy() ||
+  agent?.active.size > 0 ||
+  agent?.consults.size > 0 ||
+  terminals?.tabs.size > 0
 const running = new Set()
 let blocker,
   keepAwake = false
@@ -252,7 +257,8 @@ const emit = (msg) => {
         (i) =>
           i.snapshotSkipped ||
           (i.aggregatedOutput?.startsWith('Exit 0') &&
-            (i.operation === 'shell' || (i.operation === 'run' && i.command.startsWith('Build or package'))))
+            (i.operation === 'shell' ||
+              (i.operation === 'run' && i.command.startsWith('Build or package'))))
       )
     )
       projectChanged(turn.project, false)
@@ -288,7 +294,8 @@ async function directory(title) {
 }
 async function external(raw) {
   const url = new URL(raw)
-  if (url.protocol !== 'https:' || url.username || url.password) throw Error('Only HTTPS links are supported.')
+  if (url.protocol !== 'https:' || url.username || url.password)
+    throw Error('Only HTTPS links are supported.')
   return shell.openExternal(url.href)
 }
 const appSignIns = new Map()
@@ -334,7 +341,12 @@ function contextRoot(id) {
 const prChanged = (project, number, message) => {
   const text = message ? 'PR #' + number + ' · ' + message : ''
   broadcast({ method: 'pr/changed', params: { project, number, message: text } })
-  if (text && notifications.reviews && (notifications.always || !window?.isFocused()) && Notification.isSupported())
+  if (
+    text &&
+    notifications.reviews &&
+    (notifications.always || !window?.isFocused()) &&
+    Notification.isSupported()
+  )
     new Notification({ title: 'OpenKey Studio', body: text }).show()
 }
 const watches = new (require('./pr-watch.cjs').Watches)(root, prChanged)
@@ -368,16 +380,25 @@ function projectContext(id) {
 const handlers = {
   prompterInstalled: () => prompterInstalled,
   async projectReplace(id, action, value) {
-    const result = await require('./project-replace.cjs').projectReplace({ ...projectContext(id), ask }, action, value)
+    const result = await require('./project-replace.cjs').projectReplace(
+      { ...projectContext(id), ask },
+      action,
+      value
+    )
     if (result?.changed) projectChanged(id)
     return result
   },
   codeContext: (id, question) => require('./code-context.cjs').codeContext(projectContext(id), question),
   projectTools: (id, action, value) => projectTools({ ...projectContext(id), ask }, action, value),
   knowledge: (id, action, value) => require('./knowledge.cjs').knowledge(projectContext(id), action, value),
-  reviewNotes: (id, action, value) => require('./review-notes.cjs').reviewNotes(projectContext(id), action, value),
+  reviewNotes: (id, action, value) =>
+    require('./review-notes.cjs').reviewNotes(projectContext(id), action, value),
   taskBoard: (id, action, value) =>
-    require('./task-board.cjs').taskBoard({ ...projectContext(id), library, agent, models, queue, ask }, action, value),
+    require('./task-board.cjs').taskBoard(
+      { ...projectContext(id), library, agent, models, queue, ask },
+      action,
+      value
+    ),
   takeLinkedDraft() {
     const text = linkedDraft
     linkedDraft = undefined
@@ -418,7 +439,9 @@ const handlers = {
   },
   newWindow(restore = false) {
     if (restore && !closed.length) throw Error('No recently closed window.')
-    createWindow(restore ? closed.pop() : { key: require('node:crypto').randomUUID(), current: window.view.current })
+    createWindow(
+      restore ? closed.pop() : { key: require('node:crypto').randomUUID(), current: window.view.current }
+    )
   },
   microphone() {},
   transcribeLocal(samples) {
@@ -426,15 +449,23 @@ const handlers = {
       throw Error('Record up to three minutes of speech.')
     const binary = path.join(__dirname, '../build/StudioDictation').replace(/\.asar[/]/, '.asar.unpacked/')
     return new Promise((resolve, reject) => {
-      const child = require('node:child_process').execFile(binary, [], { timeout: 45000 }, (error, output) => {
-        if (error?.code === 2)
-          return reject(
-            Error('Enable Dictation in Mac Keyboard settings on macOS 26 or later, or use /dictate with a provider.')
-          )
-        if (error) return reject(Error('Local dictation failed. Try again or use /dictate with a provider.'))
-        if (!output.trim()) return reject(Error('No speech detected. Try recording again.'))
-        resolve(output.trim())
-      })
+      const child = require('node:child_process').execFile(
+        binary,
+        [],
+        { timeout: 45000 },
+        (error, output) => {
+          if (error?.code === 2)
+            return reject(
+              Error(
+                'Enable Dictation in Mac Keyboard settings on macOS 26 or later, or use /dictate with a provider.'
+              )
+            )
+          if (error)
+            return reject(Error('Local dictation failed. Try again or use /dictate with a provider.'))
+          if (!output.trim()) return reject(Error('No speech detected. Try recording again.'))
+          resolve(output.trim())
+        }
+      )
       // A Mac without the language pack can exit before reading any samples.
       child.stdin.on('error', () => {})
       child.stdin.end(samples)
@@ -454,7 +485,8 @@ const handlers = {
       ))
     )
       return
-    if (agent.active.has(id) || agent.consults.has(id) || library.chat(id) !== chat) throw Error('The chat changed.')
+    if (agent.active.has(id) || agent.consults.has(id) || library.chat(id) !== chat)
+      throw Error('The chat changed.')
     reset(id)
     handlers.clearDraft(id)
     const file = agent.file(id)
@@ -526,7 +558,11 @@ const handlers = {
   },
   personalInstructions: () => agent.instructions || '',
   saveInstructions: (value) => {
-    if (typeof value !== 'string' || value.length > 12000 || require('./stream.cjs').redact(value) !== value)
+    if (
+      typeof value !== 'string' ||
+      value.length > 12000 ||
+      require('./stream.cjs').redact(value) !== value
+    )
       throw Error('Use up to 12,000 characters. Keep credentials out of personal instructions.')
     if (value && !fs.existsSync(agent.instructionFile))
       fs.mkdirSync(path.dirname(agent.instructionFile), { recursive: true })
@@ -655,7 +691,8 @@ const handlers = {
       ))
     )
       return
-    if (library.chat(id) !== chat || chat.project !== project || chat.archived) throw Error('Chat changed. Try again.')
+    if (library.chat(id) !== chat || chat.project !== project || chat.archived)
+      throw Error('Chat changed. Try again.')
     return guests.start(id, () => {
       if (!library.data.chats.includes(chat) || chat.archived || chat.project !== project) return null
       return {
@@ -720,7 +757,8 @@ const handlers = {
     idle()
     const turns = agent.history(id, true)
     const item = bundleItem(turns, itemId)
-    if (JSON.stringify(item.artifact) !== JSON.stringify(previous.artifact)) throw Error('Chat changed. Try again.')
+    if (JSON.stringify(item.artifact) !== JSON.stringify(previous.artifact))
+      throw Error('Chat changed. Try again.')
     delete item.artifact
     agent.saveHistory(id, turns)
     bundleShares.stop(bundleKey(id, itemId))
@@ -747,11 +785,19 @@ const handlers = {
   async moveToTree(id, folder) {
     const chat = library.chat(id)
     const project = chat.project
-    if (!(await handlers.trees(project)).some((t) => t.folder === folder)) throw Error('Worktree unavailable.')
-    return command({ library, agent, queue, ask, reset, directory: async () => folder }, 'cd', id, project, null)
+    if (!(await handlers.trees(project)).some((t) => t.folder === folder))
+      throw Error('Worktree unavailable.')
+    return command(
+      { library, agent, queue, ask, reset, directory: async () => folder },
+      'cd',
+      id,
+      project,
+      null
+    )
   },
   async openTree(project, folder) {
-    if (!(await handlers.trees(project)).some((t) => t.folder === folder)) throw Error('Worktree unavailable.')
+    if (!(await handlers.trees(project)).some((t) => t.folder === folder))
+      throw Error('Worktree unavailable.')
     library.open(folder)
     return library.data
   },
@@ -763,7 +809,10 @@ const handlers = {
   async editor(project, file) {
     const target = await localPath(root(project), file)
     await preview(root(project), file)
-    await require('node:util').promisify(require('node:child_process').execFile)('/usr/bin/open', ['-t', target])
+    await require('node:util').promisify(require('node:child_process').execFile)('/usr/bin/open', [
+      '-t',
+      target,
+    ])
   },
   registry: require('./registry.cjs').searchRegistry,
   library: () => library.data,
@@ -785,7 +834,11 @@ const handlers = {
   crewFiles: (id) => crew.files(id),
   async crewRemove(id) {
     if (
-      !(await ask('Delete ' + crew.get(id).name + '?', 'Its chats are deleted. Its files move to the Trash.', 'Delete'))
+      !(await ask(
+        'Delete ' + crew.get(id).name + '?',
+        'Its chats are deleted. Its files move to the Trash.',
+        'Delete'
+      ))
     )
       return crew.list()
     await shell.trashItem(crew.remove(id))
@@ -846,7 +899,11 @@ const handlers = {
     const chat = library.chat(id)
     const { filePath } = await dialog.showSaveDialog(window, {
       defaultPath: chat.title.replace(/[\\/:]/g, '-') + (json ? '.json' : '.md'),
-      filters: [json ? { name: 'Studio transcript', extensions: ['json'] } : { name: 'Markdown', extensions: ['md'] }],
+      filters: [
+        json
+          ? { name: 'Studio transcript', extensions: ['json'] }
+          : { name: 'Markdown', extensions: ['md'] },
+      ],
     })
     if (!filePath) return false
     fs.writeFileSync(filePath, (json ? archive : markdown)(chat, agent.history(id)), { mode: 0o600 })
@@ -874,7 +931,9 @@ const handlers = {
         const text = JSON.parse(body)
           .filter((t) => !t.undone)
           .flatMap((t) => t.items)
-          .map((i) => (i.type === 'userMessage' ? i.content[0].text : i.type === 'agentMessage' ? i.text : ''))
+          .map((i) =>
+            i.type === 'userMessage' ? i.content[0].text : i.type === 'agentMessage' ? i.text : ''
+          )
           .find((s) => countThreadSearchOccurrences(s, q))
         if (text) {
           const start = Math.max(0, findThreadSearchOccurrences(text, q)[0] - 36)
@@ -957,9 +1016,13 @@ const handlers = {
     const action = request === 'screen' ? 'authorizeScreen' : request === true ? 'authorize' : 'status'
     const result = await computer({ action })
     if (request === true && !result.trusted)
-      await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility')
+      await shell.openExternal(
+        'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'
+      )
     if (request === 'screen' && !result.screen)
-      await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture')
+      await shell.openExternal(
+        'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'
+      )
     return {
       ...result,
       screenSupported: process.platform !== 'darwin' || parseInt(process.getSystemVersion(), 10) >= 14,
@@ -999,7 +1062,8 @@ const handlers = {
   cancelAppLink: (requestId) => appSignIns.get(requestId)?.abort(),
   connectService(input, requestId = require('node:crypto').randomUUID()) {
     return connectApp(requestId, async (signal) => {
-      const detail = input.type === 'stdio' ? JSON.stringify([input.command, input.args]) : new URL(input.url).origin
+      const detail =
+        input.type === 'stdio' ? JSON.stringify([input.command, input.args]) : new URL(input.url).origin
       if (
         !(await ask(
           'Connect ' + input.name + '?',
@@ -1128,7 +1192,8 @@ const handlers = {
   paygBalance: (id) => vault.balance(id),
   async marketplace(model) {
     const data = await accountSync.marketplace(model)
-    if (model === undefined && vault.rememberCatalog(data?.models)) broadcast({ method: 'keys/updated', params: {} })
+    if (model === undefined && vault.rememberCatalog(data?.models))
+      broadcast({ method: 'keys/updated', params: {} })
     return data
   },
   purchaseModel: (order) => accountSync.purchase(order, ask),
@@ -1154,7 +1219,8 @@ const handlers = {
   },
   cancelSignIn: () => accountSync.cancel(),
   async signOut() {
-    if (accountSync.busy || agent.active.size || agent.consults.size) throw Error('Finish active chats or sync first.')
+    if (accountSync.busy || agent.active.size || agent.consults.size)
+      throw Error('Finish active chats or sync first.')
     if (
       await ask(
         'Sign out of OpenKey?',
@@ -1280,7 +1346,9 @@ const handlers = {
       () =>
         !projectBusy(id) &&
         library.data.projects.some((p) => p.id === id) &&
-        !library.data.chats.some((c) => c.project === id && (agent.active.has(c.id) || queue.rows.has(c.id)))
+        !library.data.chats.some(
+          (c) => c.project === id && (agent.active.has(c.id) || queue.rows.has(c.id))
+        )
     ),
   branch: (id) => branch(root(id)),
   branches: (id) => branches(root(id)),
@@ -1314,7 +1382,12 @@ const handlers = {
             }
       )
       if (!filePaths.length) return
-      return group.add(library, p, action === 'add' ? filePaths : await group.readWorkspace(filePaths[0]), ask)
+      return group.add(
+        library,
+        p,
+        action === 'add' ? filePaths : await group.readWorkspace(filePaths[0]),
+        ask
+      )
     }
     if (action === 'unlink') {
       p.repositories = p.repositories?.filter((dir) => dir !== value)
@@ -1405,7 +1478,10 @@ const handlers = {
   },
   disableFullAccess: (id) => queue.disableFullAccess(id),
   compare: (options) =>
-    require('./compare.cjs').compare({ library, models, queue, ask, dir: app.getPath('userData') }, options),
+    require('./compare.cjs').compare(
+      { library, models, queue, ask, dir: app.getPath('userData') },
+      options
+    ),
   async send(options, source) {
     const candidate = preemptive.submit(source, options)
     // Validate plugin attachments before the renderer clears a draft or enqueues it.
@@ -1494,7 +1570,17 @@ const handlers = {
           filters: [
             {
               name: 'Plugin files',
-              extensions: ['json', 'jsonc', 'zip', 'vsix', 'md', 'mdc', 'markdown', 'code-snippets', 'tmTheme'],
+              extensions: [
+                'json',
+                'jsonc',
+                'zip',
+                'vsix',
+                'md',
+                'mdc',
+                'markdown',
+                'code-snippets',
+                'tmTheme',
+              ],
             },
           ],
         })
@@ -1656,12 +1742,14 @@ function createWindow(view = { key: '', current: library.data.current }) {
   window = win
   win.on('focus', () => {
     window = win
-    if (accountSync?.lastSync && Date.now() - accountSync.lastSync > 60000) handlers.refreshAccount().catch(() => {})
+    if (accountSync?.lastSync && Date.now() - accountSync.lastSync > 60000)
+      handlers.refreshAccount().catch(() => {})
   })
   win.webContents.on('console-message', (d) => log('renderer ' + d.level, d.message))
   win.webContents.on('render-process-gone', (_e, d) => log('renderer exited', d.reason))
   win.webContents.once('did-finish-load', () => {
-    if (!view.key && process.argv.includes('--studio-service')) service().catch((e) => log('service', e.message))
+    if (!view.key && process.argv.includes('--studio-service'))
+      service().catch((e) => log('service', e.message))
   })
   win.loadFile(path.join(__dirname, '../build/index.html'), {
     query: {
@@ -1683,14 +1771,19 @@ app.setName('OpenKey Studio')
 // Keep development, OpenCode Studio and the previous standalone Mac app independent.
 const studioData = process.env.STUDIO_DATA_DIR
   ? path.resolve(process.env.STUDIO_DATA_DIR)
-  : path.join(app.getPath('appData'), app.isPackaged ? 'OpenKey Studio (OpenCode)' : 'OpenKey Studio Development')
+  : path.join(
+      app.getPath('appData'),
+      app.isPackaged ? 'OpenKey Studio (OpenCode)' : 'OpenKey Studio Development'
+    )
 fs.mkdirSync(studioData, { recursive: true, mode: 0o700 })
 app.setPath('userData', studioData)
 const { LocalCompletion } = require('./local-completion.cjs')
 const localCode = new LocalCompletion(studioData)
 const { Predict } = require('./predict.cjs')
-const predict = new Predict(path.join(app.getPath('appData'), 'OpenKey Studio', 'LocalPredict'), studioData, (params) =>
-  broadcast({ method: 'predict/settings', params })
+const predict = new Predict(
+  path.join(app.getPath('appData'), 'OpenKey Studio', 'LocalPredict'),
+  studioData,
+  (params) => broadcast({ method: 'predict/settings', params })
 )
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
@@ -1757,7 +1850,8 @@ else {
               {
                 label: 'Settings…',
                 accelerator: 'CmdOrCtrl+,',
-                click: () => window?.webContents.send('studio:event', { method: 'settings/open', params: {} }),
+                click: () =>
+                  window?.webContents.send('studio:event', { method: 'settings/open', params: {} }),
               },
               { type: 'separator' },
               { role: 'hide' },
@@ -1809,7 +1903,8 @@ else {
       configuredKey = ''
       connections = new Connections(data, safeStorage, async (raw, provider) => {
         const url = new URL(raw)
-        if (url.protocol !== 'https:' || url.username || url.password) throw Error('Unsupported authorization URL.')
+        if (url.protocol !== 'https:' || url.username || url.password)
+          throw Error('Unsupported authorization URL.')
         if (
           provider &&
           (url.origin === new URL(links[provider]).origin ||
@@ -1819,7 +1914,9 @@ else {
             (provider === 'Airtable' && url.origin === 'https://airtable.com') ||
             (provider === 'Figma' && url.origin === 'https://www.figma.com') ||
             (provider === 'Supabase' && url.origin === 'https://api.supabase.com') ||
-            (provider === 'Vercel' && url.origin === 'https://vercel.com' && url.pathname === '/oauth/device'))
+            (provider === 'Vercel' &&
+              url.origin === 'https://vercel.com' &&
+              url.pathname === '/oauth/device'))
         )
           return safari(url)
         const { response } = await dialog.showMessageBox(window, {
@@ -1849,7 +1946,8 @@ else {
       openBot.approve = async (detail) => {
         if (!(await ask('Allow this Agents request?', detail, 'Allow once'))) throw Error('Request declined.')
       }
-      tools.browsers.embed = (tab, thread, url) => panes.browser(tab, thread, library.chat(thread).project, url)
+      tools.browsers.embed = (tab, thread, url) =>
+        panes.browser(tab, thread, library.chat(thread).project, url)
       tools.browsers.canEmbed = (thread) => panes.canEmbed(thread)
       tools.computer.invoke = desktopInvoker(computer, windows)
       if (process.platform === 'darwin')
@@ -1893,7 +1991,9 @@ else {
       // Custom profiles and tests must never inherit the user's terminal account.
       const terminalModels =
         app.isPackaged && process.platform === 'darwin' && !process.env.STUDIO_DATA_DIR
-          ? new (require('./cli-models.cjs').CliModels)(path.join(app.getPath('home'), '.openkey', 'models.json'))
+          ? new (require('./cli-models.cjs').CliModels)(
+              path.join(app.getPath('home'), '.openkey', 'models.json')
+            )
           : null
       models = new Models(data, safeStorage, vault, chatgpt, terminalModels)
       agent = new Agent(data, library, models, require('./stream.cjs').paceUpdates(emit), tools)
@@ -1923,7 +2023,11 @@ else {
         const check = async () => {
           const rows = await handlers.trees(project)
           signal.throwIfAborted()
-          if (folder === root(project) || !rows.some((t) => t.folder === folder) || fs.realpathSync(folder) !== folder)
+          if (
+            folder === root(project) ||
+            !rows.some((t) => t.folder === folder) ||
+            fs.realpathSync(folder) !== folder
+          )
             throw Error('Choose another Git worktree.')
           if (
             library.chat(target.id) !== target ||
@@ -1988,7 +2092,11 @@ else {
       watches.fixes = new (require('./pr-fix.cjs').Fixes)({ agent, home: data, ask, notify: prChanged })
       scheduleTimer = setInterval(() => {
         // Also pick up purchases made on another device while Studio stays open.
-        if (window?.isFocused() && accountSync.state === 'ready' && Date.now() - accountSync.lastSync >= 300000)
+        if (
+          window?.isFocused() &&
+          accountSync.state === 'ready' &&
+          Date.now() - accountSync.lastSync >= 300000
+        )
           handlers.refreshAccount().catch(() => {})
         if (!accountSync.busy && !window?.isDestroyed()) {
           crew.tick().catch((e) => console.error('Agent update failed', e.message))
@@ -2052,16 +2160,7 @@ else {
         if (
           (!isPrefs && (!source || event.senderFrame !== source.webContents.mainFrame)) ||
           (!Object.hasOwn(handlers, key) &&
-            ![
-              'openBot',
-              'previewPane',
-              'editorAssist',
-              'projectDebug',
-              'languageTools',
-              'preemptive',
-              'localCode',
-              'predict',
-            ].includes(key))
+            !['openBot', 'previewPane', 'editorAssist', 'projectDebug', 'languageTools', 'preemptive', 'localCode', 'predict'].includes(key))
         )
           return { error: 'Unknown operation' }
         try {
@@ -2094,7 +2193,8 @@ else {
           }
           if (key === 'languageTools') {
             const [id, action, value] = args
-            if (action !== 'stop' && source.view.current !== id) throw Error('Switch to this project first.')
+            if (action !== 'stop' && source.view.current !== id)
+              throw Error('Switch to this project first.')
             const choose = async () => {
               const { filePaths } = await dialog.showOpenDialog(source, {
                 title: 'Choose a trusted language server',
@@ -2115,9 +2215,14 @@ else {
           }
           if (key === 'projectDebug') {
             const [id, action, value] = args
-            if (action !== 'stop' && source.view.current !== id) throw Error('Switch to this project first.')
+            if (action !== 'stop' && source.view.current !== id)
+              throw Error('Switch to this project first.')
             return {
-              value: await projectDebug({ ...projectContext(id), owner: source, ask: askIn(source) }, action, value),
+              value: await projectDebug(
+                { ...projectContext(id), owner: source, ask: askIn(source) },
+                action,
+                value
+              ),
             }
           }
           if (key === 'predict') {
@@ -2140,14 +2245,11 @@ else {
             const [action, input] = args
             if (action === 'status') return { value: localCode.status() }
             if (action === 'download') {
-              if (
-                await askIn(source)(
-                  'Download Qwen2.5-Coder for local suggestions?',
-                  'Downloads the 531 MB base model from the Ollama registry. Nearby code stays on this Mac. No account or API key is needed.',
-                  'Download'
-                )
-              )
-                return { value: await localCode.download() }
+              if (await askIn(source)(
+                'Download Qwen2.5-Coder for local suggestions?',
+                'Downloads the 531 MB base model from the Ollama registry. Nearby code stays on this Mac. No account or API key is needed.',
+                'Download'
+              )) return { value: await localCode.download() }
               return { value: localCode.status() }
             }
             if (action === 'cancelDownload') localCode.install?.abort()
@@ -2163,13 +2265,15 @@ else {
           }
           if (key === 'editorAssist') {
             const [id, action, value] = args
-            if (action !== 'cancel' && source.view.current !== id) throw Error('Switch to this project first.')
+            if (action !== 'cancel' && source.view.current !== id)
+              throw Error('Switch to this project first.')
             const ctx = { project: folderProject(id), agent, ask: askIn(source), models, owner: source }
             return { value: await require('./editor-assist.cjs').editorAssist(ctx, action, value) }
           }
           if (key === 'previewPane') {
             const [project, action, data] = args
-            if (source.view.current !== project && action !== 'close') throw Error('Switch to this project first.')
+            if (source.view.current !== project && action !== 'close')
+              throw Error('Switch to this project first.')
             const result = await panes.control(
               source,
               action === 'open' && data.folder !== undefined ? folderProject(project) : { id: project },
@@ -2183,7 +2287,12 @@ else {
             else microphones.delete(source)
             return { value: true }
           }
-          if (key.startsWith('terminal') && key !== 'terminal' && owners.has(args[0]) && owners.get(args[0]) !== source)
+          if (
+            key.startsWith('terminal') &&
+            key !== 'terminal' &&
+            owners.has(args[0]) &&
+            owners.get(args[0]) !== source
+          )
             throw Error('Terminal belongs to another window.')
           const value =
             key === 'enableFullAccess'
@@ -2197,18 +2306,23 @@ else {
             if (source.isDestroyed()) await terminals.close(args[0])
             else owners.set(args[0], source)
           }
-          const data = value === library.data ? value : value?.library === library.data ? value.library : null
+          const data =
+            value === library.data ? value : value?.library === library.data ? value.library : null
           if (data && source) {
             if (
-              ['select', 'open', 'openTree', 'repoGroup', 'moveToTree', 'clone', 'transfer'].includes(key) ||
+              ['select', 'open', 'openTree', 'repoGroup', 'moveToTree', 'clone', 'transfer'].includes(
+                key
+              ) ||
               (key === 'command' && ['cd', 'chat', 'scratch', 'worktree'].includes(args[0])) ||
               !data.projects.some((p) => p.id === source.view.current)
             )
-              source.view.current = key === 'command' && args[0] === 'cd' ? library.chat(args[1]).project : data.current
+              source.view.current =
+                key === 'command' && args[0] === 'cd' ? library.chat(args[1]).project : data.current
             const resolved = { ...data, current: source.view.current }
             if (key !== 'library')
               for (const other of windows)
-                if (other !== source) other.webContents.send('studio:event', { method: 'library/changed', params: {} })
+                if (other !== source)
+                  other.webContents.send('studio:event', { method: 'library/changed', params: {} })
             return { value: value === data ? resolved : { ...value, library: resolved } }
           }
           return { value }

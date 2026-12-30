@@ -57,7 +57,9 @@ async function enrichLocal(sources) {
           )
           if (safe.title !== 'listing' && item.title === item.name) item.title = safe.title
           if (!item.description) item.description = safe.description.slice(0, 320)
-          const images = [ui.logo, ui.composerIcon, doc.logo].filter((v) => typeof v === 'string' && imagePath.test(v))
+          const images = [ui.logo, ui.composerIcon, doc.logo].filter(
+            (v) => typeof v === 'string' && imagePath.test(v)
+          )
           if (images.length) item.artwork = { root, images: [...new Set(images)] }
           break
         }

@@ -202,7 +202,9 @@ test('window screenshots bind to reviewed app metadata and cannot fall back to a
   const app = 'example.fixture'
   const row = { window: 7, title: 'Draft', bounds: { x: -800, y: 45, width: 640, height: 500 } }
   const invoke = t.mock.fn(async (op) =>
-    op.action === 'windows' ? { pid: 77, windows: [row] } : { jpeg: 'jpeg', imageWidth: 640, imageHeight: 500 }
+    op.action === 'windows'
+      ? { pid: 77, windows: [row] }
+      : { jpeg: 'jpeg', imageWidth: 640, imageHeight: 500 }
   )
   const control = new Computer(invoke)
   const shot = { action: 'screenshot', app, window: 7, pid: 11, title: 'fake', bounds: {} }
@@ -341,8 +343,10 @@ test('an app name resolves to the bundle that is reviewed, opened and read', asy
         : controls(['7'])
   )
   const reviews = []
-  const result = await new Computer(invoke).run({ action: 'launch', app: 'Calculator' }, t.signal, async (r) =>
-    reviews.push(r)
+  const result = await new Computer(invoke).run(
+    { action: 'launch', app: 'Calculator' },
+    t.signal,
+    async (r) => reviews.push(r)
   )
   assert.equal(reviews[0].computer.app, 'com.apple.calculator')
   assert.match(reviews[0].share, /selected model/)

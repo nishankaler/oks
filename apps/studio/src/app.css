@@ -212,14 +212,7 @@ header {
 .studioWordmark {
   flex: none;
   /* Match the wordmark in the openkey.site masthead. */
-  font:
-    700 24px/1 -apple-system,
-    BlinkMacSystemFont,
-    'SF Pro Text',
-    Inter,
-    'Segoe UI',
-    Arial,
-    sans-serif;
+  font: 700 24px/1 -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, 'Segoe UI', Arial, sans-serif;
   letter-spacing: -0.075em;
   color: var(--fg);
   user-select: none;
@@ -1040,9 +1033,7 @@ form select:focus {
   border-radius: 50%;
   color: var(--fg);
   background: var(--soft);
-  box-shadow:
-    0 0 0 1.5px var(--bg),
-    0 1px 3px #0002;
+  box-shadow: 0 0 0 1.5px var(--bg), 0 1px 3px #0002;
 }
 .check,
 .good {
