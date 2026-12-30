@@ -190,7 +190,8 @@ class ChatGPTAccount {
     openExternal,
     notify = () => {},
     clearApps = () => {},
-    executable = findCodex,
+    runtimes,
+    executable = () => findCodex() || runtimes?.find('codex'),
     createServer = (opts) => new ChatGPTServer(opts),
   }) {
     this.file = path.join(dir, 'chatgpt-enabled')
@@ -199,6 +200,7 @@ class ChatGPTAccount {
     this.notify = notify
     this.clearApps = clearApps
     this.executable = executable
+    this.runtimes = runtimes
     this.create = createServer
     this.enabled = fs.existsSync(this.file)
     this.sessionOnly = false
@@ -216,6 +218,8 @@ class ChatGPTAccount {
     const { email, workspace, plan } = this.account || {}
     return {
       installed: !!this.executable(),
+      downloadSize: this.runtimes?.size('codex') || 0,
+      progress: this.progress,
       codexVersion: this.codexVersion,
       state: this.state,
       connected: !!this.account,
@@ -375,6 +379,15 @@ class ChatGPTAccount {
     const epoch = this.epoch
     this.emit('connecting', '')
     try {
+      if (!this.executable() && this.runtimes?.size('codex')) {
+        const progress = (percent) => {
+          this.progress = percent
+          this.emit('downloading', '')
+        }
+        progress(0)
+        await this.runtimes.install('codex', { signal, progress })
+        this.emit('connecting', '')
+      }
       const rpc = await this.server()
       signal.throwIfAborted()
       this.codexVersion = rpc.version
