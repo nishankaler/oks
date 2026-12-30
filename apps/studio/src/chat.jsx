@@ -1,4 +1,5 @@
 import { Dictation } from './dictation'
+import { usePredictComposer } from './predict-composer'
 import { usePreemptive } from './preemptive'
 import { ControlStrip } from './control-strip'
 import { ChatModelDetails, ContextMeter, SpecLine } from './model-specs'
@@ -912,9 +913,36 @@ export function Chat({
     plan,
   }
   const idle = !running && !session.compacting && !session.queue?.length && !historyLoading && !changing
-  const plain = !shell && !goal && !fullAccess && !refs.length && !images.length && !tags.length && !shareFile
+  const plain = !shell && !goal && !refs.length && !images.length && !tags.length && !shareFile
+  const writing = idle && plain && !suspended && !directApp && !appLink
+  const [match, popup] = useState(null)
+  const predict = usePredictComposer({
+    rows,
+    shell,
+    draft,
+    setDraft,
+    textarea,
+    models: options,
+    blocked: !!(
+      !writing ||
+      dialog ||
+      match ||
+      menu ||
+      filesToReview ||
+      editImage ||
+      session.error ||
+      session.interrupted ||
+      session.requests.length ||
+      (foldPaste && draft)
+    ),
+  })
   const canStart =
-    project && selected && idle && plain && !suspended && !directApp && !appLink && (!dialog || dialog === 'compose')
+    project &&
+    selected &&
+    writing &&
+    !fullAccess &&
+    !predict.open &&
+    (!dialog || dialog === 'compose')
   const preemptive = usePreemptive(
     prefs.preemptive,
     draft,
@@ -992,7 +1020,6 @@ export function Chat({
     allow(false)
     setShell(false)
   }
-  const [match, popup] = useState(null)
   useEffect(() => {
     if (!threadId || !project) return
     const saved = composerChoices.current
@@ -1697,166 +1724,180 @@ export function Chat({
                 </button>
               </div>
             )}
-            <textarea
-              style={
-                foldPaste && draft
-                  ? { maxHeight: 36, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }
-                  : undefined
-              }
-              rows={2}
-              autoFocus
-              ref={textarea}
-              placeholder={
-                shell
-                  ? fullAccess
-                    ? 'Enter a command to run immediately…'
-                    : 'Enter a command to review and run…'
-                  : home
-                    ? 'Ask anything, @ for context, / for commands'
-                    : steerOnEnter
-                      ? 'Steer the current reply…'
-                      : running
-                        ? 'Queue a follow-up…'
-                        : 'Ask a follow-up…'
-              }
-              onPaste={(e) => {
-                if (e.clipboardData.files.length) {
-                  e.preventDefault()
-                  attachImages(e.clipboardData.files)
-                } else {
-                  const text = e.clipboardData.getData('text/plain')
-                  const linked = promptFromURL(text.trim())
-                  if (linked && !shell) {
+            <div className="predictField">
+              {predict.ghost}
+              <textarea
+                style={
+                  foldPaste && draft
+                    ? { maxHeight: 36, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }
+                    : undefined
+                }
+                rows={2}
+                autoFocus
+                ref={textarea}
+                placeholder={
+                  predict.hint
+                    ? ''
+                    : shell
+                      ? fullAccess
+                        ? 'Enter a command to run immediately…'
+                        : 'Enter a command to review and run…'
+                      : home
+                        ? 'Ask anything, @ for context, / for commands'
+                        : steerOnEnter
+                          ? 'Steer the current reply…'
+                          : running
+                            ? 'Queue a follow-up…'
+                            : 'Ask a follow-up…'
+                }
+                onPaste={(e) => {
+                  if (e.clipboardData.files.length) {
                     e.preventDefault()
-                    command('prompt-preview', linked)
-                    return
-                  }
-                  collapse(
-                    prefs.collapsePaste && !shell && (text.length > 500 || text.split('\n').length > 8)
-                  )
-                }
-              }}
-              aria-label="Message"
-              dir={shell ? 'ltr' : markdownProseDirection(draft)}
-              aria-expanded={!!match}
-              aria-controls={match ? 'choices' : undefined}
-              aria-autocomplete="list"
-              value={draft}
-              readOnly={changing}
-              onChange={(e) => {
-                historyIndex.current = -1
-                if (e.nativeEvent.inputType !== 'insertFromPaste') collapse(false)
-                preemptive.scoreEdit(e)
-                setDraft(e.target.value)
-                prepareOpenKey(e.target.value)
-                popup(trigger(e.target.value, e.target.selectionStart, shell, project.noFolder))
-              }}
-              onClick={(e) =>
-                popup(trigger(e.target.value, e.target.selectionStart, shell, project.noFolder))
-              }
-              onBlur={() => popup(null)}
-              onKeyDown={(e) => {
-                if (e.defaultPrevented || e.nativeEvent.isComposing) return
-                if (!match && !shell && !changing) {
-                  const el = e.currentTarget
-                  const replacement = markdownEdit(draft, el.selectionStart, el.selectionEnd, e)
-                  if (replacement) {
-                    e.preventDefault()
-                    const { from, to, text, anchor, focus } = replacement
-                    el.setSelectionRange(from, to)
-                    if (!document.execCommand(text ? 'insertText' : 'delete', false, text))
-                      setDraft(draft.slice(0, from) + text + draft.slice(to))
-                    el.setSelectionRange(anchor, focus)
-                    return
-                  }
-                }
-                if (e.metaKey && e.shiftKey && e.code === 'KeyK') {
-                  e.preventDefault()
-                  const t = e.currentTarget
-                  const start = draft.slice(0, t.selectionStart).lastIndexOf('\n') + 1
-                  const end = draft.indexOf('\n', t.selectionEnd)
-                  setDraft(draft.slice(0, start) + draft.slice(end < 0 ? draft.length : end + 1))
-                  requestAnimationFrame(() => t.setSelectionRange(start, start))
-                  return
-                }
-                if (!match && e.key === 'F2' && options.length) {
-                  e.preventDefault()
-                  const picks = options.some((o) => favorites.includes(o.id))
-                    ? options.filter((o) => favorites.includes(o.id))
-                    : options
-                  const i = picks.findIndex((o) => o.id === selected?.id)
-                  const next = picks[i < 0 ? 0 : (i + (e.shiftKey ? -1 : 1) + picks.length) % picks.length]
-                  model(next.id)
-                  chooseModel(next.id)
-                  return
-                }
-                if (!match && e.ctrlKey && e.key === 't') {
-                  e.preventDefault()
-                  setEffort(allowedEfforts[(allowedEfforts.indexOf(effort) + 1) % allowedEfforts.length])
-                  return
-                }
-                if (
-                  !match &&
-                  !e.metaKey &&
-                  !e.shiftKey &&
-                  ['ArrowUp', 'ArrowDown'].includes(e.key) &&
-                  ((e.key === 'ArrowUp' && e.currentTarget.selectionStart === 0) ||
-                    (e.key === 'ArrowDown' &&
-                      historyIndex.current >= 0 &&
-                      e.currentTarget.selectionEnd === draft.length))
-                ) {
-                  const messages = session.items.filter((i) => i.type === 'userMessage').reverse()
-                  if (messages.length) {
-                    if (historyIndex.current < 0) original.current = draft
-                    historyIndex.current = Math.min(
-                      messages.length - 1,
-                      Math.max(-1, historyIndex.current + (e.key === 'ArrowUp' ? 1 : -1))
+                    attachImages(e.clipboardData.files)
+                  } else {
+                    const text = e.clipboardData.getData('text/plain')
+                    const linked = promptFromURL(text.trim())
+                    if (linked && !shell) {
+                      e.preventDefault()
+                      command('prompt-preview', linked)
+                      return
+                    }
+                    collapse(
+                      prefs.collapsePaste && !shell && (text.length > 500 || text.split('\n').length > 8)
                     )
-                    setDraft(messages[historyIndex.current]?.text ?? original.current)
+                  }
+                }}
+                aria-label="Message"
+                dir={shell ? 'ltr' : markdownProseDirection(draft)}
+                aria-expanded={!!match}
+                aria-controls={match ? 'choices' : undefined}
+                aria-autocomplete={predict.hint ? 'inline' : 'list'}
+                onSelect={predict.select}
+                onCompositionStart={predict.dismiss}
+                value={draft}
+                readOnly={changing}
+                onChange={(e) => {
+                  historyIndex.current = -1
+                  if (e.nativeEvent.inputType !== 'insertFromPaste') collapse(false)
+                  predict.edit(e)
+                  preemptive.scoreEdit(e)
+                  setDraft(e.target.value)
+                  prepareOpenKey(e.target.value)
+                  popup(trigger(e.target.value, e.target.selectionStart, shell, project.noFolder))
+                }}
+                onClick={(e) =>
+                  popup(trigger(e.target.value, e.target.selectionStart, shell, project.noFolder))
+                }
+                onBlur={() => {
+                  if (draft) predict.dismiss()
+                  popup(null)
+                }}
+                onKeyDown={(e) => {
+                  if (e.defaultPrevented || e.nativeEvent.isComposing) return
+                  if (predict.key(e)) return
+                  if (!match && !shell && !changing) {
+                    const el = e.currentTarget
+                    const replacement = markdownEdit(draft, el.selectionStart, el.selectionEnd, e)
+                    if (replacement) {
+                      e.preventDefault()
+                      const { from, to, text, anchor, focus } = replacement
+                      el.setSelectionRange(from, to)
+                      if (!document.execCommand(text ? 'insertText' : 'delete', false, text))
+                        setDraft(draft.slice(0, from) + text + draft.slice(to))
+                      el.setSelectionRange(anchor, focus)
+                      return
+                    }
+                  }
+                  if (e.metaKey && e.shiftKey && e.code === 'KeyK') {
                     e.preventDefault()
-                    requestAnimationFrame(() => {
-                      const el = textarea.current
-                      if (el) {
-                        const pos = e.key === 'ArrowUp' ? 0 : el.value.length
-                        el.setSelectionRange(pos, pos)
-                      }
+                    const t = e.currentTarget
+                    const start = draft.slice(0, t.selectionStart).lastIndexOf('\n') + 1
+                    const end = draft.indexOf('\n', t.selectionEnd)
+                    setDraft(draft.slice(0, start) + draft.slice(end < 0 ? draft.length : end + 1))
+                    requestAnimationFrame(() => t.setSelectionRange(start, start))
+                    return
+                  }
+                  if (!match && e.key === 'F2' && options.length) {
+                    e.preventDefault()
+                    const picks = options.some((o) => favorites.includes(o.id))
+                      ? options.filter((o) => favorites.includes(o.id))
+                      : options
+                    const i = picks.findIndex((o) => o.id === selected?.id)
+                    const next =
+                      picks[i < 0 ? 0 : (i + (e.shiftKey ? -1 : 1) + picks.length) % picks.length]
+                    model(next.id)
+                    chooseModel(next.id)
+                    return
+                  }
+                  if (!match && e.ctrlKey && e.key === 't') {
+                    e.preventDefault()
+                    setEffort(allowedEfforts[(allowedEfforts.indexOf(effort) + 1) % allowedEfforts.length])
+                    return
+                  }
+                  if (
+                    !match &&
+                    !e.metaKey &&
+                    !e.shiftKey &&
+                    ['ArrowUp', 'ArrowDown'].includes(e.key) &&
+                    ((e.key === 'ArrowUp' && e.currentTarget.selectionStart === 0) ||
+                      (e.key === 'ArrowDown' &&
+                        historyIndex.current >= 0 &&
+                        e.currentTarget.selectionEnd === draft.length))
+                  ) {
+                    const messages = session.items.filter((i) => i.type === 'userMessage').reverse()
+                    if (messages.length) {
+                      if (historyIndex.current < 0) original.current = draft
+                      historyIndex.current = Math.min(
+                        messages.length - 1,
+                        Math.max(-1, historyIndex.current + (e.key === 'ArrowUp' ? 1 : -1))
+                      )
+                      setDraft(messages[historyIndex.current]?.text ?? original.current)
+                      e.preventDefault()
+                      requestAnimationFrame(() => {
+                        const el = textarea.current
+                        if (el) {
+                          const pos = e.key === 'ArrowUp' ? 0 : el.value.length
+                          el.setSelectionRange(pos, pos)
+                        }
+                      })
+                      return
+                    }
+                  }
+                  if (
+                    match?.global &&
+                    !e.metaKey &&
+                    !e.ctrlKey &&
+                    (e.key.length === 1 || e.key === 'Backspace')
+                  ) {
+                    e.preventDefault()
+                    popup({
+                      ...match,
+                      query: e.key === 'Backspace' ? match.query.slice(0, -1) : match.query + e.key,
                     })
                     return
                   }
-                }
-                if (
-                  match?.global &&
-                  !e.metaKey &&
-                  !e.ctrlKey &&
-                  (e.key.length === 1 || e.key === 'Backspace')
-                ) {
-                  e.preventDefault()
-                  popup({
-                    ...match,
-                    query: e.key === 'Backspace' ? match.query.slice(0, -1) : match.query + e.key,
-                  })
-                  return
-                }
-                if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) popup(null)
-                if (match && match.char !== '#' && e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault()
-                  return
-                }
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  if (
-                    !(e.metaKey || e.ctrlKey) &&
-                    (prefs.sendKey === 'command' || (prefs.sendKey === 'multiline' && draft.includes('\n')))
-                  )
+                  if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) popup(null)
+                  if (match && match.char !== '#' && e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
                     return
-                  e.preventDefault()
-                  submit(
-                    prefs.sendKey === 'command' || (prefs.sendKey === 'multiline' && draft.includes('\n'))
-                      ? undefined
-                      : e
-                  )
-                }
-              }}
-            />
+                  }
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    if (
+                      !(e.metaKey || e.ctrlKey) &&
+                      (prefs.sendKey === 'command' ||
+                        (prefs.sendKey === 'multiline' && draft.includes('\n')))
+                    )
+                      return
+                    e.preventDefault()
+                    submit(
+                      prefs.sendKey === 'command' || (prefs.sendKey === 'multiline' && draft.includes('\n'))
+                        ? undefined
+                        : e
+                    )
+                  }
+                }}
+              />
+            </div>
             <div className="row toolbar">
               <div className="relative">
                 <Icon title="Add context" onClick={() => toggle(!menu)}>
@@ -1967,6 +2008,7 @@ export function Chat({
                   </>
                 )}
               </div>
+              {predict.button}
               {/* Replacing the picker cancels a hold if its permission scope changes. */}
               <Picker
                 key={JSON.stringify([
@@ -2188,6 +2230,7 @@ export function Chat({
           </div>
         </div>
       )}
+      {predict.dialog}
       {dialog === 'help' && <Help close={() => modal('')} />}
       {dialog === 'web' && (
         <WebSearch

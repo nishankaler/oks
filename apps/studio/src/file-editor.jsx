@@ -34,6 +34,7 @@ import {
 } from './edit-tools.mjs'
 import { MergeConflicts } from './merge-conflicts.jsx'
 import './file-editor.css'
+import { GhostText, useLocalCompletion } from './local-completion'
 import { EditorAssist } from './editor-assist'
 import { HighlightLayer, useHighlighting } from './editor-highlight'
 import { adjacentPair, lexCode } from './editor-syntax.mjs'
@@ -196,6 +197,10 @@ export function FileEditor({
   const insertion = useRef()
   const handled = useRef()
   const { start, end } = selection
+  const local = useLocalCompletion({
+    area, project, draft, start, end, fail,
+    blocked: !!panel || pending || discard || tabFocus || timeline.composing,
+  })
   const starts = useMemo(() => lineStarts(draft), [draft])
   const cursor = position(starts, start)
   const tabSize = indent === '\t' ? 4 : indent.length
@@ -317,6 +322,7 @@ export function FileEditor({
   }
   function changed(e) {
     const inputType = e.nativeEvent.inputType
+    local.edited.current = !e.nativeEvent.isComposing && inputType === 'insertText'
     if (inputType === 'historyUndo' || inputType === 'historyRedo') {
       const next =
         handled.current === inputType || pending
@@ -513,6 +519,14 @@ export function FileEditor({
       if ((e.ctrlKey && e.code === 'KeyG') || (cmd && e.shiftKey && e.code === 'KeyO'))
         return open('outline')
       if (!editing) return false
+      if (local.suggestion && e.key === 'Escape') return local.dismiss()
+      if (local.suggestion && e.key === 'Tab' && !tabFocus && !cmd && !e.altKey && !e.shiftKey) {
+        const box = area.current
+        if (box.value === draft && box.selectionStart === start && box.selectionEnd === start) {
+          const after = start + local.suggestion.length
+          return apply({ from: start, to: start, text: local.suggestion, anchor: after, focus: after })
+        }
+      }
       if (cmd && !e.altKey && (e.code === 'KeyZ' || e.key.toLowerCase() === 'z'))
         return history(e.shiftKey ? 'redo' : 'undo')
       if (e.ctrlKey && !e.altKey && e.code === 'KeyY') return history('redo')
@@ -596,6 +610,7 @@ export function FileEditor({
           >
             <Sparkles /> Inline edit <kbd>⌘K</kbd>
           </button>
+          {local.button}
           <span className="grow" />
           {canFormat && (
             <Icon title="Format document (⇧⌥F)" disabled={pending} onClick={formatDocument}>
@@ -714,6 +729,15 @@ export function FileEditor({
                 if (panel !== 'find' && panel !== 'assist') show('')
               }}
             />
+            {local.suggestion && (
+              <GhostText
+                area={area}
+                prefix={draft.slice(starts[cursor.line - 1], start)}
+                line={cursor.line}
+                tabSize={tabSize}
+                text={local.suggestion}
+              />
+            )}
             {syntax && <HighlightLayer {...{ area, text: draft, syntax, pair, tabSize }} />}
           </div>
           {panel === 'assist' && (
@@ -738,7 +762,11 @@ export function FileEditor({
             Ln {cursor.line}, Col {cursor.column}
           </button>
           <small className="grow" role="status">
-            {status || (end > start ? end - start + ' selected' : 'Select code to add it to a chat draft')}
+            {local.suggestion
+              ? 'Tab to accept · Esc to dismiss'
+              : local.loading
+                ? 'Completing on this Mac…'
+                : status || (end > start ? end - start + ' selected' : 'Select code to add it to a chat draft')}
           </small>
           {['Explain', 'Refactor', 'Test'].map((name) => (
             <button

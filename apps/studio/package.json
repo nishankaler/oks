@@ -8,7 +8,7 @@
   "main": "main/index.cjs",
   "scripts": {
     "build": "node scripts/build.cjs",
-    "start": "npm run build:openbot && npm run build && electron .",
+    "start": "npm run build:openbot && node scripts/local-engine.cjs && npm run build && electron .",
     "test": "node --test test/*.test.cjs",
     "test:workbench": "npm run build && electron test/workbench.cjs",
     "test:marketplace": "npm run build && electron test/marketplace.cjs",

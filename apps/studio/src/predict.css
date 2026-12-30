@@ -1,0 +1,41 @@
+.predictStats {
+  border: 1px solid var(--settings-rule);
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin: 6px 0 20px;
+  background: var(--side);
+}
+.predictStats .row {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.predictStats dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+  gap: 12px;
+  margin: 18px 0 10px;
+}
+.predictStats dt,
+.predictStats small {
+  font-size: 12px;
+  color: var(--secondary);
+  line-height: 1.45;
+}
+.predictStats dd {
+  font-size: 18px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  margin: 3px 0;
+}
+.predictDemo {
+  padding-top: 12px;
+  margin-top: 12px;
+  border-top: 1px solid var(--settings-rule);
+}
+.predictDemo p {
+  margin: 3px 0 12px;
+}
+.predictDemo p:last-child {
+  margin-bottom: 0;
+  font-weight: 550;
+}

@@ -112,6 +112,7 @@ const broadcast = (message) => {
 openBot.on('agents', (nav) => broadcast({ method: 'openbot/agents', params: nav }))
 function setScreenLocked(locked) {
   screenLocked = locked
+  if (locked) predict.stop()
   if (locked) for (const win of windows) preemptive.cancel(win)
   for (const win of windows)
     if (!win.isDestroyed()) win.webContents.send('studio:screen-locked', locked)
@@ -1631,6 +1632,7 @@ function createWindow(view = { key: '', current: library.data.current }) {
     if (screenLocked) win.webContents.send('studio:screen-locked', true)
   })
   win.webContents.on('render-process-gone', () => {
+    predict.cancel(win)
     preemptive.cancel(win)
     panes.forget(win)
   })
@@ -1639,6 +1641,8 @@ function createWindow(view = { key: '', current: library.data.current }) {
   })
   win.on('blur', () => preemptive.cancel(win))
   win.on('closed', () => {
+    predict.cancel(win)
+    localCode.cancel(win)
     preemptive.cancel(win)
     panes.forget(win)
     windows.delete(win)
@@ -1715,6 +1719,10 @@ const studioData = process.env.STUDIO_DATA_DIR
     )
 fs.mkdirSync(studioData, { recursive: true, mode: 0o700 })
 app.setPath('userData', studioData)
+const { LocalCompletion } = require('./local-completion.cjs')
+const localCode = new LocalCompletion(studioData)
+const { Predict } = require('./predict.cjs')
+const predict = new Predict(path.join(app.getPath('appData'), 'OpenKey Studio', 'LocalPredict'), studioData)
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('open-url', (event, raw) => {
@@ -1753,6 +1761,7 @@ else {
     .then(async () => {
       const initial = powerMonitor.getSystemIdleState(1)
       if (process.platform !== 'darwin' || initial !== 'idle') screenLocked = initial === 'locked'
+      powerMonitor.on('suspend', () => predict.stop())
       powerMonitor.on('lock-screen', () => setScreenLocked(true))
       powerMonitor.on('unlock-screen', () => setScreenLocked(false))
       const recording = (wc, p) => p === 'media' && microphones.has(trusted(wc))
@@ -2069,7 +2078,7 @@ else {
         if (
           (!isPrefs && (!source || event.senderFrame !== source.webContents.mainFrame)) ||
           (!Object.hasOwn(handlers, key) &&
-            !['openBot', 'previewPane', 'editorAssist', 'projectDebug', 'languageTools', 'preemptive'].includes(key))
+            !['openBot', 'previewPane', 'editorAssist', 'projectDebug', 'languageTools', 'preemptive', 'localCode', 'predict'].includes(key))
         )
           return { error: 'Unknown operation' }
         try {
@@ -2133,6 +2142,43 @@ else {
                 value
               ),
             }
+          }
+          if (key === 'predict') {
+            const [action, channel, task, input] = args
+            if (action === 'save') {
+              const status = predict.save(channel, task)
+              broadcast({ method: 'predict/settings', params: status.prefs })
+              return { value: status }
+            }
+            if (action === 'run') {
+              if (screenLocked) throw Error('Unlock this Mac to run local AI.')
+              return { value: await predict.run(source, channel, task, input) }
+            }
+            if (action === 'cancel') predict.cancel(source, channel)
+            if (action === 'unload') predict.stop()
+            return { value: predict.status() }
+          }
+          if (key === 'localCode') {
+            const [action, input] = args
+            if (action === 'status') return { value: localCode.status() }
+            if (action === 'download') {
+              if (await askIn(source)(
+                'Download Qwen2.5-Coder for local suggestions?',
+                'Downloads the 531 MB base model from the Ollama registry. Nearby code stays on this Mac. No account or API key is needed.',
+                'Download'
+              )) return { value: await localCode.download() }
+              return { value: localCode.status() }
+            }
+            if (action === 'cancelDownload') localCode.install?.abort()
+            if (action === 'stop') localCode.stop()
+            if (action === 'cancel') localCode.cancel(source)
+            if (action === 'warm' && localCode.status() === 'ready') localCode.start()
+            if (action === 'complete') {
+              if (source.view.current !== input.project) throw Error('Switch to this project first.')
+              folderProject(input.project)
+              return { value: await localCode.complete(source, input.before, input.after) }
+            }
+            return { value: localCode.status() }
           }
           if (key === 'editorAssist') {
             const [id, action, value] = args
@@ -2219,6 +2265,9 @@ else {
       draining ??= terminals.dispose().then(() => app.quit())
       return
     }
+    localCode.install?.abort()
+    localCode.stop()
+    predict.stop()
     closeProjectTools()
     closeProjectDebug()
     closeLanguageTools()

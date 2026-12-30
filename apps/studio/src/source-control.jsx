@@ -1,5 +1,6 @@
 import { stackOf } from './stacks.mjs'
 import { useWatches } from './pr-watch'
+import { DraftCommit } from './predict-commit'
 import { useState } from 'react'
 import {
   GitBranch,
@@ -394,6 +395,13 @@ export function SourceControl({ project, close, insert, branches, changed, repos
                         />
                         <div className="row">
                           <small className="grow">{staged.length} staged</small>
+                          <DraftCommit
+                            project={project.id}
+                            files={staged.map((file) => file.path)}
+                            disabled={busy || !!message || staged.some((file) => file.conflict)}
+                            edit={edit}
+                            fail={fail}
+                          />
                           <button
                             className="button primary"
                             disabled={busy || !staged.length || !message.trim()}

@@ -1,0 +1,11 @@
+.projects .chatRow:has(.localChatLabel) {
+  height: 43px;
+}
+.localChatLabel {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--secondary);
+  font-size: 11px;
+  line-height: 15px;
+}

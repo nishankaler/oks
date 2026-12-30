@@ -13,6 +13,7 @@ import { promptLink } from '../main/prompt-link.cjs'
 import { GuestsDialog } from './guests'
 import { Users } from 'lucide-react'
 import { useOrganizer, OrganizeDialog, Folders, ResizeSide } from './organizer'
+import { useLocalLabels } from './predict-organize'
 import { ListFilter, Layers } from 'lucide-react'
 import { Compare, Companion } from './comparison'
 import { Columns2 } from 'lucide-react'
@@ -100,7 +101,7 @@ import { ModelMarketplace } from './marketplace'
 import { AccountMenu, Settings } from './settings'
 
 import { countThreadSearchOccurrences } from '../main/shared/threadSearch.mjs'
-function SearchChats({ library, rows, close, select }) {
+function SearchChats({ library, rows, describe, close, select }) {
   const [query, filter] = useState('')
   const [term, setTerm] = useState('')
   useEffect(() => {
@@ -113,6 +114,7 @@ function SearchChats({ library, rows, close, select }) {
     (c) =>
       !query.trim() ||
       countThreadSearchOccurrences(c.title, query.trim().slice(0, 256)) ||
+      matches(describe(c), query) ||
       matches(rows?.[c.id]?.group, query) ||
       snippets.has(c.id)
   )
@@ -125,6 +127,7 @@ function SearchChats({ library, rows, close, select }) {
             <span className="grow">
               {c.archived ? 'Archived · ' : ''}
               {c.title}
+              {describe(c) && <small>{describe(c)}</small>}
               {snippets.has(c.id) && <small>{snippets.get(c.id)}</small>}
             </span>
             <small>{projectName(library.projects.find((p) => p.id === c.project)?.name)}</small>
@@ -138,22 +141,25 @@ function SearchChats({ library, rows, close, select }) {
     </Modal>
   )
 }
-function ChatRow({ chat, select, active, session, manage, unread }) {
+function ChatRow({ chat, select, active, session, manage, unread, label }) {
   const d = new Date(chat.updated)
   return (
     <div className={'row chatRow ' + (active ? 'chosen' : '')}>
       <button
         className="grow"
         aria-label={chat.title}
+        aria-description={label || undefined}
         aria-current={active ? 'page' : undefined}
         onMouseEnter={({ currentTarget }) => {
-          if (currentTarget.scrollWidth > currentTarget.clientWidth) currentTarget.title = chat.title
+          if (label) currentTarget.title = chat.title + '\nOn this Mac · ' + label
+          else if (currentTarget.scrollWidth > currentTarget.clientWidth) currentTarget.title = chat.title
         }}
         onMouseLeave={({ currentTarget }) => currentTarget.removeAttribute('title')}
         onClick={() => select(chat)}
       >
         {chat.pinned ? '◆ ' : ''}
         {chat.title}
+        {label && <span className="localChatLabel">{label}</span>}
       </button>
       {session?.grant && <TriangleAlert className="accessMark" aria-label="Full access enabled" />}
       <div className="chatRowEnd">
@@ -568,6 +574,7 @@ function App() {
   )
   const branch = useLoad(() => (folder ? call('branch', folder.id) : null), [folder?.id, page])
   const session = sessions[current] || blank
+  const labels = useLocalLabels(page === 'Chat' && !inOpenBot && active?.id, session)
   // Discard an unsent grant when leaving the new-chat composer.
   useEffect(() => {
     if (id || !project || page !== 'Chat' || !session.grant) return
@@ -785,6 +792,7 @@ function App() {
         })
       if (event.method === 'chat/deleted') {
         const key = event.params.threadId
+        labels.forget(key)
         select((prev) => (prev === key ? null : prev))
         for (const set of [write, attach, tag, setPictures, setSavedDrafts])
           set((old) => {
@@ -1496,6 +1504,7 @@ function App() {
                 key={chat.id}
                 chat={chat}
                 session={sessions[chat.id]}
+                label={labels.describe(chat)}
                 unread={unread.includes(chat.id)}
                 select={selectChat}
                 active={!inOpenBot && isChat && id === chat.id}
@@ -2307,7 +2316,13 @@ function App() {
         </Modal>
       )}
       {dialog === 'search' && (
-        <SearchChats library={library} rows={org.data.rows} close={() => modal('')} select={selectChat} />
+        <SearchChats
+          library={library}
+          rows={org.data.rows}
+          describe={labels.describe}
+          close={() => modal('')}
+          select={selectChat}
+        />
       )}
       {dialog === 'branch' && project && (
         <Branches

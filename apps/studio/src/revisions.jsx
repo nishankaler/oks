@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { GitBranch, GitCommitHorizontal, Plus, Minus } from 'lucide-react'
 import { call, useLoad, Icon, Spinner } from './ui'
+import { DraftCommit } from './predict-commit'
 
 export function GitBar({ project, thread, repo, setRepo, source, setSource, children, changed }) {
   const repos = useLoad(() => call('repositories', project), [project])
@@ -87,6 +88,15 @@ export function GitBar({ project, thread, repo, setRepo, source, setSource, chil
                   <button type="button" className="link grow" onClick={() => setSource('staged')}>
                     Review staged files
                   </button>
+                  <DraftCommit
+                    compact
+                    project={project}
+                    repo={repo}
+                    files={info.staged}
+                    disabled={busy || !!message}
+                    edit={type}
+                    fail={set}
+                  />
                   <button
                     className="button primary"
                     disabled={busy || !info.staged.length || !message.trim()}

@@ -87,3 +87,13 @@ Use `/debug` to run a trusted Node.js entry file, set up to 20 breakpoints, step
 ## Verify a development build
 
 Run the development checks listed in the [README](README.md). `npm run test:chat` uses a disposable profile, simulated model replies, a local MCP fixture and a language server fixture. It exercises the renderer and main process together, including Git worktrees, real file changes, an intentionally failing test and a Node debugger session. It requires no live account, external plugin login or paid inference. `npm run test:chatgpt` uses a temporary profile and simulated provider to check browser sign-in, context usage, connector approvals and sign-out. `STUDIO_CHECK_PACKAGE=1 npm run package` repeats the chat suite and other desktop checks against the packaged application files.
+
+## Local code completion (experimental)
+
+Open a project file, choose **Edit in Studio**, then select **Local AI · 531 MB** and confirm the download. If the model is already installed, select **Local AI off** to enable it. Studio remembers your choice.
+
+Pause at the end of a line while typing. Press **Tab** to accept the suggested text, **Esc** to dismiss it or **⌘Z** to undo an insertion. Suggestions pause when Tab moves focus. The first suggestion may take several seconds while the model loads.
+
+Studio bundles [llama.cpp](https://github.com/ggml-org/llama.cpp/releases/tag/b10000) on macOS. It downloads and verifies [Qwen2.5-Coder 0.5B Base](https://ollama.com/library/qwen2.5-coder:0.5b-base) once. Suggestions use nearby text on your Mac and work offline without a separate app, account or API key. Chat keeps using your selected model.
+
+Select **Local AI on** to stop the engine. It also unloads after two idle minutes. To reclaim disk space, quit Studio and delete only `~/Library/Application Support/OpenKey Studio (OpenCode)/qwen-coder-313e7db38447.gguf`.
