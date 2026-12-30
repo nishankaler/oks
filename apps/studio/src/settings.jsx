@@ -833,6 +833,11 @@ function SettingsContent({
           )}
           {action('worktrees', 'Git worktrees', 'Create or open an isolated working directory.', 'folder')}
           {action('automations', 'Automations', 'Manage scheduled project checks.', 'folder')}
+          {action(
+            'import-editor',
+            'Import from another editor',
+            'Add projects and connections from VS Code, Cursor, Windsurf or Antigravity.'
+          )}
           <div className="row settingsHeading">
             <h3 className="grow">Local projects</h3>
             <button className="button" onClick={open}>

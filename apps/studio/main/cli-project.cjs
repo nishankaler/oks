@@ -40,6 +40,7 @@ const panels = [
   'claude',
   'automations',
   'import-t3',
+  'import-editor',
   'plugins',
   'settings',
   'provider',
