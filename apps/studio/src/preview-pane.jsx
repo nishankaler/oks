@@ -33,7 +33,10 @@ export function usePreview(source, thread, launch, picker, notice, reveal) {
   const [page, set] = useState()
   const row = useRef()
   const [narrow, compact] = useState(false)
-  const [chatOnly, showChat] = useState(false)
+  const [view, setView] = useState('auto')
+  function showChat(only) {
+    setView(only ? 'chat' : 'auto')
+  }
   const current = useRef()
   function open(target, foreground = true) {
     const state = current.current
@@ -129,19 +132,34 @@ export function usePreview(source, thread, launch, picker, notice, reveal) {
   useLayoutEffect(() => {
     if (!selected) return
     const node = row.current
+    let tabbed
     const measure = () => {
-      if (node.clientWidth) compact(node.clientWidth < 664)
+      const width = node.clientWidth
+      if (!width) return
+      // Allow 350px for chat, 334px for side chat and 310px for the browser.
+      const side = width < 1000 && !!node.querySelector(':scope > .predictSide')
+      compact(side || width < 664)
+      // On first measurement the browser itself just opened. Switch to side
+      // chat only if it opens later or a resize leaves too little room.
+      if (tabbed !== undefined && side !== tabbed)
+        setView((current) => (current === 'chat' ? current : side ? 'side' : 'auto'))
+      tabbed = side
     }
     const observer = new ResizeObserver(measure)
     observer.observe(node)
+    const panels = new MutationObserver(measure)
+    panels.observe(node, { childList: true })
     measure()
-    return () => observer.disconnect()
+    return () => {
+      panels.disconnect()
+      observer.disconnect()
+    }
   }, [selected?.key])
   return {
     page: selected,
     row,
     compact: !!selected && narrow,
-    chatOnly,
+    chatOnly: view !== 'auto',
     showChat,
     preferences: current.current?.preferences,
     remember(size, automatic) {
@@ -163,7 +181,7 @@ function Splitter({ pane }) {
   function resize(next) {
     const value = Math.round(Math.min(68, Math.max(32, next)))
     setWidth(value)
-    pane.current.closest('main').style.setProperty('--preview-width', value + '%')
+    pane.current.closest('main').style.setProperty('--preview-ratio', value / 100)
     return value
   }
   useEffect(() => {
@@ -190,8 +208,10 @@ function Splitter({ pane }) {
       }}
       onPointerMove={(e) => {
         if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
-        const row = pane.current.parentElement.getBoundingClientRect()
-        resize((100 * (row.right - e.clientX)) / row.width)
+        const parent = pane.current.parentElement
+        const row = parent.getBoundingClientRect()
+        const side = parent.querySelector(':scope > .predictSide')?.getBoundingClientRect().width || 0
+        resize((100 * (row.right - e.clientX)) / (row.width - side))
       }}
       onLostPointerCapture={() => save(width)}
       onDoubleClick={() => save(50)}

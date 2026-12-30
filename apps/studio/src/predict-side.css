@@ -19,7 +19,7 @@
     box-shadow: -10px 0 32px #0001;
   }
 }
-.predictSide:has(~ :is(.inspector, .companion, .livePane:not([hidden]))) {
+.predictSide:has(~ :is(.inspector, .companion)) {
   position: absolute;
   inset: 0 0 0 auto;
   width: min(100%, 450px);
