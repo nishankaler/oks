@@ -834,6 +834,92 @@ test('automatic compaction needs opt in and a full eight turns of enabled memory
   assert.doesNotMatch(requests[1], /line 0/)
 })
 
+test('scheduled edits stay in a separate worktree, refuse commands and keep unreviewed work', async (t) => {
+  const { git } = require('../main/library.cjs')
+  const { agent, dir, project, root } = fixture(t)
+  agent.vault.list = () => [{ id: 'key', model: 'model' }]
+  const task = new Schedules(dir, agent, allow)
+  const emit = agent.emit
+  agent.emit = (e) => {
+    emit(e)
+    if (e.method === 'turn/completed') task.completed(e.params)
+  }
+  const config = {
+    name: 'Fix docs',
+    when: Date.now() + 10000,
+    model: 'key',
+    frequency: 'hourly',
+    text: 'Use the computer to fix docs',
+    edits: true,
+  }
+  await assert.rejects(task.create(project, config), /Git repository/)
+  await git(root, ['init', '-q'])
+  fs.writeFileSync(path.join(root, 'docs.md'), 'old')
+  await git(root, ['add', '.'])
+  await git(root, ['-c', 'user.name=t', '-c', 'user.email=t@t.test', 'commit', '-qm', 'one'])
+  const [row] = await task.create(project, config)
+  let replies = []
+  const bodies = []
+  t.mock.method(global, 'fetch', async (_url, options) => {
+    bodies.push(options.body)
+    return chatCompletion(replies.shift() || 'Done.')
+  })
+  const run = async (...actions) => {
+    replies = [...actions, 'Done.']
+    await task.tick(task.list(project)[0].when)
+    const [current] = task.list(project)
+    assert.equal(current.error, undefined)
+    await finish(agent, current.chat)
+    return task.list(project)[0]
+  }
+  const first = await run(
+    { studio: 'run', command: 'touch', args: ['ran'] },
+    { studio: 'create', path: '../escape', content: 'no' },
+    { studio: 'create', path: '.env', content: 'no' },
+    { studio: 'replace', path: 'docs.md', before: 'old', after: 'new' }
+  )
+  assert.equal(first.history[0].status, 'completed')
+  assert.ok(bodies.length && bodies.every((body) => !body.includes('Computer use is selected')))
+  assert.notEqual(first.workspace, root)
+  assert.equal(fs.readFileSync(path.join(first.workspace, 'docs.md'), 'utf8'), 'new')
+  assert.equal(fs.readFileSync(path.join(root, 'docs.md'), 'utf8'), 'old')
+  assert.equal(fs.existsSync(path.join(first.workspace, 'ran')), false)
+  assert.equal(fs.existsSync(path.join(first.workspace, '../escape')), false)
+  assert.equal(fs.existsSync(path.join(first.workspace, '.env')), false)
+  assert.equal(agent.library.data.current, project)
+  const second = await run()
+  assert.notEqual(second.workspace, first.workspace)
+  assert.equal(fs.readFileSync(path.join(first.workspace, 'docs.md'), 'utf8'), 'new')
+  const third = await run()
+  assert.equal(third.workspace, second.workspace)
+  const target = task.list(project)[0].history.find((h) => h.files > 0)
+  assert.ok(target)
+  const before = fs.readFileSync(path.join(root, 'docs.md'), 'utf8')
+  const look = () => task.review(project, row.id, target.id)
+  fs.writeFileSync(path.join(target.workspace, 'latin.txt'), Buffer.from([0x63, 0xe9, 0x0a]))
+  const stale = await look()
+  fs.writeFileSync(path.join(target.workspace, 'image.bin'), Buffer.from([0, 255, 1]))
+  await assert.rejects(task.review(project, row.id, target.id, 'apply', stale.token), /Review them again/)
+  const { patch, token } = await look()
+  assert.match(patch, /latin\.txt/)
+  fs.writeFileSync(path.join(root, 'docs.md'), 'mine')
+  await assert.rejects(task.review(project, row.id, target.id, 'apply', token), /nothing was applied/)
+  assert.equal(fs.readFileSync(path.join(root, 'docs.md'), 'utf8'), 'mine')
+  assert.ok(!fs.existsSync(path.join(root, 'latin.txt')))
+  fs.writeFileSync(path.join(root, 'docs.md'), before)
+  await task.review(project, row.id, target.id, 'apply', token)
+  assert.equal(fs.readFileSync(path.join(root, 'docs.md'), 'utf8'), 'new')
+  assert.deepEqual(fs.readFileSync(path.join(root, 'latin.txt')), Buffer.from([0x63, 0xe9, 0x0a]))
+  assert.deepEqual(fs.readFileSync(path.join(root, 'image.bin')), Buffer.from([0, 255, 1]))
+  assert.equal(await git(target.workspace, ['status', '--porcelain']), '')
+  assert.equal(task.list(project)[0].history.find((h) => h.id === target.id).review, 'applied')
+  fs.writeFileSync(path.join(target.workspace, 'docs.md'), 'unwanted')
+  await task.review(project, row.id, target.id, 'discard', (await look()).token)
+  assert.equal(await git(target.workspace, ['status', '--porcelain']), '')
+  assert.equal(fs.readFileSync(path.join(root, 'docs.md'), 'utf8'), 'new')
+  const [updated] = await task.create(project, { ...config, id: row.id, edits: undefined })
+  assert.equal(updated.edits, true)
+})
 test('manual schedule runs leave the due time intact and editing keeps the last result', async (t) => {
   const { agent, dir, project } = fixture(t)
   agent.vault.list = () => [{ id: 'key', model: 'model' }]

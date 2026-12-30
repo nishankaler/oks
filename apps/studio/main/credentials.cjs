@@ -7,6 +7,23 @@ function withoutPrompt(operation) {
   return require('../build/keychain.node').withoutPrompt(operation)
 }
 
+// A keychain that would ask for a password counts as unavailable. Agents then keeps
+// its secrets in its own encrypted key file and never interrupts with a system prompt.
+function quietStorage(storage, quiet = withoutPrompt) {
+  return {
+    isEncryptionAvailable: () => {
+      try {
+        return quiet(() => storage.isEncryptionAvailable())
+      } catch {
+        return false
+      }
+    },
+    encryptString: (text) => quiet(() => storage.encryptString(text)),
+    decryptString: (data) => quiet(() => storage.decryptString(data)),
+    getSelectedStorageBackend: () => storage.getSelectedStorageBackend?.(),
+  }
+}
+
 // Main process only. Each entry is tied to the original row and ciphertext.
 // Neither the cache nor failure state is part of the serialized model record.
 class Credentials {
@@ -73,4 +90,4 @@ class Credentials {
     this.#save(row, value)
   }
 }
-module.exports = { Credentials, withoutPrompt, locked }
+module.exports = { Credentials, withoutPrompt, quietStorage, locked }

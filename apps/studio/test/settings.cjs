@@ -140,7 +140,7 @@ async function run() {
     const ready = new Promise((resolve) => win.webContents.once('did-finish-load', resolve))
     win.webContents.reload()
     await ready
-    await wait('!!' + find('select[aria-label=Model] option[value=add]'))
+    await wait('!!' + find('.modelRow[data-action=add]'))
     if (setup) return wait('!!' + find('.studioSetup .openKeySignIn'))
     assert.equal(await evaluate('!!' + find('.studioSetup')), false)
   }
@@ -168,7 +168,7 @@ async function run() {
   await click('.studioSetup footer .primary')
   await wait('!' + find('.studioSetup'))
   const background = (selector) => 'getComputedStyle(' + find(selector) + ').backgroundColor'
-  const charcoal = '"rgb(33, 31, 29)"'
+  const black = '"rgb(0, 0, 0)"'
   const white = '"rgb(255, 255, 255)"'
   // A previous version saved the old default even after a reset. Simulate that
   // profile on disk, keeping the light-mode preset across the migration.
@@ -178,22 +178,22 @@ async function run() {
   // A returning account also skips setup if only its saved session remains.
   await evaluate('localStorage.removeItem("studio.setup")')
   await reload()
-  await wait('!!' + find('select[aria-label=Model] option[value=connections]'))
+  await wait('!!' + find('.modelRow[data-action=connections]'))
   assert.equal(await evaluate('!!' + find('.studioSetup')), false)
   assert.equal(signIns, 1)
   console.log('Passed one-time setup, update, saved session, optional permissions and reload.')
   await wait('!!' + find(draft))
   await wait(
-    background('html') + '===' + charcoal + ' && document.documentElement.dataset.theme==="system"'
+    background('html') + '===' + black + ' && document.documentElement.dataset.theme==="system"'
   )
-  assert.equal(await evaluate(background('.side')), 'rgb(39, 34, 30)')
-  assert.equal(await evaluate(background('.composer')), 'rgb(33, 31, 29)')
+  assert.equal(await evaluate(background('.side')), 'rgb(0, 0, 0)')
+  assert.equal(await evaluate(background('.composer')), 'rgb(11, 11, 11)')
   assert.equal(await evaluate('localStorage.getItem("background-dark")'), null)
   nativeTheme.themeSource = 'light'
   await wait(background('html') + '==="rgb(237, 245, 255)"')
   nativeTheme.themeSource = 'dark'
-  await wait(background('html') + '===' + charcoal)
-  await shot('Charcoal-chat')
+  await wait(background('html') + '===' + black)
+  await shot('Dark-chat')
   await input(draft, 'Keep this draft')
   await click('.brandButton')
   await wait('!!document.querySelector("#account-links:popover-open")')
@@ -321,9 +321,9 @@ async function run() {
   )
   await shot('General')
   await section('appearance')
-  assert.equal(await evaluate(background('.settingsView')), 'rgb(33, 31, 29)')
-  assert.equal(await evaluate(background('#settings-sidebar')), 'rgb(39, 34, 30)')
-  assert.equal(await evaluate(find('[aria-label="Custom background"]') + '.value'), '#211f1d')
+  assert.equal(await evaluate(background('.settingsView')), 'rgb(0, 0, 0)')
+  assert.equal(await evaluate(background('#settings-sidebar')), 'rgb(0, 0, 0)')
+  assert.equal(await evaluate(find('[aria-label="Custom background"]') + '.value'), '#000000')
   await shot('Appearance')
   await click('.appearance [aria-label="Light"]')
   await wait('document.documentElement.dataset.theme==="light"')
@@ -338,27 +338,26 @@ async function run() {
   await click('[title="Reset background"]')
   await click('.appearance [aria-label="Dark"]')
   nativeTheme.themeSource = 'light'
-  await wait(background('html') + '===' + charcoal)
+  await wait(background('html') + '===' + black)
   await wait('document.documentElement.dataset.theme==="dark"')
   await click('.swatches [title="Sky"]')
   await wait(background('html') + '==="rgb(25, 36, 53)"')
   await input('[aria-label="Custom background"]', '#212121')
   await wait(background('html') + '==="rgb(33, 33, 33)"')
-  await click('[title="True black"]')
-  await wait(background('html') + '==="rgb(0, 0, 0)"')
   await click('[title="Studio charcoal"]')
-  await wait(background('html') + '===' + charcoal + ' && !document.documentElement.dataset.custom')
+  await wait(background('html') + '==="rgb(33, 31, 29)"')
+  await click('.swatches [title="Default"]')
+  await wait(background('html') + '===' + black + ' && !document.documentElement.dataset.custom')
   assert.equal(await evaluate('localStorage.getItem("background-dark")'), null)
-  await shot('Charcoal-settings')
+  await shot('Dark-settings')
   nativeTheme.themeSource = 'dark'
-  console.log('Passed charcoal chat, sidebar and settings, legacy reset, System, Light, custom and Dark.')
+  console.log('Passed black chat, sidebar and settings, legacy reset, System, Light, custom and Dark.')
   await section('general')
   await wait(
     'document.body.innerText.includes("OpenCode ' + require('../package.json').openCodeVersion + '")'
   )
   if (process.env.STUDIO_TEST_ASAR) await wait('document.body.innerText.includes("Bundled")')
   for (const [label, name, value] of [
-    ['New chat permissions', 'permissions', 'read'],
     ['Follow-up messages', 'followUp', 'steer'],
     ['Send messages with', 'sendKey', 'command'],
   ]) {

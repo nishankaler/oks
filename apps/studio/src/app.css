@@ -1,16 +1,16 @@
 :root {
   color-scheme: light dark;
-  --charcoal: #211f1d;
-  --bg: light-dark(#fff, var(--charcoal));
-  --surface: light-dark(var(--bg), var(--charcoal));
-  --composer-bg: light-dark(var(--bg), var(--charcoal));
+  --charcoal: #000;
+  --bg: light-dark(#fff, #000);
+  --surface: light-dark(var(--bg), #0b0b0b);
+  --composer-bg: light-dark(var(--bg), #0b0b0b);
   --fg: light-dark(#222, #ededed);
   --secondary: light-dark(#676767, #b5b5b5);
   --faint: light-dark(#858585, #949494);
-  --side: light-dark(#f7f7f7, #27221e);
-  --soft: light-dark(#f5f5f5, #342e29);
-  --border: light-dark(#e6e6e6, #453e39);
-  --line: light-dark(#dcdcdc, #58504a);
+  --side: light-dark(#f7f7f7, #000);
+  --soft: light-dark(#f5f5f5, #161616);
+  --border: light-dark(#e6e6e6, #1f1f1f);
+  --line: light-dark(#dcdcdc, #2c2c2c);
   --hover: light-dark(#0000000a, #ffffff13);
   --selected: light-dark(#00000010, #ffffff21);
   --green: light-dark(#20844c, #84d0a7);
@@ -858,7 +858,7 @@ form select {
   flex: 1;
   color: var(--secondary);
 }
-input:not([type='checkbox']),
+input:not([type='checkbox'], [type='color'], [type='range']),
 form select {
   padding: 0 10px;
   width: 100%;

@@ -963,6 +963,20 @@ index b4988bcd..0f02bcb8 100644
      if (this.#standby !== undefined || !this.#wantsStandby()) return;
      this.#standby = setTimeout(() => {
        this.#standby = undefined;
+diff --git a/src/main/secret-storage-cipher.ts b/src/main/secret-storage-cipher.ts
+index 27334f0..47655e7 100644
+--- a/src/main/secret-storage-cipher.ts
++++ b/src/main/secret-storage-cipher.ts
+@@ -12,7 +12,8 @@
+ } from "node:fs";
+ import { dirname } from "node:path";
+ import { createOpenBotLogger } from "@openbot/logging";
+-import { app, safeStorage } from "electron";
++import { app } from "electron";
++import { safeStorage } from "./studio-host";
+ import { isMissingFileError } from "../backend/file-errors";
+ 
+ export const SECRET_STORAGE_KEY_FILE = "secret-storage.key";
 diff --git a/src/main/session-configuration.ts b/src/main/session-configuration.ts
 index ff6f6da1..9b41d012 100644
 --- a/src/main/session-configuration.ts
@@ -1048,7 +1062,7 @@ new file mode 100644
 index 00000000..9975490e
 --- /dev/null
 +++ b/src/main/studio-host.ts
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,30 @@
 +import electron from "electron";
 +import type { CustomProviderModel, McpServerConfig } from "@openbot/contracts/ipc";
 +
@@ -1056,6 +1070,7 @@ index 00000000..9975490e
 +interface StudioHost {
 +  app: Electron.App;
 +  session: typeof electron.session;
++  safeStorage: Electron.SafeStorage;
 +  resourcesPath: string;
 +  cli?: string;
 +  devin?: string;
@@ -1076,6 +1091,7 @@ index 00000000..9975490e
 +export const studio = (globalThis as { openKeyStudio?: StudioHost }).openKeyStudio;
 +export const app = studio?.app ?? electron.app;
 +export const session = studio?.session ?? electron.session;
++export const safeStorage = studio?.safeStorage ?? electron.safeStorage;
 +export const resourcesPath = studio?.resourcesPath ?? process.resourcesPath;
 diff --git a/src/renderer/src/AppView.tsx b/src/renderer/src/AppView.tsx
 index 4fd5bb17..a1ae4144 100644

@@ -286,7 +286,17 @@ function PrepaidBalance({ models, useAccountModel, notice, sync, syncing }) {
   )
 }
 
-export function Keys({ account, keys: models, updateKeys, addKey, notice, browse, useAccountModel }) {
+export function Keys({
+  account,
+  keys: models,
+  updateKeys,
+  addKey,
+  notice,
+  browse,
+  useAccountModel,
+  modal,
+  project,
+}) {
   const [unlocking, setUnlocking] = useState(null)
   async function unlock(id) {
     if (unlocking) return
@@ -333,6 +343,8 @@ export function Keys({ account, keys: models, updateKeys, addKey, notice, browse
       {account.connected && <Profile account={account} syncing={syncing} notice={notice} />}
       <AccountConnections
         openKey={account.connected}
+        claudeReady={!!project && !project.noFolder}
+        openClaude={() => modal('claude')}
         keys={models}
         updateKeys={updateKeys}
         onChoose={useAccountModel}

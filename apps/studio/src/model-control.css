@@ -1,0 +1,181 @@
+@property --at {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+.modelControl {
+  anchor-name: --model-control;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 99px;
+  white-space: nowrap;
+}
+.modelControl:hover,
+.modelControl:has(+ .modelPanel:popover-open) {
+  background: var(--hover);
+}
+.modelControl .appIcon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.modelControl > svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+.effortName {
+  color: var(--secondary);
+}
+.modelPanel {
+  position-anchor: --model-control;
+  inset: auto;
+  bottom: calc(anchor(top) + 8px);
+  right: anchor(right);
+  position-try-fallbacks: flip-block;
+  width: min(340px, 92vw);
+  padding: 8px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  color: var(--fg);
+  background: color-mix(in srgb, var(--surface) 94%, var(--soft));
+  box-shadow: 0 14px 44px light-dark(#00000024, #000a);
+}
+.effort {
+  padding: 8px 8px 10px;
+}
+.effort .row span {
+  color: var(--secondary);
+}
+.effortTrack {
+  --size: 30px;
+  position: relative;
+  height: var(--size);
+  margin: 10px 0 6px;
+  border-radius: 99px;
+  background: light-dark(#0000000f, #ffffff1c);
+  transition: --at 0.32s cubic-bezier(0.22, 1.2, 0.36, 1);
+}
+.effort[data-dragging] .effortTrack {
+  transition: none;
+}
+.effortTrack > * {
+  position: absolute;
+}
+.effortFill {
+  inset: 0 auto 0 0;
+  width: calc(var(--size) + var(--at) * (100% - var(--size)));
+  border-radius: 99px;
+  background: var(--studio-accent, #3284f7);
+}
+.effortTrack i {
+  top: 50%;
+  left: calc(var(--size) / 2 + var(--stop) * (100% - var(--size)));
+  width: 4px;
+  height: 4px;
+  margin: -2px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.effortTrack i[data-on] {
+  background: #ffffffa6;
+}
+.effortKnob {
+  top: 2px;
+  left: calc(2px + var(--at) * (100% - var(--size)));
+  width: calc(var(--size) - 4px);
+  height: calc(var(--size) - 4px);
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px #0005;
+}
+.effortTrack input[type='range'] {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.effortTrack input::-webkit-slider-thumb {
+  width: 30px;
+  height: 30px;
+}
+.effortTrack:has(input:focus-visible) {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--studio-accent, #3284f7) 28%, transparent);
+}
+.effortTrack:has(input:disabled) {
+  opacity: 0.5;
+}
+.effortEnds small {
+  color: var(--secondary);
+}
+.modelRows {
+  max-height: min(260px, 30vh);
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+.effort + .modelRows,
+.modelActions {
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.modelActions {
+  margin-top: 6px;
+}
+.modelRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 12px;
+  text-align: left;
+}
+.modelRow:is(:hover, :focus-visible) {
+  background: var(--selected);
+}
+.modelRow[aria-pressed='true'] {
+  font-weight: 500;
+}
+.modelRow > span:not(.appIcon) {
+  flex: 1;
+  min-width: 0;
+}
+.modelRow small {
+  color: var(--secondary);
+  font-weight: 400;
+}
+.modelMeta {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.modelMeta * {
+  display: inline;
+}
+.modelActions .modelRow {
+  padding-block: 5px;
+}
+.modelRow .appIcon {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+.modelRow > svg {
+  width: 16px;
+  height: 16px;
+  margin-inline: 3px;
+  flex: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .effortTrack {
+    transition: none;
+  }
+}

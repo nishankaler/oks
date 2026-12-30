@@ -28,7 +28,7 @@ export function arrange(library, sessions, unread, options, view, now) {
   const pos = new Map(positions.map((id, i) => [id, i]))
   const byRank = (a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity)
   const all = library.projects
-    .filter((p) => !view.project || view.project === p.id)
+    .filter((p) => !p.agent && (!view.project || view.project === p.id))
     .sort(
       (a, b) =>
         Number(!!projects[b.id]?.pin) - Number(!!projects[a.id]?.pin) ||

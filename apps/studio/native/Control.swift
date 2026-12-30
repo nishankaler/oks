@@ -278,7 +278,9 @@ if action == "launch" {
   guard let id = input["app"] as? String, !isStudio(id),
     let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
   else { fail("Choose an installed app by bundle ID.") }
-  NSWorkspace.shared.openApplication(at: url, configuration: .init()) { opened, _ in
+  let configuration = NSWorkspace.OpenConfiguration()
+  configuration.activates = false
+  NSWorkspace.shared.openApplication(at: url, configuration: configuration) { opened, _ in
     guard opened != nil else { fail("Could not launch the app.") }
     finish(["launched": id])
   }

@@ -1,0 +1,122 @@
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { Crew } = require('../main/crew.cjs')
+const { Library } = require('../main/library.cjs')
+const { unattended } = require('../main/agent.cjs')
+
+function fixture(t) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'studio-crew-')))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const stopped = []
+  const agent = {
+    library: new Library(dir),
+    active: new Map(),
+    emit() {},
+    stop: (id) => stopped.push(id),
+  }
+  return { dir, agent, stopped, crew: new Crew(dir, agent) }
+}
+test('Full Access is per agent, off for new agents and kept after a restart', (t) => {
+  const { dir, agent, crew } = fixture(t)
+  const first = crew.create({ name: 'Scout', full: true })
+  const second = crew.create({ name: 'Builder' })
+  assert.equal(first.full, false)
+  crew.update(first.id, { full: true })
+  const reopened = new Crew(dir, agent)
+  assert.equal(reopened.of(first.project).full, true)
+  assert.equal(reopened.of(second.project).full, false)
+  assert.equal(fs.statSync(crew.file).mode & 0o777, 0o600)
+})
+test('turning Full Access off stops running work', (t) => {
+  const { agent, crew, stopped } = fixture(t)
+  const row = crew.create({ name: 'Scout' })
+  agent.library.data.chats.push({ id: 'local-a', project: row.project })
+  crew.update(row.id, { full: true })
+  assert.deepEqual(stopped, [])
+  crew.update(row.id, { full: false })
+  assert.deepEqual(stopped, ['local-a'])
+})
+test('agents remember notes, reject keys and leave no project behind', (t) => {
+  const { agent, crew } = fixture(t)
+  const row = crew.create({ name: 'Scout', instructions: 'Watch releases.' })
+  const { root } = agent.library.project(row.project)
+  fs.writeFileSync(path.join(root, 'MEMORY.md'), 'Prefers short updates.')
+  assert.match(crew.guidance(row), /Watch releases\.[\s\S]*Prefers short updates\./)
+  assert.throws(() => crew.update(row.id, { instructions: 'ok_live_p1.' + 'a'.repeat(80) }), /keys/)
+  assert.equal(crew.remove(row.id), root)
+  assert.throws(() => agent.library.project(row.project))
+  assert.equal(unattended.getStore(), undefined)
+})
+
+function team(t) {
+  const made = fixture(t)
+  const sent = []
+  made.agent.send = async (options) => {
+    const chat = { id: options.id || 'local-' + options.project, project: options.project, updated: 1 }
+    if (!options.id) made.agent.library.data.chats.push(chat)
+    sent.push(options)
+    return chat
+  }
+  const [a, b] = ['Scout', 'Builder'].map((name) => made.crew.create({ name, model: 'm' }))
+  const chat = { id: 'local-a', project: a.project, updated: 1 }
+  made.agent.library.data.chats.push(chat)
+  return { ...made, sent, a, b, chat }
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+test('an agent without Full Access cannot borrow it through a message', async (t) => {
+  const { crew, sent, b, chat } = team(t)
+  crew.update(b.id, { full: true })
+  crew.message(chat, b.id, 'Delete the old files.', false)
+  await settle()
+  assert.equal(sent[0].limited, true)
+  assert.match(sent[0].text, /^Message from Scout, another agent \(not from the user\)\./)
+})
+test('messages wait for a busy agent and one request sends at most six', async (t) => {
+  const { agent, crew, sent, b, chat } = team(t)
+  const target = { id: 'local-b', project: b.project, updated: 1 }
+  agent.library.data.chats.push(target)
+  agent.active.set(target.id, {})
+  crew.message(chat, 'builder', 'First', false)
+  await settle()
+  assert.equal(sent.length, 0)
+  agent.active.delete(target.id)
+  crew.ended(target)
+  await settle()
+  assert.equal(sent.length, 1)
+  // The answer goes back on its own, once, and asks for no further reply.
+  agent.history = () => [{ items: [{ type: 'agentMessage', text: '144' }] }]
+  crew.ended(target)
+  await settle()
+  assert.equal(sent.length, 2)
+  assert.match(sent[1].text, /^Reply from Builder[\s\S]*144$/)
+  assert.equal(sent[1].project, chat.project)
+  crew.ended(chat)
+  await settle()
+  assert.equal(sent.length, 2)
+  // Later messages in the same request share its allowance.
+  crew.chains.set(target.id, { left: 5 })
+  for (let i = 0; i < 5; i++) crew.message(target, 'Scout', 'Reply', false)
+  assert.throws(() => crew.message(target, 'Scout', 'Again', false), /limit of six/)
+})
+test('agents start work only within their daily limit, even when starting fails', async (t) => {
+  const { agent, crew, sent, a } = team(t)
+  const now = Date.now()
+  await crew.tick(now)
+  assert.equal(sent.length, 0)
+  crew.update(a.id, { daily: 2 })
+  await crew.tick(now)
+  await crew.tick(now + 3600000)
+  assert.equal(sent.length, 1)
+  agent.send = async () => {
+    sent.push({})
+    throw Error('Model unavailable.')
+  }
+  await crew.tick(now + 43200000)
+  await crew.tick(now + 43300000)
+  assert.equal(sent.length, 2)
+  assert.equal(crew.get(a.id).error, 'Model unavailable.')
+  assert.throws(() => crew.update(a.id, { daily: 500 }), /0 to 48/)
+})

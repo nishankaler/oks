@@ -1,9 +1,10 @@
 // Build the exact request displayed for review. Never forward arbitrary model
 // properties (permission prompts, PIDs or unreviewed input) to the helper.
 const pointer = ['move', 'click', 'drag', 'scroll']
-const foreground = [...pointer, 'screenshot', 'focus', 'launch', 'type', 'key']
+const foreground = [...pointer, 'screenshot', 'focus', 'type', 'key']
 const allowed = [
   ...foreground,
+  'launch',
   'displays',
   'apps',
   'inspect',

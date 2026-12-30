@@ -81,6 +81,7 @@ function Windows({ group }) {
   )
 }
 const progress = {
+  downloading: 'Downloading Codex…',
   connecting: 'Checking Codex…',
   browser: 'Finish in your browser',
   verifying: 'Verifying account…',
@@ -132,6 +133,7 @@ export function ChatGPTPanel({ usageOnly = false, detectedOnly = false, onChoose
     email,
     workspace,
     installed,
+    downloadSize,
     models,
     limits,
     summary,
@@ -173,7 +175,8 @@ export function ChatGPTPanel({ usageOnly = false, detectedOnly = false, onChoose
           <div className="row gptBusy" role="status">
             <Spinner />
             {local && state === 'disconnecting' ? 'Disconnecting…' : progress[state] || 'Updating…'}
-            {['browser', 'verifying'].includes(state) && (
+            {state === 'downloading' && ' ' + account.progress + '%'}
+            {['downloading', 'browser', 'verifying'].includes(state) && (
               <button
                 className="button"
                 onClick={() => call('cancelChatGPT').catch((e) => fail(e.message))}
@@ -198,7 +201,7 @@ export function ChatGPTPanel({ usageOnly = false, detectedOnly = false, onChoose
         ) : (
           <button
             className="button gptSignIn"
-            onClick={() => (installed ? run('connectChatGPT') : setShowInstall(true))}
+            onClick={() => (installed || downloadSize ? run('connectChatGPT') : setShowInstall(true))}
           >
             Connect ChatGPT
           </button>
@@ -215,7 +218,13 @@ export function ChatGPTPanel({ usageOnly = false, detectedOnly = false, onChoose
           {account.codexVersion && ' · Codex ' + account.codexVersion}
         </small>
       )}
-      {!connected && !installed && showInstall && (
+      {!usageOnly && !connected && !installed && !!downloadSize && (
+        <small className="gptNote">
+          Studio downloads OpenAI’s official Codex component first ({Math.round(downloadSize / 1e6)} MB), then
+          opens your browser. You don’t need to install Codex.
+        </small>
+      )}
+      {!connected && !installed && !downloadSize && showInstall && (
         <small>
           <Link url="https://developers.openai.com/codex/cli/">
             Install Codex CLI <ArrowUpRight />

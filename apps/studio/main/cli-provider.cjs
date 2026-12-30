@@ -132,6 +132,8 @@ function configDirectory(dir) {
 function runCLI({ program, args, cwd, prompt, signal, update, provider, config }) {
   signal.throwIfAborted()
   const clean = agentEnvironment()
+  // Studio pins and replaces the copy it downloads. Never let a run install another one.
+  clean.DISABLE_AUTOUPDATER = '1'
   if (provider !== 'claude') throw Error('Unknown agent.')
   if (config) clean.CLAUDE_CONFIG_DIR = configDirectory(config)
   return new Promise((resolve, reject) => {

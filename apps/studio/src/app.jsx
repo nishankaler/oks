@@ -1,10 +1,12 @@
 import { AgentBar, AgentSection } from './agents'
+import { CrewActivity, CrewEditor, CrewList, useCrew } from './crew'
 import { useWorkspaceStyle } from './studio-settings'
 import { useEditorPalette } from './plugin-packs'
 import { ProjectHub, isProjectTool } from './project-hub'
 import { PanelsTopLeft } from 'lucide-react'
 import { Recap } from './recap'
 import { T3Import } from './t3-import'
+import { EditorImport } from './editor-import'
 import { Repositories } from './repo-group'
 import { Pairing } from './pairing'
 import { Smartphone } from 'lucide-react'
@@ -196,6 +198,9 @@ function App() {
   const page = pages.at(-1)
   const inSettings = page === 'Settings'
   const [openBot, setOpenBot] = useState(null)
+  const crew = useCrew()
+  const [editingAgent, editAgent] = useState(null)
+  const [watching, watchAgents] = useState(false)
   const openBotSurface = useRef()
   const [small, narrow] = useState(() => innerWidth < 768)
   const [drawer, pull] = useState(false)
@@ -516,6 +521,7 @@ function App() {
   const parentChat = active?.parent && library.chats.find((c) => c.id === active.parent)
   const current = id || project?.id || 'new'
   const persisted = useRef(new Map())
+  const draftWarning = useRef(false)
   // Keep unsent choices across navigation. Never copy grants or one-turn approvals.
   const composerChoices = useRef(new Map())
   useEffect(() => {
@@ -535,8 +541,16 @@ function App() {
         if (key === 'new' || pending[key] || persisted.current.get(key) === value) continue
         if (!library.projects.some((p) => p.id === key) && !library.chats.some((c) => c.id === key))
           continue
-        persisted.current.set(key, value)
-        call('saveDraft', key, value).catch((e) => notice(e.message))
+        call('saveDraft', key, value)
+          .then(() => {
+            persisted.current.set(key, value)
+            draftWarning.current = false
+          })
+          .catch((e) => {
+            if (draftWarning.current) return
+            draftWarning.current = true
+            notice('Drafts aren’t being saved. ' + e.message)
+          })
       }
     }
     const timer = setTimeout(save, 250)
@@ -1188,6 +1202,7 @@ function App() {
         return notice('Prompt link copied. Anyone with the link can read the text.')
       }
       if (name === 'prompt-preview') return previewLink(messageId)
+      if (name === 'import-editor') return modal(name)
       if (name === 'import-t3') return project ? modal(name) : notice('Open a destination project first.')
       if (name === 'repositories') return project ? modal(name) : notice('Open a project first.')
       if (name === 'companion') return modal(name)
@@ -1469,6 +1484,17 @@ function App() {
               Marketplace
             </button>
           </nav>
+          {!openBot && (
+            <CrewList
+              {...{ sessions, unread }}
+              agents={crew}
+              chats={library.chats.filter((c) => !c.archived)}
+              active={isChat ? project?.id : null}
+              open={(agent, chat) => switchTo(agent.project, chat)}
+              edit={editAgent}
+              watch={() => watchAgents(true)}
+            />
+          )}
           <AgentSection active={openBot?.nav} go={agentAction} open={() => runCommand('agents')} />
           <div className="relative row sideTitle">
             <span className="grow">Projects</span>
@@ -1520,6 +1546,27 @@ function App() {
           </nav>
         </aside>
       )}
+      {watching && !editingAgent && (
+        <CrewActivity
+          {...{ sessions }}
+          agents={crew}
+          chats={library.chats.filter((c) => !c.archived)}
+          open={(agent, chat) => {
+            watchAgents(false)
+            switchTo(agent.project, chat)
+          }}
+          edit={editAgent}
+          close={() => watchAgents(false)}
+        />
+      )}
+      {editingAgent && (
+        <CrewEditor
+          agent={editingAgent}
+          models={models}
+          close={() => editAgent(null)}
+          created={(agent) => switchTo(agent.project)}
+        />
+      )}
       {openBot && (
         <section className="openBotWorkspace" aria-label="Agents">
           <AgentBar
@@ -1543,7 +1590,9 @@ function App() {
               <div className="openBotProgress" role="status">
                 <Bot size={30} />
                 {openBot.state === 'failed'
-                  ? 'Agents could not start. Restart Studio to try again.'
+                  ? window.studio.platform === 'darwin'
+                    ? 'Agents could not start. Restart Studio to try again.'
+                    : 'Agents need a Mac.'
                   : 'Opening Agents…'}
               </div>
             )}
@@ -1716,9 +1765,11 @@ function App() {
               composerChoices={composerChoices}
               greetingKey={ready ? greetingKey : null}
               prefs={prefs}
+              savePermissions={(permissions) => setPrefs((old) => ({ ...old, permissions }))}
               stashed={savedDrafts[current] || []}
               stash={(next) => setSavedDrafts((rows) => ({ ...rows, [current]: next }))}
               project={project}
+              bot={crew.find((a) => a.project === project?.id)}
               projects={library.projects}
               chats={library.chats}
               switchTo={switchTo}
@@ -2101,6 +2152,16 @@ function App() {
             </button>
           </div>
         </Modal>
+      )}
+      {dialog === 'import-editor' && (
+        <EditorImport
+          close={() => modal('')}
+          done={({ library, projects, servers }) => {
+            setLibrary(library)
+            modal('')
+            notice('Import finished. Projects: ' + projects + '. Connections: ' + servers + '.')
+          }}
+        />
       )}
       {dialog === 'import-t3' && project && (
         <T3Import

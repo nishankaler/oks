@@ -49,7 +49,7 @@ export function AgentSection({ active, go, open }) {
           aria-controls={expanded ? 'agent-items' : undefined}
           onClick={() => expand(!expanded)}
         >
-          Agents
+          Classic agents
           <ChevronRight />
         </button>
         {expanded && nav?.agents?.length > 0 && (

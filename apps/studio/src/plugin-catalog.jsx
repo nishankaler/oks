@@ -12,6 +12,14 @@ import './plugin-catalog.css'
 
 const empty = { rows: [], markets: [], issues: [] }
 const pageSize = 12
+const views = [
+  ['', 'All'],
+  ['installed', 'Installed'],
+  ['apps', 'Apps'],
+  ['updates', 'Updates'],
+  ['local', 'On this Mac'],
+  ['guides', 'Guides'],
+]
 const count = (n) => n.toLocaleString('en-US')
 const catalog = (action, value) => call('pluginPacks', action, value)
 function Sources({ data, close, mutate, busy, error, choose }) {
@@ -160,6 +168,7 @@ export function PluginCatalog({
   const [scanRevision, rescanned] = useState(0)
   const [error, fail] = useState('')
   const [selected, check] = useState([])
+  const [selecting, setSelecting] = useState(false)
   const top = useRef(null)
   const busy = otherBusy || !!operation || loaded.loading
   const market = useMemo(() => new Map(data.markets.map((m) => [m.id, m])), [data])
@@ -332,25 +341,21 @@ export function PluginCatalog({
           </div>
         </div>
       )}
+      <div className="tabs pluginViews" role="group" aria-label="Plugin status">
+        {views.map(([id, label]) => (
+          <button
+            key={id}
+            className={status === id ? 'chosen' : ''}
+            aria-pressed={status === id}
+            disabled={busy}
+            onClick={() => setStatus(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
       <div className="row controls pluginControls">
         <Filter value={query} set={setQuery} placeholder="Search plugins" />
-        <select
-          aria-label="Plugin status"
-          value={status}
-          disabled={busy}
-          onChange={(e) => setStatus(e.target.value)}
-        >
-          <option value="">All plugins</option>
-          <option value="apps">Connected apps & services</option>
-          <option value="installed">Installed</option>
-          <option value="available">Available</option>
-          <option value="local">On this Mac</option>
-          <option value="updates">Updates</option>
-          <optgroup label="Bundled guides">
-            <option value="t3">T3 Code</option>
-            <option value="opencode">OpenCode</option>
-          </optgroup>
-        </select>
         <button
           className="button"
           title="Scan this Mac"
@@ -448,7 +453,20 @@ export function PluginCatalog({
           </button>
         )}
         {local.length > 1024 && <small>Filter to 1,024 plugins for a single review.</small>}
-        {pickable.length > 0 && (
+        {(selecting || pickable.length > 0) && (
+          <button
+            className="button"
+            disabled={busy}
+            aria-pressed={selecting}
+            onClick={() => {
+              check([])
+              setSelecting(!selecting)
+            }}
+          >
+            {selecting ? 'Done' : 'Select'}
+          </button>
+        )}
+        {selecting && pickable.length > 0 && (
           <button
             className="button"
             disabled={busy}
@@ -466,7 +484,15 @@ export function PluginCatalog({
         </p>
       )}
       {rows.length === 0 && !busy && (
-        <p className="empty">No plugins match. Try a different search or clear your filters.</p>
+        <p className="empty">
+          {query || source
+            ? 'No plugins match. Try a different search or clear your filters.'
+            : status === 'updates'
+              ? 'No plugin updates found.'
+              : status === 'local'
+                ? 'No plugins found on this Mac yet. Choose Scan this Mac to look for them.'
+                : 'No plugins here yet.'}
+        </p>
       )}
       <div className="marketRows">
         {rows.map((card) => (
@@ -477,6 +503,7 @@ export function PluginCatalog({
             services={services.data || empty}
             manage={manageConnection}
             localIcon={images.data?.[card.listing?.id]}
+            selecting={selecting}
             checked={selected.includes(card.listing?.id)}
             toggle={(value) =>
               check(

@@ -84,8 +84,8 @@ test('single completed event from a compatible chat model is readable', async ()
   const data = JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'ready' } }] })
   assert.equal(await streamText(new Response('data: ' + data + '\n\ndata: [DONE]\n\n')), 'ready')
 })
-test('current Mac selection supersedes old discovery failures without granting access on follow-ups', () => {
-  const { controlStatus } = require('../main/turn-controls.cjs')
+test('current Mac selection supersedes old discovery failures and follow-ups keep both controls available', () => {
+  const { builtinControls, controlStatus } = require('../main/turn-controls.cjs')
   for (const prompt of ['can you access computer use', 'Computer use: inspect Finder']) {
     const tags = controls([], prompt, 'edit')
     assert.equal(tags[0].id, 'computer')
@@ -95,7 +95,8 @@ test('current Mac selection supersedes old discovery failures without granting a
   for (const prompt of ['okay now', 'disable computer use', 'computer use is unavailable']) {
     assert.deepEqual(controls([], prompt, 'edit'), [])
   }
-  assert.match(controlStatus([], 'edit'), /click Computer use/)
+  assert.match(controlStatus(builtinControls, 'edit', true), /are available/)
+  assert.match(controlStatus([], 'edit'), /not selected/)
 })
 for (const selected of [true, false]) {
   test('computer discovery and follow-up with selection ' + selected, { timeout: 6000 }, async (t) => {
@@ -109,7 +110,7 @@ for (const selected of [true, false]) {
       reviews = [],
       actions = []
     tools.computer.run = async (op, signal, review) => {
-      await review(op)
+      await review({ computer: op })
       actions.push(op.action)
       return { title: 'Fixture window' }
     }
@@ -121,7 +122,7 @@ for (const selected of [true, false]) {
         const lookup = { studio: 'tools', query: 'computer use inspect app' }
         return completion(lookup)
       }
-      if (selected && requests.length === 2)
+      if (requests.length === 2)
         return completion({ studio: 'computer', action: 'inspect', app: 'site.openkey.test.fixture' })
       return completion('done')
     })
@@ -144,8 +145,8 @@ for (const selected of [true, false]) {
     await agent.send({ project, text: selected ? 'Use my Mac' : 'okay now', mode: 'edit', model: 'a' })
     assert.equal((await done.promise).status, 'completed')
     const result = requests[1].messages.at(-1).content
-    assert.match(result, selected ? /Control this Mac/ : /not selected for this turn/)
-    assert.deepEqual(actions, selected ? ['inspect'] : [])
-    assert.equal(reviews.length, selected ? 1 : 0)
+    assert.match(result, /Control this Mac/)
+    assert.deepEqual(actions, ['inspect'])
+    assert.equal(reviews.length, 1)
   })
 }

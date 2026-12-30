@@ -2,6 +2,7 @@ import { Dictation } from './dictation'
 import { usePredictComposer } from './predict-composer'
 import { usePreemptive } from './preemptive'
 import { ControlStrip } from './control-strip'
+import { ModelControl } from './model-control'
 import { ChatModelDetails, ContextMeter, SpecLine } from './model-specs'
 import { PluginIcon } from './plugin-icon'
 import { Markup } from './markup'
@@ -18,7 +19,7 @@ import { ReplyControls, useReadAloud } from './reply-controls'
 import { markdownEdit, quoteMessage } from './writing.mjs'
 import { markdownProseDirection } from '../main/shared/textDirection.mjs'
 import { cool, warm } from './cold.mjs'
-import { effortNames, Presets, useChatDisplay, useStored } from './studio'
+import { chatEffortNames, Presets, useChatDisplay, useStored } from './studio'
 import { WelcomeMark } from './logo/WelcomeMark'
 import { nextGreeting, timeOfDay } from './greetings.mjs'
 import { Jump, WebSearch, Help } from './workflows'
@@ -74,8 +75,7 @@ import {
   readImages,
   imageUrl,
 } from './chat-tools'
-const effortLevels = Object.keys(effortNames)
-const effortOptions = effortLevels.map((level) => [level, effortNames[level] + ' Effort'])
+const effortLevels = Object.keys(chatEffortNames)
 const permissionNames = { read: 'Read Only', edit: 'Default Permissions', full: 'Full Access' }
 const markdown = {
   pre: CodeBlock,
@@ -122,9 +122,6 @@ function Activity({ session, inline = false }) {
     <span className="row activity" role="status" aria-label={inline ? phase(session) : undefined}>
       <Spinner />
       {!inline && <span className="phase">{phase(session)}</span>}
-      {session.controlStop && (
-        <small title="Stop all active computer and browser turns">⌃⌥Esc to stop</small>
-      )}
       {session.step && <small>Step {session.step}</small>}
       {session.started && (
         <small aria-hidden="true">
@@ -303,13 +300,17 @@ function Approval({ request, resolve }) {
   return (
     <div className={'approval' + (full ? ' expandedApproval' : '')}>
       <div className="row">
-        <strong className="grow">Allow this action?</strong>
+        <strong className="grow">{p.app ? `Let Studio use ${p.app.name}?` : 'Allow this action?'}</strong>
         <button className="link" onClick={() => expand(!full)}>
           {full ? 'Restore' : 'Expand'}
         </button>
       </div>
       {p.cwd && <small>{p.cwd}</small>}
-      <p>{p.reason}</p>
+      <p>
+        {p.app
+          ? 'Studio works in this app in the background. What it reads goes to the selected model. Mouse, keyboard and full-screen actions still ask each time.'
+          : p.reason}
+      </p>
       {p.patch ? (
         <pre className="patchPreview">
           {p.command.split('\n').map((line, i) => (
@@ -340,6 +341,16 @@ function Approval({ request, resolve }) {
           <button className="button" onClick={() => resolve('edits')}>
             Allow edits this reply
           </button>
+        )}
+        {p.app && (
+          <>
+            <button className="button" onClick={() => resolve('always')}>
+              Always allow
+            </button>
+            <button className="button" onClick={() => resolve('app')}>
+              Allow for this reply
+            </button>
+          </>
         )}
         <button className="button primary" onClick={() => resolve(true)}>
           Allow once
@@ -420,6 +431,7 @@ export function Chat({
   greetingKey,
   composerChoices,
   project,
+  bot,
   projects,
   chats,
   switchTo,
@@ -457,6 +469,7 @@ export function Chat({
   branch,
   chooseModel,
   prefs,
+  savePermissions,
 }) {
   const { grouped, group, level, verbosity, updates, summaries, showSummaries, concise, hideTools } =
     useChatDisplay()
@@ -469,6 +482,7 @@ export function Chat({
     session.grant?.model ||
       choices?.model ||
       active?.model ||
+      models.find((m) => m.id === bot?.model)?.id ||
       (!active && models.find((m) => m.id === defaults?.model)?.id) ||
       preferred ||
       ''
@@ -549,7 +563,7 @@ export function Chat({
   const accountModel = selected?.protocol === 'chatgpt'
   const allowedEfforts = accountModel
     ? effortLevels.filter((level) => level === 'default' || selected.efforts?.includes(level))
-    : effortLevels
+    : effortLevels.filter((level) => level !== 'xhigh')
   const [changing, change] = useState(false)
   const [effort, setEffort] = useState(
     choices?.effort || active?.effort || (!active && defaults?.effort) || 'default'
@@ -564,7 +578,7 @@ export function Chat({
     if (prior?.effort !== defaults?.effort) setEffort(defaults?.effort || 'default')
   }, [defaults])
   useEffect(() => {
-    if (accountModel && !allowedEfforts.includes(effort)) setEffort('default')
+    if (selected && !allowedEfforts.includes(effort)) setEffort('default')
   }, [selected?.id, effort, selected?.efforts])
   const [shell, setShell] = useState(false)
   const prepared = useRef(null)
@@ -836,7 +850,9 @@ export function Chat({
   }, [])
   const duplicate = selected?.keyLabel && options.filter((m) => m.label === selected.label).length > 1
   const grant = session.grant
-  const fullAccess = !!grant && grant.model === selected?.id && grant.profile === 'build' && !plan
+  const fullAccess = bot
+    ? !!bot.full && !plan
+    : !!grant && grant.model === selected?.id && grant.profile === 'build' && !plan
   const accessMode = fullAccess ? 'full' : plan ? 'read' : mode
   const accessUnavailable = !selected
     ? 'Choose a model first'
@@ -853,17 +869,43 @@ export function Chat({
       if (grant) call('disableFullAccess', threadId).catch((e) => notice(e.message))
     }
   }, [grant, fullAccess, threadId])
+  // Full Access stays on for the next chat, model or launch once it is chosen.
+  useEffect(() => {
+    if (bot || running || grant || !project || accessUnavailable || mode === 'read') return
+    call('restoreFullAccess', {
+      project: project.id,
+      id: active?.id,
+      model: selected.id,
+      profile: 'build',
+    }).catch(() => {})
+  }, [grant, threadId, selected?.id, running, accessUnavailable, mode])
   async function choosePermission(nextMode) {
     if (changing || !project || nextMode === accessMode) return
+    if (bot) {
+      change(true)
+      try {
+        await call('crewUpdate', bot.id, { full: nextMode === 'full' })
+        permission(nextMode === 'full' ? 'edit' : nextMode)
+        if (nextMode === 'full') showWarning(true)
+      } catch (e) {
+        notice(e.message)
+      } finally {
+        change(false)
+      }
+      return
+    }
     if (nextMode !== 'full' && !grant) {
       if (nextMode === 'read') allow(false)
+      call('leaveFullAccess', threadId).catch((e) => notice(e.message))
+      savePermissions(nextMode)
       return permission(nextMode)
     }
     if (nextMode === 'full' && accessUnavailable) return notice(accessUnavailable)
     change(true)
     try {
       if (nextMode !== 'full') {
-        await call('disableFullAccess', threadId)
+        await call('leaveFullAccess', threadId)
+        savePermissions(nextMode)
         permission(nextMode)
       } else if (
         await call('enableFullAccess', {
@@ -873,6 +915,7 @@ export function Chat({
           profile: 'build',
         })
       ) {
+        savePermissions('edit')
         permission('edit')
         allow(false)
         showWarning(true)
@@ -937,6 +980,7 @@ export function Chat({
     ),
   })
   const canStart =
+    !bot &&
     project &&
     selected &&
     writing &&
@@ -970,6 +1014,8 @@ export function Chat({
       linkApp({ name: directApp, request: draft })
       return
     }
+    if (draft.trim() && !selected && !shell && !historyLoading && !changing)
+      return notice(options.length ? 'Choose a model to send.' : 'Connect a model to send. Your draft stays here.')
     if (
       !draft.trim() ||
       pending ||
@@ -1003,9 +1049,10 @@ export function Chat({
         text: draft.trim(),
         refs: paths,
         images,
-        accessToken: fullAccess ? grant.token : undefined,
+        accessToken: fullAccess && !bot ? grant.token : undefined,
         autoEdit: !fullAccess && autoEdit && !shell && mode === 'edit' && !plan,
         shell,
+        ...(bot && fullAccess && { mode: 'edit' }),
         tags,
         goal,
       },
@@ -1279,7 +1326,7 @@ export function Chat({
     return () => obs.disconnect()
   }, [home])
   const request = session.requests[0]
-  const inline = running && !request && last?.status === 'inProgress' && !session.controlStop
+  const inline = running && !request && last?.status === 'inProgress'
   async function resolve(allow) {
     try {
       await call('respond', request.id, allow)
@@ -1357,9 +1404,10 @@ export function Chat({
           />
           {greetingKey !== null && (
             <h1>
-              <Greeting key={greetingKey} idle={!draft} />
+              {bot ? bot.name : <Greeting key={greetingKey} idle={!draft} />}
             </h1>
           )}
+          {bot?.instructions && <p className="agentJob">{bot.instructions}</p>}
         </div>
       ) : (
         <div
@@ -1463,9 +1511,7 @@ export function Chat({
                   session.error
                 ) ? (
                 <div className="stepResume">
-                  <span>
-                    {session.error} For a written answer, retry with tools disabled.
-                  </span>
+                  <span>{session.error} For a written answer, retry with tools disabled.</span>
                   <button
                     className="button"
                     disabled={running || !!draft.trim() || shell}
@@ -1580,14 +1626,32 @@ export function Chat({
             }}
           >
             {!shell && (
-              <ControlStrip
-                {...{ fullAccess, tags, setTags, notice }}
-                readOnly={accessMode === 'read'}
-                unlimited={!running && !active?.parent && !/Max model calls:\s*\d+\s*$/i.test(draft)}
-                controlling={!!session.controlStop && running}
-                stop={() => call('stop', threadId).catch((e) => notice(e.message))}
-                manage={() => go('Plugins')}
-              />
+              <ControlStrip {...{ tags, setTags }} manage={() => go('Plugins')}>
+                {/* Replacing the picker cancels a hold if its permission scope changes. */}
+                <Picker
+                  key={JSON.stringify([
+                    project.id,
+                    selected?.id,
+                    plan,
+                    accessMode,
+                    accessUnavailable,
+                    changing,
+                  ])}
+                  permissions={permissions}
+                  label="File permissions"
+                  value={accessMode}
+                  disabled={plan || changing}
+                  change={choosePermission}
+                  options={[
+                    ['read', permissionNames.read, <Eye />],
+                    ['edit', permissionNames.edit, <ShieldCheck />],
+                    ['full', permissionNames.full, <TriangleAlert />],
+                  ]}
+                >
+                  {fullAccess ? <TriangleAlert /> : accessMode === 'edit' ? <ShieldCheck /> : <Eye />}
+                  <span className="permissionName">{permissionNames[accessMode]}</span>
+                </Picker>
+              </ControlStrip>
             )}
             {!home && warning && (
               <WelcomeMark idle={false} warning={warning} onWarningEnd={showWarning} transient />
@@ -2009,36 +2073,11 @@ export function Chat({
                 )}
               </div>
               {predict.button}
-              {/* Replacing the picker cancels a hold if its permission scope changes. */}
-              <Picker
-                key={JSON.stringify([
-                  project.id,
-                  selected?.id,
-                  plan,
-                  accessMode,
-                  accessUnavailable,
-                  changing,
-                ])}
-                permissions={permissions}
-                label="File permissions"
-                value={accessMode}
-                disabled={plan || changing}
-                change={choosePermission}
-                options={[
-                  ['read', permissionNames.read, <Eye />],
-                  ['edit', permissionNames.edit, <ShieldCheck />],
-                  ['full', permissionNames.full, <TriangleAlert />],
-                ]}
-              >
-                {fullAccess ? <TriangleAlert /> : accessMode === 'edit' ? <ShieldCheck /> : <Eye />}
-                <span className="permissionName">{permissionNames[accessMode]}</span>
-              </Picker>
               <span className="grow" />
               {options.length ? (
-                <Picker
-                  label="Model"
+                <ModelControl
                   value={selected?.id || ''}
-                  change={(v) => {
+                  choose={(v) => {
                     if (v === 'add') return addKey(account.needsSignIn)
                     if (v === 'market') return browse()
                     if (v === 'connections') return connectModels()
@@ -2047,6 +2086,11 @@ export function Chat({
                     chooseModel(v)
                   }}
                   options={modelOptions}
+                  effort={
+                    !shell && selected
+                      ? { levels: allowedEfforts, value: effort, change: setEffort }
+                      : undefined
+                  }
                 >
                   {selected && <ModelIcon model={selected.model} />}
                   <span className="modelName">
@@ -2057,7 +2101,7 @@ export function Chat({
                         ? ' · OpenKey™'
                         : ''}
                   </span>
-                </Picker>
+                </ModelControl>
               ) : (
                 <>
                   <Icon title="Get more models" onClick={browse}>
@@ -2128,7 +2172,13 @@ export function Chat({
                 <button
                   className="send"
                   aria-label="Send message"
-                  title={preemptive.early ? 'Send message · Model started early' : 'Send message'}
+                  title={
+                    preemptive.early
+                      ? 'Send message · Model started early'
+                      : shell || selected || directApp
+                        ? 'Send message'
+                        : 'Connect a model to send'
+                  }
                   disabled={
                     !!appLink ||
                     !draft.trim() ||
@@ -2144,7 +2194,7 @@ export function Chat({
             </div>
           </div>
           <div className="row location">
-            {project.noFolder ? (
+            {bot ? null : project.noFolder ? (
               <button
                 title={active ? 'Attach a folder to this chat' : 'Open a project folder'}
                 onClick={() => (active ? command('cd', null) : open())}
@@ -2159,7 +2209,7 @@ export function Chat({
                 change={(value) => (value === 'no-folder' ? command('chat') : switchTo(value))}
                 options={[
                   ...projects
-                    .filter((p) => !p.noFolder)
+                    .filter((p) => !p.noFolder && !p.agent)
                     .map((p) => [p.id, projectName(p.name), <FolderOpen />]),
                   ['no-folder', 'No folder'],
                 ]}
@@ -2173,14 +2223,6 @@ export function Chat({
                 <span>{active?.cwd || 'Local'}</span>
               </button>
             )}
-            <Picker
-              label="Effort"
-              value={effort}
-              change={setEffort}
-              options={effortOptions.filter(([key]) => allowedEfforts.includes(key))}
-            >
-              {effortNames[effort]} Effort
-            </Picker>
             {!shell && selected && (
               <button
                 type="button"
@@ -2396,7 +2438,7 @@ export function Chat({
                 modal('')
               }}
             >
-              {effortNames[v]}
+              {chatEffortNames[v]}
               {v === effort && <Check />}
             </button>
           ))}

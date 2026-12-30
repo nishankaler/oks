@@ -119,6 +119,30 @@ function setup(t, openExternal = assert.fail) {
   )
   return { server, events, service, models, dir }
 }
+test('signing in downloads Codex only when it is missing and the user asks', async (t) => {
+  const { server, events, service } = setup(t)
+  server.auth = auth
+  let program
+  let downloads = 0
+  service.executable = () => program
+  service.runtimes = {
+    size: () => 100,
+    async install(name, { progress }) {
+      downloads++
+      progress(50)
+      program = '/downloaded/' + name
+    },
+  }
+  assert.equal(service.status().downloadSize, 100)
+  await service.start()
+  await service.refresh()
+  assert.equal(downloads, 0)
+  await service.refresh(true)
+  assert.ok(events.some((e) => e.state === 'downloading' && e.progress === 50))
+  assert.equal(service.status().connected, true)
+  await service.refresh(true)
+  assert.equal(downloads, 1)
+})
 test('ChatGPT stays opt-in, accepts only a matching managed browser login and shares no credentials', async (t) => {
   const { server, events, service, models, dir } = setup(t, async (url) => {
     assert.equal(url, address)
@@ -252,6 +276,43 @@ test('After browser approval Studio waits for the matching ChatGPT account to be
   )
   assert.ok(events.some((e) => e.state === 'verifying' && !e.connected))
   assert.ok(!events.some((e) => e.state === 'error'))
+})
+test('An older Codex keeps its sign-in while Studio runs a newer copy, downloaded only when asked', async (t) => {
+  const dir = tmp(t)
+  const started = []
+  let downloaded = false
+  const service = new ChatGPTAccount({
+    dir,
+    codexHome: dir,
+    executable: () => '/older',
+    runtimes: {
+      size: () => 1,
+      find: () => (downloaded ? '/newer' : undefined),
+      install: async () => {
+        downloaded = true
+        return '/newer'
+      },
+    },
+    createServer: ({ program, codexHome }) => {
+      started.push([program, codexHome])
+      const rpc = new Fake()
+      rpc.auth = auth
+      rpc.version = program === '/newer' ? '0.180.0' : '0.174.0'
+      return rpc
+    },
+  })
+  t.after(() => service.shutdown())
+  await service.discover()
+  assert.equal(downloaded, false)
+  assert.equal(service.status().models.length, 0)
+  assert.match(service.status().message, /Select Refresh/)
+  const status = await service.refresh()
+  assert.equal(status.models.length, 1)
+  assert.equal(status.local, true)
+  assert.deepEqual(started, [
+    ['/older', dir],
+    ['/newer', dir],
+  ])
 })
 test('Codex versions missing isolation metadata are detected before browser sign-in', async (t) => {
   const { server, service } = setup(t)
@@ -520,7 +581,11 @@ test('The managed CLI uses an isolated profile, Keychain and a minimal environme
   assert.deepEqual(args.slice(0, 3), ['app-server', '--listen', 'stdio://'])
   assert.equal(options.env.CODEX_HOME, path.join(dir, 'chatgpt-profile'))
   assert.deepEqual(Object.keys(options.env).sort(), ['CODEX_HOME', 'HOME', 'LANG', 'PATH'])
+  // With any other home, macOS reports that a default keychain could not be found.
+  assert.equal(options.env.HOME, require('node:os').homedir())
   assert.ok(args.includes('cli_auth_credentials_store="keyring"'))
+  // Otherwise the model reads Codex's sandbox as the project's and refuses to edit.
+  assert.ok(args.includes('include_permissions_instructions=false'))
   for (const flag of [
     'shell_tool',
     'plugins',
@@ -541,6 +606,7 @@ test('The managed CLI uses an isolated profile, Keychain and a minimal environme
   const temporary = launchOptions(dir, dir, false, path.join(nodeBin, 'codex'), true)
   assert.equal(temporary.options.env.PATH.split(path.delimiter)[0], nodeBin)
   assert.equal(temporary.options.env.CODEX_HOME, path.join(dir, 'chatgpt-session'))
+  assert.equal(temporary.options.env.HOME, path.join(dir, 'chatgpt-session'))
   assert.ok(temporary.args.includes('cli_auth_credentials_store="ephemeral"'))
   assert.ok(!temporary.args.includes('cli_auth_credentials_store="file"'))
 })

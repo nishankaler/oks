@@ -95,6 +95,7 @@ for (const name of ['mousedown', 'mouseup', 'click']) {
 }
 
 contextBridge.exposeInMainWorld('studio', {
+  platform: process.platform,
   async call(name, ...args) {
     if (typeof name !== 'string') throw Error('Unknown operation')
     if (name === 'enableFullAccess') {

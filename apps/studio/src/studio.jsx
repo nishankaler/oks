@@ -478,6 +478,8 @@ export function Gallery({ generated, session, images, start, close }) {
 }
 
 export const effortNames = { default: 'Default', low: 'Low', medium: 'Medium', high: 'High' }
+// Extra high is only offered by ChatGPT account models that support it.
+export const chatEffortNames = { ...effortNames, xhigh: 'Extra High' }
 
 export function Presets({ models, presets, save, apply, selected, effort, close }) {
   return (
@@ -493,7 +495,7 @@ export function Presets({ models, presets, save, apply, selected, effort, close 
               {row ? model?.label || 'Model disconnected' : 'Empty'}
               {row && (
                 <small>
-                  {model?.keyLabel} · {effortNames[row.effort] || effortNames.default} Effort
+                  {model?.keyLabel} · {chatEffortNames[row.effort] || effortNames.default} Effort
                 </small>
               )}
             </button>

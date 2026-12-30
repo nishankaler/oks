@@ -4,7 +4,7 @@ import { Icon } from './ui'
 const modes = { system: Monitor, light: Sun, dark: Moon }
 const palette = {
   light: ['#ffffff', '#f9f4ea', '#f4f1fc', '#edf5ff', '#eff7f0'],
-  dark: ['#211f1d', '#000000', '#24212d', '#192435', '#192b27'],
+  dark: ['#000000', '#211f1d', '#24212d', '#192435', '#192b27'],
 }
 const media = matchMedia('(prefers-color-scheme: dark)')
 function storedTheme() {
@@ -113,7 +113,7 @@ export function Appearance({ appearance }) {
             <button
               key={c}
               style={{ background: c }}
-              title={[mode === 'dark' ? 'Studio charcoal' : 'Default', mode === 'dark' ? 'True black' : 'Sand', 'Iris', 'Sky', 'Mint'][i]}
+              title={['Default', mode === 'dark' ? 'Studio charcoal' : 'Sand', 'Iris', 'Sky', 'Mint'][i]}
               aria-pressed={c === color}
               onClick={() => setColor(c)}
             >

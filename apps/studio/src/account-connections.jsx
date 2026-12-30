@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ChatGPTPanel } from './chatgpt-account'
+import { ClaudePanel as ClaudePlanPanel } from './claude-account'
 import { LocalAgentRows } from './local-agents'
 import { ModelIcon } from './model-icon'
 import { call, Link, Spinner } from './ui'
@@ -7,11 +8,20 @@ import { modelLabel } from '../main/model-label.cjs'
 
 const anthropic = { base: 'https://api.anthropic.com/v1', protocol: 'messages', label: 'Anthropic' }
 
-export function AccountConnections({ keys, updateKeys, onChoose, firstTime, openKey = true }) {
+export function AccountConnections({
+  keys,
+  updateKeys,
+  onChoose,
+  firstTime,
+  openKey = true,
+  claudeReady,
+  openClaude,
+}) {
   if (!openKey)
     return (
       <>
-        <ChatGPTPanel detectedOnly onChoose={onChoose} />
+        <ChatGPTPanel detectedOnly={!!firstTime} onChoose={onChoose} />
+        {openClaude && <ClaudePlanPanel ready={claudeReady} onChoose={openClaude} />}
         <LocalAgentRows firstTime={firstTime} />
       </>
     )
@@ -20,6 +30,7 @@ export function AccountConnections({ keys, updateKeys, onChoose, firstTime, open
       <h3>Optional connections</h3>
       <ChatGPTPanel onChoose={onChoose} />
       <LocalAgentRows firstTime={firstTime} />
+      {openClaude && <ClaudePlanPanel ready={claudeReady} onChoose={openClaude} />}
       <ClaudePanel
         models={keys.filter((k) => k.base === anthropic.base && k.protocol === anthropic.protocol)}
         updateKeys={updateKeys}

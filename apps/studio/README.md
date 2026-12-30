@@ -31,7 +31,15 @@ Studio maintains local chat history. The engine keeps up to 24 recent sessions i
 
 ## Agents
 
-Expand **Agents** above **Projects** in the sidebar. It starts collapsed. Select an agent or channel to open it, or choose **New agent** to create one. You can expand or collapse the list without leaving your chat. **⌥⌘O** and `/agents` open the agent workspace directly. Use the filter icon to organize agents, the magnifying glass to search, or **⌘B** to toggle the sidebar. To return to chat, select a project chat or press **⌥⌘O** again. Studio keeps your draft and the agent workspace open.
+Agents in the sidebar run on the same engine as your chats. Choose **+** to set a name, instructions, model and plugins. Each agent has a private folder and keeps notes in `MEMORY.md`. Choose **Agent activity** to see what each one is doing, open its files or stop it.
+
+- **Full Access** is saved per agent and is off for new agents. Hold it in the agent's permissions menu. That agent then acts without any Studio confirmation, including sending, buying and deleting. macOS permissions still apply.
+- Agents can message each other. The answer returns to the agent that asked. One request can send at most six messages. An agent without Full Access cannot gain it by asking another agent.
+- **Look for work on its own** is off by default. It starts the agent up to the number of times a day you choose while Studio is running. Each start uses your plan or credits.
+
+## Classic agents
+
+Expand **Classic agents** above **Projects** in the sidebar. It starts collapsed. Select an agent or channel to open it, or choose **New agent** to create one. You can expand or collapse the list without leaving your chat. **⌥⌘O** and `/agents` open the agent workspace directly. Use the filter icon to organize agents, the magnifying glass to search, or **⌘B** to toggle the sidebar. To return to chat, select a project chat or press **⌥⌘O** again. Studio keeps your draft and the agent workspace open.
 
 Name your agent and describe its job, or open **Templates** to start with Pico for engineering, Atlas for planning, Scout for tracing code, Iris for review or Quill for research. A template fills in the name, instructions and portrait. Edit the draft and customize the face and color under **Appearance**. Agents share Studio’s interface and code fonts, text sizes and accent color from **Settings → Appearance**. Select the model in the composer, then choose **Create agent**. During a conversation, use the title for agent details, the panel button for files, browser and terminal, or **…** for workflows, schedules and other agent tools.
 
@@ -39,7 +47,7 @@ Local agents use Studio’s OpenKey account and saved chat models without a seco
 
 Agents use Studio’s bundled OpenCode runtime. Provider keys stay in Studio. A per-launch local connection forwards the selected model’s messages, attachments and tool results to OpenKey. Requests, including background work, can use your OpenKey credits.
 
-Agents keep their own chats, permissions and workspace files. Review permissions before starting work. Agents default to full access. **Ask first** and **Workspace only** depend on the provider. Studio’s chat approvals do not carry over. Switching away keeps agents running. Quitting Studio shuts down both runtimes.
+Agents keep their own chats, permissions and workspace files. Review permissions before starting work. Agents default to full access. **Ask first** and **Workspace only** depend on the provider. Studio’s chat approvals do not carry over. Switching away keeps agents running. To let agents and scheduled checks continue after you close the last window, turn on **Settings → General → Keep running in the background**. Studio stays in the menu bar while this is on. Your Mac must stay awake. Quitting Studio shuts down both runtimes.
 
 ## Workspace essentials
 
@@ -100,7 +108,7 @@ To use a provider instead, configure a transcription model in **Settings → Cha
 
 ## Chat controls
 
-Choose **Browser**, **Computer use** or **Plugins** above the message to select tools. The shield opens the browser test and Mac permission checks. Explicit selections stay in the current chat. Asking directly to use the browser or Mac can select it for one message. Read Only disables both. Requests for a hosted computer do not select the local Mac.
+The browser and computer use are ready in every chat. The model uses them when a task needs a website or a Mac app, and Default Permissions still asks before each new app or browser action. Choose **Plugins** above the message to select other tools. The browser test and Mac permission checks are in **Settings → Computer use**. Read Only disables both controls. Requests for a hosted computer do not select the local Mac.
 
 Interactive tasks run until they finish or you press **Stop**. Each model request can use credit. To set a limit, put `Max model calls: 4` on the last line of a message. This also disables delegation and media generation for the request. Delegated and scheduled tasks keep a six-call limit. **Draft continuation** prepares a follow-up after a previous step limit. Review it before sending.
 
@@ -108,20 +116,20 @@ Start a message with `Text only: ` to turn tools off for that reply. When a writ
 
 ## Full access
 
-Choose a model and leave plan mode. Use the shortcut above the message or open the permissions menu. Press and hold **Full Access** for 1.5 seconds. You can also highlight it with the arrow keys and hold **Enter**. Release early to cancel. The first completed hold shows a one-time warning for this Studio profile. **Cancel** keeps your current permissions. Each later hold enables Full Access directly. The dots turn red and form a warning triangle before resuming their usual motion. The permissions label stays red while access is on.
+Choose a model and leave plan mode. Open the permissions menu at the top right of the message box. Press and hold **Full Access** for 1.5 seconds. You can also highlight it with the arrow keys and hold **Enter**. Release early to cancel. Completing the hold is the confirmation. No second prompt appears. The dots turn red and form a warning triangle before resuming their usual motion. The permissions label stays red while access is on.
 
 **This can permanently delete files, damage your Mac’s setup or expose private data.** The agent can act without individual approvals, including running commands outside the project, controlling Mac apps, browsing the internet and using connections you select. A file or web page can contain misleading instructions. Use this mode only with trusted tasks, models and sources.
 
 - Without a folder, Full Access covers Mac controls, browser and selected connections. Direct file tools and shell commands remain unavailable. Mac apps can still access your data.
 - Commands run as your macOS user. macOS privacy and Accessibility permissions still apply. Direct file tools stay project-relative. The agent can use commands for other paths.
 - Computer use and an isolated HTTP/HTTPS browser are included automatically. The internet browser closes at the end of the reply. The regular local preview remains separate.
-- Choose **Default permissions** or **Read only** to turn it off. This stops the active reply and removes full access from queued messages. It cannot undo previous actions. Switching models, entering plan mode or quitting Studio also ends access. New chats, forks, read-only helpers and scheduled tasks never inherit it.
+- Choose **Default permissions** or **Read only** to turn it off. This stops the active reply and removes full access from queued messages. It cannot undo previous actions. Studio remembers your last choice for the chats you open, new chats, other models and after a restart. Leaving Full Access turns it off in every chat that is not already working. Plan, read-only helpers and scheduled tasks never use it.
 
 ## ChatGPT account
 
-On launch, Studio asks the [Codex CLI](https://developers.openai.com/codex/cli/) for the ChatGPT account in `CODEX_HOME` (normally `~/.codex`). A saved Studio sign-in takes precedence. Studio can also find Codex inside the Codex or ChatGPT Mac app. Codex handles the credentials. Studio does not import browser cookies or ChatGPT conversations.
+On launch, Studio asks the [Codex CLI](https://developers.openai.com/codex/cli/) for the ChatGPT account in `CODEX_HOME` (normally `~/.codex`). A saved Studio sign-in takes precedence. Studio can also find Codex inside the Codex or ChatGPT Mac app. Codex handles the credentials. Studio does not import browser cookies or ChatGPT conversations. You don’t need Codex installed. If Studio can’t find it, connecting downloads OpenAI’s official Codex component (about 150 MB) into Studio’s data folder and checks it against a fixed digest.
 
-- Choose a ChatGPT model in the composer or in **Settings → Account**. Local chat requires Codex 0.180 or later for tool isolation. Earlier compatible versions can still report usage.
+- Choose a ChatGPT model in the composer or in **Settings → Account**. Local chat requires Codex 0.180 or later for tool isolation. If yours is older, choose **Refresh** and Studio downloads its own copy, which uses the same sign-in. Earlier compatible versions can still report usage.
 - Choose **Disconnect** to stop using the account in Studio. Your Codex sign-in stays active. **Use Codex sign-in** reconnects Studio and restores automatic detection.
 - To keep a separate account in Studio, disconnect the local account and choose **Sign in to ChatGPT separately**. This uses a dedicated Codex profile and the Mac Keychain. ChatGPT app connections require this saved Studio sign-in.
 - If Keychain blocks your first sign-in, unlock it and retry or choose **Sign in for this session**. Codex keeps that login in memory until you sign out, close Studio or the connection ends. ChatGPT apps require a saved login.
@@ -151,6 +159,10 @@ In **Settings → Chats & storage**, enable **Automatic compaction** to summariz
 
 Studio prefers numeric metadata from the selected service. It also uses published model cards, sizes in model IDs and an offline [Models.dev](https://models.dev/) reference under the [MIT license](main/shared/models-dev-LICENSE.txt). Availability, request limits and settings may vary by route or plan. A range from other providers is for comparison only. Undisclosed values read **Not reported**. Listing a setting means the model advertises it. Studio exposes a subset of settings in the composer.
 
+## Claude account
+
+Choose **Settings → Account → Sign in to Claude Code**. You don’t need it installed. If Studio can’t find [Claude Code](https://code.claude.com/docs/en/setup), it downloads Anthropic’s official, unmodified program (about 330 MB) into its data folder and checks it against a fixed digest. Studio then runs `claude auth login`, which opens your browser. Choose **Use API billing instead** to sign in with an Anthropic Console account. Select **Ask Claude Code** to send a prompt from the open project. Claude Code keeps the sign-in, and Studio never reads its tokens. Your terminal uses the same sign-in, so **Sign out** applies to both.
+
 ## Chat modes and models
 
 Project chats and chats without a folder start with your chosen model and permissions. Regular chat and plan mode have no agent picker, named role instructions or tools for delegating work to other agents. Open **Agents** in the sidebar to use a template or resume a separate agent conversation.
@@ -158,7 +170,7 @@ Project chats and chats without a folder start with your chosen model and permis
 - Use `/plan` for a read-only plan. Close **Plan only** or use `/plan` again to return to your previous permissions. `/explore` switches to read-only inspection and `/review` prepares a review prompt.
 - Existing personal Markdown profiles remain in **Settings → Personalization**. Studio still recognizes project files in `.openkey/agents/` and compatible `.opencode/agents/` folders for explicitly requested work.
 - An explicitly launched agent workflow can propose a separate research chat. In Default permissions, approve the assignment to let a read-only helper inspect the project and report back. Up to three helpers can work concurrently. Assignments and follow-ups can use additional requests on the selected model. Background helpers continue after the parent finishes. Select **Open research chat** to view its work. Stopping the parent also stops its running helper.
-- Use `/model` to star models. F2 and Shift-F2 cycle favorites, or all models when there are no favorites. The effort picker and Control-T change the requested reasoning effort. Default leaves it up to the model. Other choices require provider support. Use default effort for Anthropic Messages and Gemini.
+- Use `/model` to star models. F2 and Shift-F2 cycle favorites, or all models when there are no favorites. The effort slider in the model menu and Control-T change the requested reasoning effort. Default leaves it up to the model. Other choices require provider support. Use default effort for Anthropic Messages and Gemini.
 - **Settings → Model providers** or `/provider` connects a Chat Completions, Responses, Anthropic Messages or Gemini Generate Content API. Include the version in the base URL. Studio appends the API-specific route. Use HTTPS for remote hosts or a loopback URL such as `http://127.0.0.1:1234/v1`. Use **Find models** to request a list from the endpoint or enter the exact ID. Gemini uses the ID without `models/`. API keys are optional for local services. Direct APIs receive your messages, history, attachments and tool results. OpenKey account credentials are never sent there. Only Chat Completions currently streams on direct connections.
 - The bent arrow sends a steering message to the current turn. Studio applies it on the next model step, dropping an outstanding proposal if it arrives after you steer. An action already running may still finish. The list button queues a new turn.
 
@@ -168,7 +180,7 @@ Project chats and chats without a folder start with your chosen model and permis
 - `/branch` lists local branches and can create or switch branches after confirmation in a clean project. Stop running chats and close project terminals first. `/worktree` starts a detached working tree at the current commit.
 - Press Command-P for quick open. Enter a filename or `path:line`. In the inspector, select a range and add a comment to your draft. Open **Changes** for side-by-side diffs, change navigation, review marks and the expanded view. Review marks last until the panel closes or refreshes.
 - The agent can search by glob, list common code declarations, inspect Git changes, propose multi-file patches and check formatting. Studio bundles parsers for JavaScript, TypeScript, CSS, SCSS, JSON, HTML and Markdown. It uses built-in style settings. Review the patch before applying. **Allow edits this reply** covers subsequent direct edits in this reply only. Commands and external tools still prompt individually.
-- `/automations` creates one-time, hourly, daily or weekly read-only project checks. Select a model and review the prompt and cost before scheduling. Studio checks due tasks every 30 seconds while open and idle. A late task runs once and skips missed intervals. Each run creates a chat, uses up to six model requests and pauses its schedule on error or interruption. Pause, resume or remove a schedule from the same dialog. Expand Instructions to edit it, run an extra check or open the last 20 runs. Stop a running check in its chat. Nothing is scheduled by default.
+- `/automations` creates one-time, hourly, daily or weekly project tasks. Tasks are read-only unless you choose **Edit files in a separate copy**. Those tasks edit without asking in a new Git worktree that starts from your last commit. They can’t run commands, and use up to 30 model requests per run. A later run reuses the worktree only when it has nothing left to review. Choose **Review changes** to see the diff, then **Apply to project** or **Discard**. Applying leaves the changes uncommitted. If your project changed in the same places, nothing is applied. Select a model and review the prompt and cost before scheduling. Studio checks due tasks every 30 seconds while open and idle. A late task runs once and skips missed intervals. Each run creates a chat. Read-only runs use up to six model requests. Studio pauses its schedule on error or interruption. Pause, resume or remove a schedule from the same dialog. Expand Instructions to edit it, run an extra check or open the last 20 runs. Stop a running check in its chat. Nothing is scheduled by default.
 - `/web` lets you select a connected MCP search tool or a direct Responses model with web search for the next prompt. Studio asks before sending a direct search query. Provider fees may apply. Check the returned sources. MCP resources and prompts are available alongside tools through selected connections.
 
 ## Work with conversations and code
@@ -218,7 +230,7 @@ Open **Build and run project** in the chat toolbar or type `/actions`. Select a 
 
 ## Computer use and web browsing
 
-Choose **+ → Computer use** or type `/computer`. In **Settings → Computer use**, allow **Accessibility** for mouse, keyboard and app controls. Allow **Screen Recording** for desktop screenshots on macOS 14 or later. Reopen Studio if macOS asks and check both indicators again. The isolated browser works without either permission. **Test browser** checks page inspection and clicks without sharing the page or using your account. Choose Web browser or Computer use for each new request that needs it.
+Choose **+ → Computer use** or type `/computer`. In **Settings → Computer use**, allow **Accessibility** for mouse, keyboard and app controls. Allow **Screen Recording** for desktop screenshots on macOS 14 or later. Reopen Studio if macOS asks and check both indicators again. The isolated browser works without either permission. **Test browser** checks page inspection and clicks without sharing the page or using your account. You do not need to select either one before asking.
 
 Try “Open TextEdit, create a blank document, type a short checklist, then select the first line.” Studio’s Swift helper can launch and focus apps by bundle ID, inspect windows, raise a window, press a control and replace text. It checks the process and control path after approval. Studio can also move the pointer, click up to three times with the left, right or middle button, drag between displays, scroll in both directions, type Unicode text and use keyboard shortcuts. It checks the target app before typing and refuses fields identified as secure. Handle passwords and system prompts yourself.
 
@@ -228,11 +240,15 @@ For a larger view, ask for a screenshot of one display or a specific region. Stu
 
 Choose **+ → Web browser** or `/browser` for browsing alone. Try “Open https://www.iana.org/domains/reserved, follow the link to example domains and summarize what you see.” Ask to open another page in a new tab to compare two sites. Each chat can keep up to eight temporary tabs, each with its own isolated session. Local tabs open in the preview pane and public sites open in separate windows. Studio can switch between them, follow links, fill forms, wait for controls, hover, drag, type in embedded frames, resize the viewport and navigate history. The latest page inspection assigns short references to controls. If a referenced element is replaced, Studio asks the model to inspect the page again. It has separate cookies from your personal browser. Popups, downloads and permission requests are blocked. Page text, selectors and console output go to the model. Automatic previews stay local unless a screenshot is requested.
 
-With **Default Permissions**, review each operation before choosing **Allow once**. Public HTTP and HTTPS sites can load resources and navigate across origins. Opening a loopback address such as `http://localhost:5173` uses a separate session limited to that origin. After a project edit the next local inspection asks to reload the page. **Read Only** and `/plan` block computer and browser actions. **Full Access** preapproves these actions, including screenshots, and uses a separate browser that closes at the end of the reply.
+Studio works in the background first, so you can keep using your Mac. When it wants to use an app, choose **Allow once**, **Allow for this reply** or **Always allow**. The last two cover opening, bringing forward, reading, window screenshots and controls in that app. Mouse, keyboard and full-screen actions always ask. So does every action in terminals, code editors, System Settings, automation apps and password managers. Remove an app under **Settings → Computer use → Always allowed apps**.
+
+With **Default Permissions**, review each browser operation before choosing **Allow once**. Public HTTP and HTTPS sites can load resources and navigate across origins. Opening a loopback address such as `http://localhost:5173` uses a separate session limited to that origin. After a project edit the next local inspection asks to reload the page. **Read Only** and `/plan` block computer and browser actions. **Full Access** preapproves these actions, including screenshots, and uses a separate browser that closes at the end of the reply.
 
 During an approved browser or Mac control turn, press **Control–Option–Escape** to stop all active control turns, even from another app. The shortcut is registered only while needed. If the shortcut is unavailable, use **Stop** in Studio. Stopping does not undo completed actions.
 
 Studio runs the controls locally with Swift and Electron. No Codex, T3 Code, OpenCode or Agent Device installation, hosted browser or external control server is required. Your chosen model still processes tool results. Offline imports can still read older transcripts.
+
+Choose **Settings → Projects → Import from another editor**, or type `/import-editor`, to add recent local projects and MCP connections from VS Code, Cursor, Windsurf, Antigravity or VSCodium. Studio only reads the other editor’s files. Imported connections start turned off. Connections with environment variables, headers or apparent secrets are listed for manual setup instead of copied.
 
 ## Plugins, skills and direct connections
 
@@ -245,7 +261,7 @@ Open **Plugins** to find apps, Studio tools, instructions and compatible contrib
 - The 14 Figma entries are Studio adaptations of the [OpenCode Figma pack](https://github.com/anomalyco/opencode/tree/5dda8c5bef5819f8b020ec2b0bb9a23e63e802b5/packages/plugins/figma). Choose **Use with Figma** to attach the workflow and connection together. From the skill picker, also select `@Figma`. Capabilities depend on the tools your account exposes.
 - Search **Plugins** or type `@` to find apps from the bundled Agents catalog. Choose **Connect** to sign in or supply the fields shown for that app. Review a local command before running it. Some connections require a separate desktop app or a provider subscription. Use `/web` for a compatible search tool.
 - Choose **Sources → Refresh public indexes** to update the list, or add a GitHub `owner/repository` for a marketplace or standalone plugin. Public inspection, adding and refreshing use anonymous GitHub requests. Browsing and filtering the bundled index work offline.
-- Choose **Scan this Mac** to find local catalogs and caches. Clear the search and choose **Review all local** to review all local matches. Read any skipped items, uncheck unwanted entries and choose **Import selected**. For a smaller group, use the checkboxes and **Review selected**.
+- Choose **Scan this Mac** to find local catalogs and caches. Clear the search and choose **Review all local** to review all local matches. Read any skipped items, uncheck unwanted entries and choose **Import selected**. For a smaller group, choose **Select**, tick the plugins and choose **Review selected**.
 - Review changes using the **Updates** filter and **Review update** when the index supplies a new commit. Refreshing a source leaves imported copies alone. See [plugin formats and limits](IDE-FEATURES.md#bring-your-plugins) for review limits and host-specific behavior.
 
 Open **Plugins → Add plugin → Choose file or folder** to inspect another source, including a folder, Markdown file, ZIP, VSIX, theme or snippet. Review the supported items and any skipped files. Approve the selection to import it. Filter by **Installed** to find saved copies. **Remove from Studio** leaves your original files and separate connections intact.

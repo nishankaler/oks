@@ -39,7 +39,7 @@ const {
 
 const { Vault } = require('./openkey.cjs')
 const { AccountSync, SessionStore } = require('./account-sync.cjs')
-let accountSync, chatgpt, chatgptApps, appDirectoryRequest, appDirectoryError
+let runtimes, claude, accountSync, chatgpt, chatgptApps, appDirectoryRequest, appDirectoryError
 async function refreshChatGPTApps() {
   if (!chatgpt?.account || chatgpt.local) return []
   if (!appDirectoryRequest) {
@@ -61,7 +61,7 @@ async function refreshChatGPTApps() {
   }
   return appDirectoryRequest
 }
-const { Agent } = require('./agent.cjs')
+const { Agent, unattended } = require('./agent.cjs')
 const { Preemptive } = require('./preemptive.cjs')
 const preemptive = new Preemptive()
 const prompterInstalled = fs.existsSync(path.join(__dirname, '../build/prompter.js'))
@@ -139,6 +139,7 @@ function reset(id) {
   queue.rows.delete(id)
   queue.notify(id)
 }
+const savedAccess = () => path.join(agent.home, 'full-access-saved')
 async function service() {
   if (
     !cli.server &&
@@ -176,7 +177,6 @@ async function confirmRemove(item) {
   )
 }
 let settingsWindow
-let showingAccessWarning = false
 let notifications = {}
 let window,
   library,
@@ -187,6 +187,7 @@ let window,
   tools,
   models,
   schedules,
+  crew,
   sequences,
   scheduleTimer,
   terminals,
@@ -269,6 +270,7 @@ const emit = (msg) => {
 }
 const askIn = (owner) => (message, detail, button) => ask(message, detail, button, owner)
 async function ask(message, detail, button, owner = window) {
+  if (unattended.getStore()) return true
   const { response } = await dialog.showMessageBox(owner, {
     message,
     detail,
@@ -359,6 +361,7 @@ const companion = new (require('./companion.cjs').Companion)({
   },
   notify: (state) => broadcast({ method: 'companion/state', params: state }),
 })
+let editorImports
 const t3Imports = new (require('./t3-import.cjs').Imports)()
 let linkedDraft
 const { closeProjectTools, projectToolsBusy, projectTools } = require('./project-tools.cjs')
@@ -405,7 +408,10 @@ const handlers = {
   selectClip: () => require('./screen-clip.cjs').selectClip(),
   chooseAgentConfig: () => directory('Choose a trusted CLI sign-in and configuration folder'),
   resumeOptions: (id) => require('./external-session.cjs').resumeOptions(agent, id),
-  installedAgents: () => require('./cli-provider.cjs').installed(),
+  installedAgents: () => {
+    const downloaded = runtimes.find('claude')
+    return { ...(downloaded && { claude: downloaded }), ...require('./cli-provider.cjs').installed() }
+  },
   localAgents(refresh) {
     if (process.env.STUDIO_DATA_DIR) return []
     if (refresh && chatgpt.local) chatgpt.scheduleUsage()
@@ -491,7 +497,7 @@ const handlers = {
     if (settingsWindow && !settingsWindow.isDestroyed()) return settingsWindow.show()
     const prefs = (settingsWindow = new BrowserWindow({
       title: 'Studio preferences',
-      backgroundColor: nativeTheme.shouldUseDarkColors ? '#211f1d' : '#ffffff',
+      backgroundColor: nativeTheme.shouldUseDarkColors ? '#000000' : '#ffffff',
       width: 520,
       height: 680,
       minWidth: 440,
@@ -816,12 +822,36 @@ const handlers = {
   },
   templates: (id) => templates(root(id)),
   template: (id, name, args) => template(root(id), name, args),
+  crew: () => crew.list(),
+  crewCreate: (input) => crew.create(input),
+  crewUpdate: (id, input) => crew.update(id, input),
+  crewStop: (id) => crew.stop(id),
+  crewFiles: (id) => crew.files(id),
+  async crewRemove(id) {
+    if (
+      !(await ask(
+        'Delete ' + crew.get(id).name + '?',
+        'Its chats are deleted. Its files move to the Trash.',
+        'Delete'
+      ))
+    )
+      return crew.list()
+    await shell.trashItem(crew.remove(id))
+    return crew.list()
+  },
   schedules: (project) => schedules.list(project),
   schedule: (project, data) => schedules.create(project, data),
+  scheduleReview: (project, id, run, action, token) => schedules.review(project, id, run, action, token),
   scheduleChange: (project, id, action) => schedules.update(project, id, action),
   profiles: (id) => profiles(tools.dir, contextRoot(id)),
   saveProfile: (...args) => saveProfile(tools.dir, ...args),
   copyChat: (id) => markdown(library.chat(id), agent.history(id)),
+  editorImport(action, token, ids) {
+    editorImports ||= new (require('./editor-import.cjs').EditorImports)({ library, connections })
+    if (action === 'scan') return editorImports.scan()
+    if (action === 'apply') return { ...editorImports.apply(token, ids), library: library.data }
+    throw Error('Unknown import action.')
+  },
   async t3Import(project, action, token, ids) {
     library.project(project)
     if (action === 'open') {
@@ -970,6 +1000,8 @@ const handlers = {
     return !!filePath
   },
   checkBrowser,
+  computerApps: () => tools.appGrants.list(),
+  removeComputerApp: (app) => tools.appGrants.remove(app),
   computerStatus: async (request = false) => {
     const action = request === 'screen' ? 'authorizeScreen' : request === true ? 'authorize' : 'status'
     const result = await computer({ action })
@@ -1121,6 +1153,30 @@ const handlers = {
       await chatgpt.disconnect()
     }
     return chatgpt.status()
+  },
+  claudeStatus: () => claude.status(),
+  connectClaude(billing) {
+    const owner = window
+    const onReturn = () => {
+      if (!owner || owner.isDestroyed()) return
+      if (owner.isMinimized()) owner.restore()
+      owner.show()
+      owner.focus()
+    }
+    return claude.connect(onReturn, billing)
+  },
+  cancelClaude: () => claude.cancel(),
+  async disconnectClaude() {
+    if (agent.active.size) throw Error('Finish active chats before signing out.')
+    if (
+      await ask(
+        'Sign out of Claude Code?',
+        'Studio shares this sign-in with Claude Code in your terminal. Signing out here signs you out there too.',
+        'Sign out'
+      )
+    )
+      return claude.disconnect()
+    return claude.status()
   },
   accountStatus: () => accountSync.status(),
   paygBalance: (id) => vault.balance(id),
@@ -1388,41 +1444,25 @@ const handlers = {
     library.open(await clone(name, parent))
     return library.data
   },
-  enableFullAccess: (scope, owner) => {
-    if (queue.rows.has(scope.id) && !agent.active.has(scope.id)) throw Error('Finish queued messages before enabling full access.')
-    return agent.enableFullAccess(scope, async (model, profile) => {
-      if (showingAccessWarning || owner.isDestroyed() || owner.view.current !== scope.project) return false
-      const seen = path.join(agent.home, 'full-access-warning-seen')
-      if (fs.existsSync(seen)) return true
-      showingAccessWarning = true
-      try {
-        const { response } = await dialog.showMessageBox(owner, {
-          type: 'warning',
-          message: 'Enable full access for this chat?',
-          detail:
-            'This can damage your Mac or permanently delete files.\n\n' +
-            (library.project(scope.project).noFolder
-              ? 'Studio can control Mac apps, type, click, send screenshots to this model, browse and use selected connections without asking again. Direct shell and project tools remain unavailable. Mac apps can still change files.\n\n'
-              : 'Studio can run commands, change files anywhere your account can access, control the mouse and keyboard, send screenshots to the selected model, use selected connections and access the internet without asking again.\n\n') +
-            'A malicious file or website could trick it into sharing private data with the model or other sites. Only proceed if you trust the task and its sources.\n\n' +
-            'Access ends when you turn it off, switch models, enter plan mode or quit Studio.\n\n' +
-            'This warning appears once. Future holds enable Full Access immediately.\n\n' +
-            profile.name +
-            ' · ' +
-            modelLabel(model.model) +
-            ' · ' +
-            (model.base || 'OpenKey'),
-          buttons: ['Cancel', 'Enable full access'],
-          defaultId: 0,
-          cancelId: 0,
-        })
-        // Remember only that the warning was shown. Cancel never grants access.
-        fs.writeFileSync(seen, '', { flag: 'wx', mode: 0o600 })
-        return response === 1 && !owner.isDestroyed() && owner.view.current === scope.project
-      } finally {
-        showingAccessWarning = false
-      }
+  enableFullAccess: async (scope, owner) => {
+    if (queue.rows.has(scope.id) && !agent.active.has(scope.id))
+      throw Error('Finish queued messages before enabling full access.')
+    const granted = await agent.enableFullAccess(scope, async () => {
+      // Holding the option for 1.5 seconds is the confirmation.
+      return !owner.isDestroyed() && owner.view.current === scope.project
     })
+    if (granted) fs.writeFileSync(savedAccess(), '', { mode: 0o600 })
+    return granted
+  },
+  // The renderer can only ask for access the user already turned on by hand.
+  restoreFullAccess: async (scope) =>
+    fs.existsSync(savedAccess()) &&
+    !queue.rows.has(scope.id) &&
+    agent.enableFullAccess(scope, async () => fs.existsSync(savedAccess())),
+  leaveFullAccess: (id) => {
+    fs.rmSync(savedAccess(), { force: true })
+    for (const key of new Set([id, ...agent.leavingFullAccess(id)])) queue.disableFullAccess(key)
+    agent.leaveFullAccess(id)
   },
   disableFullAccess: (id) => queue.disableFullAccess(id),
   compare: (options) =>
@@ -1599,7 +1639,7 @@ function createWindow(view = { key: '', current: library.data.current }) {
     height: 852,
     minWidth: 520,
     minHeight: 620,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#211f1d' : '#ffffff',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#000000' : '#ffffff',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 18, y: 19 },
     show: false,
@@ -1667,12 +1707,18 @@ function createWindow(view = { key: '', current: library.data.current }) {
     }
     if (
       windows.size === 1 &&
-      busy() &&
+      (busy() || openBot.view) &&
       dialog.showMessageBoxSync(win, {
         type: 'question',
         buttons: ['Keep working', 'Quit'],
         cancelId: 0,
-        message: 'Quit Studio and stop active chats, tasks and terminals?',
+        message: openBot.view
+          ? 'Quit Studio and stop agents, active chats, tasks and terminals?'
+          : 'Quit Studio and stop active chats, tasks and terminals?',
+        detail:
+          openBot.view && !background.enabled
+            ? 'To keep agents working after you close the window, turn on Keep running in the background in Settings → General.'
+            : '',
       }) === 0
     ) {
       e.preventDefault()
@@ -1825,13 +1871,14 @@ else {
       )
       const data = app.getPath('userData')
       fs.mkdirSync(data, { recursive: true, mode: 0o700 })
-      background = new (require('./background.cjs').Background)(app, data)
-      app.on('activate', () => {
+      const reopen = () => {
         if (window && !window.isDestroyed()) {
           window.show()
           window.focus()
         }
-      })
+      }
+      background = new (require('./background.cjs').Background)(app, data, reopen)
+      app.on('activate', reopen)
       library = new Library(data)
       vault = new Vault(data, safeStorage, configuredKey)
       configuredKey = ''
@@ -1883,8 +1930,14 @@ else {
       tools.browsers.embed = (tab, thread, url) =>
         panes.browser(tab, thread, library.chat(thread).project, url)
       tools.computer.invoke = desktopInvoker(computer, windows)
+      runtimes = new (require('./runtimes.cjs').Runtimes)(data)
+      claude = new (require('./claude-account.cjs').ClaudeAccount)({
+        runtimes,
+        emit: (params) => broadcast({ method: 'claude/status', params }),
+      })
       chatgpt = new (require('./chatgpt-account.cjs').ChatGPTAccount)({
         dir: data,
+        runtimes,
         codexHome: process.env.STUDIO_DATA_DIR
           ? undefined
           : path.isAbsolute(process.env.CODEX_HOME || '')
@@ -1919,6 +1972,7 @@ else {
           : null
       models = new Models(data, safeStorage, vault, chatgpt, terminalModels)
       agent = new Agent(data, library, models, require('./stream.cjs').paceUpdates(emit), tools)
+      crew = agent.crew = new (require('./crew.cjs').Crew)(data, agent)
       tools.controlStop = new ControlStop(require('electron').globalShortcut, (id) => agent.stop(id))
       tools.controlActive = (threadId) => emit({ method: 'studio/control', params: { threadId } })
       accountSync = new AccountSync({
@@ -2018,8 +2072,10 @@ else {
           Date.now() - accountSync.lastSync >= 300000
         )
           handlers.refreshAccount().catch(() => {})
-        if (!accountSync.busy && !window?.isDestroyed())
+        if (!accountSync.busy && !window?.isDestroyed()) {
+          crew.tick().catch((e) => console.error('Agent update failed', e.message))
           schedules.tick().catch((e) => console.error('Schedule update failed', e.message))
+        }
       }, 30000)
       scheduleTimer.unref()
       terminals = new Terminals(
@@ -2278,6 +2334,7 @@ else {
     running.clear()
     applySleepPolicy()
     chatgpt?.shutdown()
+    claude?.cancel()
     for (const id of agent?.active.keys() || []) agent.stop(id)
     for (const c of agent?.consults.values() || []) c.abort()
     extra?.shutdown()

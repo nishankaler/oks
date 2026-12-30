@@ -16,6 +16,35 @@ export function useConnections(project) {
   )
   return services
 }
+export function AllowedApps({ notice }) {
+  const apps = useLoad(() => call('computerApps'))
+  async function remove(app) {
+    try {
+      await call('removeComputerApp', app)
+      apps.refresh()
+    } catch (error) {
+      notice(error.message)
+    }
+  }
+  return (
+    <>
+      <h3>Always allowed apps</h3>
+      {apps.data?.map((row) => (
+        <div key={row.app} className="entry row">
+          <Monitor />
+          <div className="grow">
+            <strong>{row.name}</strong>
+            {row.name !== row.app && <small>{row.app}</small>}
+          </div>
+          <button className="button" aria-label={'Remove ' + row.name} onClick={() => remove(row.app)}>
+            Remove
+          </button>
+        </div>
+      ))}
+      {apps.data?.length === 0 && <p>No apps yet. Choose Always allow when Studio asks to use an app.</p>}
+    </>
+  )
+}
 export function ControlStatus({ notice }) {
   const status = useLoad(() => call('computerStatus'))
   const [browser, setBrowser] = useState('idle')

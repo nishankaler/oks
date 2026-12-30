@@ -37,7 +37,7 @@ import { ModelIcon } from './model-icon'
 import { modelLabel } from '../main/model-label.cjs'
 import { compactAt } from '../main/shared/model-specs.cjs'
 import { projectName } from './palette.mjs'
-import { ControlStatus } from './services'
+import { AllowedApps, ControlStatus } from './services'
 import {
   ChatText,
   KeyboardShortcuts,
@@ -108,9 +108,10 @@ const groups = [
         topics: [
           'Default shell',
           'Save command-line client',
+          'Keep running in the background',
+          'Open at login',
           'Coding engine',
           'OpenCode',
-          'New chat permissions',
           'Follow-up messages',
           'Send messages with',
           'Enter',
@@ -511,6 +512,34 @@ function Action({ title, hint, onClick, disabled = false, children }) {
   )
 }
 
+function BackgroundSettings({ notice }) {
+  const host = useLoad(() => call('hostState'))
+  const change = (action) => (on) =>
+    call('hostState', action, on)
+      .then(host.refresh)
+      .catch((e) => notice(e.message))
+  return (
+    <>
+      <h3>Background</h3>
+      <SwitchRow
+        label="Keep running in the background"
+        description="Agents and scheduled checks continue after you close the last window. Quitting Studio stops them. Your Mac must stay awake."
+        checked={!!host.data?.enabled}
+        disabled={!host.data}
+        change={change('keep')}
+      />
+      {host.data?.loginAvailable && (
+        <SwitchRow
+          label="Open at login"
+          description="Start Studio when you sign in to this Mac."
+          checked={!!host.data.login}
+          change={change('login')}
+        />
+      )}
+    </>
+  )
+}
+
 function GitHubAccount() {
   const github = useLoad(() => call('github'))
   return (
@@ -687,7 +716,11 @@ function SettingsContent({
   }
   switch (section) {
     case 'account':
-      return <Keys {...{ account, keys, updateKeys, addKey, notice, browse, useAccountModel }} />
+      return (
+        <Keys
+          {...{ account, keys, updateKeys, addKey, notice, browse, useAccountModel, modal, project }}
+        />
+      )
     case 'providers': {
       const direct = keys.filter((key) => key.base && key.protocol !== 'chatgpt')
       return (
@@ -736,6 +769,7 @@ function SettingsContent({
           {toggle('restore')}
           {toggle('collapsePaste')}
           {toggle('awake')}
+          <BackgroundSettings notice={notice} />
           <EngineSettings {...options} />
           <h3>Terminal</h3>
           <label className="row entry">
@@ -825,13 +859,14 @@ function SettingsContent({
             Run setup again
           </button>
           <ControlStatus notice={notice} />
+          <AllowedApps notice={notice} />
           <h3>Using computer control</h3>
           <div className="row entry">
             <div className="grow">
               <strong>Start a control session</strong>
               <small>
-                Type /computer in chat for Mac controls and browsing. Use Default Permissions outside plan mode and
-                review each action before approving it.
+                Type /computer in chat for Mac controls and browsing. Use Default Permissions outside plan mode,
+                then allow each app once, for one reply or always.
               </small>
             </div>
           </div>
@@ -884,6 +919,11 @@ function SettingsContent({
           )}
           {action('worktrees', 'Git worktrees', 'Create or open an isolated working directory.', 'folder')}
           {action('automations', 'Automations', 'Manage scheduled project checks.', 'folder')}
+          {action(
+            'import-editor',
+            'Import from another editor',
+            'Add projects and connections from VS Code, Cursor, Windsurf or Antigravity.'
+          )}
           <div className="row settingsHeading">
             <h3 className="grow">Local projects</h3>
             <button className="button" onClick={open}>

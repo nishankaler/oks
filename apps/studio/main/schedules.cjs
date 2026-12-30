@@ -3,10 +3,26 @@ const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { redact } = require('./stream.cjs')
 const { modelLabel } = require('./model-label.cjs')
+const { git } = require('./library.cjs')
+const { createTree } = require('./workspaces.cjs')
+const review = require('./schedule-review.cjs')
+const changed = async (folder) =>
+  (await git(folder, ['status', '--porcelain', '-z', '--untracked-files=all'])).split('\0').filter(Boolean)
+    .length
+async function head(root) {
+  const top = await git(root, ['rev-parse', '--show-toplevel']).catch(() => '')
+  if (top.trim() !== root) throw Error('Tasks that edit files need the main folder of a Git repository.')
+  return (
+    await git(root, ['rev-parse', '--verify', 'HEAD^{commit}']).catch(() => {
+      throw Error('Make a first commit before scheduling a task that edits files.')
+    })
+  ).trim()
+}
 const periods = { once: 0, hourly: 3600000, daily: 86400000, weekly: 604800000 }
 
 class Schedules {
   constructor(dir, agent, ask) {
+    this.home = dir
     this.file = path.join(dir, 'schedules.json')
     this.agent = agent
     this.ask = ask
@@ -22,7 +38,7 @@ class Schedules {
       .filter((r) => r.project === project)
       .map((r) => ({ ...r, running: this.running.has(r.id) }))
   }
-  async create(project, { id, name, text, model, when, frequency }, signal) {
+  async create(project, { id, name, text, model, when, frequency, edits }, signal) {
     const root = this.agent.library.project(project).root
     const picked = this.agent.vault.list().find((m) => m.id === model)
     if (
@@ -41,9 +57,12 @@ class Schedules {
       redact(name + text) !== name + text
     )
       throw Error('Enter a name and prompt without keys.')
+    // The agent's own schedule updates omit this, and must not change the user's choice silently.
+    edits ??= !!this.rows.find((r) => r.id === id && r.project === project)?.edits
+    if (edits) await head(root)
     if (
       !(await this.ask(
-        'Schedule a read-only task?',
+        edits ? 'Schedule a task that can edit files?' : 'Schedule a read-only task?',
         root +
           '\n' +
           modelLabel(picked.model) +
@@ -55,7 +74,9 @@ class Schedules {
           new Date(when).toLocaleString() +
           '\n\n' +
           text +
-          '\n\nEach run can send project text to this model and use up to six requests, including paid requests. Runs while Studio is open.',
+          (edits
+            ? '\n\nEach run edits files without asking, in a separate Git worktree. It starts from your last commit and can’t run commands. Your own files don’t change. Each run can send project text to this model and use up to 30 requests, including paid requests. Runs while Studio is running.'
+            : '\n\nEach run can send project text to this model and use up to six requests, including paid requests. Runs while Studio is running.'),
         'Schedule'
       ))
     )
@@ -73,6 +94,8 @@ class Schedules {
       model,
       when,
       frequency,
+      edits: !!edits,
+      workspace: previous?.workspace,
       enabled: true,
       count: 0,
       history: previous?.history || [],
@@ -99,6 +122,43 @@ class Schedules {
     this.save()
     return this.list(project)
   }
+  async review(project, id, runId, action, token) {
+    const row = this.rows.find((r) => r.id === id && r.project === project)
+    const run = row?.history?.find((r) => r.id === runId)
+    if (!run?.workspace) throw Error('This run has no changes to review.')
+    const { library, active } = this.agent
+    const { root } = library.project(project)
+    if (row.root !== root) throw Error('Check the scheduled project.')
+    const idle = () => {
+      const roots = [...active.keys()].map((chat) => library.project(library.chat(chat).project).root)
+      if (
+        this.busy ||
+        this.running.has(id) ||
+        roots.includes(run.workspace) ||
+        (action && roots.includes(root))
+      )
+        throw Error('Wait for active work in this project to finish.')
+    }
+    idle()
+    if (!action) return review.read(this.home, root, run.workspace)
+    if (!['apply', 'discard'].includes(action)) throw Error('Unknown review action.')
+    if (
+      action === 'discard' &&
+      !(await this.ask('Discard these changes?', row.name + '\nThis can’t be undone.', 'Discard'))
+    )
+      return
+    idle()
+    this.busy = true
+    try {
+      await review.finish(this.home, root, run.workspace, token, action === 'apply')
+    } finally {
+      this.busy = false
+    }
+    run.files = 0
+    run.review = action === 'apply' ? 'applied' : 'discarded'
+    this.save()
+    return this.list(project)
+  }
   removeProject(id) {
     this.rows = this.rows.filter((r) => r.project !== id)
     this.save()
@@ -112,7 +172,11 @@ class Schedules {
           row.root +
           '\n' +
           row.text +
-          '\nThis extra run can use up to six model requests. The next scheduled time stays the same.',
+          '\nThis extra run can use up to ' +
+          (row.edits ? '30' : 'six') +
+          ' model requests' +
+          (row.edits ? ' and edit files in a separate worktree' : '') +
+          '. The next scheduled time stays the same.',
         'Run now'
       ))
     )
@@ -126,6 +190,25 @@ class Schedules {
     )
       throw Error('Finish active work first.')
     return this.tick(Date.now(), row)
+  }
+  // Reuse the last worktree only when nothing in it is waiting for review.
+  async workspace(row, root) {
+    const start = await head(root)
+    const { library } = this.agent
+    const last = row.workspace
+    if (last && fs.existsSync(last)) {
+      const ready = await changed(last)
+        .then((count) => !count && git(last, ['merge', '--ff-only', start]))
+        // Commits made in the worktree also wait for review.
+        .then(async (result) => result !== false && (await head(last)) === start)
+        .catch(() => false)
+      if (ready) return library.open(last, { select: false }).id
+    }
+    const branch = 'studio/schedule-' + randomUUID().slice(0, 12)
+    row.workspace = await createTree(root, this.home, branch, async () => true, start)
+    const { id } = library.open(row.workspace, { select: false })
+    this.agent.emit({ method: 'library/changed', params: {} })
+    return id
   }
   async tick(now = Date.now(), manual) {
     if (this.busy || this.agent.active.size || this.agent.consults.size) return
@@ -148,11 +231,22 @@ class Schedules {
       delete row.error
       this.save()
       const chat = await this.agent.send(
-        { project: row.project, model: row.model, mode: 'read', profile: 'explore', text: row.text },
-        row.name
+        {
+          project: row.edits ? await this.workspace(row, root) : row.project,
+          model: row.model,
+          mode: row.edits ? 'edit' : 'read',
+          profile: row.edits ? 'build' : 'explore',
+          text: row.text,
+        },
+        row.name,
+        undefined,
+        !!row.edits
       )
       row.chat = chat.id
-      row.history = [{ id: chat.id, time: now, manual: !!manual }, ...(row.history || [])].slice(0, 20)
+      row.history = [
+        { id: chat.id, time: now, manual: !!manual, ...(row.edits && { workspace: row.workspace }) },
+        ...(row.history || []),
+      ].slice(0, 20)
       this.running.set(row.id, chat.id)
       this.agent.emit({ method: 'chat/updated', params: { threadId: chat.id, chat } })
     } catch (e) {
@@ -169,6 +263,13 @@ class Schedules {
     this.running.delete(row.id)
     const run = row.history?.find((r) => r.id === threadId)
     if (run) run.status = turn.status
+    if (run?.workspace)
+      changed(run.workspace)
+        .then((files) => {
+          run.files = files
+          this.save()
+        })
+        .catch(() => {})
     if (turn.status !== 'completed') {
       row.error = turn.error?.message || 'Stopped'
       row.enabled = false
