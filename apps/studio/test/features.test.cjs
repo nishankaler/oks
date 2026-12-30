@@ -845,7 +845,7 @@ test('scheduled edits stay in a separate worktree, refuse commands and keep unre
     when: Date.now() + 10000,
     model: 'key',
     frequency: 'hourly',
-    text: 'Fix docs',
+    text: 'Use the computer to fix docs',
     edits: true,
   }
   await assert.rejects(task.create(project, config), /Git repository/)
@@ -855,7 +855,11 @@ test('scheduled edits stay in a separate worktree, refuse commands and keep unre
   await git(root, ['-c', 'user.name=t', '-c', 'user.email=t@t.test', 'commit', '-qm', 'one'])
   const [row] = await task.create(project, config)
   let replies = []
-  t.mock.method(global, 'fetch', async () => chatCompletion(replies.shift() || 'Done.'))
+  const bodies = []
+  t.mock.method(global, 'fetch', async (_url, options) => {
+    bodies.push(options.body)
+    return chatCompletion(replies.shift() || 'Done.')
+  })
   const run = async (...actions) => {
     replies = [...actions, 'Done.']
     await task.tick(task.list(project)[0].when)
@@ -871,6 +875,7 @@ test('scheduled edits stay in a separate worktree, refuse commands and keep unre
     { studio: 'replace', path: 'docs.md', before: 'old', after: 'new' }
   )
   assert.equal(first.history[0].status, 'completed')
+  assert.ok(bodies.length && bodies.every((body) => !body.includes('Computer use is selected')))
   assert.notEqual(first.workspace, root)
   assert.equal(fs.readFileSync(path.join(first.workspace, 'docs.md'), 'utf8'), 'new')
   assert.equal(fs.readFileSync(path.join(root, 'docs.md'), 'utf8'), 'old')
