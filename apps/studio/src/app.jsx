@@ -1376,7 +1376,7 @@ function App() {
               onClick={() => openBot?.nav.page ? agentAction('home') : runCommand('agents')}
             >
               <Bot />
-              Agents<kbd>⌥⌘O</kbd>
+              Classic Agents<kbd>⌥⌘O</kbd>
             </button>
             {remote.running && (
               <button onClick={() => modal('companion')}>

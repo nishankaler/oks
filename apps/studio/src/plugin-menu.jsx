@@ -70,10 +70,12 @@ function Rows({ tags, setTags, browse }) {
           )
         })}
       </div>
-      <button type="button" className="pluginBrowse" onClick={browse}>
-        <Plug />
-        Browse all plugins
-      </button>
+      {browse && (
+        <button type="button" className="pluginBrowse" onClick={browse}>
+          <Plug />
+          Browse all plugins
+        </button>
+      )}
     </>
   )
 }

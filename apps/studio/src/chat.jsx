@@ -475,6 +475,7 @@ export function Chat({
     session.grant?.model ||
       choices?.model ||
       active?.model ||
+      models.find((m) => m.id === bot?.model)?.id ||
       (!active && models.find((m) => m.id === defaults?.model)?.id) ||
       preferred ||
       ''
@@ -993,7 +994,7 @@ export function Chat({
         accessToken: fullAccess && !bot ? grant.token : undefined,
         autoEdit: !fullAccess && autoEdit && !shell && mode === 'edit' && !currentAgent?.readOnly,
         shell,
-        mode,
+        mode: bot && fullAccess ? 'edit' : mode,
         tags,
         plan,
         goal,
@@ -1361,9 +1362,10 @@ export function Chat({
           />
           {greetingKey !== null && (
             <h1>
-              <Greeting key={greetingKey} idle={!draft} />
+              {bot ? bot.name : <Greeting key={greetingKey} idle={!draft} />}
             </h1>
           )}
+          {bot?.instructions && <p className="agentJob">{bot.instructions}</p>}
         </div>
       ) : (
         <div
@@ -2159,7 +2161,7 @@ export function Chat({
             </div>
           </div>
           <div className="row location">
-            {project.noFolder ? (
+            {bot ? null : project.noFolder ? (
               <button
                 title={active ? 'Attach a folder to this chat' : 'Open a project folder'}
                 onClick={() => (active ? command('cd', null) : open())}
@@ -2174,7 +2176,7 @@ export function Chat({
                 change={(value) => (value === 'no-folder' ? command('chat') : switchTo(value))}
                 options={[
                   ...projects
-                    .filter((p) => !p.noFolder)
+                    .filter((p) => !p.noFolder && !p.agent)
                     .map((p) => [p.id, projectName(p.name), <FolderOpen />]),
                   ['no-folder', 'No folder'],
                 ]}
