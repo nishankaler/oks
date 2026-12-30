@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { Credentials, locked } = require('../main/credentials.cjs')
+const { Credentials, quietStorage, locked } = require('../main/credentials.cjs')
 const { Vault } = require('../main/openkey.cjs')
 const { Models } = require('../main/models.cjs')
 const key = 'ok_live_p1.' + 's'.repeat(80)
@@ -208,7 +208,7 @@ test('cold launches use the configured credential for chat without Keychain, cre
     const chat = await agent.send({ project, text: 'Check this code', mode: 'read', model: m.id })
     const turn = await end.promise
     agent.engine.close()
-    assert.equal(turn.status, 'completed',turn.error?.message)
+    assert.equal(turn.status, 'completed', turn.error?.message)
     assert.equal(JSON.stringify(agent.history(chat.id)).includes(key), false)
     assert.equal(fs.readFileSync(vault.configured.file, 'utf8').includes(key), false)
     assert.equal(fs.statSync(vault.configured.file).mode & 0o777, 0o600)
@@ -246,4 +246,35 @@ test('an ambiguous, hidden, unapproved or different configured model cannot be s
   vault.save([])
   assert.equal(fs.existsSync(vault.configured.file), false)
   assert.deepEqual(new Vault(dir, {}, key).list(), [])
+})
+
+test('Agents storage never touches the keychain outside the no-prompt wrapper', () => {
+  let silent = false
+  let denied = false
+  const guard = (value) => {
+    assert.ok(silent, 'keychain access could show a password prompt')
+    if (denied) throw Error('User interaction is not allowed.')
+    return value
+  }
+  const quiet = (operation) => {
+    silent = true
+    try {
+      return operation()
+    } finally {
+      silent = false
+    }
+  }
+  const storage = quietStorage(
+    {
+      isEncryptionAvailable: () => guard(true),
+      encryptString: (text) => guard(Buffer.from(text)),
+      decryptString: (data) => guard(data.toString()),
+    },
+    quiet
+  )
+  assert.equal(storage.isEncryptionAvailable(), true)
+  assert.equal(storage.decryptString(storage.encryptString('secret')), 'secret')
+  denied = true
+  assert.equal(storage.isEncryptionAvailable(), false)
+  assert.throws(() => storage.decryptString(Buffer.from('secret')), /not allowed/)
 })
