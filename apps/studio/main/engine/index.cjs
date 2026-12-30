@@ -32,10 +32,15 @@ function rules({ noFolder, mode, child, textOnly }) {
   const list = [rule('*', 'deny'), rule('studio_*')]
   if (noFolder) return list
   list.push(rule('read'), rule('glob'), rule('grep'))
-  for (const pattern of ['*.env', '*.env.*', '*.pem', '*.key', '*/.ssh/*', '*/.aws/*'])
-    list.push(rule('read', 'deny', pattern))
-  if (mode !== 'read' && !child)
-    list.push(rule('edit', 'ask'), rule('shell', 'ask'), rule('external_directory', 'ask'))
+  const secrets = ['*.env', '*.env.*', '*.pem', '*.key', '*/.ssh/*', '*/.aws/*']
+  for (const pattern of secrets) list.push(rule('read', 'deny', pattern))
+  if (mode === 'read') return list
+  // Unattended tasks get direct file edits only. Shell and outside folders stay denied.
+  if (child) {
+    list.push(rule('edit', 'ask'))
+    for (const pattern of [...secrets, '.git', '.git/*', '*/.git', '*/.git/*'])
+      list.push(rule('edit', 'deny', pattern))
+  } else list.push(rule('edit', 'ask'), rule('shell', 'ask'), rule('external_directory', 'ask'))
   return list
 }
 
@@ -235,7 +240,7 @@ class Engine {
             : [
                 ...(!noFolder ? ['read', 'glob', 'grep'] : []),
                 ...(!noFolder && mode !== 'read' ? ['edit', 'write', 'patch'] : []),
-                ...(!noFolder && mode !== 'read' && !options.cloudOnly ? ['shell'] : []),
+                ...(!noFolder && mode !== 'read' && !options.child && !options.cloudOnly ? ['shell'] : []),
                 ...available().map((t) => 'studio_' + t.name),
               ],
       }),
