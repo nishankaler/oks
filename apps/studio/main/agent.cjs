@@ -421,6 +421,10 @@ class Agent {
   ) {
     const { root, noFolder } = this.library.project(project)
     const bot = this.crew?.of(project)
+    if (bot && Array.isArray(tags) && !shell) {
+      const chosen = (bot.tags || []).filter((t) => !tags.some((x) => x.kind === t.kind && x.id === t.id))
+      tags = [...tags, ...chosen]
+    }
     if (
       noFolder &&
       (shell ||

@@ -426,6 +426,7 @@ export function Chat({
   greetingKey,
   composerChoices,
   project,
+  bot,
   projects,
   chats,
   switchTo,
@@ -834,7 +835,7 @@ export function Chat({
   }, [])
   const duplicate = selected?.keyLabel && options.filter((m) => m.label === selected.label).length > 1
   const grant = session.grant
-  const fullAccess =
+  const fullAccess = bot ? bot.full && !currentAgent?.readOnly :
     !!grant && grant.model === selected?.id && grant.profile === agent && !currentAgent?.readOnly
   const accessMode = fullAccess ? 'full' : currentAgent?.readOnly ? 'read' : mode
   const accessUnavailable = !selected
@@ -854,7 +855,7 @@ export function Chat({
   }, [grant, fullAccess, threadId])
   // Full Access stays on for the next chat, model or launch once it is chosen.
   useEffect(() => {
-    if (grant || !project || accessUnavailable || mode === 'read') return
+    if (bot || grant || !project || accessUnavailable || mode === 'read') return
     call('restoreFullAccess', {
       project: project.id,
       id: active?.id,
@@ -864,6 +865,19 @@ export function Chat({
   }, [grant, threadId, selected?.id, agent, accessUnavailable, mode])
   async function choosePermission(nextMode) {
     if (changing || !project || nextMode === accessMode) return
+    if (bot) {
+      change(true)
+      try {
+        await call('crewUpdate', bot.id, { full: nextMode === 'full' })
+        permission(nextMode === 'full' ? 'edit' : nextMode)
+        if (nextMode === 'full') showWarning(true)
+      } catch (e) {
+        notice(e.message)
+      } finally {
+        change(false)
+      }
+      return
+    }
     if (nextMode !== 'full' && !grant) {
       if (nextMode === 'read') allow(false)
       call('leaveFullAccess', threadId).catch((e) => notice(e.message))
@@ -976,7 +990,7 @@ export function Chat({
         effort,
         fast,
         progressUpdates: updates,
-        accessToken: fullAccess ? grant.token : undefined,
+        accessToken: fullAccess && !bot ? grant.token : undefined,
         autoEdit: !fullAccess && autoEdit && !shell && mode === 'edit' && !currentAgent?.readOnly,
         shell,
         mode,

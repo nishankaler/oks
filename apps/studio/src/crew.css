@@ -1,0 +1,16 @@
+.crewList {
+  flex: none;
+  max-height: 34vh;
+  overflow-y: auto;
+}
+.crewEditor {
+  display: grid;
+  gap: 14px;
+}
+.crewEditor label {
+  display: grid;
+  gap: 6px;
+}
+.crewEditor textarea {
+  resize: vertical;
+}
