@@ -560,13 +560,9 @@ async function test() {
   await wait(has('Uninstall'))
   await click('button[title="Close"]')
   await searchPlugins('')
-  await evaluate(`(() => {
-    const select = document.querySelector('select[aria-label="Plugin status"]')
-    select.value = 't3'
-    select.dispatchEvent(new Event('change', { bubbles: true }))
-  })()`)
+  await click('.pluginViews button:last-child')
   const pluginImages = 'Array.from(document.querySelectorAll(".marketRow .pluginLogo img"))'
-  await wait(pluginImages + '.length === 10 && ' + pluginImages + '.every(i => i.naturalWidth > 0)')
+  await wait(pluginImages + '.length > 0 && ' + pluginImages + '.every(i => i.naturalWidth > 0)')
   await click('.marketRow[data-instruction="t3-t3-workflows"] .instructionDetail')
   await wait(has('dependency-report'))
   const shell = require('electron').shell

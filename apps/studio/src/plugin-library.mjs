@@ -114,8 +114,7 @@ export function filterLibrary(cards, { query, status, source, choices }) {
     if (status === 'apps' && !card.provider && !card.account && !card.connection) continue
     if (status === 'installed' && !card.installed) continue
     if (status === 'available' && card.installed) continue
-    if (status === 't3' && card.plugin?.source !== 'T3 Code') continue
-    if (status === 'opencode' && !card.plugin?.source?.startsWith('OpenCode')) continue
+    if (status === 'guides' && !/^(T3 Code|OpenCode)/.test(card.plugin?.source || '')) continue
     const changed = (v) => {
       const saved = card.saved?.get(v.id)
       return !!(v.revision && saved?.catalog?.revision && saved.catalog.revision !== v.revision)
