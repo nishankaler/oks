@@ -1,5 +1,5 @@
 // Exercise a clean app profile and the real renderer with a simulated gateway.
-const { app, dialog } = require('./fixtures/electron.cjs')
+const { app, dialog, nativeTheme } = require('./fixtures/electron.cjs')
 const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
@@ -108,6 +108,15 @@ async function screenshot(name) {
     shot.resize({ width: 1120 }).toPNG()
   )
 }
+async function mouse(type, point) {
+  if (!win.webContents.debugger.isAttached()) win.webContents.debugger.attach('1.3')
+  await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+    type,
+    ...point,
+    button: 'left',
+    clickCount: 1,
+  })
+}
 const has = (s) => 'document.body.innerText.includes(' + JSON.stringify(s) + ')'
 async function command(name, prefix = '') {
   await set(prefix + '/' + name)
@@ -118,11 +127,17 @@ async function command(name, prefix = '') {
 const studio = (name, ...args) => run('window.studio.call(...' + JSON.stringify([name, ...args]) + ')')
 async function test() {
   await ready.promise
+  nativeTheme.themeSource = 'dark'
   await run('window.addEventListener("error", e => console.error(e.error?.stack || e.message))')
   await wait(has('Studio Test'))
   await wait(el('textarea[aria-label=Message]'))
-  await wait(has('No folder'))
-  await click('.pluginButton')
+  await wait(has('No folder · Open folder'))
+  await wait(el('.modelControl'))
+  await screenshot('composer-dark')
+  await click('[title="Add context"]')
+  await run(
+    '[...document.querySelectorAll(".menu button")].find(b => b.textContent.trim() === "Plugins").click()'
+  )
   await wait(el('.pluginMenu input'))
   await set('zzzunknownplugin', '.pluginMenu input')
   await wait(has('No matching plugins'))
@@ -142,25 +157,31 @@ async function test() {
     { accessToken: 'test' },
   ])
     await assert.rejects(studio('send', { ...input, ...bad }), /Open a project folder/)
-  const picker = el('select[data-permissions]')
-  assert.equal(await run(el('.fullToggle')), null)
-  // A short press cancels. The full hold now confirms access without another dialog.
-  const holdKey = (type) => win.webContents.sendInputEvent({ type, keyCode: 'Enter' })
-  const holding = picker + '.options[2].hasAttribute("data-holding")'
-  await win.webContents.executeJavaScript(picker + '.showPicker()', true)
-  await wait(picker + '.matches(":open")')
-  await run(picker + '.options[2].focus()')
-  holdKey('keyDown')
+  const panel = el('.modelPanel')
+  await run(el('.modelControl') + '.click()')
+  await wait(panel + '.matches(":popover-open")')
+  await screenshot('model-panel-dark')
+  const holding = el('.modelPanel input[data-full-hold]') + '.hasAttribute("data-holding")'
+  const position = await run(`(() => {
+    const rect = document.querySelector('.effortKnob').getBoundingClientRect()
+    return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) }
+  })()`)
+  await mouse('mouseMoved', position)
+  await mouse('mousePressed', position)
   await wait(holding)
-  holdKey('keyUp')
+  await delay(200)
+  await screenshot('full-hold-ring-dark')
+  await mouse('mouseReleased', position)
   await wait('!' + holding)
-  assert.equal(await run(picker + '.value'), 'edit')
-  holdKey('keyDown')
+  assert.equal(await run(el('.fullPermission') + '.getAttribute("aria-pressed")'), 'false')
+  await mouse('mouseMoved', position)
+  await mouse('mousePressed', position)
   await wait(holding)
-  await wait(picker + '.value === "full" && !' + picker + '.disabled')
-  holdKey('keyUp')
-  await run(picker + '.value="edit";' + picker + '.dispatchEvent(new Event("change",{bubbles:true}))')
-  await wait(picker + '.value === "edit" && !' + picker + '.disabled')
+  await wait(el('.fullPermission') + '.getAttribute("aria-pressed") === "true"')
+  await mouse('mouseReleased', position)
+  await screenshot('full-access-dark')
+  await click('.permissionSegments button:nth-child(2)')
+  await wait(el('.fullPermission') + '.getAttribute("aria-pressed") === "false"')
   for (const op of ['branch', 'repoGroup', 'launchers', 'previewOptions', 'projectTools', 'projectDebug'])
     await assert.rejects(studio(op, group.id, 'list'), /Open a project folder/)
   await assert.rejects(studio('codeContext', group.id, 'main.js'), /Open a project folder/)
@@ -249,17 +270,23 @@ async function test() {
   await wait(el('[title="Fork after this turn"]'))
   assert.equal(await run(el('[title="Undo from this prompt"]') + ' != null'), false)
   assert.ok((await studio('plugins')).some((p) => p.id === 'review' && p.installed))
+  if (!(await run('!!document.querySelector(".modelPanel:popover-open")'))) await click('.modelControl')
+  if (!(await run('document.querySelector(".currentModel").getAttribute("aria-expanded") === "true"')))
+    await click('.currentModel')
   await click('.modelRow[data-model="alternate"]')
-  await set('read', 'select[aria-label="File permissions"]')
+  await click('.permissionSegments button:first-child')
   await command('plan')
   await command('plugins', 'Tell me more ')
   await click('.marketRow[data-instruction="review"] .instructionDetail')
   await click('.modal .footer .button.primary')
-  await wait(el('.chips') + '?.textContent.includes("Code review")')
+  await wait(el('.selectedTags') + '?.textContent.includes("Code review")')
   await wait(has('Plan only'))
   assert.equal(await run(message + '.value'), 'Tell me more ')
   assert.equal(await run(el('.modelControl') + '.dataset.value'), 'alternate')
-  assert.equal(await run(el('select[aria-label="File permissions"]') + '.value'), 'read')
+  assert.equal(
+    await run(el('.permissionSegments button:first-child') + '.getAttribute("aria-pressed")'),
+    'true'
+  )
   await click('[aria-label="Send message"]')
   await wait(el('button[title="Stop"]'))
   await set('Keep this queued text')

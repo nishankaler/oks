@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { forwardRef, useId, useImperativeHandle, useRef, useState } from 'react'
 import { Check, ChevronDown, Plug, Plus } from 'lucide-react'
 import { call, useLoad } from './ui'
 import { useConnections } from './services'
@@ -81,31 +81,42 @@ function Rows({ tags, setTags, browse }) {
 }
 
 // Adding a plugin applies to the next message straight away.
-export function PluginMenu({ tags, setTags, manage }) {
+export const PluginMenu = forwardRef(function PluginMenu(
+  { tags, setTags, manage, showButton = true },
+  ref
+) {
   const id = useId()
+  const panel = useRef(null)
   const [open, show] = useState(false)
   const chosen = tags.filter(added)
+  useImperativeHandle(ref, () => ({
+    open: () => panel.current?.showPopover(),
+    close: () => panel.current?.hidePopover(),
+  }))
   return (
     <>
-      <button
-        type="button"
-        className="pluginButton"
-        popoverTarget={id}
-        aria-label={chosen.length ? 'Plugins · ' + chosen.length : 'Plugins'}
-      >
-        {chosen.length ? (
-          chosen.slice(0, 4).map((tag) => <ConnectorIcon key={tag.kind + tag.id} item={tag} small />)
-        ) : (
-          <Plug />
-        )}
-        <span className="controlLabel">
-          {chosen.length === 1
-            ? connectorName(chosen[0])
-            : 'Plugins' + (chosen.length ? ' · ' + chosen.length : '')}
-        </span>
-        <ChevronDown />
-      </button>
+      {showButton && (
+        <button
+          type="button"
+          className="pluginButton"
+          popoverTarget={id}
+          aria-label={chosen.length ? 'Plugins · ' + chosen.length : 'Plugins'}
+        >
+          {chosen.length ? (
+            chosen.slice(0, 4).map((tag) => <ConnectorIcon key={tag.kind + tag.id} item={tag} small />)
+          ) : (
+            <Plug />
+          )}
+          <span className="controlLabel">
+            {chosen.length === 1
+              ? connectorName(chosen[0])
+              : 'Plugins' + (chosen.length ? ' · ' + chosen.length : '')}
+          </span>
+          <ChevronDown />
+        </button>
+      )}
       <div
+        ref={panel}
         id={id}
         popover="auto"
         className="pluginMenu"
@@ -117,4 +128,4 @@ export function PluginMenu({ tags, setTags, manage }) {
       </div>
     </>
   )
-}
+})

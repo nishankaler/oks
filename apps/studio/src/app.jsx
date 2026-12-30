@@ -69,7 +69,6 @@ import {
   Search,
   Settings as Gear,
   SquarePen,
-  MessageSquare,
   TriangleAlert,
   SquareTerminal,
   Command,
@@ -959,7 +958,7 @@ function App() {
       }
       switch (e.key) {
         case 'n':
-          fresh()
+          runCommand('chat')
           break
         case 'k':
           modal('search')
@@ -1216,7 +1215,7 @@ function App() {
       if (name === 'beside') return alongside(!target || target.id === id ? besideChoices[0] : target)
       if (name === 'pop-out' && target) return await call('popChat', target.id)
       if (name === 'git') return project ? modal('git') : notice('Open a project first.')
-      if (name === 'new') return fresh()
+      if (name === 'new') return runCommand('chat')
       if (name === 'search') return modal('search')
       if (name === 'rename') return modal(active)
       if (name === 'theme') return modal('theme')
@@ -1440,16 +1439,10 @@ function App() {
             )}
           </div>
           <nav>
-            <button onClick={fresh}>
+            <button onClick={() => runCommand('chat')}>
               <SquarePen />
               New chat<kbd>⌘N</kbd>
             </button>
-            {folder && (
-              <button onClick={() => runCommand('chat')}>
-                <MessageSquare />
-                Chat without folder
-              </button>
-            )}
             <button onClick={() => modal('inbox')}>
               <Inbox />
               Inbox{inbox.length ? <kbd>{inbox.length}</kbd> : null}
@@ -1753,7 +1746,7 @@ function App() {
                 </Icon>
               </div>
             ))}
-            <Icon title="New chat" onClick={fresh}>
+            <Icon title="New chat" onClick={() => runCommand('chat')}>
               <Plus />
             </Icon>
           </div>

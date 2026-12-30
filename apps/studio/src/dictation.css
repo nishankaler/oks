@@ -50,11 +50,6 @@
 .toolbar:has(.voiceDraft) [title='Queue message'] {
   display: none;
 }
-@container chat (max-width: 730px) {
-  .toolbar:has(.voiceDraft) .permissionName {
-    display: none;
-  }
-}
 @container chat (max-width: 510px) {
   .voiceDraft canvas {
     display: none;

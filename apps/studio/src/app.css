@@ -612,6 +612,38 @@ input::placeholder {
   width: 14px;
   height: 14px;
 }
+.selectedTags {
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 0 3px 9px;
+}
+.selectedTags button {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  gap: 5px;
+  padding: 4px 7px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--soft);
+  font-size: 12px;
+}
+.selectedTags button > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.selectedTags button > svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.selectedTags .pluginIcon,
+.selectedTags .appIcon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
 .dismiss,
 .veil {
   position: fixed;
@@ -1197,11 +1229,6 @@ form select:focus {
   .spin {
     animation: none;
   }
-}
-.modelName {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 260px;
 }
 .toolbar .picker:first-of-type {
   flex-shrink: 0;

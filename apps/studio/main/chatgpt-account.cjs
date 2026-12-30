@@ -110,7 +110,7 @@ async function modelsFor(server, account, signal) {
         images: item.inputModalities?.includes('image') === true,
         efforts: (Array.isArray(item.supportedReasoningEfforts) ? item.supportedReasoningEfforts : [])
           .map((e) => e.reasoningEffort)
-          .filter((s) => ['low', 'medium', 'high', 'xhigh'].includes(s)),
+          .filter((s) => ['low', 'medium', 'high', 'xhigh', 'minimal', 'none'].includes(s)),
       })
     }
     cursor = page.nextCursor

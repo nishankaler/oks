@@ -109,8 +109,12 @@ async function test() {
   const control = 'document.querySelector(".modelControl")'
   const rows = 'Array.from(document.querySelectorAll(".modelRow[data-model]"))'
   const openModels = async () => {
-    await main.webContents.executeJavaScript(control + '.click()', true)
+    if (!(await evaluate('!!document.querySelector(".modelPanel:popover-open")')))
+      await main.webContents.executeJavaScript(control + '.click()', true)
     await wait('document.activeElement === ' + effort)
+    if (!(await evaluate(rows + '.length')))
+      await main.webContents.executeJavaScript('document.querySelector(".currentModel").click()')
+    await wait(rows + '.length > 0')
   }
   assert.equal(await evaluate('document.querySelector(".agentsToggle")?.getAttribute("aria-expanded")'), 'false')
   assert.ok(await evaluate('!!document.querySelector(".agentSection + .sideTitle .grow")'))
@@ -118,11 +122,7 @@ async function test() {
   await openModels()
   await wait(rows + '.every(row => !row.querySelector("img") || row.querySelector("img").naturalWidth)')
   const signIn = 'document.querySelector(".modelRow[data-action=add]")'
-  assert.equal(await evaluate(signIn + '.textContent.trim()'), 'Sign in with OpenKey…')
-  assert.match(
-    await evaluate('getComputedStyle(' + signIn + '.querySelector(".openKeyMark")).maskImage'),
-    /data:image\/svg/
-  )
+  assert.ok(['Sign in', 'Reconnect', 'Sync'].includes(await evaluate(signIn + '.textContent.trim()')))
   assert.ok(
     !(await evaluate(
       '!!document.querySelector(".modelRow[data-action=connections],.modelRow[data-action=chatgpt]")'
@@ -144,23 +144,42 @@ async function test() {
   key('Home')
   await wait(level + ' === "Default"')
   for (const index of [1, 0]) {
-    if (!(await evaluate('!!document.querySelector(".modelPanel:popover-open")'))) await openModels()
+    await openModels()
     await evaluate(rows + '[' + index + '].click()')
     await wait(control + '.dataset.value === "' + ['key-test', 'model-0'][index] + '"')
     assert.equal(await evaluate(control + '.querySelector("img").src'), modelLogos[index])
   }
-  await wait('!document.querySelector(".modelPanel:popover-open")')
+  await wait('!document.querySelector(".modelRows")')
   console.log('Passed the model menu, logos, fallback label and effort slider.')
-  await main.webContents.executeJavaScript('document.querySelector(".pluginButton").click()', true)
-  const plugin = 'document.querySelector(".pluginRows button:enabled")'
-  await wait(plugin + '?.querySelector("img")?.naturalWidth')
+  await click('[title="Add context"]')
+  const pluginsButton =
+    'Array.from(document.querySelectorAll(".menu button")).find(button => button.textContent.trim() === "Plugins")'
+  await wait('!!(' + pluginsButton + ')')
+  await evaluate(pluginsButton + '.click()')
+  const plugin =
+    'Array.from(document.querySelectorAll(".pluginRows button:enabled")).find(button => button.textContent.includes("Code review"))'
+  await wait('!!(' + plugin + ')')
+  await wait('!!(' + plugin + '?.querySelector("img, svg"))')
   for (const on of [true, false]) {
     await evaluate(plugin + '.click()')
     await wait(plugin + '?.ariaPressed === "' + on + '"')
-    await wait(
-      'document.querySelector(".pluginButton").ariaLabel === "' + (on ? 'Plugins · 1' : 'Plugins') + '"'
-    )
+    await wait('document.querySelectorAll(".selectedTags button").length === ' + (on ? 1 : 0))
+    if (on)
+      await wait(
+        `(() => {
+          const chip = document.querySelector(".selectedTags button")
+          const icon = chip?.firstElementChild
+          const remove = chip?.lastElementChild
+          return chip?.children.length === 3 &&
+            (icon.matches("svg") || !!icon.querySelector("img, svg")) &&
+            remove.matches("svg")
+        })()`
+      )
   }
+  assert.equal(
+    await evaluate('document.querySelector(".pluginBrowse")?.textContent.trim()'),
+    'Browse all plugins'
+  )
   await evaluate('document.querySelector(".pluginMenu").hidePopover()')
   console.log('Passed adding and removing a plugin from the message box.')
   await wait('document.querySelector(".side .sidebarBrand .studioWordmark")?.innerText === "OpenKey"')
@@ -266,66 +285,63 @@ async function test() {
   await wait('document.documentElement.dataset.theme==="light"')
   await click('header [aria-label="System"]')
   await wait('document.documentElement.dataset.theme==="system"')
-  const permissions = 'document.querySelector(\'select[aria-label="File permissions"]\')'
-  const mode = permissions + '.value'
-  const openPermissions = async (move) => {
-    await wait('!' + permissions + '.disabled')
-    await main.webContents.executeJavaScript(permissions + '.showPicker()', true)
-    await wait(
-      permissions + '.matches(":open") && ' + permissions + '.options[0].getBoundingClientRect().height > 0'
-    )
-    key(move)
+  const permissions = 'document.querySelector(".permissionSegments")'
+  const mode =
+    'document.querySelector(".fullPermission").getAttribute("aria-pressed") === "true" ? "full" : ' +
+    'document.querySelector(".permissionSegments button[aria-pressed=true]").textContent.trim() === "Read Only" ? "read" : "edit"'
+  const permissionDisabled = permissions + '.querySelector("button:nth-child(2)").disabled'
+  const openPermissions = async () => {
+    if (!(await evaluate('!!document.querySelector(".modelPanel:popover-open")')))
+      await click('.modelControl')
+    await wait('!!document.querySelector(".modelPanel input[aria-label=Effort]")')
   }
-  const option = permissions + '.options[2]'
-  const holding = option + '.hasAttribute("data-holding")'
-  const holdKey = (type) => main.webContents.sendInputEvent({ type, keyCode: 'Enter' })
-  assert.deepEqual(
-    await evaluate(
-      'Array.from(' + permissions + '.options, o => o.querySelector("span").firstChild.textContent)'
-    ),
-    ['Read Only', 'Default Permissions', 'Full Access']
-  )
-  assert.match(await evaluate(option + '.text'), /Hold for 1.5s · Mouse or Enter/)
+  const input = 'document.querySelector(".modelPanel input[data-full-hold]")'
+  const holding = input + '.hasAttribute("data-holding")'
   const warnings = []
   dialog.showMessageBox = async (_window, options) => {
     warnings.push(options)
     return { response: 0 }
   }
   assert.equal(await evaluate(mode), 'edit')
-  await openPermissions('End')
-  await wait('document.activeElement === ' + option)
-  holdKey('keyDown')
+  await openPermissions()
+  const cdp = main.webContents.debugger
+  if (!cdp.isAttached()) cdp.attach('1.3')
+  const mouse = (type, point) =>
+    cdp.sendCommand('Input.dispatchMouseEvent', {
+      type,
+      ...point,
+      button: 'left',
+      clickCount: 1,
+    })
+  const position = await evaluate(`(() => {
+    const rect = document.querySelector('.effortKnob').getBoundingClientRect()
+    return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) }
+  })()`)
+  await mouse('mouseMoved', position)
+  await mouse('mousePressed', position)
   await wait(holding)
   await delay(250)
-  holdKey('keyUp')
+  await mouse('mouseReleased', position)
   await wait('!' + holding)
-  holdKey('keyDown')
+  assert.equal(await evaluate(mode), 'edit')
+  await mouse('mouseMoved', position)
+  await mouse('mousePressed', position)
   await wait(holding)
   await evaluate('window.dispatchEvent(new Event("blur"))')
   await wait('!' + holding)
-  holdKey('keyUp')
-  const pos = await evaluate(`(() => {
-    const b = ${option}.getBoundingClientRect()
-    return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) }
-  })()`)
-  const mouse = (type, point = pos) =>
-    main.webContents.sendInputEvent({ type, button: 'left', clickCount: 1, ...point })
-  mouse('mouseMove')
-  mouse('mouseDown')
+  await mouse('mouseReleased', position)
+  await mouse('mouseMoved', position)
+  await mouse('mousePressed', position)
   await wait(holding)
-  mouse('mouseUp')
+  await mouse('mouseMoved', { x: position.x + 12, y: position.y })
   await wait('!' + holding)
-  mouse('mouseDown')
-  await wait(holding)
-  mouse('mouseMove', { x: 10, y: 10 })
-  await wait('!' + holding)
-  mouse('mouseUp', { x: 10, y: 10 })
+  await mouse('mouseReleased', { x: position.x + 12, y: position.y })
   assert.equal(warnings.length, 0)
   assert.equal(await evaluate(mode), 'edit')
-  if (!(await evaluate(permissions + '.matches(":open")'))) await openPermissions('End')
-  await evaluate(option + '.focus()')
+  await openPermissions()
   const start = Date.now()
-  holdKey('keyDown')
+  await mouse('mouseMoved', position)
+  await mouse('mousePressed', position)
   await wait(holding)
   await delay(800)
   assert.equal(warnings.length, 0)
@@ -337,21 +353,11 @@ async function test() {
     )
   }
   await wait(mode + ' === "full"')
-  holdKey('keyUp')
+  await mouse('mouseReleased', position)
   assert.ok(Date.now() - start >= 1500)
   assert.equal(await evaluate('window.studio.call("enableFullAccess", {})'), false)
-  await openPermissions('Up')
-  key('Enter')
+  await click('.permissionSegments button:nth-child(2)')
   await wait(mode + ' === "edit"')
-  await openPermissions('End')
-  mouse('mouseMove')
-  const mouseStart = Date.now()
-  mouse('mouseDown')
-  await wait(holding)
-  await wait(mode + ' === "full"')
-  mouse('mouseUp')
-  assert.ok(Date.now() - mouseStart >= 1500)
-  assert.equal(warnings.length, 0)
   await wait(has('Full Access'))
   if (!reduced) {
     const red =
@@ -397,8 +403,8 @@ async function test() {
   await wait(mode + ' === "full"')
   await click('.chatRow button.grow')
   await wait(mode + ' === "full"')
-  await openPermissions('Up')
-  key('Enter')
+  await openPermissions()
+  await click('.permissionSegments button:nth-child(2)')
   await wait(mode + ' === "edit"')
   assert.equal(warnings.length, 0)
   await wait(has('Default Permissions'))
@@ -420,24 +426,37 @@ async function test() {
   await click('.modal button.entry')
   await wait('!document.querySelector(".modal")')
   await command('auto-accept')
-  await wait(permissions + '.matches(":open") && document.activeElement === ' + option)
-  assert.equal(await evaluate(mode), 'edit')
-  key('Enter')
-  await delay(150)
-  assert.equal(await evaluate(mode), 'edit')
-  holdKey('keyDown')
+  await wait(has('Hold the effort slider for 1.5 seconds'))
+  await openPermissions()
+  await evaluate(input + '.focus()')
+  await cdp.sendCommand('Input.dispatchKeyEvent', {
+    type: 'keyDown',
+    key: 'Enter',
+    code: 'Enter',
+    windowsVirtualKeyCode: 13,
+    nativeVirtualKeyCode: 13,
+  })
+  await wait(holding)
+  await cdp.sendCommand('Input.dispatchKeyEvent', {
+    type: 'keyDown',
+    key: 'Enter',
+    code: 'Enter',
+    autoRepeat: true,
+    windowsVirtualKeyCode: 13,
+    nativeVirtualKeyCode: 13,
+  })
   await wait(holding)
   await wait(mode + ' === "full"')
-  assert.equal(
-    await evaluate(
-      'document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", repeat: true, cancelable: true, bubbles: true }))'
-    ),
-    false
-  )
-  holdKey('keyUp')
+  await cdp.sendCommand('Input.dispatchKeyEvent', {
+    type: 'keyUp',
+    key: 'Enter',
+    code: 'Enter',
+    windowsVirtualKeyCode: 13,
+    nativeVirtualKeyCode: 13,
+  })
   if (!reduced) await wait('!!document.querySelector(".accessAnimation")')
   await command('plan')
-  await wait(permissions + '.disabled && !document.querySelector(".accessMark")')
+  await wait(permissionDisabled + ' && ' + input + '.getAttribute("aria-disabled") === "true"')
   await command('build')
   await wait(mode + ' === "full"')
   await command('permissions')

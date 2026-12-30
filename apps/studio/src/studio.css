@@ -181,10 +181,6 @@ button.icon:disabled {
   height: 15px;
   color: var(--red);
 }
-.controlStrip .picker:has(option[value='full']:checked) > button,
-.toolbar .picker option[value='full'] svg {
-  color: var(--red);
-}
 .brandMark {
   --warning-red: light-dark(#dc2c37, #ff5058);
 }

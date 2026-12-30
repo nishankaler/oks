@@ -162,33 +162,6 @@ select:not([multiple]) option::checkmark {
   display: inline;
   font-weight: 400;
 }
-.picker[data-permissions] option[value='full'] {
-  position: relative;
-  overflow: hidden;
-  user-select: none;
-}
-.picker[data-permissions] .accessHint {
-  display: block;
-  color: var(--secondary);
-  font-size: 12px;
-}
-.picker[data-permissions] option[data-holding]::after {
-  content: '';
-  position: absolute;
-  inset: auto 0 0;
-  height: 3px;
-  background: var(--red);
-  transform-origin: left;
-  animation: accessHold 1.5s linear forwards;
-}
-@keyframes accessHold {
-  from {
-    transform: scaleX(0);
-  }
-  to {
-    transform: scaleX(1);
-  }
-}
 .picker option[value='add'] {
   margin-top: 11px;
   position: relative;

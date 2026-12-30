@@ -3,6 +3,11 @@
   inherits: true;
   initial-value: 0;
 }
+@property --hold-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
 .modelControl {
   anchor-name: --model-control;
   display: inline-flex;
@@ -26,6 +31,18 @@
   width: 12px;
   height: 12px;
   flex: none;
+}
+.modelControl > .fullAccessIcon {
+  width: 15px;
+  height: 15px;
+  color: var(--red);
+}
+.modelControl .modelName {
+  flex: 0 1 160px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .effortName {
   color: var(--secondary);
@@ -92,6 +109,31 @@
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 1px 4px #0005;
+  display: grid;
+  place-items: center;
+}
+.effortKnob[data-full] {
+  color: white;
+  background: var(--red);
+}
+.effortKnob > svg {
+  width: 16px;
+  height: 16px;
+}
+.effortTrack:has(input[data-holding]) .effortKnob::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: conic-gradient(var(--red) var(--hold-angle), transparent var(--hold-angle));
+  animation: fullHold 1.5s linear forwards;
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+  pointer-events: none;
+}
+@keyframes fullHold {
+  to {
+    --hold-angle: 360deg;
+  }
 }
 .effortTrack input[type='range'] {
   inset: 0;
@@ -112,20 +154,108 @@
 .effortTrack:has(input:disabled) {
   opacity: 0.5;
 }
+.effortTrack:has(input[aria-disabled='true']) .effortKnob {
+  opacity: 0.65;
+}
 .effortEnds small {
   color: var(--secondary);
 }
+.permissionControl {
+  display: grid;
+  gap: 7px;
+  padding: 4px 8px 10px;
+}
+.permissionControl > strong {
+  font-size: 13px;
+}
+.permissionSegments {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.15fr;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--soft);
+}
+.permissionSegments button {
+  min-width: 0;
+  padding: 6px 5px;
+  border-radius: 8px;
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+.permissionSegments button[aria-pressed='true'] {
+  color: var(--fg);
+  background: var(--surface);
+  box-shadow: 0 1px 4px #0002;
+}
+.permissionSegments .fullPermission {
+  gap: 4px;
+  color: var(--red);
+}
+.permissionSegments .fullPermission[aria-pressed='true'] {
+  color: white;
+  background: var(--red);
+}
+.permissionSegments .fullPermission svg {
+  width: 13px;
+  height: 13px;
+}
+.permissionHint {
+  min-height: 17px;
+  color: var(--secondary);
+  font-size: 11px;
+}
+.currentModel {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 12px;
+  text-align: left;
+}
+.currentModel:is(:hover, :focus-visible),
+.currentModel[aria-expanded='true'] {
+  background: var(--selected);
+}
+.currentModel > .appIcon {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+.currentModel > svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.currentModelText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.currentModelText small {
+  margin-left: 7px;
+  color: var(--secondary);
+  font-size: 11px;
+  font-weight: 400;
+}
 .modelRows {
-  max-height: min(260px, 30vh);
+  max-height: min(280px, 34vh);
   overflow: hidden auto;
   scrollbar-width: thin;
 }
-.effort + .modelRows,
+.modelRows,
 .modelActions {
   padding-top: 6px;
   border-top: 1px solid var(--border);
 }
 .modelActions {
+  display: flex;
+  justify-content: space-between;
+  gap: 2px;
   margin-top: 6px;
 }
 .modelRow {
@@ -161,7 +291,12 @@
   display: inline;
 }
 .modelActions .modelRow {
-  padding-block: 5px;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 6px;
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 400;
 }
 .modelRow .appIcon {
   width: 22px;
@@ -174,8 +309,17 @@
   margin-inline: 3px;
   flex: none;
 }
+.modelActions .modelRow > svg {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+}
 @media (prefers-reduced-motion: reduce) {
   .effortTrack {
     transition: none;
+  }
+  .effortTrack:has(input[data-holding]) .effortKnob::before {
+    background: conic-gradient(var(--red) 1turn, transparent 1turn);
+    animation: none;
   }
 }

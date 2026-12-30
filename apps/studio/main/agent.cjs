@@ -47,6 +47,10 @@ const planMode = {
 const limit = 16000
 const { redact: redacted } = require('./stream.cjs')
 const { hasStudioAction, messagePosition } = require('./shared/studio-reply.mjs')
+function validEffort(effort, protocol) {
+  if (['default', 'low', 'medium', 'high'].includes(effort)) return true
+  return protocol === 'chatgpt' && ['xhigh', 'minimal', 'none'].includes(effort)
+}
 function skillName(id) {
   if (typeof id !== 'string' || !id) return ''
   return redacted(path.basename(id.replace(/\/SKILL\.md$/, ''), '.md')).slice(0, 120)
@@ -445,7 +449,8 @@ class Agent {
       ? this.library.chat(id)
       : { id: randomUUID(), project, memoryOff: !!this.defaultMemoryOff }
     if (current.project !== project || current.archived || this.active.has(id) || this.consults.has(id)) return
-    if (!['read', 'edit'].includes(mode) || !['default', 'low', 'medium', 'high', 'xhigh'].includes(effort)) return
+    const access = this.vault.read(model)
+    if (!['read', 'edit'].includes(mode) || !validEffort(effort, access?.protocol)) return
     const folder = current.cwd ? await cwd(root, current.cwd) : root
     const turns = id ? this.history(id) : []
     if (shouldCompact(this, options, current, turns)) return
@@ -453,7 +458,7 @@ class Agent {
       speculation,
       chat: { ...current, model, mode, plan, effort, fast },
       root: folder,
-      access: this.vault.read(model),
+      access,
       profile: plan ? planMode : chatMode,
       turns,
       text,
@@ -514,8 +519,8 @@ class Agent {
       text.length > 100000
     )
       throw Error('Check the message and permissions.')
-    if (!['default', 'low', 'medium', 'high', 'xhigh'].includes(effort))
-      throw Error('Choose a supported effort.')
+    const access = shell ? undefined : this.vault.read(model)
+    if (!validEffort(effort, access?.protocol)) throw Error('Choose a supported effort.')
     const profile =
       profileId === undefined
         ? plan
@@ -543,7 +548,6 @@ class Agent {
     )
       throw Error('Check attached files.')
     const images = validateImages(options.images)
-    const access = shell ? undefined : this.vault.read(model)
     if (shell) {
       if (
         profile.readOnly ||
@@ -557,7 +561,6 @@ class Agent {
         throw Error('Use default permissions outside plan mode for local commands.')
       if (redacted(text) !== text) throw Error('Keep credentials out of shell commands.')
     } else {
-      if (effort === 'xhigh' && access?.protocol !== 'chatgpt') throw Error('Choose a supported effort.')
       if (fast && access?.base && !['chat', 'responses'].includes(access.protocol || 'chat'))
         throw Error('Priority speed requires a compatible direct model.')
     }

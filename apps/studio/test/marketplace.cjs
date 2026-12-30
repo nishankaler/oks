@@ -331,7 +331,7 @@ async function run() {
   await evaluate("window.studio.call('refreshAccount')")
   await wait('!!document.querySelector(".mk-locked-models")')
   await click('[title="Back"]')
-  await wait('!!document.querySelector("select[aria-label=Model]")')
+  await wait('!!document.querySelector(".modelControl")')
   await click('.bottomnav button')
   await wait('document.body.innerText.includes("$34.25")')
   assert.match(await evaluate('document.querySelector(".accountProfile").innerText'), /Lite membership/)
@@ -472,10 +472,9 @@ async function run() {
   assert.equal(prompts, 2)
   await shot('Purchased')
   await click('.walletPurchase .primary')
-  await wait('document.querySelector("select[aria-label=Model]")?.value==="key-new"')
-  await evaluate(
-    '(()=>{const el=document.querySelector("select[aria-label=Model]");el.value="market";el.dispatchEvent(new Event("change",{bubbles:true}))})()'
-  )
+  await wait('document.querySelector(".modelControl")?.dataset.value==="key-new"')
+  await click('.modelControl')
+  await click('.modelRow[data-action=market]')
   await wait('!!document.querySelector(\'[aria-label="Use Gemini 2.5 Pro in chat"]\')')
   await click('[aria-label="Grid view"]')
   await wait('!!document.querySelector(".mk-grid")')
@@ -509,13 +508,12 @@ async function run() {
     )
   )
   await click('[aria-label="Use Claude Sonnet 4 in chat"]')
-  await wait('document.querySelector("select[aria-label=Model]")?.value==="key-1"')
-  await evaluate(
-    '(()=>{const el=document.querySelector("select[aria-label=Model]");el.value="market";el.dispatchEvent(new Event("change",{bubbles:true}))})()'
-  )
+  await wait('document.querySelector(".modelControl")?.dataset.value==="key-1"')
+  await click('.modelControl')
+  await click('.modelRow[data-action=market]')
   await wait('document.querySelectorAll(".mk-market tbody tr").length===5')
   await click('[title="Back"]')
-  await wait('!!document.querySelector("select[aria-label=Model]")')
+  await wait('!!document.querySelector(".modelControl")')
   await click('.bottomnav button')
   await wait('document.body.innerText.includes("$44.25")')
   walletCents = 0

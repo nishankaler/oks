@@ -5,8 +5,8 @@ module.exports = function runFixture() {
     path = require('node:path'),
     assert = require('node:assert/strict')
   const home = process.env.CODEX_HOME
-  assert.equal(home, process.env.HOME)
   const temporary = path.basename(home) === 'chatgpt-session'
+  assert.equal(process.env.HOME, temporary ? home : path.dirname(home))
   assert.ok(temporary || path.basename(home) === 'chatgpt-profile')
   assert.equal(process.env.OPENKEY_API_KEY, undefined)
   assert.equal(process.env.OPENAI_API_KEY, undefined)
