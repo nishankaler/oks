@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Bot, Pencil, Plus } from 'lucide-react'
-import { call, Icon, Modal } from './ui'
+import { Activity, Bot, Pencil, Plus } from 'lucide-react'
+import { call, Icon, Modal, useLoad } from './ui'
 import { PluginMenu } from './plugin-menu'
 import './crew.css'
 
@@ -17,11 +17,91 @@ export function useCrew() {
   return agents
 }
 
-export function CrewList({ agents, chats, sessions, unread, active, open, edit }) {
+function agentState(chats, sessions) {
+  const waiting = chats.some((c) => sessions[c.id]?.requests?.length)
+  const live = chats.map((c) => sessions[c.id]).find((s) => s?.busy)
+  return { waiting, working: !!live, live, text: waiting ? 'Needs your answer' : live ? 'Working' : '' }
+}
+
+function CrewFiles({ agent, working }) {
+  const files = useLoad(() => call('crewFiles', agent.id), [agent.id, working])
+  if (!files.data?.length) return null
+  return (
+    <div className="crewFiles">
+      {files.data.map((file) => (
+        <button
+          type="button"
+          className="button"
+          key={file.name}
+          title={'Show ' + file.name + ' in its folder'}
+          onClick={() => call('reveal', agent.project, file.name).catch(() => {})}
+        >
+          {file.name}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+export function CrewActivity({ agents, chats, sessions, open, edit, close }) {
+  return (
+    <Modal title="Agent activity" close={close}>
+      <div className="crewActivity">
+        {agents.map((agent) => {
+          const own = chats.filter((c) => c.project === agent.project)
+          const { waiting, working, live, text } = agentState(own, sessions)
+          const today = (agent.starts || []).filter((t) => Date.now() - t < 86400000).length
+          return (
+            <section key={agent.id} aria-label={agent.name}>
+              <div className="row">
+                <Bot />
+                <b className="grow">{agent.name}</b>
+                {working && (
+                  <button type="button" className="button" onClick={() => call('crewStop', agent.id)}>
+                    Stop
+                  </button>
+                )}
+                <button type="button" className="button" onClick={() => edit(agent)}>
+                  Edit
+                </button>
+                <button type="button" className="button primary" onClick={() => open(agent, own[0])}>
+                  Open
+                </button>
+              </div>
+              <p aria-live="polite">
+                {waiting
+                  ? text
+                  : working
+                    ? live.progress || text
+                    : own[0]
+                      ? 'Idle · ' + own[0].title
+                      : 'Idle'}
+              </p>
+              <small>
+                {agent.daily
+                  ? 'Started on its own ' + today + ' of ' + agent.daily + ' times in the last 24 hours'
+                  : 'Only works when you or another agent messages it'}
+              </small>
+              {agent.error && <p role="alert">{agent.error}</p>}
+              <CrewFiles agent={agent} working={working} />
+            </section>
+          )
+        })}
+      </div>
+    </Modal>
+  )
+}
+
+export function CrewList({ agents, chats, sessions, unread, active, open, edit, watch }) {
   return (
     <section className="crewList" aria-label="Agents">
       <div className="row sideTitle">
         <span className="grow">Agents</span>
+        {!!agents.length && (
+          <Icon title="Agent activity" onClick={watch}>
+            <Activity />
+          </Icon>
+        )}
         <Icon title="New agent" onClick={() => edit({})}>
           <Plus />
         </Icon>
@@ -34,15 +114,8 @@ export function CrewList({ agents, chats, sessions, unread, active, open, edit }
       )}
       {agents.map((agent) => {
         const own = chats.filter((c) => c.project === agent.project)
-        const waiting = own.some((c) => sessions[c.id]?.requests?.length)
-        const working = own.some((c) => sessions[c.id]?.busy)
-        const status = waiting
-          ? 'Needs your answer'
-          : working
-            ? 'Working'
-            : own.some((c) => unread.includes(c.id))
-              ? 'New reply'
-              : ''
+        const { waiting, working, text } = agentState(own, sessions)
+        const status = text || (own.some((c) => unread.includes(c.id)) ? 'New reply' : '')
         return (
           <div className={'row folder' + (active === agent.project ? ' chosen' : '')} key={agent.id}>
             <button
@@ -72,7 +145,14 @@ export function CrewList({ agents, chats, sessions, unread, active, open, edit }
 }
 
 export function CrewEditor({ agent, models, close, created }) {
-  const [form, set] = useState({ name: '', instructions: '', tags: [], model: models[0]?.id, ...agent })
+  const [form, set] = useState({
+    name: '',
+    instructions: '',
+    tags: [],
+    daily: 0,
+    model: models[0]?.id,
+    ...agent,
+  })
   const [error, fail] = useState('')
   const [busy, wait] = useState(false)
   const change = (patch) => set((old) => ({ ...old, ...patch }))
@@ -89,8 +169,8 @@ export function CrewEditor({ agent, models, close, created }) {
   }
   function save(event) {
     event.preventDefault()
-    const { name, instructions, tags, model } = form
-    const input = { name, instructions, tags, model }
+    const { name, instructions, tags, model, daily } = form
+    const input = { name, instructions, tags, model, daily }
     run(async () => {
       if (agent.id) return call('crewUpdate', agent.id, input)
       await created(await call('crewCreate', input))
@@ -129,6 +209,18 @@ export function CrewEditor({ agent, models, close, created }) {
               </option>
             ))}
           </select>
+        </label>
+        <label>
+          Look for work on its own
+          <select value={form.daily} onChange={(e) => change({ daily: Number(e.target.value) })}>
+            <option value={0}>Off</option>
+            {[1, 2, 4, 8, 12, 24, 48].map((n) => (
+              <option key={n} value={n}>
+                {n === 1 ? 'Once a day' : 'Up to ' + n + ' times a day'}
+              </option>
+            ))}
+          </select>
+          <small>Each start uses your plan or credits. Studio must be running.</small>
         </label>
         <div className="row">
           <span className="grow">Plugins it can use</span>

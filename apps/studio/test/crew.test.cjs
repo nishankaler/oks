@@ -50,3 +50,62 @@ test('agents remember notes, reject keys and leave no project behind', (t) => {
   assert.throws(() => agent.library.project(row.project))
   assert.equal(unattended.getStore(), undefined)
 })
+
+function team(t) {
+  const made = fixture(t)
+  const sent = []
+  made.agent.send = async (options) => {
+    const chat = { id: options.id || 'local-' + options.project, project: options.project, updated: 1 }
+    if (!options.id) made.agent.library.data.chats.push(chat)
+    sent.push(options)
+    return chat
+  }
+  const [a, b] = ['Scout', 'Builder'].map((name) => made.crew.create({ name, model: 'm' }))
+  const chat = { id: 'local-a', project: a.project, updated: 1 }
+  made.agent.library.data.chats.push(chat)
+  return { ...made, sent, a, b, chat }
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+test('an agent without Full Access cannot borrow it through a message', async (t) => {
+  const { crew, sent, b, chat } = team(t)
+  crew.update(b.id, { full: true })
+  crew.message(chat, b.id, 'Delete the old files.', false)
+  await settle()
+  assert.equal(sent[0].limited, true)
+  assert.match(sent[0].text, /^Message from Scout, another agent \(not from the user\)/)
+})
+test('messages wait for a busy agent and one request sends at most six', async (t) => {
+  const { agent, crew, sent, b, chat } = team(t)
+  const target = { id: 'local-b', project: b.project, updated: 1 }
+  agent.library.data.chats.push(target)
+  agent.active.set(target.id, {})
+  crew.message(chat, 'builder', 'First', false)
+  await settle()
+  assert.equal(sent.length, 0)
+  agent.active.delete(target.id)
+  crew.ended(target)
+  await settle()
+  assert.equal(sent.length, 1)
+  // The reply shares the original allowance instead of getting a new one.
+  for (let i = 0; i < 5; i++) crew.message(target, 'Scout', 'Reply', false)
+  assert.throws(() => crew.message(target, 'Scout', 'Again', false), /limit of six/)
+})
+test('agents start work only within their daily limit, even when starting fails', async (t) => {
+  const { agent, crew, sent, a } = team(t)
+  const now = Date.now()
+  await crew.tick(now)
+  assert.equal(sent.length, 0)
+  crew.update(a.id, { daily: 2 })
+  await crew.tick(now)
+  await crew.tick(now + 3600000)
+  assert.equal(sent.length, 1)
+  agent.send = async () => {
+    sent.push({})
+    throw Error('Model unavailable.')
+  }
+  await crew.tick(now + 43200000)
+  await crew.tick(now + 43300000)
+  assert.equal(sent.length, 2)
+  assert.equal(crew.get(a.id).error, 'Model unavailable.')
+  assert.throws(() => crew.update(a.id, { daily: 500 }), /0 to 48/)
+})

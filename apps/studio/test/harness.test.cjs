@@ -1009,7 +1009,7 @@ test('an agent with Full Access never asks, and other agents and chats still do'
     { studio: 'connect', app: 'context7' },
     'Finished.',
   ]
-  const ctx = await harness(t, [...steps, steps[0], steps[0]], false)
+  const ctx = await harness(t, [...steps, steps[0], steps[0], { ...steps[0], path: 'other.txt' }], false)
   const confirmations = []
   ctx.agent.tools = {
     context: async () => '',
@@ -1031,9 +1031,9 @@ test('an agent with Full Access never asks, and other agents and chats still do'
   const { root } = ctx.agent.library.project(trusted.project)
   assert.equal(fs.readFileSync(path.join(root, 'note.txt'), 'utf8'), 'done')
   assert.deepEqual(confirmations, [true])
-  for (const project of [careful.project, undefined]) {
+  for (const options of [{ project: careful.project }, {}, { project: trusted.project, limited: true }]) {
     const before = ctx.events.filter((e) => e.method === 'approval').length
-    await ctx.send(project ? { project } : {})
+    await ctx.send(options)
     assert.equal(ctx.events.filter((e) => e.method === 'approval').length, before + 1)
   }
   assert.equal(fs.existsSync(path.join(ctx.root, 'note.txt')), false)

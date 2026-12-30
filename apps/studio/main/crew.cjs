@@ -3,7 +3,11 @@ const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { redact } = require('./stream.cjs')
 
-function clean({ name, instructions, model, tags, full }) {
+const day = 86400000
+const initiative =
+  'You are starting on your own, not replying to a message. Check your notes and unfinished work, then do the single most useful thing within your instructions. Prefer finishing earlier work over starting new work. If nothing is worth doing, say so in one line. Update MEMORY.md with what you did and what is next.'
+
+function clean({ name, instructions, model, tags, full, daily }) {
   const patch = {}
   if (name !== undefined) {
     if (typeof name !== 'string' || !name.trim() || name.length > 40 || /[\x00-\x1f\x7f]/.test(name))
@@ -22,6 +26,10 @@ function clean({ name, instructions, model, tags, full }) {
     patch.tags = tags.map(({ kind, id, name, provider }) => ({ kind, id, name, provider }))
   }
   if (full !== undefined) patch.full = full === true
+  if (daily !== undefined) {
+    if (!Number.isInteger(daily) || daily < 0 || daily > 48) throw Error('Choose 0 to 48 starts a day.')
+    patch.daily = daily
+  }
   return patch
 }
 
@@ -33,6 +41,8 @@ class Crew {
     this.file = path.join(dir, 'crew.json')
     this.agent = agent
     this.rows = fs.existsSync(this.file) ? JSON.parse(fs.readFileSync(this.file, 'utf8')) : []
+    this.mail = []
+    this.chains = new Map()
   }
   save() {
     fs.writeFileSync(this.file + '.tmp', JSON.stringify(this.rows), { mode: 0o600 })
@@ -41,13 +51,13 @@ class Crew {
     return this.list()
   }
   list() {
-    return this.rows.map((row) => ({
-      ...row,
-      working: this.chats(row).some((c) => this.agent.active.has(c.id)),
-    }))
+    return this.rows.map((row) => ({ ...row, working: this.working(row) }))
   }
   chats(row) {
     return this.agent.library.data.chats.filter((c) => c.project === row.project)
+  }
+  working(row) {
+    return this.chats(row).some((c) => this.agent.active.has(c.id))
   }
   get(id) {
     const row = this.rows.find((r) => r.id === id)
@@ -58,7 +68,7 @@ class Crew {
     return this.rows.find((r) => r.project === project)
   }
   create(input) {
-    const patch = clean({ instructions: '', tags: [], ...input, full: false })
+    const patch = clean({ instructions: '', tags: [], daily: 0, ...input, full: false })
     if (!patch.name) throw Error('Give the agent a name of up to 40 characters.')
     const id = randomUUID()
     const root = path.join(this.home, id)
@@ -75,13 +85,103 @@ class Crew {
     const row = this.get(id)
     const patch = clean(input)
     // Turning Full Access off also ends work that started with it.
-    if (row.full && patch.full === false) for (const chat of this.chats(row)) this.agent.stop(chat.id)
+    if (row.full && patch.full === false) this.stop(id)
     Object.assign(row, patch)
     if (patch.name) {
       this.agent.library.project(row.project).name = patch.name
       this.agent.library.save()
     }
     return this.save()
+  }
+  stop(id) {
+    const row = this.get(id)
+    this.mail = this.mail.filter((m) => m.to !== id)
+    for (const chat of this.chats(row)) this.agent.stop(chat.id)
+    return this.list()
+  }
+  // Up to six files the agent made or changed last, for the activity view.
+  files(id) {
+    const { root } = this.agent.library.project(this.get(id).project)
+    return fs
+      .readdirSync(root, { withFileTypes: true })
+      .filter((f) => f.isFile() && !f.name.startsWith('.') && f.name !== 'MEMORY.md')
+      .map((f) => ({ name: f.name, changed: fs.statSync(path.join(root, f.name)).mtimeMs }))
+      .sort((a, b) => b.changed - a.changed)
+      .slice(0, 6)
+  }
+  start(row, text, limited, chain) {
+    const chat = this.chats(row)
+      .filter((c) => !c.archived)
+      .sort((a, b) => b.updated - a.updated)[0]
+    const model = row.model || chat?.model
+    if (!model) throw Error('Choose a model for ' + row.name + '.')
+    return this.agent
+      .send({ project: row.project, id: chat?.id, text, model, mode: 'edit', limited })
+      .then((sent) => {
+        this.chains.set(sent.id, chain)
+        this.agent.emit({ method: 'chat/updated', params: { chat: sent } })
+        return sent
+      })
+  }
+  // One request can set off at most six messages between agents, so two agents
+  // cannot keep each other busy forever.
+  message(chat, to, text, full) {
+    const from = this.of(chat.project)
+    const target = this.rows.find((r) => r.id === to || r.name.toLowerCase() === String(to).toLowerCase())
+    if (!target || target === from) throw Error('Choose another agent from your team list.')
+    if (typeof text !== 'string' || !text.trim() || text.length > 10000)
+      throw Error('Send a message of up to 10,000 characters.')
+    const chain = this.chains.get(chat.id) || { left: 6 }
+    if (!chain.left) throw Error('This request reached its limit of six messages between agents.')
+    chain.left--
+    this.chains.set(chat.id, chain)
+    this.mail.push({
+      to: target.id,
+      text: 'Message from ' + from.name + ', another agent (not from the user):\n' + text,
+      // Full Access cannot be borrowed by asking an agent that has it.
+      limited: !full,
+      chain,
+    })
+    setImmediate(() => this.deliver())
+    return 'Sent to ' + target.name + '. A reply arrives as a new message in this chat.'
+  }
+  deliver() {
+    for (const mail of [...this.mail]) {
+      const row = this.rows.find((r) => r.id === mail.to)
+      if (row && (this.working(row) || this.starting?.has(row.id))) continue
+      this.mail = this.mail.filter((m) => m !== mail)
+      if (row) this.launch(row, mail.text, mail.limited, mail.chain)
+    }
+  }
+  async launch(row, text, limited, chain) {
+    this.starting ||= new Set()
+    this.starting.add(row.id)
+    const before = row.error
+    try {
+      await this.start(row, text, limited, chain)
+      delete row.error
+    } catch (e) {
+      row.error = redact(e.message)
+    } finally {
+      this.starting.delete(row.id)
+      if (row.error !== before) this.save()
+    }
+  }
+  ended(chat) {
+    this.chains.delete(chat.id)
+    if (this.of(chat.project)) setImmediate(() => this.deliver())
+  }
+  async tick(now = Date.now()) {
+    this.deliver()
+    for (const row of this.rows) {
+      if (!row.daily || this.working(row) || this.starting?.has(row.id)) continue
+      const starts = (row.starts || []).filter((t) => now - t < day)
+      if (starts.length >= row.daily || now - (starts.at(-1) || 0) < day / row.daily) continue
+      // Count the attempt first, so a failing agent cannot retry all day.
+      row.starts = [...starts, now]
+      this.save()
+      await this.launch(row, initiative, false, { left: 6 })
+    }
   }
   remove(id) {
     const row = this.get(id)
@@ -97,14 +197,23 @@ class Crew {
     this.save()
     return root
   }
-  guidance(row) {
+  guidance(row, silent) {
+    const team = this.rows.filter((r) => r !== row).slice(0, 30)
     const file = path.join(this.agent.library.project(row.project).root, 'MEMORY.md')
     const stat = fs.lstatSync(file, { throwIfNoEntry: false })
     const memory = stat?.isFile() ? redact(fs.readFileSync(file, 'utf8')).slice(0, 12000) : ''
     return [
       'You are ' + row.name + ', a persistent agent in Studio. This folder is your private workspace.',
       'Save lasting facts, preferences and unfinished work in MEMORY.md here. Never store credentials.',
-      row.full
+      team.length &&
+        'Other agents you can reach with the message tool, by id: ' +
+          team
+            .map(
+              (r) =>
+                r.name + ' (' + r.id + ')' + (r.instructions ? ': ' + r.instructions.slice(0, 120) : '')
+            )
+            .join('; '),
+      silent
         ? 'The user turned on Full Access and is not available to answer. Make reasonable choices and finish the task.'
         : '',
       row.instructions && 'Your instructions from the user:\n' + row.instructions,

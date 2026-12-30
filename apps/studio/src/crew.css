@@ -29,3 +29,20 @@
 .crewEditor textarea {
   resize: vertical;
 }
+.crewActivity {
+  display: grid;
+  gap: 18px;
+}
+.crewActivity section {
+  display: grid;
+  gap: 4px;
+}
+.crewActivity p {
+  margin: 0;
+}
+.crewFiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}

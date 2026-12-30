@@ -810,6 +810,8 @@ const handlers = {
   crew: () => crew.list(),
   crewCreate: (input) => crew.create(input),
   crewUpdate: (id, input) => crew.update(id, input),
+  crewStop: (id) => crew.stop(id),
+  crewFiles: (id) => crew.files(id),
   async crewRemove(id) {
     if (
       !(await ask(
@@ -2020,8 +2022,10 @@ else {
           Date.now() - accountSync.lastSync >= 300000
         )
           handlers.refreshAccount().catch(() => {})
-        if (!accountSync.busy && !window?.isDestroyed())
+        if (!accountSync.busy && !window?.isDestroyed()) {
+          crew.tick().catch((e) => console.error('Agent update failed', e.message))
           schedules.tick().catch((e) => console.error('Schedule update failed', e.message))
+        }
       }, 30000)
       scheduleTimer.unref()
       terminals = new Terminals(

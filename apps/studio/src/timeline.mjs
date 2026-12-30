@@ -121,7 +121,7 @@ function update(session, { id, method, kind, params: p }) {
       return {
         ...session,
         busy: true,
-        loaded: true,
+        loaded: !!session.loaded,
         started: Date.now(),
         controlStop: false,
         progress: 'Starting OpenCode',

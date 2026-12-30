@@ -416,6 +416,7 @@ class Agent {
       shell = false,
       refs = [],
       images = [],
+      limited = false,
     },
     scheduledName,
     unattendedEdits = false
@@ -491,7 +492,7 @@ class Agent {
     const grant = this.grants.get(id || project)
     // An agent's own setting decides. The renderer cannot grant it with a chat message.
     const fullAccess = bot
-      ? !!bot.full && !scheduledName && !profile.readOnly && mode === 'edit'
+      ? !!bot.full && !limited && !scheduledName && !profile.readOnly && mode === 'edit'
       : accessToken !== undefined
     if (
       fullAccess &&
@@ -552,7 +553,10 @@ class Agent {
       .catch((e) =>
         this.emit({ method: 'error', params: { threadId: chat.id, error: { message: e.message } } })
       )
-      .finally(() => this.active.delete(chat.id))
+      .finally(() => {
+        this.active.delete(chat.id)
+        this.crew?.ended(chat)
+      })
     return chat
   }
   async loop({
@@ -753,7 +757,7 @@ class Agent {
         updates
           ? 'For multi-step work, include a brief public progress update in the same response as your first tool calls and at meaningful milestones. Say what you are doing and why. Share concrete findings, blockers, verified test results and the next step in plain language. Wait for actual results before claiming success. Skip routine narration, private reasoning and updates for simple or output-only requests. Never make extra calls just to give updates.'
           : '',
-        bot && !child ? this.crew.guidance(bot) : '',
+        bot && !child ? this.crew.guidance(bot, silent) : '',
         this.instructions ? 'Personal instructions from the user:\n' + this.instructions : '',
         noFolder ? 'This chat has no project folder. Do not inspect files or run shell commands.' : '',
         profile.source
@@ -1167,6 +1171,10 @@ class Agent {
               break
             }
             case 'message': {
+              if (bot) {
+                result = this.crew.message(chat, op.id, op.text, fullAccess)
+                break
+              }
               const other = this.library.chat(op.id)
               if (other.project !== chat.project || other.id === chat.id || this.active.has(other.id))
                 throw Error('Choose another idle chat in the same project.')
