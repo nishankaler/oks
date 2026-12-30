@@ -5,6 +5,7 @@ const { redact } = require('./stream.cjs')
 const { modelLabel } = require('./model-label.cjs')
 const { git } = require('./library.cjs')
 const { createTree } = require('./workspaces.cjs')
+const review = require('./schedule-review.cjs')
 const changed = async (folder) =>
   (await git(folder, ['status', '--porcelain', '-z', '--untracked-files=all'])).split('\0').filter(Boolean)
     .length
@@ -118,6 +119,43 @@ class Schedules {
       row.enabled = true
       delete row.error
     } else throw Error('Unknown schedule action.')
+    this.save()
+    return this.list(project)
+  }
+  async review(project, id, runId, action, token) {
+    const row = this.rows.find((r) => r.id === id && r.project === project)
+    const run = row?.history?.find((r) => r.id === runId)
+    if (!run?.workspace) throw Error('This run has no changes to review.')
+    const { library, active } = this.agent
+    const { root } = library.project(project)
+    if (row.root !== root) throw Error('Check the scheduled project.')
+    const idle = () => {
+      const roots = [...active.keys()].map((chat) => library.project(library.chat(chat).project).root)
+      if (
+        this.busy ||
+        this.running.has(id) ||
+        roots.includes(run.workspace) ||
+        (action && roots.includes(root))
+      )
+        throw Error('Wait for active work in this project to finish.')
+    }
+    idle()
+    if (!action) return review.read(this.home, root, run.workspace)
+    if (!['apply', 'discard'].includes(action)) throw Error('Unknown review action.')
+    if (
+      action === 'discard' &&
+      !(await this.ask('Discard these changes?', row.name + '\nThis can’t be undone.', 'Discard'))
+    )
+      return
+    idle()
+    this.busy = true
+    try {
+      await review.finish(this.home, root, run.workspace, token, action === 'apply')
+    } finally {
+      this.busy = false
+    }
+    run.files = 0
+    run.review = action === 'apply' ? 'applied' : 'discarded'
     this.save()
     return this.list(project)
   }
