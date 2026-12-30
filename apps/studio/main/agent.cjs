@@ -146,9 +146,11 @@ class Agent {
     return true
   }
   // Leaving Full Access applies to every chat that is not already working.
+  leavingFullAccess(threadId) {
+    return [...this.grants.keys()].filter((id) => id === threadId || !this.active.has(id))
+  }
   leaveFullAccess(threadId) {
-    for (const id of [...this.grants.keys()])
-      if (id === threadId || !this.active.has(id)) this.disableFullAccess(id)
+    for (const id of this.leavingFullAccess(threadId)) this.disableFullAccess(id)
   }
   disableFullAccess(threadId) {
     if (!this.grants.has(threadId)) return
@@ -424,7 +426,13 @@ class Agent {
     const { root, noFolder } = this.library.project(project)
     const bot = this.crew?.of(project)
     if (bot && Array.isArray(tags) && !shell) {
-      const chosen = (bot.tags || []).filter((t) => !tags.some((x) => x.kind === t.kind && x.id === t.id))
+      // A connection removed in Settings must not block every later message.
+      const linked = this.tools?.connections?.list?.()
+      const chosen = (bot.tags || []).filter(
+        (t) =>
+          !tags.some((x) => x.kind === t.kind && x.id === t.id) &&
+          (t.kind !== 'connection' || !linked || linked.some((row) => row.id === t.id && !row.disabled))
+      )
       tags = [...tags, ...chosen]
     }
     if (

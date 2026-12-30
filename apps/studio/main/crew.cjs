@@ -113,7 +113,7 @@ class Crew {
   start(row, mail) {
     const { text, limited, chain } = mail
     const chat = this.chats(row)
-      .filter((c) => !c.archived)
+      .filter((c) => !c.archived && !c.parent)
       .sort((a, b) => b.updated - a.updated)[0]
     const model = row.model || chat?.model
     if (!model) throw Error('Choose a model for ' + row.name + '.')
@@ -221,6 +221,7 @@ class Crew {
     library.save()
     this.rows = this.rows.filter((r) => r !== row)
     this.save()
+    this.agent.emit({ method: 'library/changed', params: {} })
     return root
   }
   guidance(row, silent) {

@@ -1440,7 +1440,7 @@ const handlers = {
     agent.enableFullAccess(scope, async () => fs.existsSync(savedAccess())),
   leaveFullAccess: (id) => {
     fs.rmSync(savedAccess(), { force: true })
-    queue.disableFullAccess(id)
+    for (const key of new Set([id, ...agent.leavingFullAccess(id)])) queue.disableFullAccess(key)
     agent.leaveFullAccess(id)
   },
   disableFullAccess: (id) => queue.disableFullAccess(id),

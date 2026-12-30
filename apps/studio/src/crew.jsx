@@ -48,7 +48,7 @@ export function CrewActivity({ agents, chats, sessions, open, edit, close }) {
     <Modal title="Agent activity" close={close}>
       <div className="crewActivity">
         {agents.map((agent) => {
-          const own = chats.filter((c) => c.project === agent.project)
+          const own = chats.filter((c) => c.project === agent.project && !c.parent)
           const { waiting, working, live, text } = agentState(own, sessions)
           const today = (agent.starts || []).filter((t) => Date.now() - t < 86400000).length
           return (
@@ -113,7 +113,7 @@ export function CrewList({ agents, chats, sessions, unread, active, open, edit, 
         </button>
       )}
       {agents.map((agent) => {
-        const own = chats.filter((c) => c.project === agent.project)
+        const own = chats.filter((c) => c.project === agent.project && !c.parent)
         const { waiting, working, text } = agentState(own, sessions)
         const status = text || (own.some((c) => unread.includes(c.id)) ? 'New reply' : '')
         return (

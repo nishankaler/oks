@@ -161,7 +161,8 @@ class Schedules {
     if (last && fs.existsSync(last)) {
       const ready = await changed(last)
         .then((count) => !count && git(last, ['merge', '--ff-only', start]))
-        .then((result) => result !== false)
+        // Commits made in the worktree also wait for review.
+        .then(async (result) => result !== false && (await head(last)) === start)
         .catch(() => false)
       if (ready) return library.open(last, { select: false }).id
     }
