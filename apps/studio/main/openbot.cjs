@@ -1,9 +1,10 @@
-const { app, BrowserWindow, Menu, session, WebContentsView } = require('electron')
+const { app, BrowserWindow, Menu, safeStorage, session, WebContentsView } = require('electron')
 const { EventEmitter } = require('node:events')
 const { existsSync, mkdirSync, readFileSync } = require('node:fs')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { log } = require('./desktop.cjs')
+const { quietStorage } = require('./credentials.cjs')
 
 // Chromium requires these before app.ready, even when the workspace is loaded later.
 const schemes = [
@@ -339,6 +340,7 @@ class Workspace {
         isPackaged: true,
       }),
       session: scoped(session, { defaultSession: profile }),
+      safeStorage: quietStorage(safeStorage),
       createWindow: this.createWindow,
       windows: () => [
         ...(this.window ? [this.window] : []),
