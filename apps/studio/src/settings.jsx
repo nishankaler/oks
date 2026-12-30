@@ -34,7 +34,7 @@ import { ModelIcon } from './model-icon'
 import { modelLabel } from '../main/model-label.cjs'
 import { compactAt } from '../main/shared/model-specs.cjs'
 import { projectName } from './palette.mjs'
-import { ControlStatus } from './services'
+import { AllowedApps, ControlStatus } from './services'
 import {
   ChatText,
   KeyboardShortcuts,
@@ -811,13 +811,14 @@ function SettingsContent({
             Run setup again
           </button>
           <ControlStatus notice={notice} />
+          <AllowedApps notice={notice} />
           <h3>Using computer control</h3>
           <div className="row entry">
             <div className="grow">
               <strong>Start a control session</strong>
               <small>
-                Type /computer in chat for Mac controls and browsing. Use Build with Default Permissions and
-                review each action before approving it.
+                Type /computer in chat for Mac controls and browsing. Use Build with Default Permissions,
+                then allow each app once, for one reply or always.
               </small>
             </div>
           </div>

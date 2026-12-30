@@ -592,7 +592,7 @@ class Agent {
       return recent.reverse()
     }
     let allowEdits = autoEdit && !child
-    const review = async (command, local = false, patch = false, always = false) => {
+    const review = async (command, local = false, patch = false, always = false, app) => {
       signal.throwIfAborted()
       if (!always && (fullAccess || (patch && allowEdits))) return
       const answer = await this.interact(
@@ -601,6 +601,7 @@ class Agent {
           command,
           cwd: root,
           patch,
+          app,
           reason: local
             ? 'Run this command as your Mac user? No model request is made.'
             : patch
@@ -610,6 +611,7 @@ class Agent {
         signal
       )
       signal.throwIfAborted()
+      if (app && ['app', 'always'].includes(answer)) return answer
       if (patch && answer === 'edits') allowEdits = true
       else if (answer !== true) throw Error('Action declined.')
     }
