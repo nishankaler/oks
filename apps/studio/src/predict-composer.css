@@ -1,0 +1,104 @@
+.predictField:has(.predictGhost) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.predictGhost,
+.predictField textarea {
+  grid-area: 1 / 1;
+  align-self: stretch;
+}
+.predictGhost {
+  padding: 0 5px 5px;
+  line-height: 1.5;
+  font-size: 15px;
+  color: var(--faint);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  pointer-events: none;
+}
+.predictGhost > span {
+  color: transparent;
+}
+.predictGhost button {
+  position: relative;
+  pointer-events: auto;
+  margin-inline-start: 7px;
+  line-height: 1;
+  font-size: 11px;
+  vertical-align: 1px;
+}
+.predictGhost kbd,
+.predictRewrite kbd {
+  padding: 2px 4px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  font: inherit;
+  color: var(--secondary);
+}
+.chat .menu.predictMenu {
+  width: 218px;
+  max-height: min(45vh, 330px);
+  overflow-x: hidden;
+}
+.predictMenu small {
+  display: block;
+  margin: 4px 8px;
+}
+.predictRewrite {
+  border-top: 1px solid var(--border);
+  margin: 2px 5px 10px;
+  padding-top: 8px;
+  color: var(--faint);
+}
+.predictRewrite button {
+  width: 100%;
+  align-items: flex-start;
+  font-size: 15px;
+  line-height: 1.5;
+  gap: 12px;
+}
+.predictRewrite button:hover {
+  background: transparent;
+  color: var(--secondary);
+}
+.predictRewrite span {
+  flex: 1;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: start;
+  max-height: min(12vh, 130px);
+  overflow: auto;
+}
+.predictRewrite kbd {
+  margin-top: 1px;
+  font-size: 11px;
+  line-height: 1.3;
+}
+.predictCode {
+  position: relative;
+}
+.predictCodeTools {
+  position: absolute;
+  top: 3px;
+  right: 38px;
+  gap: 2px;
+  opacity: 0;
+  background: var(--soft);
+  border-radius: 7px;
+}
+.predictCode .predictCodeTools .icon {
+  margin: 0;
+  opacity: 1;
+}
+.predictCode .codeBlock pre {
+  padding-right: 100px;
+}
+.predictCode .codeBlock:has(.staticPreview) pre {
+  padding-right: 142px;
+}
+.predictCode:has(.staticPreview) .predictCodeTools {
+  right: 80px;
+}
+.predictCode:is(:hover, :focus-within) .predictCodeTools {
+  opacity: 1;
+}

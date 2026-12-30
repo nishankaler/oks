@@ -301,3 +301,16 @@
     --edit-inline: 7px;
   }
 }
+.fileEdit .editGhost {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  z-index: 2;
+  color: var(--secondary);
+  opacity: 0.78;
+}
+.fileEdit .assistTrigger[aria-pressed='true'] {
+  background: var(--selected);
+}

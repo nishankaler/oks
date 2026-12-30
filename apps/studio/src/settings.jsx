@@ -1,8 +1,10 @@
+import { Experimental, predictTopics } from './predict'
 import { ModelInfo } from './model-specs'
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowUpRight,
+  FlaskConical,
   Bell,
   ChevronDown,
   ChevronRight,
@@ -163,6 +165,20 @@ const groups = [
         ],
         keywords:
           'experimental drafts steps verbosity compact detailed reasoning read aloud speed speech microphone transcription',
+      },
+      {
+        id: 'experimental',
+        Glyph: FlaskConical,
+        title: 'Experimental',
+        description: 'Try local suggestions and tools on this Mac. Review generated text before using it.',
+        topics: [
+          'Local AI',
+          'Test prediction',
+          'Train on this Mac',
+          'Personalized next prompts',
+          ...predictTopics,
+        ],
+        keywords: 'qwen mlx memory speed benchmark autocomplete offline typing training codex claude fine tune',
       },
       {
         id: 'shortcuts',
@@ -801,6 +817,8 @@ function SettingsContent({
           ))}
         </>
       )
+    case 'experimental':
+      return <Experimental />
     case 'chat':
       return <ChatSettings {...{ keys, prefs, setPrefs, modal }} />
     case 'appearance':

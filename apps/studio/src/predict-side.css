@@ -1,0 +1,121 @@
+.mainRow:has(> .predictSide) {
+  container: side-chat / inline-size;
+}
+.predictSide {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 clamp(334px, 42%, 540px);
+  min-width: 0;
+  border-left: 1px solid var(--border);
+  background: var(--bg);
+  container: offline / inline-size;
+}
+@container side-chat (width < 740px) {
+  .predictSide {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: min(100%, 450px);
+    z-index: 4;
+    box-shadow: -10px 0 32px #0001;
+  }
+}
+.predictSide:has(~ :is(.inspector, .companion, .livePane:not([hidden]))) {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: min(100%, 450px);
+  z-index: 4;
+  box-shadow: -10px 0 32px #0001;
+}
+.predictSideHeader {
+  padding: 12px 14px 12px 18px;
+  border-bottom: 1px solid var(--border);
+  gap: 7px;
+}
+.predictSideHeader small {
+  gap: 5px;
+}
+.predictSideHeader small svg,
+.predictModes svg {
+  width: 14px;
+  height: 14px;
+}
+.predictThread {
+  flex: 1;
+  user-select: text;
+  padding: 4px 18px;
+}
+.predictThread .userMsg {
+  max-width: 92%;
+  font-size: 14px;
+  margin-block: 14px;
+}
+.predictThread .agentMsg {
+  font-size: 14px;
+  margin-block: 14px;
+}
+.predictThread .agentMsg .icon {
+  opacity: 1;
+}
+.predictThread .agentMsg pre {
+  white-space: pre;
+}
+.predictIntro {
+  margin: clamp(30px, 12vh, 130px) auto 0;
+  max-width: 290px;
+  text-align: center;
+}
+.predictIntro strong {
+  font-size: 18px;
+}
+.predictIntro p,
+.predictSideNote {
+  text-align: center;
+  margin-top: 6px;
+  color: var(--secondary);
+}
+.predictAsk {
+  border-radius: 18px;
+  background: var(--composer-bg);
+  border: 1px solid var(--line);
+  box-shadow: var(--shade);
+  margin: 10px 13px 0;
+  padding: 9px;
+}
+.predictAsk:focus-within {
+  border-color: light-dark(#cecece, #686868);
+}
+.predictModes {
+  gap: 2px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.predictModes button {
+  flex: 1;
+  padding: 5px 4px;
+  font-size: 12px;
+  gap: 5px;
+  color: var(--secondary);
+}
+.predictModes button[aria-pressed='true'] {
+  background: var(--selected);
+  color: var(--fg);
+  font-weight: 550;
+}
+@container offline (width < 370px) {
+  .predictModes svg {
+    display: none;
+  }
+}
+.predictInput {
+  align-items: flex-end;
+  gap: 3px;
+}
+.predictInput textarea {
+  font-size: 14px;
+  min-height: 48px;
+  max-height: min(160px, 25vh);
+}
+.predictSideNote {
+  padding: 2px 12px 12px;
+  font-size: 11px;
+}

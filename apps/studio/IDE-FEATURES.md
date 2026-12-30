@@ -87,3 +87,29 @@ Use `/debug` to run a trusted Node.js entry file, set up to 20 breakpoints, step
 ## Verify a development build
 
 Run the development checks listed in the [README](README.md). `npm run test:chat` uses a disposable profile, simulated model replies, a local MCP fixture and a language server fixture. It exercises the renderer and main process together, including Git worktrees, real file changes, an intentionally failing test and a Node debugger session. It requires no live account, external plugin login or paid inference. `npm run test:chatgpt` uses a temporary profile and simulated provider to check browser sign-in, context usage, connector approvals and sign-out. `STUDIO_CHECK_PACKAGE=1 npm run package` repeats the chat suite and other desktop checks against the packaged application files.
+
+## Local code completion (experimental)
+
+Open a project file, choose **Edit in Studio**, then select **Local AI · 531 MB** and confirm the download. If the model is already installed, select **Local AI off** to enable it. Studio remembers your choice.
+
+Pause at the end of a line while typing. Press **Tab** to accept the suggested text, **Esc** to dismiss it or **⌘Z** to undo an insertion. Suggestions pause when Tab moves focus. The first suggestion may take several seconds while the model loads.
+
+Studio bundles [llama.cpp](https://github.com/ggml-org/llama.cpp/releases/tag/b10000) on macOS. It downloads and verifies [Qwen2.5-Coder 0.5B Base](https://ollama.com/library/qwen2.5-coder:0.5b-base) once. Suggestions use nearby text on your Mac and work offline without a separate app, account or API key. Chat keeps using your selected model.
+
+Select **Local AI on** to stop the engine. It also unloads after two idle minutes. To reclaim disk space, quit Studio and delete only `~/Library/Application Support/OpenKey Studio (OpenCode)/qwen-coder-313e7db38447.gguf`.
+
+## Local AI for chat (experimental)
+
+On an Apple silicon Mac, open **Settings → Experimental**. If prompted, install Qwen3.5-0.8B (4-bit) and MLX. Setup needs Python 3.11–3.14 and 2 GB free. The one-time download contacts PyPI and Hugging Face. Training and inference run with network access disabled.
+
+Turn on **Local AI** and **Next prompt** to get a suggested follow-up after an assistant reply. Press **Tab** to put it in your draft or **Escape** to dismiss it. **Test prediction** shows timing and memory use.
+
+### Train on this Mac
+
+Choose **Codex** or **Claude Code**, then **Train locally**. Studio reads local Codex sessions and archived sessions under `~/.codex` or Claude Code projects under `~/.claude/projects`. It needs at least 24 usable follow-ups from two or more chats. It checks the model on separate conversations before activating the new weights. If you cancel or the check fails, the current model stays in place. Turn off **Personalized next prompts** to use the original model again.
+
+Training uses up to 192 examples in memory. Studio saves the adapter in `~/Library/Application Support/OpenKey Studio/LocalPredict`. Sensitive-text filtering is best effort. Weights can retain details from your history, so keep them private. Personalization applies only to next prompts.
+
+### Composer tools
+
+Open the chip menu next to **Add context**. **Improve prompt** shows a rewrite below the original. Press **Tab** to replace your draft or **Escape** to keep it. **Ask offline** opens a temporary side chat using the main conversation. Switch between asking a question, explaining code, writing a snippet and debugging. Closing the panel clears the side conversation. Input is limited to chat text that fits the local context window. The offline model cannot browse, run code or edit files.

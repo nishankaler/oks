@@ -142,28 +142,23 @@ async function test() {
     { accessToken: 'test' },
   ])
     await assert.rejects(studio('send', { ...input, ...bad }), /Open a project folder/)
-  const confirmAccess = dialog.showMessageBox
-  let declined = false
-  dialog.showMessageBox = async () => {
-    declined = true
-    return { response: 0 }
-  }
   const picker = el('select[data-permissions]')
   assert.equal(await run(el('.fullToggle')), null)
-  async function holdAccess() {
-    await win.webContents.executeJavaScript(picker + '.showPicker()', true)
-    await wait(picker + '.matches(":open")')
-    await run(picker + '.options[2].focus()')
-    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' })
-    await wait(picker + '.options[2].hasAttribute("data-holding")')
-    await wait('!' + picker + '.matches(":open") && !' + picker + '.disabled')
-    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' })
-  }
-  await holdAccess()
-  assert.ok(declined)
-  dialog.showMessageBox = confirmAccess
-  await holdAccess()
-  await wait(picker + '.value === "full"')
+  // A short press cancels. The full hold now confirms access without another dialog.
+  const holdKey = (type) => win.webContents.sendInputEvent({ type, keyCode: 'Enter' })
+  const holding = picker + '.options[2].hasAttribute("data-holding")'
+  await win.webContents.executeJavaScript(picker + '.showPicker()', true)
+  await wait(picker + '.matches(":open")')
+  await run(picker + '.options[2].focus()')
+  holdKey('keyDown')
+  await wait(holding)
+  holdKey('keyUp')
+  await wait('!' + holding)
+  assert.equal(await run(picker + '.value'), 'edit')
+  holdKey('keyDown')
+  await wait(holding)
+  await wait(picker + '.value === "full" && !' + picker + '.disabled')
+  holdKey('keyUp')
   await run(picker + '.value="edit";' + picker + '.dispatchEvent(new Event("change",{bubbles:true}))')
   await wait(picker + '.value === "edit" && !' + picker + '.disabled')
   for (const op of ['branch', 'repoGroup', 'launchers', 'previewOptions', 'projectTools', 'projectDebug'])
