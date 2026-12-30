@@ -547,6 +547,8 @@ test('The managed CLI uses an isolated profile, Keychain and a minimal environme
   // With any other home, macOS reports that a default keychain could not be found.
   assert.equal(options.env.HOME, require('node:os').homedir())
   assert.ok(args.includes('cli_auth_credentials_store="keyring"'))
+  // Otherwise the model reads Codex's sandbox as the project's and refuses to edit.
+  assert.ok(args.includes('include_permissions_instructions=false'))
   for (const flag of [
     'shell_tool',
     'plugins',
