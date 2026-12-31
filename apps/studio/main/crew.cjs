@@ -3,8 +3,7 @@ const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { redact } = require('./stream.cjs')
 const { isAbliteratedModel } = require('./shared/model-access.cjs')
-const { customInk, inks, outlines } = require('../src/account-records.mjs')
-const botTemplates = require('../src/bot-templates.mjs')
+const botData = require('./bot-data.cjs')
 
 const day = 86400000
 const abliterated = (agent, model) => {
@@ -35,15 +34,19 @@ function clean({ name, instructions, model, tags, full, permission, daily, appea
   }
   if (appearance !== undefined) {
     const [shape, ink, extra] = typeof appearance === 'string' ? appearance.split('/') : []
-    if (!outlines.includes(shape) || !(inks.includes(ink) || customInk(ink)) || extra !== undefined)
+    if (
+      !botData.outlines.includes(shape) ||
+      !(botData.inks.includes(ink) || botData.customInk(ink)) ||
+      extra !== undefined
+    )
       throw Error('Choose a supported bot appearance.')
     patch.appearance = appearance
   }
   if (rules !== undefined) {
     if (
       !Array.isArray(rules) ||
-      rules.length > Object.keys(botTemplates.rules).length ||
-      rules.some((id) => typeof id !== 'string' || !Object.hasOwn(botTemplates.rules, id))
+      rules.length > Object.keys(botData.rules).length ||
+      rules.some((id) => typeof id !== 'string' || !Object.hasOwn(botData.rules, id))
     )
       throw Error('Choose supported bot rules.')
     patch.rules = [...new Set(rules)]
@@ -75,8 +78,8 @@ function defaultAppearance(id) {
   let hash = 2166136261
   for (const char of String(id)) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619)
   const unsigned = hash >>> 0
-  const shape = outlines[unsigned % outlines.length]
-  const ink = inks[Math.floor(unsigned / outlines.length) % inks.length]
+  const shape = botData.outlines[unsigned % botData.outlines.length]
+  const ink = botData.inks[Math.floor(unsigned / botData.outlines.length) % botData.inks.length]
   return shape + '/' + ink
 }
 
@@ -113,11 +116,11 @@ class Crew {
   }
   seedAuto() {
     if (fs.existsSync(this.seedFile)) return
-    if (!this.rows.length) {
+    if (!this.rows.some((row) => row.name === 'Auto')) {
       this.create({
         name: 'Auto',
         model: this.agent.vault?.list?.()[0]?.id,
-        instructions: botTemplates.autoInstructions,
+        instructions: botData.autoInstructions,
         appearance: 'ring/graphite',
         rules: ['ask-before-spending', 'explain-changes', 'tests-before-done'],
         daily: 0,
@@ -417,7 +420,7 @@ class Crew {
     const stat = fs.lstatSync(file, { throwIfNoEntry: false })
     const memory = stat?.isFile() ? redact(fs.readFileSync(file, 'utf8')).slice(0, 12000) : ''
     const rules = [
-      ...(row.rules || []).map((id) => botTemplates.rules[id]).filter(Boolean),
+      ...(row.rules || []).map((id) => botData.rules[id]).filter(Boolean),
       row.customRules?.trim(),
     ]
       .filter(Boolean)
