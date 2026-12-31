@@ -421,6 +421,14 @@ async function run() {
   assert.equal(await evaluate('localStorage.getItem("background-dark")'), null)
   await shot('Dark-settings')
   nativeTheme.themeSource = 'dark'
+  await section('phone')
+  await click('.phoneSettings .row button')
+  await wait('document.querySelector(".phoneSettings")?.innerText.includes("Pair iPhone")')
+  await click('.phoneSettings > button')
+  await wait('!!document.querySelector(".phonePair img")')
+  await evaluate('document.querySelector(".phonePair img").scrollIntoView({ block: "center" })')
+  await shot('s8-phone')
+  assert.equal(await evaluate('document.querySelector(".phonePair img")?.alt'), 'OpenKey iPhone pairing QR code')
   console.log('Passed black chat, sidebar and settings, legacy reset, System, Light, custom and Dark.')
   await section('general')
   await wait(

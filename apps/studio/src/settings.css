@@ -218,6 +218,14 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.phoneSettings p {
+  overflow-wrap: anywhere;
+}
+.phoneSettings code {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
 .settingsContent .entry small,
 .settingsContent .listing > .sub {
   color: var(--secondary);

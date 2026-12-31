@@ -200,6 +200,7 @@ let window,
   scheduleTimer,
   terminals,
   queue,
+  phone,
   searchController
 const busy = () =>
   extra?.busy() ||
@@ -276,6 +277,7 @@ const emit = (msg) => {
   if (!msg.method.toLowerCase().includes('delta')) log(msg.method, msg.params?.turn?.error?.message || '')
   companion.event(msg)
   guests.event(msg)
+  phone?.event(msg)
   broadcast(msg)
 }
 const askIn = (owner) => (message, detail, button) => ask(message, detail, button, owner)
@@ -628,6 +630,7 @@ const handlers = {
     return capture(JSON.parse(fs.readFileSync(filePaths[0], 'utf8')))
   },
   hostState: (action, on) => (action ? background.set(action, on) : background.status()),
+  phone: (action, data) => phone.configure(action, data),
   async companion(action, data = {}) {
     if (action === 'status') return companion.status()
     if (action === 'stop') return companion.stop()
@@ -2188,6 +2191,29 @@ else {
         },
       })
       queue = new Queue(agent, emit)
+      phone = new (require('./phone.cjs').Phone)({
+        dir: data,
+        library,
+        agent,
+        queue,
+        models: () => models.list(),
+        crew,
+        plugins: () => integrations.plugins(),
+        version: app.getVersion(),
+        grantFullAccess: async (scope) => {
+          const granted = await agent.enableFullAccess(scope, async () => true)
+          if (!granted) return null
+          fs.writeFileSync(savedAccess(), '', { mode: 0o600 })
+          return agent.grants.get(scope.id || scope.project)
+        },
+        leaveFullAccess: (id) => {
+          fs.rmSync(savedAccess(), { force: true })
+          for (const key of new Set([id, ...agent.leavingFullAccess(id)])) queue.disableFullAccess(key)
+          agent.leaveFullAccess(id)
+        },
+        notify: (status) => broadcast({ method: 'phone/status', params: status }),
+      })
+      phone.restore().catch((error) => log('Phone listener unavailable', error.message))
       schedules = new Schedules(data, agent, ask)
       sequences = new (require('./sequences.cjs').Sequences)(agent, ask)
       agent.schedules = schedules
@@ -2564,6 +2590,7 @@ else {
     models?.cli?.clear()
     watches.close()
     companion.stop()
+    phone?.stop()
     guests.close()
     shares.close()
     bundleShares.close()

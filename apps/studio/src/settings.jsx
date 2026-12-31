@@ -24,6 +24,7 @@ import {
   RefreshCw,
   Search,
   Settings as Gear,
+  Smartphone,
   SquareTerminal,
   Sun,
   Trash2,
@@ -32,6 +33,7 @@ import {
 import { version } from '../package.json'
 import { Appearance } from './appearance'
 import { AccountConnections } from './account-connections'
+import { PhoneSettings } from './phone-settings'
 import { Keys, openOnWeb } from './keys'
 import { ModelIcon } from './model-icon'
 import { modelLabel } from '../main/model-label.cjs'
@@ -243,6 +245,14 @@ const groups = [
         description: 'Connect another device to your workspace.',
         topics: ['Studio Companion', 'Paired Macs'],
         keywords: 'remote browser phone tablet ssh',
+      },
+      {
+        id: 'phone',
+        Glyph: Smartphone,
+        title: 'Phone',
+        description: 'Pair the OpenKey iPhone app over your local network.',
+        topics: ['Phone API', 'Pair iPhone', 'Connected devices'],
+        keywords: 'iPhone mobile HTTPS QR pairing',
       },
     ],
   ],
@@ -815,6 +825,8 @@ function SettingsContent({
           {toggle('cli')}
         </>
       )
+    case 'phone':
+      return <PhoneSettings />
     case 'notifications':
       return (
         <>

@@ -1,0 +1,530 @@
+const fs = require('node:fs')
+const path = require('node:path')
+const os = require('node:os')
+const https = require('node:https')
+const { execFileSync } = require('node:child_process')
+const {
+  createHash,
+  randomBytes,
+  randomInt,
+  timingSafeEqual,
+} = require('node:crypto')
+const { redact } = require('./stream.cjs')
+
+const token = () => randomBytes(32).toString('base64url')
+const hash = (value) => createHash('sha256').update(value).digest('hex')
+const safeText = (value, limit = 20000) => {
+  let text = ''
+  let size = 0
+  for (const char of redact(String(value || ''))) {
+    const bytes = Buffer.byteLength(char)
+    if (size + bytes > limit) break
+    text += char
+    size += bytes
+  }
+  return text
+}
+
+class Phone {
+  constructor({ dir, library, agent, queue, models, crew, plugins, version, grantFullAccess, leaveFullAccess, notify = () => {} }) {
+    Object.assign(this, { library, agent, queue, models, crew, plugins, version, grantFullAccess, leaveFullAccess, notify })
+    this.dir = path.join(dir, 'phone')
+    fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 })
+    this.settingsFile = path.join(this.dir, 'settings.json')
+    this.devicesFile = path.join(this.dir, 'devices.json')
+    this.settings = this.read(this.settingsFile, { enabled: false, port: 7443 })
+    this.devices = this.read(this.devicesFile, [])
+    this.streams = new Map()
+    this.rate = new Map()
+    this.events = []
+    this.eventId = 0
+    this.pending = new Map()
+    this.approvals = new Map()
+  }
+  read(file, fallback) {
+    try {
+      return JSON.parse(fs.readFileSync(file, 'utf8'))
+    } catch {
+      return fallback
+    }
+  }
+  save(file, value) {
+    const temp = file + '.tmp'
+    fs.writeFileSync(temp, JSON.stringify(value), { mode: 0o600 })
+    fs.renameSync(temp, file)
+  }
+  async certificate() {
+    const keyFile = path.join(this.dir, 'server.key')
+    const certFile = path.join(this.dir, 'server.crt')
+    if (!fs.existsSync(keyFile) || !fs.existsSync(certFile)) {
+      execFileSync('openssl', [
+        'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1',
+        '-keyout', keyFile, '-out', certFile, '-days', '3650', '-nodes', '-subj', '/CN=OpenKey Studio',
+      ], { stdio: 'ignore' })
+    }
+    fs.chmodSync(keyFile, 0o600)
+    fs.chmodSync(certFile, 0o600)
+    const cert = fs.readFileSync(certFile)
+    const der = cert.toString().match(/-----BEGIN CERTIFICATE-----([\s\S]+?)-----END CERTIFICATE-----/)
+    if (!der) throw Error('Phone certificate is invalid.')
+    const bytes = Buffer.from(der[1].replace(/\s/g, ''), 'base64')
+    return {
+      key: fs.readFileSync(keyFile),
+      cert,
+      fingerprint: createHash('sha256').update(bytes).digest('hex'),
+    }
+  }
+  addresses() {
+    return [...new Set(Object.values(os.networkInterfaces()).flatMap((rows) =>
+      (rows || [])
+        .filter((row) => (row.family === 'IPv4' || row.family === 4) && !row.internal)
+        .map((row) => row.address)
+    ))]
+  }
+  status() {
+    return {
+      enabled: !!this.servers?.length,
+      port: this.settings.port,
+      fingerprint: this.fingerprint || '',
+      hosts: this.addresses().map((host) => host + ':' + this.settings.port),
+      pending: [...this.pending.values()]
+        .filter((row) => row.deviceId && row.expires > Date.now())
+        .map(({ name, code, expires, deviceId }) => ({ name, code, expires, deviceId })),
+      devices: this.devices.map(({ id, name, lastSeen }) => ({ id, name, lastSeen })),
+    }
+  }
+  async configure(action, value) {
+    if (action === 'status') return this.status()
+    if (action === 'pair') return this.pairLink()
+    if (action === 'approve' || action === 'deny') {
+      const row = [...this.pending.values()].find((p) => p.deviceId === value.deviceId)
+      if (!row || row.expires <= Date.now()) throw Error('Pairing request expired.')
+      row.approved = action === 'approve'
+      row.denied = action === 'deny'
+      return this.status()
+    }
+    if (action === 'remove') {
+      this.remove(value.id)
+      return this.status()
+    }
+    if (action === 'stop') {
+      await this.stop()
+      this.settings = { ...this.settings, enabled: false }
+      this.save(this.settingsFile, this.settings)
+      return this.status()
+    }
+    if (action === 'start') {
+      const port = Number(value?.port ?? this.settings.port)
+      if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Use a port from 1024 to 65535.')
+      await this.stop()
+      this.settings = { enabled: true, port }
+      this.save(this.settingsFile, this.settings)
+      try {
+        await this.start(port)
+      } catch (error) {
+        this.settings.enabled = false
+        this.save(this.settingsFile, this.settings)
+        throw error
+      }
+      return this.status()
+    }
+    throw Error('Unknown Phone action.')
+  }
+  async restore() {
+    if (this.settings.enabled) {
+      try {
+        await this.start(this.settings.port)
+      } catch (error) {
+        this.settings.enabled = false
+        this.save(this.settingsFile, this.settings)
+        throw error
+      }
+    }
+  }
+  async start(port) {
+    const addresses = this.addresses()
+    if (!addresses.length) throw Error('No LAN or Tailscale IPv4 address is available.')
+    const tls = await this.certificate()
+    this.fingerprint = tls.fingerprint
+    this.catalogEtag = this.catalog().etag
+    this.servers = []
+    let actualPort = port
+    try {
+      for (const address of addresses) {
+        const server = https.createServer({ key: tls.key, cert: tls.cert, minVersion: 'TLSv1.2' }, (req, res) =>
+          this.handle(req, res)
+        )
+        await new Promise((resolve, reject) => {
+          server.once('error', reject)
+          server.listen(actualPort, address, () => {
+            actualPort = server.address().port
+            resolve()
+          })
+        })
+        this.servers.push(server)
+      }
+      this.settings.port = actualPort
+      this.save(this.settingsFile, this.settings)
+      this.catalogTimer = setInterval(() => {
+        try {
+          const next = this.catalog().etag
+          if (next !== this.catalogEtag) {
+            this.catalogEtag = next
+            this.event({ method: 'catalog/changed', params: { etag: next } })
+          }
+        } catch {}
+      }, 1000)
+      this.changed()
+    } catch (error) {
+      await this.stop()
+      throw error
+    }
+  }
+  async stop() {
+    clearInterval(this.catalogTimer)
+    this.catalogTimer = null
+    const servers = this.servers || []
+    this.servers = []
+    for (const rows of this.streams.values()) for (const res of rows) res.end()
+    this.streams.clear()
+    this.pending.clear()
+    this.changed()
+    await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))))
+  }
+  changed() {
+    this.notify(this.status())
+  }
+  pairLink() {
+    if (!this.servers?.length) throw Error('Turn on Phone first.')
+    for (const [key, row] of this.pending) if (row.expires <= Date.now()) this.pending.delete(key)
+    const secret = token()
+    const expires = Date.now() + 300000
+    this.pending.set(secret, { secret, expires, approved: false })
+    const url = new URL('openkey://pair')
+    url.searchParams.set('v', '1')
+    url.searchParams.set('h', this.status().hosts.join(','))
+    url.searchParams.set('fp', this.fingerprint)
+    url.searchParams.set('s', secret)
+    this.changed()
+    return { url: url.href, secret, expires }
+  }
+  deviceFor(req) {
+    const raw = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization || '')?.[1]
+    if (!raw) return null
+    const digest = Buffer.from(hash(raw), 'hex')
+    const row = this.devices.find((device) => {
+      const saved = Buffer.from(device.tokenSha256, 'hex')
+      return saved.length === digest.length && timingSafeEqual(saved, digest)
+    })
+    return row ? { row } : null
+  }
+  async body(req) {
+    if (req.headers['content-type'] !== 'application/json') return null
+    let size = 0
+    const chunks = []
+    for await (const chunk of req) {
+      size += chunk.length
+      if (size > 65536) throw Object.assign(Error('Too large.'), { status: 413 })
+      chunks.push(chunk)
+    }
+    try {
+      return JSON.parse(Buffer.concat(chunks).toString() || '{}')
+    } catch {
+      throw Object.assign(Error('Bad JSON.'), { status: 400 })
+    }
+  }
+  async handle(req, res) {
+    const send = (status, value = {}) => {
+      if (res.destroyed) return
+      res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+      res.end(JSON.stringify(value))
+    }
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    const url = new URL(req.url, 'https://phone.invalid')
+    const pathName = url.pathname
+    const route = `${req.method} ${pathName}`
+    const known = [
+      'GET /v1/hello', 'GET /v1/catalog', 'GET /v1/chats', 'GET /v1/events',
+      'POST /v1/pair', 'POST /v1/pair/status',
+      ...['POST'].flatMap((method) => [
+        `${method} /v1/chats`, `${method} /v1/chats/:id/messages`, `${method} /v1/chats/:id/stop`,
+        `${method} /v1/approvals/:id`,
+      ]),
+    ]
+    const match = pathName.match(/^\/v1\/(?:chats\/([^/]+)|approvals\/([^/]+))$/)
+    const detail = req.method === 'GET' && /^\/v1\/chats\/[^/]+$/.test(pathName)
+    const allowed = known.includes(route) || detail
+    if (!allowed && !/^POST \/v1\/chats\/[^/]+\/(?:messages|stop)$/.test(route) && !/^POST \/v1\/approvals\/[^/]+$/.test(route))
+      return send(404)
+    try {
+      let pending
+      let auth
+      let pairingSecret
+      if (route === 'POST /v1/pair' || route === 'POST /v1/pair/status') {
+        pairingSecret = /^Bearer ([\w-]{43})$/.exec(req.headers.authorization || '')?.[1]
+        pending = this.pending.get(pairingSecret)
+        if (!pending || pending.expires <= Date.now() || (route === 'POST /v1/pair' && pending.deviceId)) return send(401)
+      } else {
+        auth = this.deviceFor(req)
+        if (!auth) return send(401)
+        const now = Date.now()
+        auth.row.lastSeen = now
+        const requests = (this.rate.get(auth.row.id) || []).filter((time) => now - time < 1000)
+        if (requests.length >= 20) return send(429)
+        requests.push(now)
+        this.rate.set(auth.row.id, requests)
+        this.save(this.devicesFile, this.devices)
+      }
+      const body = req.method === 'POST' ? await this.body(req) : {}
+      if (req.method === 'POST' && !body) return send(415)
+      if (route === 'POST /v1/pair') {
+        if (typeof body.name !== 'string' || typeof body.deviceId !== 'string' || !body.deviceId.trim()) return send(400)
+        pending.name = safeText(body.name, 80) || 'iPhone'
+        pending.deviceId = safeText(body.deviceId, 100)
+        if (!pending.deviceId) return send(400)
+        pending.code = String(randomInt(100000, 1000000))
+        this.changed()
+        return send(202, { code: pending.code })
+      }
+      if (route === 'POST /v1/pair/status') {
+        if (pending.denied) {
+          this.pending.delete(secret)
+          return send(401)
+        }
+        if (!pending.approved) return send(202, { code: pending.code })
+        const deviceToken = token()
+        const device = {
+          id: pending.deviceId, name: pending.name, created: Date.now(), lastSeen: Date.now(), tokenSha256: hash(deviceToken),
+        }
+        for (const res of this.streams.get(device.id) || []) res.end()
+        this.streams.delete(device.id)
+        this.devices = [...this.devices.filter((row) => row.id !== device.id), device]
+        this.save(this.devicesFile, this.devices)
+        this.pending.delete(pairingSecret)
+        this.changed()
+        return send(200, { token: deviceToken, deviceId: device.id, studioName: safeText(this.library.data.name || 'OpenKey Studio', 150) })
+      }
+      const { row } = auth
+      if (route === 'GET /v1/hello') return send(200, { protocol: 1, studio: { name: safeText(this.library.data.name || 'OpenKey Studio', 150), version: this.version }, capabilities: ['catalog', 'chats', 'events', 'approvals'] })
+      if (route === 'GET /v1/catalog') {
+        const catalog = this.catalog()
+        this.catalogEtag = catalog.etag
+        res.setHeader('ETag', `"${catalog.etag}"`)
+        return send(200, catalog)
+      }
+      if (route === 'GET /v1/chats') {
+        const before = Number(url.searchParams.get('before') || Infinity)
+        const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') || 50)))
+        const chats = this.library.data.chats.filter((c) => !c.archived && !c.parent && c.updated < before)
+          .sort((a, b) => b.updated - a.updated).slice(0, limit).map((c) => this.chatSummary(c))
+        return send(200, { chats })
+      }
+      if (detail) {
+        const chat = this.library.chat(decodeURIComponent(pathName.split('/').at(-1)))
+        if (!chat) return send(404)
+        return chat.archived || chat.parent ? send(404) : send(200, this.chatDetail(chat))
+      }
+      if (route === 'GET /v1/events') return this.stream(req, res, row.id)
+      const parts = pathName.split('/').filter(Boolean)
+      if (route === 'POST /v1/chats') {
+        if (typeof body.text !== 'string' || !body.text.trim()) return send(400)
+        if (body.permission !== undefined && !['read-only', 'default', 'full-access'].includes(body.permission)) return send(400)
+        const project = body.project ? this.library.project(body.project) : this.library.data.projects.find((p) => p.noFolder)
+        if (!project) return send(404)
+        const model = body.model || this.models()[0]?.id
+        const accessToken = await this.accessToken(body.permission, { project: project.id, model })
+        const chat = await this.queue.send({ project: project.id, text: body.text, model, effort: body.effort || 'default', mode: this.permission(body.permission), accessToken, tags: [] })
+        return send(201, { id: chat.id })
+      }
+      if (parts[1] === 'chats' && parts[3] === 'messages' && req.method === 'POST') {
+        const chat = this.library.chat(decodeURIComponent(parts[2]))
+        if (!chat) return send(404)
+        if (chat.archived || chat.parent) return send(404)
+        if (typeof body.text !== 'string' || !body.text.trim()) return send(400)
+        if (body.permission !== undefined && !['read-only', 'default', 'full-access'].includes(body.permission)) return send(400)
+        const permission = body.permission || this.chatPermission(chat)
+        const bot = this.crew.of(chat.project)
+        if (bot) {
+          if (permission === 'full-access' && !bot.full) return send(403, { error: 'Enable Full Access for this agent in Studio.' })
+          const id = this.crew.phoneSend(bot.id, { text: body.text, model: body.model, effort: body.effort, permission })
+          return send(202, { id })
+        }
+        const model = body.model || chat.model || this.models()[0]?.id
+        const accessToken = await this.accessToken(permission, { project: chat.project, id: chat.id, model, profile: chat.profile || 'build' })
+        const sent = await this.queue.send({ id: chat.id, project: chat.project, text: body.text, model, effort: body.effort || chat.effort || 'default', mode: this.permission(permission), accessToken, tags: [] })
+        return send(202, { id: sent.id })
+      }
+      if (parts[1] === 'chats' && parts[3] === 'stop' && req.method === 'POST') {
+        if (!this.library.chat(decodeURIComponent(parts[2]))) return send(404)
+        this.agent.stop(decodeURIComponent(parts[2]))
+        return send(200)
+      }
+      if (parts[1] === 'approvals' && req.method === 'POST') {
+        if (!['allow', 'deny'].includes(body.decision)) return send(400)
+        this.agent.respond(decodeURIComponent(parts[2]), body.decision === 'allow')
+        return send(200)
+      }
+      return send(404)
+    } catch (error) {
+      return send(error.status || 400, { error: safeText(error.message, 300) })
+    }
+  }
+  permission(value) {
+    return value === 'read-only' || value === 'read' ? 'read' : 'edit'
+  }
+  chatPermission(chat) {
+    const grant = this.agent.grants?.get(chat.id) || this.agent.grants?.get(chat.project)
+    return this.crew.of(chat.project)?.full || !!grant ? 'full-access' : chat.mode === 'read' ? 'read-only' : 'default'
+  }
+  async accessToken(permission, scope) {
+    if (permission !== 'full-access') {
+      this.leaveFullAccess?.(scope.id || scope.project)
+      return undefined
+    }
+    const key = scope.id || scope.project
+    const grant = this.agent.grants?.get(key) || (scope.id && this.agent.grants?.get(scope.project))
+    if (grant && grant.model === scope.model && grant.profile === (scope.profile || 'build')) return grant.token
+    const result = await this.grantFullAccess?.({ ...scope, profile: scope.profile || 'build' })
+    if (!result?.token) throw Object.assign(Error('Full Access is unavailable for this chat.'), { status: 403 })
+    return result.token
+  }
+  chatSummary(chat) {
+    const bot = this.crew.of(chat.project)
+    return {
+      id: chat.id, title: safeText(chat.title || 'New chat', 150), updated: chat.updated || 0,
+      busy: this.agent.active.has(chat.id), attention: [...this.approvals.values()].includes(chat.id),
+      project: chat.project, agent: bot?.id || null,
+    }
+  }
+  chatDetail(chat) {
+    const turns = this.agent.history(chat.id)
+    const model = this.models().find((row) => row.id === chat.model)
+    const reported = turns.findLast((turn) => turn.context)?.context
+    const context = {
+      used: Number(chat.context?.used || reported?.used || 0),
+      limit: Number(chat.context?.limit || reported?.size || model?.specs?.context || model?.specs?.maxInput || 0),
+    }
+    const items = turns.flatMap((turn) => turn.items).map((item) => {
+      if (item.type === 'userMessage') return { id: item.id, type: 'user', text: safeText(item.content?.filter((v) => v.type === 'text').map((v) => v.text).join('\n')) }
+      if (item.type === 'agentMessage') return { id: item.id, type: 'assistant', text: safeText(item.text) }
+      if (['commandExecution', 'toolCall'].includes(item.type)) return { id: item.id, type: 'tool', title: safeText(item.command || item.operation || 'Tool', 200), status: safeText(item.status || 'completed', 40), detail: safeText(item.aggregatedOutput || item.detail || '', 4096) }
+      return null
+    }).filter(Boolean)
+    return { chat: { id: chat.id, title: safeText(chat.title || 'New chat', 150), updated: chat.updated || 0, model: chat.model, effort: chat.effort || 'default', permission: this.chatPermission(chat), busy: this.agent.active.has(chat.id), context, agent: this.crew.of(chat.project)?.id || null }, items }
+  }
+  catalog() {
+    const models = this.models().map((row) => ({
+      id: row.id, name: safeText(row.label || row.model, 150), provider: safeText(row.provider || row.id.split('-')[0], 80),
+      efforts: row.efforts || [], defaultEffort: row.defaultEffort || 'default',
+    }))
+    const agents = this.crew.list().map((row) => ({
+      id: row.id, name: safeText(row.name, 100), model: safeText(row.model || this.crew.conversation(row)?.model || '', 150),
+      chatId: this.crew.conversation(row)?.id || '', busy: row.working, limitless: !!row.full,
+    }))
+    const plugins = this.plugins().map((row) => ({
+      id: row.id, name: safeText(row.name, 100), icon: typeof row.icon === 'string' && row.icon.startsWith('data:') && Buffer.byteLength(row.icon) <= 8192 ? row.icon : null,
+      enabled: row.installed !== false && row.disabled !== true,
+    }))
+    const value = {
+      models, permissions: ['read-only', 'default', 'full-access'], agents, plugins,
+      projects: this.library.data.projects.map(({ id, name }) => ({ id, name: safeText(name, 150) })),
+    }
+    value.etag = hash(JSON.stringify(value))
+    return value
+  }
+  stream(req, res, deviceId) {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive' })
+    const last = Number(req.headers['last-event-id'] || 0)
+    for (const event of this.events.filter((row) => row.id > last)) this.writeEvent(res, event)
+    const rows = this.streams.get(deviceId) || new Set()
+    rows.add(res)
+    this.streams.set(deviceId, rows)
+    const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), 15000)
+    res.on('close', () => {
+      clearInterval(heartbeat)
+      rows.delete(res)
+      if (!rows.size) this.streams.delete(deviceId)
+    })
+  }
+  writeEvent(res, event) {
+    res.write(`id: ${event.id}\nevent: ${event.method}\ndata: ${JSON.stringify(event)}\n\n`)
+  }
+  event(message) {
+    if (!message) return
+    const methods = ['turn/started', 'turn/completed', 'item/started', 'item/completed', 'item/agentMessage/delta', 'item/commandExecution/outputDelta', 'approval', 'approval/resolved', 'chat/updated', 'crew/changed', 'catalog/changed']
+    if (!methods.includes(message.method)) {
+      if (['models/updated', 'model/updated', 'keys/updated', 'plugins/updated', 'plugin/updated', 'library/changed', 'project/updated', 'agents/updated', 'agent/updated'].includes(message.method)) {
+        const next = this.catalog().etag
+        if (this.catalogEtag && next !== this.catalogEtag) {
+          this.catalogEtag = next
+          this.event({ method: 'catalog/changed', params: { etag: next } })
+        }
+      }
+      return
+    }
+    if (message.method === 'approval') this.approvals.set(message.id, message.params?.threadId)
+    if (message.method === 'approval/resolved') this.approvals.delete(message.params?.requestId)
+    let params = this.redactObject(message.params || {})
+    if (params.item) {
+      const item = this.summarizeItem(params.item)
+      if (!item) return
+      params = { ...params, item }
+    }
+    if (message.method === 'approval') {
+      params = { threadId: params.threadId, requestId: message.id, kind: safeText(message.kind, 80) }
+    }
+    if (message.method === 'crew/changed') params = { agents: this.catalog().agents }
+    if (message.method === 'catalog/changed') params = { etag: this.catalog().etag }
+    if (message.method === 'turn/started' || message.method === 'turn/completed') {
+      params = {
+        threadId: params.threadId,
+        turnId: params.turnId,
+        turn: { id: params.turn?.id, status: params.turn?.status, error: !!params.turn?.error },
+      }
+    }
+    if (message.method === 'item/commandExecution/outputDelta') params = { ...params, delta: safeText(params.delta, 2048) }
+    if (message.method === 'chat/updated' && params.chat) {
+      const chat = params.chat
+      params = {
+        threadId: params.threadId || chat.id,
+        chat: { ...this.chatSummary(chat), ...this.chatDetail(chat).chat },
+      }
+    }
+    const event = { id: ++this.eventId, method: message.method, params }
+    this.events.push(event)
+    if (this.events.length > 1000) this.events.shift()
+    for (const rows of this.streams.values()) for (const res of rows) this.writeEvent(res, event)
+    const next = this.catalog().etag
+    if (this.catalogEtag && next !== this.catalogEtag && message.method !== 'catalog/changed') {
+      this.catalogEtag = next
+      this.event({ method: 'catalog/changed', params: { etag: next } })
+    } else this.catalogEtag = next
+  }
+  redactObject(value) {
+    if (typeof value === 'string') return safeText(value, 20000)
+    if (Array.isArray(value)) return value.map((item) => this.redactObject(item))
+    if (!value || typeof value !== 'object') return value
+    return Object.fromEntries(Object.entries(value)
+      .filter(([key]) => !/^(?:path|cwd|root|command|token|key|env|headers)$/i.test(key))
+      .map(([key, item]) => [key, this.redactObject(item)]))
+  }
+  summarizeItem(item) {
+    if (item.type === 'userMessage') {
+      return { id: item.id, type: item.type, text: safeText(item.content?.filter((v) => v.type === 'text').map((v) => v.text).join('\n')) }
+    }
+    if (item.type === 'agentMessage') return { id: item.id, type: item.type, text: safeText(item.text) }
+    if (!['commandExecution', 'toolCall'].includes(item.type)) return null
+    return { id: item.id, type: 'tool', title: safeText(item.command || item.operation || 'Tool', 200), status: safeText(item.status || 'running', 40), detail: safeText(item.aggregatedOutput || item.detail || '', 4096) }
+  }
+  remove(id) {
+    this.devices = this.devices.filter((row) => row.id !== id)
+    this.save(this.devicesFile, this.devices)
+    for (const res of this.streams.get(id) || []) res.end()
+    this.streams.delete(id)
+    this.rate.delete(id)
+    this.changed()
+  }
+}
+
+module.exports = { Phone }

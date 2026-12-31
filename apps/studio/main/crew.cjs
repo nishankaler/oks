@@ -139,7 +139,7 @@ class Crew {
   start(row, mail) {
     const { text, limited, chain } = mail
     const chat = this.conversation(row)
-    const model = row.model || chat?.model
+    const model = mail.model || row.model || chat?.model
     if (!model) throw Error('Choose a model for ' + row.name + '.')
     return this.agent
       .send({
@@ -147,7 +147,8 @@ class Crew {
         id: chat?.id,
         text,
         model,
-        mode: 'edit',
+        mode: mail.permission === 'read-only' ? 'read' : 'edit',
+        effort: mail.effort || chat?.effort || 'default',
         limited,
         autoCompact: true,
         compactWhen: 'context',
@@ -158,6 +159,24 @@ class Crew {
         this.agent.emit({ method: 'chat/updated', params: { chat: sent } })
         return sent
       })
+  }
+  phoneSend(id, input) {
+    const row = this.get(id)
+    const chat = this.conversation(row)
+    if (!chat) throw Error('Open the agent in Studio before messaging it.')
+    if (typeof input.text !== 'string' || !input.text.trim() || input.text.length > 100000)
+      throw Error('Check the message.')
+    this.mail.push({
+      to: row.id,
+      text: input.text,
+      model: input.model,
+      effort: input.effort,
+      permission: input.permission,
+      limited: input.permission !== 'full-access',
+      chain: { left: 6 },
+    })
+    setImmediate(() => this.deliver())
+    return chat.id
   }
   // One request can set off at most six messages between agents, so two agents
   // cannot keep each other busy forever.
