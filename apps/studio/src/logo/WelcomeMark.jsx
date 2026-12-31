@@ -251,7 +251,10 @@ function animate(svg, transient) {
       stop()
       next = work = current = null
       limitlessMode = value
-      if (value) morph(skull)
+      if (value) {
+        if (reduced.matches || document.hidden || !visible) paint(skull)
+        else morph(skull)
+      }
       else morph(resting, update)
     },
     dispose() {
