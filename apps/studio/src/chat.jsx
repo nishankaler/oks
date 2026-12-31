@@ -479,7 +479,6 @@ export function Chat({
   branch,
   chooseModel,
   prefs,
-  savePermissions,
 }) {
   const { grouped, group, level, verbosity, updates, summaries, showSummaries, concise, hideTools } =
     useChatDisplay()
@@ -487,7 +486,7 @@ export function Chat({
   const reuseMessage = useMessageAction(reuse)
   const threadId = active?.id || project?.id
   const previous = composerChoices.current.get(threadId)
-  const choices = previous?.project === project?.id && !session.grant ? previous : null
+  const choices = previous?.project === project?.id ? previous : null
   const [modelId, pickModel] = useState(
     session.grant?.model ||
       choices?.model ||
@@ -526,7 +525,7 @@ export function Chat({
       ? 'read'
       : 'edit'
   )
-  const [limitless, setLimitless] = useState(!!active?.limitless)
+  const [limitless, setLimitless] = useState(choices?.limitless ?? !!active?.limitless)
   const [downgradeFromLimitless, setDowngradeFromLimitless] = useState(false)
   const [plan, setPlan] = useState(choices?.plan ?? !!(active?.plan || active?.profile === 'plan'))
   const [menu, toggle] = useState(false)
@@ -913,18 +912,20 @@ export function Chat({
       call('crewUpdate', bot.id, { permission: 'full-access' }).catch((e) => notice(e.message))
     notice('Limitless needs an abliterated model')
   }, [limitless, selected?.id, abliteratedModel, bot?.id, bot?.permission, grant])
-  // Full Access stays on for the next chat, model or launch once it is chosen.
+  // Only explicitly saved chat grants restore automatically.
   useEffect(() => {
     const grantMatches = grant && grant.model === selected?.id && grant.profile === 'build'
     if (bot || running || grantMatches || !project || accessUnavailable || mode === 'read') return
+    if (!active?.id && prefs.permissions !== 'limitless') return
     call('restoreFullAccess', {
       project: project.id,
       id: active?.id,
       model: selected.id,
       profile: 'build',
+      defaultLimitless: prefs.permissions === 'limitless',
     }).then((restored) => {
       setDowngradeFromLimitless(false)
-      if (restored && !active && prefs.permissions === 'limitless' && abliteratedModel)
+      if (restored && !active?.id && prefs.permissions === 'limitless' && abliteratedModel)
         setLimitless(true)
     }).catch(() => {
       setDowngradeFromLimitless(false)
@@ -938,6 +939,7 @@ export function Chat({
     mode,
     prefs.permissions,
     abliteratedModel,
+    active?.id,
   ])
   async function choosePermission(nextMode) {
     if (changing || !project || nextMode === accessMode) return
@@ -963,7 +965,6 @@ export function Chat({
       if (nextMode === 'read') allow(false)
       call('leaveFullAccess', threadId).catch((e) => notice(e.message))
       setLimitless(false)
-      savePermissions(nextMode)
       return permission(nextMode)
     }
     if (['full', 'limitless'].includes(nextMode) && accessUnavailable) return notice(accessUnavailable)
@@ -972,7 +973,6 @@ export function Chat({
       if (!['full', 'limitless'].includes(nextMode)) {
         await call('leaveFullAccess', threadId)
         setLimitless(false)
-        savePermissions(nextMode)
         permission(nextMode)
       } else if (
         (fullAccess && grant) ||
@@ -983,7 +983,6 @@ export function Chat({
           profile: 'build',
         }))
       ) {
-        savePermissions('edit')
         permission('edit')
         setLimitless(nextMode === 'limitless')
         allow(false)
@@ -1181,7 +1180,6 @@ export function Chat({
     if (!threadId || !project) return
     const saved = composerChoices.current
     saved.delete(threadId)
-    if (grant) return
     if (saved.size >= 128) saved.delete(saved.keys().next().value)
     saved.set(threadId, {
       project: project.id,
@@ -1191,8 +1189,9 @@ export function Chat({
       fast,
       goal,
       mode: mode === 'read' ? 'read' : 'edit',
+      limitless,
     })
-  }, [threadId, project?.id, selected?.id, modelId, plan, effort, fast, goal, mode, grant])
+  }, [threadId, project?.id, selected?.id, modelId, plan, effort, fast, goal, mode, limitless])
   const available = commands({ active, plan, noFolder: project?.noFolder, canRename: !agentProject })
   function restore(options) {
     setDraft(options.text)

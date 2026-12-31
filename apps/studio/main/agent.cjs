@@ -169,6 +169,13 @@ class Agent {
     else this.grants.delete(threadId)
     this.emit({ method: 'access', params: { threadId, grant } })
   }
+  moveDraftGrant(project, id) {
+    const grant = this.grants.get(project)
+    if (!grant || !id || this.grants.has(id)) return false
+    this.setGrant(project, null)
+    this.setGrant(id, grant)
+    return true
+  }
   async enableFullAccess({ project, id, model, profile }, confirm) {
     const reply = this.active.get(id)
     const { root, noFolder } = this.library.project(project)
@@ -202,9 +209,9 @@ class Agent {
     if (reply) this.steering.get(id).upgrade()
     return true
   }
-  // Leaving Full Access applies to every chat that is not already working.
+  // Permission changes only revoke the selected chat's grant.
   leavingFullAccess(threadId) {
-    return [...this.grants.keys()].filter((id) => id === threadId || !this.active.has(id))
+    return this.grants.has(threadId) ? [threadId] : []
   }
   leaveFullAccess(threadId) {
     for (const id of this.leavingFullAccess(threadId)) this.disableFullAccess(id)

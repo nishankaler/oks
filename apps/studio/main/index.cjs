@@ -148,6 +148,22 @@ function reset(id) {
   queue.notify(id)
 }
 const savedAccess = () => path.join(agent.home, 'full-access-saved')
+function savedAccessIds() {
+  try {
+    const ids = JSON.parse(fs.readFileSync(savedAccess(), 'utf8'))
+    return Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : []
+  } catch {
+    return []
+  }
+}
+function rememberFullAccess(id, enabled) {
+  if (typeof id !== 'string' || !id) return
+  const ids = new Set(savedAccessIds())
+  if (enabled) ids.add(id)
+  else ids.delete(id)
+  if (ids.size) fs.writeFileSync(savedAccess(), JSON.stringify([...ids]), { mode: 0o600 })
+  else fs.rmSync(savedAccess(), { force: true })
+}
 async function service() {
   if (
     !cli.server &&
@@ -1573,16 +1589,17 @@ const handlers = {
       // The preload confirms the hold before forwarding this request.
       return !owner.isDestroyed() && owner.view.current === scope.project
     })
-    if (granted) fs.writeFileSync(savedAccess(), '', { mode: 0o600 })
+    if (granted) rememberFullAccess(scope.id, true)
     return granted
   },
   // The renderer can only ask for access the user already turned on by hand.
   restoreFullAccess: async (scope) =>
-    fs.existsSync(savedAccess()) &&
+    ((scope.id && savedAccessIds().includes(scope.id)) ||
+      (scope.defaultLimitless && savedAccessIds().length > 0)) &&
     !queue.rows.has(scope.id) &&
     agent.enableFullAccess(scope, async () => fs.existsSync(savedAccess())),
   leaveFullAccess: (id) => {
-    fs.rmSync(savedAccess(), { force: true })
+    rememberFullAccess(id, false)
     for (const key of new Set([id, ...agent.leavingFullAccess(id)])) queue.disableFullAccess(key)
     agent.leaveFullAccess(id)
   },
@@ -1613,10 +1630,15 @@ const handlers = {
       else if (!accountSync.needsSignIn && !accountSync.busy && !agent.active.size && !agent.consults.size)
         await accountSync.sync().catch(() => {})
     }
-    return queue.send(options, candidate).catch((error) => {
+    try {
+      const chat = await queue.send(options, candidate)
+      if (!options.id && chat?.id && agent.moveDraftGrant(options.project, chat.id))
+        rememberFullAccess(chat.id, true)
+      return chat
+    } catch (error) {
       candidate?.cancel()
       throw error
-    })
+    }
   },
   history: (id) => agent.history(id),
   stop: (id) => agent.stop(id),
@@ -2245,11 +2267,11 @@ else {
         grantFullAccess: async (scope) => {
           const granted = await agent.enableFullAccess(scope, async () => true)
           if (!granted) return null
-          fs.writeFileSync(savedAccess(), '', { mode: 0o600 })
+          rememberFullAccess(scope.id, true)
           return agent.grants.get(scope.id || scope.project)
         },
         leaveFullAccess: (id) => {
-          fs.rmSync(savedAccess(), { force: true })
+          rememberFullAccess(id, false)
           for (const key of new Set([id, ...agent.leavingFullAccess(id)])) queue.disableFullAccess(key)
           agent.leaveFullAccess(id)
         },
