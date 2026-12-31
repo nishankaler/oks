@@ -43,10 +43,10 @@
   min-height: 46px;
   border: 1px solid transparent;
   border-radius: 17px;
-  background: var(--soft);
+  background: transparent;
 }
 .modelPill:hover {
-  background: var(--hover);
+  background: transparent;
 }
 .modelPill[data-open] {
   border-color: var(--line);
