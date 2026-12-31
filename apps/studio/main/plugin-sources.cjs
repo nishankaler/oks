@@ -42,6 +42,13 @@ const manifests = [
   '.cursor-plugin/plugin.json',
   'gemini-extension.json',
 ]
+async function isFile(file) {
+  try {
+    return (await fsp.lstat(file)).isFile() && (await fsp.realpath(file)) === file
+  } catch {
+    return false
+  }
+}
 async function entries(dir) {
   const result = []
   try {
@@ -146,6 +153,15 @@ async function discover(home) {
         if (latest) add(path.join(plugin, latest.name), source, item.name + ' · ' + latest.name, plugin)
       }
     }
+  }
+  const codexPlugins = path.join(base, '.codex/plugins')
+  for (const item of await entries(codexPlugins)) {
+    if (!item.isDirectory() || ['cache', 'data', 'marketplaces'].includes(item.name)) continue
+    const plugin = path.join(codexPlugins, item.name)
+    const found = await Promise.all(
+      ['.codex-plugin/plugin.json', 'plugin.json'].map((file) => isFile(path.join(plugin, file)))
+    )
+    if (found.some(Boolean)) add(plugin, 'Codex', item.name)
   }
   for (const [folder, source] of extensionRoots) {
     const dir = path.join(base, folder)

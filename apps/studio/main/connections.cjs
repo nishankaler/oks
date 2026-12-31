@@ -112,7 +112,7 @@ class Connections {
   }
   list() {
     const rows = this.rows.map(
-      ({ id, name, app, account, url, type, command, tools = [], apps = [], disabled, watch }) => ({
+      ({ id, name, app, account, source, url, type, command, tools = [], apps = [], disabled, watch }) => ({
         ...(type === 'sse' && { type }),
         disabled: !!disabled,
         watch: !!watch,
@@ -122,6 +122,7 @@ class Connections {
         provider: app || (url ? providerOrigins.get(URL.parse(url)?.origin) : undefined),
         app,
         account,
+        source,
         url,
         command,
         tools,
@@ -211,16 +212,38 @@ class Connections {
   }
   importDisabled(configs) {
     const names = new Set(this.list().map((r) => r.name.toLowerCase()))
-    const rows = configs.filter((config) => {
+    let changed = false
+    const rows = []
+    for (const config of configs) {
       const name = config.name.toLowerCase()
-      if (names.has(name) || (config.url && !providerURL(new URL(config.url)))) return false
+      if (config.url && !providerURL(new URL(config.url))) continue
+      if (names.has(name)) {
+        const existing = this.rows.find((row) => row.name.toLowerCase() === name)
+        const same =
+          existing &&
+          existing.url === config.url &&
+          (existing.type || 'stdio') === (config.type || 'stdio') &&
+          existing.command === config.command &&
+          JSON.stringify(existing.args || []) === JSON.stringify(config.args || [])
+        if (same && !existing.source && typeof config.source === 'string') {
+          existing.source = config.source
+          changed = true
+        }
+        continue
+      }
       names.add(name)
-      return true
-    })
+      rows.push(config)
+    }
     this.rows.push(
-      ...rows.map((config) => ({ id: 'studio-' + randomUUID(), ...config, tools: [], disabled: true }))
+      ...rows.map(({ source, ...config }) => ({
+        id: 'studio-' + randomUUID(),
+        ...config,
+        ...(typeof source === 'string' && source.length <= 100 && !/[\x00-\x1f]/.test(source) && { source }),
+        tools: [],
+        disabled: true,
+      }))
     )
-    if (rows.length) this.save()
+    if (rows.length || changed) this.save()
     return rows.length
   }
   async add(input, signal) {

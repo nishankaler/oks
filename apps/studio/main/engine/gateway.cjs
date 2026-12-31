@@ -113,17 +113,74 @@ async function request(pair, protocol, target, body, signal) {
     cache: 'no-store',
     signal: AbortSignal.any([signal, AbortSignal.timeout(180000)]),
   }).catch((error) => {
-    if (!pair.base && error.status === 413) throw error
+    if (!pair.base && error.status === 413) throw Error('Model provider returned HTTP 413: payload too large.')
     throw Error('Could not reach the selected model. Check your connection.')
   })
   if (!response.ok) {
-    await response.body?.cancel()
-    if (!pair.base) throw requestError(response.status)
+    const message = await providerMessage(response)
+    const detail = safeMessage(message, pair.key)
+    if (!pair.base) {
+      const fallback = requestError(response.status)
+      const publicDetail = detail && detail !== '[hidden]' ? ': ' + detail : ''
+      throw Error(fallback.message + ' (HTTP ' + response.status + publicDetail + ')')
+    }
     throw Error(
-      'The model provider returned HTTP ' + response.status + '. Check your model and connection.'
+      'Model provider returned HTTP ' +
+        response.status +
+        (detail ? ': ' + detail : '. Check your model and connection.')
     )
   }
   return response
+}
+
+async function providerMessage(response) {
+  if (!response.body) return ''
+  const reader = response.body.getReader()
+  const chunks = []
+  let size = 0
+  try {
+    while (size < 8192) {
+      const { done, value } = await reader.read()
+      if (done) break
+      const chunk = value.subarray(0, 8192 - size)
+      chunks.push(Buffer.from(chunk))
+      size += chunk.length
+      if (chunk.length < value.length) {
+        await reader.cancel()
+        break
+      }
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  const text = Buffer.concat(chunks).toString('utf8').trim()
+  try {
+    const value = JSON.parse(text)
+    const candidates = [
+      value?.error?.message,
+      value?.error?.detail,
+      value?.error_description,
+      value?.message,
+      value?.detail,
+      value?.error,
+      value?.errors?.[0]?.message,
+    ]
+    return candidates.find((item) => typeof item === 'string' && item.trim()) || ''
+  } catch {
+    return response.headers.get('content-type')?.includes('text/plain') ? text : ''
+  }
+}
+
+function safeMessage(value, key = '') {
+  let message = redact(String(value || ''))
+    .replace(/[\x00-\x1f\x7f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (key) message = message.split(key).join('[redacted]')
+  return message
+    .replace(/\bBearer\s+[^\s,;]+/gi, 'Bearer [redacted]')
+    .replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{8,}|xox[baprs]-[A-Za-z0-9-]{8,})\b/gi, '[redacted]')
+    .slice(0, 500)
 }
 
 async function read(req) {
@@ -159,18 +216,21 @@ async function gateway(active) {
       }
       res.writeHead(404).end()
     } catch (error) {
+      const message = model ? safeMessage(error.message, run?.pair?.key) : redact(error.message).slice(0, 500)
       if (res.headersSent) {
         if (model && run && !run.failure) {
-          run.failure = error.message
-          run.finish.reject(error)
+          run.failure = message
+          console.error('Studio model request failed:', message)
+          run.finish.reject(Error(message))
         }
         return res.destroy()
       }
       if (model) {
-        if (run) run.failure = error.message
+        if (run) run.failure = message
+        console.error('Studio model request failed:', message)
         // Non-retryable, so a failed delivery can never replay a billed request.
         res.writeHead(400, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ error: { message: 'The Studio model request failed.' } }))
+        res.end(JSON.stringify({ error: { message } }))
       } else {
         if (run && error.message === 'Action declined.') {
           // Block another billed step while OpenCode processes the interrupt.

@@ -175,7 +175,11 @@ class EditorImports {
     const projects = [...new Set(pick('projects').map((row) => row.root))].filter((root) =>
       fs.existsSync(root)
     )
-    const configs = pick('servers').flatMap((row) => (row.config ? [row.config] : []))
+    const configs = this.pending.found.flatMap((editor) =>
+      editor.servers
+        .filter((row) => chosen.has(row.id) && row.config)
+        .map((row) => ({ ...row.config, source: editor.name }))
+    )
     this.pending = null
     for (const root of projects.toReversed()) this.library.open(root, { select: false })
     return { projects: projects.length, servers: this.connections.importDisabled(configs) }

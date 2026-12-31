@@ -16,6 +16,14 @@ function digest(value) {
   return createHash('sha256').update(value).digest('hex')
 }
 
+function skillName(value) {
+  const name = String(value)
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/^\.+|\.+$/g, '')
+    .slice(0, 80)
+  return name && name !== '..' ? name : 'imported-skill'
+}
+
 function readJSON(file) {
   if (!fs.existsSync(file)) return null
   const stat = fs.statSync(file)
@@ -42,19 +50,34 @@ function codexServers(file) {
   if (!fs.existsSync(file) || fs.statSync(file).size > 1024 * 1024) return {}
   const result = {}
   let current
+  let scope
   for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
-    const section = /^\s*\[mcp_servers\.(?:"([^"]+)"|'([^']+)'|([^\]]+))\]\s*(?:#.*)?$/.exec(line)
+    const section =
+      /^\s*\[mcp_servers\.(?:"([^"]+)"|'([^']+)'|([^\].]+))(?:\.(env|headers))?\]\s*(?:#.*)?$/.exec(
+        line
+      )
     if (section) {
       current = section[1] || section[2] || section[3]
       result[current] ||= {}
+      scope = section[4]
+      if (scope) result[current][scope] ||= { configured: true }
       continue
     }
-    if (!current || /^\s*\[/.test(line)) {
+    if (/^\s*\[/.test(line)) {
       current = undefined
+      scope = undefined
+      continue
+    }
+    if (!current) continue
+    if (scope) {
+      if (/^\s*[\w-]+\s*=/.test(line)) result[current][scope] ||= { configured: true }
       continue
     }
     const field = /^\s*(command|args|url)\s*=\s*(.*?)\s*(?:#.*)?$/.exec(line)
     if (field) result[current][field[1]] = tomlValue(field[2])
+    else if (/^\s*env\s*=/.test(line)) result[current].env = { configured: true }
+    else if (/^\s*headers\s*=/.test(line)) result[current].headers = { configured: true }
+    else if (/^\s*env_file\s*=/.test(line)) result[current].envFile = true
   }
   return result
 }
@@ -158,10 +181,7 @@ function sessionCwd(raw) {
 class Migrate {
   constructor({
     home = os.homedir(),
-    support = path.join(
-      os.homedir(),
-      process.platform === 'darwin' ? 'Library/Application Support' : '.config'
-    ),
+    support = path.join(home, process.platform === 'darwin' ? 'Library/Application Support' : '.config'),
     dir = support,
     library,
     connections,
@@ -169,14 +189,14 @@ class Migrate {
     packs,
     claudeStatus,
   } = {}) {
-    Object.assign(this, { home, support, library, connections, agent, packs, claudeStatus })
+    Object.assign(this, { home, support, dir, library, connections, agent, packs, claudeStatus })
     this.stateFile = path.join(dir, 'migrate-state.json')
     try {
       this.state = JSON.parse(fs.readFileSync(this.stateFile, 'utf8'))
     } catch {
-      this.state = { sessions: [], instructions: [], signIns: [], permissions: [] }
+      this.state = { sessions: [], instructions: [], signIns: [], permissions: [], skills: [] }
     }
-    for (const key of ['sessions', 'instructions', 'signIns', 'permissions'])
+    for (const key of ['sessions', 'instructions', 'signIns', 'permissions', 'skills'])
       if (!Array.isArray(this.state[key])) this.state[key] = []
     this.editorImports = new EditorImports({ home, support, library, connections })
     this.pending = null
@@ -192,6 +212,7 @@ class Migrate {
     this.save()
   }
   async scan() {
+    this._skillTargets = new Set()
     this._pluginRows = await this.packs.scan()
     const editor = this.editorImports.scan()
     const sources = []
@@ -202,7 +223,21 @@ class Migrate {
         .filter((group) => group.items.length)
         .map((group) => ({ label: group.label, items: group.items }))
       if (!normalized.length) return
-      const row = { id, name, groups: normalized }
+      const row = {
+        id,
+        name,
+        groups: normalized.map(({ label, items }) => ({
+          label,
+          items: items.map(({ id, kind, label, existing, manual, provider }) => ({
+            id,
+            kind,
+            label,
+            existing,
+            ...(manual && { manual }),
+            ...(provider && { provider }),
+          })),
+        })),
+      }
       sources.push(row)
       for (const group of normalized)
         for (const item of group.items) items.set(item.id, { ...item, source: name })
@@ -234,7 +269,8 @@ class Migrate {
       { label: 'Connections', items: serverItems(codexData.mcp_servers || codexData, 'codex', savedNames) },
       ...this.instructionGroup(path.join(codexRoot, 'AGENTS.md'), 'Codex'),
       { label: 'Chats', items: codexSessions },
-      { label: 'Plugins and skills', items: await this.plugins('Codex') },
+      { label: 'Skills', items: this.skillItems('Codex') },
+      { label: 'Plugins', items: await this.plugins('Codex') },
       { label: 'Sign-in', items: this.marker(path.join(codexRoot, 'auth.json'), 'codex', 'Codex sign-in') },
     ])
     const claudeConfigFile = path.join(this.home, '.claude.json')
@@ -264,7 +300,8 @@ class Migrate {
       ...this.instructionGroup(path.join(this.home, '.claude/CLAUDE.md'), 'Claude Code'),
       ...this.instructionGroup(path.join(this.home, '.claude/settings.json'), 'Claude Code', true),
       { label: 'Chats', items: claudeSessions },
-      { label: 'Plugins and skills', items: await this.plugins('Claude Code') },
+      { label: 'Skills', items: this.skillItems('Claude Code') },
+      { label: 'Plugins', items: await this.plugins('Claude Code') },
       { label: 'Sign-in', items: connected ? this.signIn('claude', 'Claude Code sign-in') : [] },
     ]
     source('claude', 'Claude Code', claudeItems)
@@ -278,7 +315,8 @@ class Migrate {
     source('gemini', 'Gemini CLI', [
       { label: 'Connections', items: serverItems(gemini?.mcpServers, 'gemini', savedNames) },
       ...this.instructionGroup(path.join(geminiRoot, 'GEMINI.md'), 'Gemini'),
-      { label: 'Plugins and skills', items: await this.plugins('Gemini CLI') },
+      { label: 'Skills', items: this.skillItems('Gemini CLI') },
+      { label: 'Plugins', items: await this.plugins('Gemini CLI') },
       {
         label: 'Sign-in',
         items: this.marker(path.join(geminiRoot, 'oauth_creds.json'), 'gemini', 'Gemini sign-in'),
@@ -288,10 +326,58 @@ class Migrate {
     const openCode = readJSON(openCodeFile)
     source('opencode', 'OpenCode', [
       { label: 'Connections', items: serverItems(openCode?.mcp, 'opencode', savedNames) },
-      { label: 'Plugins and skills', items: await this.plugins('OpenCode') },
+      { label: 'Skills', items: this.skillItems('OpenCode') },
+      { label: 'Plugins', items: await this.plugins('OpenCode') },
     ])
     this.pending = { token: randomUUID(), items, editorToken: editor.token }
     return { token: this.pending.token, sources }
+  }
+  skillItems(source) {
+    const sources = new Set([source])
+    if (source === 'Codex') sources.add('Codex system')
+    if (source === 'Gemini CLI') sources.add('Gemini')
+    const skills = []
+    for (const row of this._pluginRows) {
+      if (!sources.has(row.source)) continue
+      const root = this.packs.sources?.get(row.id)?.file
+      if (!root || !['skills', '.system'].includes(path.basename(root))) continue
+      let entries
+      try {
+        entries = fs.readdirSync(root, { withFileTypes: true })
+      } catch {
+        continue
+      }
+      for (const entry of entries) {
+        if (!entry.isDirectory() || entry.name.startsWith('.')) continue
+        const file = path.join(root, entry.name, 'SKILL.md')
+        try {
+          const stat = fs.lstatSync(file)
+          if (!stat.isFile() || fs.realpathSync(file) !== file) continue
+        } catch {
+          continue
+        }
+        const id = 'skill:' + digest(path.resolve(file))
+        const saved = this.state.skills.find((item) => item.id === id)
+        const name = saved?.name || this.skillTargetName(source, id, entry.name)
+        this._skillTargets.add(name)
+        const existing = !!saved && fs.existsSync(path.join(this.dir, 'skills', name, 'SKILL.md'))
+        skills.push({ id, kind: 'skill', label: entry.name, existing, skillFile: file, targetName: name })
+      }
+    }
+    return skills
+  }
+  skillTargetName(source, id, name) {
+    const base = skillName(name)
+    const prefix = skillName(source.toLowerCase())
+    const candidates = [base, prefix + '-' + base, prefix + '-' + base + '-' + digest(id).slice(0, 8)]
+    return (
+      candidates.find(
+        (candidate) =>
+          !this._skillTargets.has(candidate) &&
+          !fs.existsSync(path.join(this.dir, 'skills', candidate))
+      ) ||
+      candidates.at(-1)
+    )
   }
   sessions(root, source) {
     const known = new Set(this.state.sessions || [])
@@ -367,6 +453,10 @@ class Migrate {
   plugins(source) {
     return this._pluginRows
       .filter((row) => row.source === source || (source === 'Gemini CLI' && row.source === 'Gemini'))
+      .filter((row) => {
+        const file = this.packs.sources?.get(row.id)?.file
+        return !file || !['skills', '.system'].includes(path.basename(file))
+      })
       .map((row) => ({
         id: 'plugin:' + row.id,
         kind: 'plugin',
@@ -397,6 +487,7 @@ class Migrate {
       projects: 0,
       connections: 0,
       instructions: 0,
+      skills: 0,
       sessions: 0,
       plugins: 0,
       signIns: 0,
@@ -425,8 +516,27 @@ class Migrate {
     }
     const configs = chosen
       .filter((item) => item.kind === 'connection' && item.config && !item.existing)
-      .map((item) => item.config)
+      .map((item) => ({ ...item.config, source: item.source }))
     result.connections += this.connections.importDisabled(configs)
+    for (const item of chosen.filter((row) => row.kind === 'skill' && !row.existing)) {
+      try {
+        const pack = await this.packs.inspect(undefined, item.skillFile)
+        const skill = pack.instructions.find((row) => row.name === item.label) || pack.instructions[0]
+        if (!skill?.instructions.trim()) continue
+        const directory = path.join(this.dir, 'skills', item.targetName)
+        const file = path.join(directory, 'SKILL.md')
+        fs.mkdirSync(directory, { recursive: true, mode: 0o700 })
+        if (!fs.existsSync(file)) {
+          fs.writeFileSync(file + '.tmp', skill.instructions.trim() + '\n', {
+            flag: 'wx',
+            mode: 0o600,
+          })
+          fs.renameSync(file + '.tmp', file)
+        }
+        this.state.skills.push({ id: item.id, name: item.targetName })
+        result.skills++
+      } catch {}
+    }
     for (const item of chosen.filter((row) => row.kind === 'instruction' && !row.existing)) {
       const text = item.text.trim()
       const heading = '## From ' + item.source
