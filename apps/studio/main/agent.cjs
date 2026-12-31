@@ -10,9 +10,18 @@ const { Engine } = require('./engine/index.cjs')
 const { controls, cloudRequest, builtinControls, controlStatus } = require('./turn-controls.cjs')
 const { checkKind, testCounts } = require('./shared/checks.cjs')
 const { chatEffortNames, supportsEffort, supportsPriority } = require('./shared/effort.cjs')
+const { isAbliteratedModel } = require('./shared/model-access.cjs')
 const { modelLabel } = require('./model-label.cjs')
 const { commandDecision } = require('./command-rules.cjs')
 const { profiles, builtin, questions } = require('./profiles.cjs')
+
+function modelCallLimit(text, { limitless = false, unattendedEdits = false, child = false } = {}) {
+  const budget = /(?:^|\n)Max model calls:\s*(\d+)\s*$/i.exec(text)
+  return Math.min(
+    limitless ? Infinity : unattendedEdits ? 30 : child ? 6 : Infinity,
+    Number(budget?.[1] ?? Infinity)
+  )
+}
 const { searchHistory, batch, symbols } = require('./project.cjs')
 
 const { projectDiff, rules, validateImages } = require('./context.cjs')
@@ -526,6 +535,7 @@ class Agent {
       shell = false,
       refs = [],
       limited = false,
+      limitless: requestedLimitless = false,
     } = options
     let { tags = [] } = options
     if (
@@ -610,11 +620,29 @@ class Agent {
     }
     const grant = this.grants.get(id || project)
     // An agent's own setting decides. The renderer cannot grant it with a chat message.
+    if (bot?.permission === 'limitless' && !isAbliteratedModel(access || model))
+      this.crew.update(bot.id, { permission: 'full-access' })
+    const agentLimitless =
+      !!bot &&
+      bot.permission === 'limitless' &&
+      isAbliteratedModel(access || model) &&
+      !scheduledName &&
+      !profile.readOnly &&
+      mode === 'edit'
     const fullAccess = bot
-      ? !!bot.full && !limited && !scheduledName && !profile.readOnly && mode === 'edit'
+      ? agentLimitless ||
+        ((!!bot.full || bot.permission === 'full-access') &&
+          !limited &&
+          !scheduledName &&
+          !profile.readOnly &&
+          mode === 'edit')
       : accessToken !== undefined
+    const limitless =
+      bot ? agentLimitless : requestedLimitless && fullAccess && isAbliteratedModel(access || model)
     const commandPolicy =
-      shell && mode === 'edit' && !fullAccess ? commandDecision(text, commandAllow, commandDeny) : 'ask'
+      shell && mode === 'edit' && (limitless || !fullAccess)
+        ? commandDecision(text, commandAllow, commandDeny)
+        : 'ask'
     if (commandPolicy === 'deny') throw Error('Command refused by a deny prefix.')
     if (fullAccess && !bot && (scheduledName || !this.validGrant(options, profile, noFolder)))
       throw Error('Full access is unavailable. Enable it again for this chat and model.')
@@ -637,6 +665,7 @@ class Agent {
       effort,
       reasoningSummary: access?.protocol === 'chatgpt' ? reasoningSummary || 'auto' : undefined,
       fast: !!fast && !shell,
+      limitless,
       updated: Date.now(),
     })
     this.library.data.chats = [chat, ...this.library.data.chats.filter((c) => c.id !== chat.id)]
@@ -656,6 +685,7 @@ class Agent {
       access,
       root: folder,
       fullAccess,
+      limitless,
       autoEdit: autoEdit === true,
       progressUpdates: progressUpdates !== false,
       commandAllow,
@@ -711,7 +741,7 @@ class Agent {
     const project = this.library.project(chat.project)
     const { root: projectRoot, noFolder } = project
     const bot = this.crew?.of(chat.project)
-    const silent = !!bot && fullAccess
+    const silent = !!bot && fullAccess && !chat.limitless
     const relative = (file) => path.join(path.relative(projectRoot, root), file)
     const remember = (c) => (c ? { ...c, path: relative(c.path) } : c)
     const turn = {
@@ -756,7 +786,7 @@ class Agent {
     let allowEdits = unattendedEdits || (autoEdit && !child)
     const review = async (command, local = false, patch = false, always = false, app) => {
       signal.throwIfAborted()
-      if (silent || (!always && (fullAccess || (patch && allowEdits)))) return
+      if ((silent && !always) || (!always && (fullAccess || (patch && allowEdits)))) return
       // Nobody is there to answer. Refuse so the task can continue without this action.
       if (unattendedEdits) throw Error('Scheduled tasks can only edit files. Leave this step for the user.')
       const answer = await this.interact(
@@ -856,11 +886,11 @@ class Agent {
       const automatic =
         !child && !cloudOnly && !textOnly && mode === 'edit' && !tags.some((t) => t.kind === 'builtin')
       const offered = () => (automatic ? [...tags, ...builtinControls] : tags)
-      const budget = /(?:^|\n)Max model calls:\s*(\d+)\s*$/i.exec(text)
-      const callLimit = Math.min(
-        unattendedEdits ? 30 : child ? 6 : Infinity,
-        Number(budget?.[1] ?? Infinity)
-      )
+      const callLimit = modelCallLimit(text, {
+        limitless: chat.limitless,
+        unattendedEdits,
+        child,
+      })
       const nativeTools = require('./agent-tools.cjs')
       const locate =
         !noFolder && !textOnly && !child && !bot && !cloudOnly && !textControls && this.predict?.canLocate
@@ -1553,4 +1583,4 @@ class Agent {
     }
   }
 }
-module.exports = { Agent, edit, unattended }
+module.exports = { Agent, edit, modelCallLimit, unattended }

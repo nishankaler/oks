@@ -13,6 +13,7 @@ const {
 const { redact } = require('./stream.cjs')
 const { validateImages } = require('./context.cjs')
 const { modelSpecs } = require('./shared/model-specs.cjs')
+const { isAbliteratedModel } = require('./shared/model-access.cjs')
 const { APNs } = require('./apns.cjs')
 
 const token = () => randomBytes(32).toString('base64url')
@@ -632,15 +633,17 @@ class Phone {
       if (photoChunk) return send(200, this.appendPhotoChunk(row.id, decodeURIComponent(parts[2]), body))
       if (route === 'POST /v1/chats') {
         if (typeof body.text !== 'string' || !body.text.trim()) return send(400)
-        if (body.permission !== undefined && !['read-only', 'default', 'full-access'].includes(body.permission)) return send(400)
+        if (body.permission !== undefined && !['read-only', 'default', 'full-access', 'limitless'].includes(body.permission)) return send(400)
         const project = body.project ? this.library.project(body.project) : this.library.data.projects.find((p) => p.noFolder)
         if (!project) return send(404)
         const model = body.model || this.models()[0]?.id
+        if (body.permission === 'limitless' && !isAbliteratedModel(this.models().find((row) => row.id === model)))
+          return send(422, { error: 'Limitless needs an abliterated model.' })
         const photos = this.photosFor(row.id, body.photoIds)
         if (photos.images.length && !this.supportsImages(model))
           return send(422, { error: 'This model does not accept photos.' })
         const accessToken = await this.accessToken(body.permission, { project: project.id, model })
-        const chat = await this.queue.send({ project: project.id, text: body.text, model, effort: body.effort || 'default', mode: this.permission(body.permission), accessToken, tags: [], images: photos.images })
+        const chat = await this.queue.send({ project: project.id, text: body.text, model, effort: body.effort || 'default', mode: this.permission(body.permission), accessToken, limitless: body.permission === 'limitless', tags: [], images: photos.images })
         this.consumePhotos(photos.rows)
         return send(201, { id: chat.id })
       }
@@ -649,13 +652,17 @@ class Phone {
         if (!chat) return send(404)
         if (chat.archived || chat.parent) return send(404)
         if (typeof body.text !== 'string' || !body.text.trim()) return send(400)
-        if (body.permission !== undefined && !['read-only', 'default', 'full-access'].includes(body.permission)) return send(400)
+        if (body.permission !== undefined && !['read-only', 'default', 'full-access', 'limitless'].includes(body.permission)) return send(400)
         const photos = this.photosFor(row.id, body.photoIds)
         const permission = body.permission || this.chatPermission(chat)
         const bot = this.crew.of(chat.project)
         if (bot) {
           if (permission === 'full-access' && !bot.full) return send(403, { error: 'Enable Full Access for this agent in Studio.' })
           const model = body.model || bot.model || chat.model || this.models()[0]?.id
+          if (permission === 'limitless' && !isAbliteratedModel(this.models().find((row) => row.id === model)))
+            return send(422, { error: 'Limitless needs an abliterated model.' })
+          if (permission === 'limitless' && bot.permission !== 'limitless')
+            return send(403, { error: 'Enable Limitless for this agent in Studio.' })
           if (photos.images.length && !this.supportsImages(model))
             return send(422, { error: 'This model does not accept photos.' })
           const id = this.crew.phoneSend(bot.id, {
@@ -669,10 +676,12 @@ class Phone {
           return send(202, { id })
         }
         const model = body.model || chat.model || this.models()[0]?.id
+        if (permission === 'limitless' && !isAbliteratedModel(this.models().find((row) => row.id === model)))
+          return send(422, { error: 'Limitless needs an abliterated model.' })
         if (photos.images.length && !this.supportsImages(model))
           return send(422, { error: 'This model does not accept photos.' })
         const accessToken = await this.accessToken(permission, { project: chat.project, id: chat.id, model, profile: chat.profile || 'build' })
-        const sent = await this.queue.send({ id: chat.id, project: chat.project, text: body.text, model, effort: body.effort || chat.effort || 'default', mode: this.permission(permission), accessToken, tags: [], images: photos.images })
+        const sent = await this.queue.send({ id: chat.id, project: chat.project, text: body.text, model, effort: body.effort || chat.effort || 'default', mode: this.permission(permission), accessToken, limitless: permission === 'limitless', tags: [], images: photos.images })
         this.consumePhotos(photos.rows)
         return send(202, { id: sent.id })
       }
@@ -695,11 +704,23 @@ class Phone {
     return value === 'read-only' || value === 'read' ? 'read' : 'edit'
   }
   chatPermission(chat) {
+    const bot = this.crew.of(chat.project)
+    const model = this.models().find((row) => row.id === chat.model)
+    if (chat.limitless && isAbliteratedModel(model)) return 'limitless'
+    if (
+      bot?.permission === 'limitless' &&
+      isAbliteratedModel(this.models().find((row) => row.id === (bot.model || chat.model)))
+    )
+      return 'limitless'
     const grant = this.agent.grants?.get(chat.id) || this.agent.grants?.get(chat.project)
-    return this.crew.of(chat.project)?.full || !!grant ? 'full-access' : chat.mode === 'read' ? 'read-only' : 'default'
+    return bot?.full || bot?.permission === 'full-access' || !!grant
+      ? 'full-access'
+      : chat.mode === 'read'
+        ? 'read-only'
+        : 'default'
   }
   async accessToken(permission, scope) {
-    if (permission !== 'full-access') {
+    if (!['full-access', 'limitless'].includes(permission)) {
       this.leaveFullAccess?.(scope.id || scope.project)
       return undefined
     }
@@ -739,17 +760,23 @@ class Phone {
       id: row.id, name: safeText(row.label || row.model, 150), provider: safeText(row.provider || row.id.split('-')[0], 80),
       efforts: row.efforts || [], defaultEffort: row.defaultEffort || 'default',
       images: modelSpecs(row).inputs.includes('image'),
+      abliterated: isAbliteratedModel(row),
     }))
     const agents = this.crew.list().map((row) => ({
       id: row.id, name: safeText(row.name, 100), model: safeText(row.model || this.crew.conversation(row)?.model || '', 150),
-      chatId: this.crew.conversation(row)?.id || '', busy: row.working, limitless: !!row.full,
+      chatId: this.crew.conversation(row)?.id || '', busy: row.working,
+      limitless:
+        row.permission === 'limitless' &&
+        isAbliteratedModel(
+          this.models().find((model) => model.id === (row.model || this.crew.conversation(row)?.model))
+        ),
     }))
     const plugins = this.plugins().map((row) => ({
       id: row.id, name: safeText(row.name, 100), icon: typeof row.icon === 'string' && row.icon.startsWith('data:') && Buffer.byteLength(row.icon) <= 8192 ? row.icon : null,
       enabled: row.installed !== false && row.disabled !== true,
     }))
     const value = {
-      models, permissions: ['read-only', 'default', 'full-access'], agents, plugins,
+      models, permissions: ['read-only', 'default', 'full-access', 'limitless'], agents, plugins,
       projects: this.library.data.projects.map(({ id, name }) => ({ id, name: safeText(name, 150) })),
     }
     value.etag = hash(JSON.stringify(value))

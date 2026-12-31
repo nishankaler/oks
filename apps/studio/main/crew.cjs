@@ -2,12 +2,18 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { redact } = require('./stream.cjs')
+const { isAbliteratedModel } = require('./shared/model-access.cjs')
 
 const day = 86400000
+const abliterated = (agent, model) => {
+  if (typeof model !== 'string') return isAbliteratedModel(model)
+  const row = agent.vault?.list?.().find((entry) => entry.id === model || entry.model === model)
+  return isAbliteratedModel(row || model)
+}
 const initiative =
   'You are starting on your own, not replying to a message. Check your notes and unfinished work, then do the single most useful thing within your instructions. Prefer finishing earlier work over starting new work. If nothing is worth doing, say so in one line. Update MEMORY.md with what you did and what is next.'
 
-function clean({ name, instructions, model, tags, full, daily }) {
+function clean({ name, instructions, model, tags, full, permission, daily }) {
   const patch = {}
   if (name !== undefined) {
     if (typeof name !== 'string' || !name.trim() || name.length > 40 || /[\x00-\x1f\x7f]/.test(name))
@@ -25,7 +31,16 @@ function clean({ name, instructions, model, tags, full, daily }) {
     if (!Array.isArray(tags) || tags.length > 30) throw Error('Choose up to 30 plugins.')
     patch.tags = tags.map(({ kind, id, name, provider }) => ({ kind, id, name, provider }))
   }
-  if (full !== undefined) patch.full = full === true
+  if (full !== undefined) {
+    patch.full = full === true
+    patch.permission = patch.full ? 'full-access' : 'default'
+  }
+  if (permission !== undefined) {
+    if (!['default', 'full-access', 'limitless'].includes(permission))
+      throw Error('Choose a supported agent permission.')
+    patch.permission = permission
+    patch.full = permission !== 'default'
+  }
   if (daily !== undefined) {
     if (!Number.isInteger(daily) || daily < 0 || daily > 48) throw Error('Choose 0 to 48 starts a day.')
     patch.daily = daily
@@ -41,9 +56,25 @@ class Crew {
     this.file = path.join(dir, 'crew.json')
     this.agent = agent
     this.rows = fs.existsSync(this.file) ? JSON.parse(fs.readFileSync(this.file, 'utf8')) : []
+    let migrated = false
+    for (const row of this.rows) {
+      if (!row.permission) {
+        row.permission = row.full ? 'full-access' : 'default'
+        migrated = true
+      }
+      if (
+        row.permission === 'limitless' &&
+        !abliterated(this.agent, row.model || this.conversation(row)?.model)
+      ) {
+        row.permission = 'full-access'
+        row.full = true
+        migrated = true
+      }
+    }
     this.mail = []
     this.chains = new Map()
     this.replies = new Map()
+    if (migrated) this.save()
     this.keepConversations()
   }
   keepConversations() {
@@ -104,6 +135,10 @@ class Crew {
     const project = library.open(root, { select: false })
     Object.assign(project, { name: patch.name, agent: id })
     library.save()
+    if (patch.permission === 'limitless' && !abliterated(this.agent, patch.model)) {
+      patch.permission = 'full-access'
+      patch.full = true
+    }
     this.rows.push({ id, project: project.id, created: Date.now(), ...patch })
     this.save()
     return this.get(id)
@@ -111,8 +146,16 @@ class Crew {
   update(id, input) {
     const row = this.get(id)
     const patch = clean(input)
-    // Turning Full Access off also ends work that started with it.
-    if (row.full && patch.full === false) this.stop(id)
+    const nextModel = patch.model || row.model || this.conversation(row)?.model
+    if (
+      ((patch.permission === 'limitless') || (patch.model && row.permission === 'limitless')) &&
+      !abliterated(this.agent, nextModel)
+    ) {
+      patch.permission = 'full-access'
+      patch.full = true
+    }
+    const nextPermission = patch.permission || row.permission
+    if (row.permission !== 'default' && nextPermission === 'default') this.stop(id)
     Object.assign(row, patch)
     if (patch.name) {
       this.agent.library.project(row.project).name = patch.name
@@ -137,19 +180,25 @@ class Crew {
       .slice(0, 6)
   }
   start(row, mail) {
-    const { text, limited, chain } = mail
+    const { text, chain } = mail
     const chat = this.conversation(row)
     const model = mail.model || row.model || chat?.model
     if (!model) throw Error('Choose a model for ' + row.name + '.')
+    if (row.permission === 'limitless' && !abliterated(this.agent, model)) {
+      this.update(row.id, { permission: 'full-access' })
+    }
+    const limitless = row.permission === 'limitless' && abliterated(this.agent, model)
+    const permission = limitless ? 'limitless' : row.permission
     return this.agent
       .send({
         project: row.project,
         id: chat?.id,
         text,
         model,
-        mode: mail.permission === 'read-only' ? 'read' : 'edit',
+        mode: mail.permission === 'read-only' || mail.permission === 'read' ? 'read' : 'edit',
         effort: mail.effort || chat?.effort || 'default',
-        limited,
+        limited: mail.limited ?? !['full-access', 'limitless'].includes(permission),
+        limitless,
         images: mail.images || [],
         autoCompact: true,
         compactWhen: 'context',
@@ -167,31 +216,46 @@ class Crew {
     if (!chat) throw Error('Open the agent in Studio before messaging it.')
     if (typeof input.text !== 'string' || !input.text.trim() || input.text.length > 100000)
       throw Error('Check the message.')
+    const model = input.model || row.model || chat.model
+    const permission = input.permission || row.permission || (row.full ? 'full-access' : 'default')
+    if (permission === 'limitless' && !abliterated(this.agent, model))
+      throw Object.assign(Error('Limitless needs an abliterated model.'), { status: 422 })
+    if (permission === 'limitless' && row.permission !== 'limitless')
+      throw Object.assign(Error('Enable Limitless for this agent in Studio.'), { status: 403 })
     this.mail.push({
       to: row.id,
       text: input.text,
-      model: input.model,
+      model,
       effort: input.effort,
-      permission: input.permission,
-      limited: input.permission !== 'full-access',
+      permission,
+      limited: !['full-access', 'limitless'].includes(permission),
       images: input.images || [],
-      chain: { left: 6 },
+      chain: { left: permission === 'limitless' ? Infinity : 6 },
     })
     setImmediate(() => this.deliver())
     return chat.id
   }
-  // One request can set off at most six messages between agents, so two agents
-  // cannot keep each other busy forever.
+  // Default agents share a six-message chain; Limitless agents do not consume it.
   message(chat, to, text, full) {
     const from = this.of(chat.project)
     const target = this.rows.find((r) => r.id === to || r.name.toLowerCase() === String(to).toLowerCase())
     if (!target || target === from) throw Error('Choose another agent from your team list.')
     if (typeof text !== 'string' || !text.trim() || text.length > 10000)
       throw Error('Send a message of up to 10,000 characters.')
-    const chain = this.chains.get(chat.id) || { left: 6 }
-    if (!chain.left) throw Error('This request reached its limit of six messages between agents.')
-    chain.left--
+    const sourceLimitless =
+      from.permission === 'limitless' &&
+      abliterated(this.agent, from.model || this.conversation(from)?.model)
+    const chain = this.chains.get(chat.id) || { left: sourceLimitless ? Infinity : 6 }
+    if (!sourceLimitless) {
+      if (!chain.left) throw Error('This request reached its limit of six messages between agents.')
+      chain.left--
+    }
     this.chains.set(chat.id, chain)
+    const targetLimitless =
+      target.permission === 'limitless' &&
+      abliterated(this.agent, target.model || this.conversation(target)?.model)
+    const nextChain =
+      sourceLimitless && chain.left === Infinity && !targetLimitless ? { left: 6 } : chain
     this.mail.push({
       to: target.id,
       text:
@@ -202,7 +266,7 @@ class Crew {
       from: from.id,
       // Full Access cannot be borrowed by asking an agent that has it.
       limited: !full,
-      chain,
+      chain: nextChain,
     })
     setImmediate(() => this.deliver())
     return 'Sent to ' + target.name + '. A reply arrives as a new message in this chat.'
@@ -254,13 +318,23 @@ class Crew {
   async tick(now = Date.now()) {
     this.deliver()
     for (const row of this.rows) {
+      const limitless =
+        row.permission === 'limitless' &&
+        abliterated(this.agent, row.model || this.conversation(row)?.model)
+      if (row.permission === 'limitless' && !limitless)
+        this.update(row.id, { permission: 'full-access' })
       if (!row.daily || this.working(row) || this.starting?.has(row.id)) continue
       const starts = (row.starts || []).filter((t) => now - t < day)
-      if (starts.length >= row.daily || now - (starts.at(-1) || 0) < day / row.daily) continue
+      if (!limitless && (starts.length >= row.daily || now - (starts.at(-1) || 0) < day / row.daily))
+        continue
       // Count the attempt first, so a failing agent cannot retry all day.
       row.starts = [...starts, now]
       this.save()
-      await this.launch(row, { text: initiative, limited: false, chain: { left: 6 } })
+      await this.launch(row, {
+        text: initiative,
+        limited: !limitless,
+        chain: { left: limitless ? Infinity : 6 },
+      })
     }
   }
   remove(id) {

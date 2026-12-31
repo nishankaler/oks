@@ -30,6 +30,7 @@ const fakeModel = {
   id: 'key-test',
   model: 'gpt-6.3-astra',
   label: 'Fixture',
+  upstreamModel: 'abliterated-fixture',
   protocol: 'chatgpt',
   efforts: ['default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
 }
@@ -38,7 +39,11 @@ Vault.prototype.list = () => [
   fakeModel,
   ...modelIds.map((model, i) => ({ id: 'model-' + i, model, label: 'Fixture' })),
 ]
-Vault.prototype.read = () => ({ model: fakeModel.model, key: 'ok_live_p1.' + 'z'.repeat(80) })
+Vault.prototype.read = () => ({
+  model: fakeModel.model,
+  upstreamModel: fakeModel.upstreamModel,
+  key: 'ok_live_p1.' + 'z'.repeat(80),
+})
 Vault.prototype.verify = async function () {
   return this.read()
 }
@@ -461,6 +466,7 @@ async function test() {
   await wait('!' + holding)
   assert.notEqual(await evaluate(mode), 'full')
   await restoreDefault()
+  await delay(400)
   await mouse('mouseMoved', position)
   await mouse('mousePressed', position)
   await wait(holding)
@@ -469,6 +475,31 @@ async function test() {
   await mouse('mouseReleased', position)
   await evaluate('window.dispatchEvent(new Event("focus"))')
   await restoreDefault()
+  await delay(400)
+  await mouse('mouseMoved', position)
+  await mouse('mousePressed', position)
+  await wait(holding)
+  await cdp.sendCommand('Input.dispatchKeyEvent', {
+    type: 'keyDown',
+    key: 'Escape',
+    code: 'Escape',
+    windowsVirtualKeyCode: 27,
+    nativeVirtualKeyCode: 27,
+  })
+  await wait('!' + holding)
+  await mouse('mouseReleased', position)
+  await restoreDefault()
+  await delay(400)
+  for (const event of ['visibilitychange', 'studio:lockchange']) {
+    await mouse('mouseMoved', position)
+    await mouse('mousePressed', position)
+    await wait(holding)
+    await evaluate('document.dispatchEvent(new Event(' + JSON.stringify(event) + '))')
+    await wait('!' + holding)
+    await mouse('mouseReleased', position)
+    await restoreDefault()
+    await delay(400)
+  }
   await mouse('mouseMoved', position)
   await mouse('mousePressed', position)
   await wait(holding)
@@ -477,6 +508,7 @@ async function test() {
   await mouse('mouseReleased', { x: position.x + 12, y: position.y })
   assert.equal(warnings.length, 0)
   await restoreDefault()
+  await delay(400)
   await openPermissions()
   const current = await buttonPosition()
   const start = Date.now()
@@ -498,6 +530,80 @@ async function test() {
   assert.equal(await evaluate('window.studio.call("enableFullAccess", {})'), false)
   await click('.contextRingButton')
   await wait(mode + ' === "edit"')
+  await mouse('mouseMoved', await buttonPosition())
+  const limitlessPoint = await buttonPosition()
+  await mouse('mousePressed', limitlessPoint)
+  await mouse('mouseReleased', limitlessPoint)
+  await wait(mode + ' === "read"')
+  await mouse('mousePressed', limitlessPoint)
+  await wait(input + '.hasAttribute("data-limitless-holding")')
+  await wait(input + '.getAttribute("aria-label") === "Permissions: Limitless"')
+  await mouse('mouseReleased', limitlessPoint)
+  await screenshot('s13-limitless')
+  assert.equal(await evaluate(input + '.title.includes("Limitless")'), true)
+  await click('.modelLabel')
+  await click('.modelRow[data-model="model-0"]')
+  await wait('document.querySelector(".modelLabel").dataset.value === "model-0"')
+  await wait(input + '.title.includes("Limitless needs an abliterated model")')
+  await wait(input + '.getAttribute("aria-label") === "Permissions: Full Access"')
+  await click('.modelLabel')
+  await click('.modelRow[data-model="key-test"]')
+  await wait('document.querySelector(".modelLabel").dataset.value === "key-test"')
+  await click('.contextRingButton')
+  await wait(mode + ' === "edit"')
+  await delay(400)
+  await mouse('mousePressed', limitlessPoint)
+  await mouse('mouseReleased', limitlessPoint)
+  await wait(mode + ' === "read"')
+  await mouse('mousePressed', limitlessPoint)
+  await mouse('mouseReleased', limitlessPoint)
+  await wait(mode + ' === "edit"')
+  await delay(400)
+  await mouse('mousePressed', limitlessPoint)
+  await wait(holding)
+  await wait(mode + ' === "full"')
+  await mouse('mouseReleased', limitlessPoint)
+  await delay(400)
+  await mouse('mousePressed', limitlessPoint)
+  await delay(2100)
+  assert.equal(await evaluate(mode), 'full')
+  assert.equal(await evaluate(input + '.hasAttribute("data-holding")'), false)
+  await mouse('mouseReleased', limitlessPoint)
+  await click('.modelLabel')
+  await wait('!!document.querySelector(".modelPanel[data-open]")')
+  await click('.modelRow[data-model="model-0"]')
+  await wait('document.querySelector(".modelLabel").dataset.value === "model-0"')
+  await wait(input + '.title.includes("Limitless needs an abliterated model")')
+  await wait(input + '.getAttribute("aria-label") === "Permissions: Full Access"')
+  await mouse('mousePressed', await buttonPosition())
+  await mouse('mouseReleased', await buttonPosition())
+  await wait(mode + ' === "edit"')
+  await mouse('mousePressed', await buttonPosition())
+  await delay(2100)
+  assert.equal(await evaluate(input + '.hasAttribute("data-limitless-holding")'), false)
+  await mouse('mouseReleased', await buttonPosition())
+  await click('.modelLabel')
+  await click('.modelRow[data-model="key-test"]')
+  await wait('document.querySelector(".modelLabel").dataset.value === "key-test"')
+  await click('.contextRingButton')
+  await wait(mode + ' === "edit"')
+  await delay(400)
+  await evaluate(input + '.focus()')
+  const keyEvent = (type) =>
+    cdp.sendCommand('Input.dispatchKeyEvent', {
+      type,
+      key: 'Enter',
+      code: 'Enter',
+      windowsVirtualKeyCode: 13,
+      nativeVirtualKeyCode: 13,
+    })
+  await keyEvent('keyDown')
+  await keyEvent('keyUp')
+  await wait(mode + ' === "read"')
+  await keyEvent('keyDown')
+  await wait(input + '.hasAttribute("data-limitless-holding")')
+  await wait(input + '.getAttribute("aria-label") === "Permissions: Limitless"')
+  await keyEvent('keyUp')
   if (!reduced) {
     const red =
       'Array.from(' + mark + '.children).filter(d => d.style.fill === "var(--warning-red)").length'

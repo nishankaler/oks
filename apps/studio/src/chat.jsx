@@ -22,6 +22,7 @@ import { markdownProseDirection } from '../main/shared/textDirection.mjs'
 import { cool, warm } from './cold.mjs'
 import { chatEffortNames, Presets, useChatDisplay, useStored } from './studio'
 import { effortLabel, supportsEffort, supportsPriority } from '../main/shared/effort.cjs'
+import { isAbliteratedModel } from './marketplace/model-access.js'
 import { WelcomeMark } from './logo/WelcomeMark'
 import { nextGreeting, timeOfDay } from './greetings.mjs'
 import { Jump, WebSearch, Help } from './workflows'
@@ -525,6 +526,8 @@ export function Chat({
       ? 'read'
       : 'edit'
   )
+  const [limitless, setLimitless] = useState(!!active?.limitless)
+  const [downgradeFromLimitless, setDowngradeFromLimitless] = useState(false)
   const [plan, setPlan] = useState(choices?.plan ?? !!(active?.plan || active?.profile === 'plan'))
   const [menu, toggle] = useState(false)
   const textarea = useRef(),
@@ -545,6 +548,7 @@ export function Chat({
   const selected = modelId
     ? models.find((m) => m.id === modelId)
     : models.find((m) => !m.base) || models.find((m) => !active && m.protocol === 'chatgpt' && m.local)
+  const abliteratedModel = isAbliteratedModel(selected)
   const missing = !selected
   const modelOptions = useMemo(
     () => [
@@ -883,9 +887,9 @@ export function Chat({
   }, [])
   const grant = session.grant
   const fullAccess = bot
-    ? !!bot.full && !plan
+    ? (!!bot.full || ['full-access', 'limitless'].includes(bot.permission)) && !plan
     : !!grant && grant.model === selected?.id && grant.profile === 'build' && !plan
-  const accessMode = fullAccess ? 'full' : plan ? 'read' : mode
+  const accessMode = limitless && fullAccess ? 'limitless' : fullAccess ? 'full' : plan ? 'read' : mode
   const accessUnavailable = !selected
     ? 'Choose a model first'
     : plan
@@ -897,26 +901,56 @@ export function Chat({
   useEffect(() => {
     if (!fullAccess) {
       showWarning(false)
-      if (grant) call('disableFullAccess', threadId).catch((e) => notice(e.message))
+      if (grant && !limitless && !downgradeFromLimitless)
+        call('disableFullAccess', threadId).catch((e) => notice(e.message))
     }
-  }, [grant, fullAccess, threadId])
+  }, [grant, fullAccess, threadId, limitless, downgradeFromLimitless])
+  useEffect(() => {
+    if (!limitless || !selected || abliteratedModel) return
+    setLimitless(false)
+    setDowngradeFromLimitless(!!grant && !bot)
+    if (bot?.permission === 'limitless')
+      call('crewUpdate', bot.id, { permission: 'full-access' }).catch((e) => notice(e.message))
+    notice('Limitless needs an abliterated model')
+  }, [limitless, selected?.id, abliteratedModel, bot?.id, bot?.permission, grant])
   // Full Access stays on for the next chat, model or launch once it is chosen.
   useEffect(() => {
-    if (bot || running || grant || !project || accessUnavailable || mode === 'read') return
+    const grantMatches = grant && grant.model === selected?.id && grant.profile === 'build'
+    if (bot || running || grantMatches || !project || accessUnavailable || mode === 'read') return
     call('restoreFullAccess', {
       project: project.id,
       id: active?.id,
       model: selected.id,
       profile: 'build',
-    }).catch(() => {})
-  }, [grant, threadId, selected?.id, running, accessUnavailable, mode])
+    }).then((restored) => {
+      setDowngradeFromLimitless(false)
+      if (restored && !active && prefs.permissions === 'limitless' && abliteratedModel)
+        setLimitless(true)
+    }).catch(() => {
+      setDowngradeFromLimitless(false)
+    })
+  }, [
+    grant,
+    threadId,
+    selected?.id,
+    running,
+    accessUnavailable,
+    mode,
+    prefs.permissions,
+    abliteratedModel,
+  ])
   async function choosePermission(nextMode) {
     if (changing || !project || nextMode === accessMode) return
+    if (nextMode === 'limitless' && !abliteratedModel)
+      return notice('Limitless needs an abliterated model')
     if (bot) {
       change(true)
       try {
-        await call('crewUpdate', bot.id, { full: nextMode === 'full' })
-        permission(nextMode === 'full' ? 'edit' : nextMode)
+        const nextPermission =
+          nextMode === 'limitless' ? 'limitless' : nextMode === 'full' ? 'full-access' : 'default'
+        await call('crewUpdate', bot.id, { permission: nextPermission })
+        setLimitless(nextMode === 'limitless')
+        permission(nextMode === 'read' ? 'read' : 'edit')
         if (nextMode === 'full') showWarning(true)
       } catch (e) {
         notice(e.message)
@@ -925,31 +959,35 @@ export function Chat({
       }
       return
     }
-    if (nextMode !== 'full' && !grant) {
+    if (!['full', 'limitless'].includes(nextMode) && !grant) {
       if (nextMode === 'read') allow(false)
       call('leaveFullAccess', threadId).catch((e) => notice(e.message))
+      setLimitless(false)
       savePermissions(nextMode)
       return permission(nextMode)
     }
-    if (nextMode === 'full' && accessUnavailable) return notice(accessUnavailable)
+    if (['full', 'limitless'].includes(nextMode) && accessUnavailable) return notice(accessUnavailable)
     change(true)
     try {
-      if (nextMode !== 'full') {
+      if (!['full', 'limitless'].includes(nextMode)) {
         await call('leaveFullAccess', threadId)
+        setLimitless(false)
         savePermissions(nextMode)
         permission(nextMode)
       } else if (
-        await call('enableFullAccess', {
+        (fullAccess && grant) ||
+        (await call('enableFullAccess', {
           project: project.id,
           id: active?.id,
           model: selected.id,
           profile: 'build',
-        })
+        }))
       ) {
         savePermissions('edit')
         permission('edit')
+        setLimitless(nextMode === 'limitless')
         allow(false)
-        showWarning(true)
+        showWarning(nextMode === 'full')
       }
     } catch (e) {
       notice(e.message)
@@ -1119,6 +1157,7 @@ export function Chat({
         refs: paths,
         images,
         accessToken: fullAccess && !bot ? grant.token : undefined,
+        limitless: limitless && fullAccess && abliteratedModel,
         autoEdit: !fullAccess && autoEdit && !shell && mode === 'edit' && !plan,
         commandAllow: prefs.commandAllow || '',
         commandDeny: prefs.commandDeny || '',
@@ -2191,10 +2230,14 @@ export function Chat({
                           disabled: !!(plan || changing),
                           holdDisabled: !!(plan || changing || accessUnavailable),
                           hint:
-                            accessUnavailable ||
-                            (fullAccess
-                              ? 'Full Access is on'
-                              : 'Hold the context ring for 1.5 seconds to enable Full Access'),
+                            !abliteratedModel
+                              ? 'Limitless needs an abliterated model'
+                              : accessMode === 'limitless'
+                                ? 'Limitless is on'
+                                : fullAccess
+                                  ? 'Double-click and hold the context ring for 2 seconds to enable Limitless'
+                                  : 'Hold the context ring for 1.5 seconds to enable Full Access; double-click and hold for Limitless',
+                          canLimitless: abliteratedModel && !limitless,
                           choose: choosePermission,
                         }
                       : undefined

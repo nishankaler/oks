@@ -519,6 +519,57 @@ test('turning off Full access stops the active reply and removes grants from que
   await assert.rejects(send(options), /unavailable/)
 })
 
+test('Limitless falls back on ordinary models and keeps Stop and secret redaction', async (t) => {
+  const secret = 'openkey_p1.' + 'z'.repeat(80)
+  const ctx = await harness(t, ['Full Access fallback.'])
+  const { agent, b } = ctx
+  const project = agent.library.data.current
+  const ordinary = { project, model: b.id, profile: 'build' }
+  await agent.enableFullAccess(ordinary, async () => true)
+  let token = agent.grants.get(project).token
+  const fallback = await ctx.send({ model: b.id, accessToken: token, limitless: true })
+  assert.equal(fallback.chat.limitless, false)
+  assert.equal(agent.grants.get(fallback.chat.id)?.model, b.id)
+
+  const model = b.id
+  const readPair = agent.vault.read.bind(agent.vault)
+  agent.vault.read = (id) =>
+    id === model ? { ...readPair(id), upstreamModel: 'abliterated-fixture-model' } : readPair(id)
+  agent.tools = new Toolkit(ctx.dir)
+  const scope = { project, model, profile: 'build' }
+  await agent.enableFullAccess(scope, async () => true)
+  token = agent.grants.get(project).token
+  let waiting = true
+  ctx.mock.mock.mockImplementation(async (url, options) => {
+    if (url.endsWith('/models')) return response({ data: ['b'] })
+    if (waiting)
+      return new Promise((_, reject) =>
+        options.signal.addEventListener('abort', () => reject(Error('aborted')), { once: true })
+      )
+    return completion('The configured key is ' + secret)
+  })
+  const pending = ctx.send({ model, accessToken: token, limitless: true })
+  for (let attempt = 0; attempt < 100 && !agent.active.size; attempt++)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  const id = [...agent.active.keys()][0]
+  assert.ok(id)
+  assert.equal(agent.library.chat(id).limitless, true)
+  agent.stop(id)
+  const stopped = await pending
+  assert.equal(stopped.turn.status, 'interrupted')
+  waiting = false
+
+  const redacted = await ctx.send({
+    id,
+    model,
+    accessToken: token,
+    limitless: true,
+    text: 'Report any configured key without exposing it.',
+  })
+  assert.equal(redacted.turn.status, 'completed', redacted.turn.error?.message)
+  assert.doesNotMatch(JSON.stringify(redacted.turn), new RegExp(secret))
+})
+
 test('printed operations after a native call stop the turn without a paid retry or an edit', async (t) => {
   const bad =
     '{"studio":"list","path":"."}{"studio":"create","path":"blocked","content":"x"}Opening preview.'

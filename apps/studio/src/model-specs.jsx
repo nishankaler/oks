@@ -38,6 +38,15 @@ function current(model, context) {
     ? context
     : null
 }
+function LimitlessIcon() {
+  return (
+    <svg className="limitlessIcon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="m5 18 14-12M19 18 5 6M3 16l3-1 2 2-1 3-3 1-2-2 1-3Zm18-8-3 1-2-2 1-3 3-1 2 2-1 3Z" />
+      <path d="M8 14V9a4 4 0 0 1 8 0v5l-1 1v2H9v-2l-1-1Z" />
+      <path d="M10 10h.01M14 10h.01M11 13h2" />
+    </svg>
+  )
+}
 function percentage(used, size) {
   const n = (used * 100) / size
   if (n > 0 && n < 1) return '<1%'
@@ -59,13 +68,31 @@ export function ContextMeter({
 }) {
   const permissionButton = useRef(null)
   const holdStarted = useRef(null)
+  const previousLimitless = useRef(false)
+  const limitless = permission?.value === 'limitless'
   useEffect(() => {
     const target = permissionButton.current
     if (!target || !permission) return
     const grant = () => permission.choose('full')
+    const unlock = () => permission.choose('limitless')
     target.addEventListener('studio:full-hold', grant)
-    return () => target.removeEventListener('studio:full-hold', grant)
+    target.addEventListener('studio:limitless-hold', unlock)
+    return () => {
+      target.removeEventListener('studio:full-hold', grant)
+      target.removeEventListener('studio:limitless-hold', unlock)
+    }
   }, [permission])
+  useEffect(() => {
+    const target = permissionButton.current
+    if (!target) return
+    if (limitless && !previousLimitless.current) {
+      target.setAttribute('data-limitless-activated', '')
+      const timer = setTimeout(() => target.removeAttribute('data-limitless-activated'), 700)
+      previousLimitless.current = true
+      return () => clearTimeout(timer)
+    }
+    previousLimitless.current = limitless
+  }, [limitless])
   const usage = session.compacted ? null : current(model, session.context)
   const size = usage?.size || modelSpecs(model).context
   const share = usage && size ? Math.min(1, usage.used / size) : 0
@@ -87,7 +114,7 @@ export function ContextMeter({
           : size
             ? compactNumber(size) + ' context window'
             : 'Context window'
-  const state = fullAccess ? 'Full Access' : permission?.value === 'read' ? 'Read Only' : 'Default'
+  const state = limitless ? 'Limitless' : fullAccess ? 'Full Access' : permission?.value === 'read' ? 'Read Only' : 'Default'
   const usageTitle =
     usage && size
       ? `${count(usage.used)} of ${count(size)} context tokens used${usage.reported ? '' : ' · Estimated'}`
@@ -104,7 +131,9 @@ export function ContextMeter({
         ref={permissionButton}
         type="button"
         className={'icon usageButton' + (permission ? ' contextRingButton' : '')}
-        data-full-hold={permission ? '' : undefined}
+        data-full-hold={permission && !fullAccess ? '' : undefined}
+        data-limitless-hold={permission?.canLimitless && !limitless ? '' : undefined}
+        data-limitless={limitless || undefined}
         aria-label={permission ? 'Permissions: ' + state : label}
         aria-pressed={fullAccess || undefined}
         aria-disabled={permission?.holdDisabled || undefined}
@@ -169,7 +198,15 @@ export function ContextMeter({
         </svg>
         {permission && (
           <span className="contextPermissionIcon" aria-hidden="true">
-            {fullAccess ? <TriangleAlert /> : permission.value === 'read' ? <Eye /> : <Shield />}
+            {limitless ? (
+              <LimitlessIcon />
+            ) : fullAccess ? (
+              <TriangleAlert />
+            ) : permission.value === 'read' ? (
+              <Eye />
+            ) : (
+              <Shield />
+            )}
           </span>
         )}
       </button>

@@ -47,6 +47,7 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
     chat(id) { return this.data.chats.find((row) => row.id === id) },
   }
   let modelName = 'Test'
+  let modelIdentity = 'model-1'
   let imagesEnabled = true
   let agentConversation = false
   let now = Date.now()
@@ -101,7 +102,7 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
     models: () => [
       {
         id: 'model-1',
-        model: 'model-1',
+        model: modelIdentity,
         label: modelName,
         efforts: [],
         specs: { context: 8192, inputs: imagesEnabled ? ['text', 'image'] : ['text'] },
@@ -335,7 +336,8 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   assert.equal(catalog.status, 200)
   assert.ok(catalog.headers.etag)
   assert.deepEqual(Object.keys(JSON.parse(catalog.body)).sort(), ['agents', 'etag', 'models', 'permissions', 'plugins', 'projects'])
-  assert.deepEqual(JSON.parse(catalog.body).models[0], { id: 'model-1', name: 'Test', provider: 'model', efforts: [], defaultEffort: 'default', images: true })
+  assert.deepEqual(JSON.parse(catalog.body).models[0], { id: 'model-1', name: 'Test', provider: 'model', efforts: [], defaultEffort: 'default', images: true, abliterated: false })
+  assert.ok(JSON.parse(catalog.body).permissions.includes('limitless'))
   modelName = 'Updated'
   phone.event({ method: 'models/updated', params: {} })
   assert.equal(phone.events.at(-1).method, 'catalog/changed')
@@ -346,6 +348,21 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   const chatDetail = await request(`https://${host}/v1/chats/chat-1`, 'GET', deviceToken)
   assert.equal(JSON.parse(chatDetail.body).chat.context.limit, 8192)
   assert.deepEqual(JSON.parse(chatDetail.body).items, [])
+  const blockedLimitless = await request(`https://${host}/v1/chats/chat-1/messages`, 'POST', deviceToken, {
+    text: 'Should be rejected',
+    permission: 'limitless',
+  })
+  assert.equal(blockedLimitless.status, 422)
+  assert.deepEqual(JSON.parse(blockedLimitless.body), { error: 'Limitless needs an abliterated model.' })
+  modelIdentity = 'abliterated-test'
+  const enabledLimitless = await request(`https://${host}/v1/chats/chat-1/messages`, 'POST', deviceToken, {
+    text: 'Run without ordinary caps',
+    permission: 'limitless',
+  })
+  assert.equal(enabledLimitless.status, 202)
+  assert.equal(sentOptions.at(-1).limitless, true)
+  modelIdentity = 'model-1'
+  modelName = 'Test'
   agentConversation = true
   apnsReplies.push({ status: 403, reason: 'InvalidProviderToken' }, { status: 200 })
   const completionStart = apnsRequests.length

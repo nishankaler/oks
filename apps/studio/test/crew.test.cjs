@@ -167,3 +167,34 @@ test('agents start work only within their daily limit, even when starting fails'
   assert.equal(crew.get(a.id).error, 'Model unavailable.')
   assert.throws(() => crew.update(a.id, { daily: 500 }), /0 to 48/)
 })
+
+test('Limitless requires an abliterated model, removes chain and daily caps, and downgrades on model change', async (t) => {
+  const { agent, crew, sent, a, b, chat } = team(t)
+  crew.update(a.id, { model: 'abliterated-qwen', permission: 'limitless', daily: 1 })
+  crew.update(b.id, { model: 'abliterated-qwen', permission: 'limitless' })
+  crew.chains.set(chat.id, { left: Infinity })
+  for (let i = 0; i < 9; i++) crew.message(chat, b.id, 'Message ' + i, true)
+  assert.equal(crew.chains.get(chat.id).left, Infinity)
+  await settle()
+  assert.equal(sent[0].limitless, true)
+  assert.equal(sent[0].limited, false)
+  crew.message(chat, b.id, 'Limited-origin message', false)
+  await settle()
+  assert.equal(sent.at(-1).limitless, true)
+  const bounded = crew.create({ name: 'Bounded', model: 'ordinary-model' })
+  crew.message(chat, bounded.id, 'Bounded recipient', true)
+  assert.equal(crew.mail.at(-1).chain.left, 6)
+  await settle()
+  const started = sent.length
+  await crew.tick(Date.now())
+  await crew.tick(Date.now() + 1000)
+  assert.equal(sent.length, started + 2)
+  assert.throws(
+    () => crew.phoneSend(a.id, { text: 'No access', model: 'ordinary-model', permission: 'limitless' }),
+    /abliterated model/
+  )
+  crew.update(a.id, { model: 'claude-sonnet-4' })
+  assert.equal(a.permission, 'full-access')
+  const rejected = crew.create({ name: 'Non-abliterated', model: 'ordinary-model', permission: 'limitless' })
+  assert.equal(rejected.permission, 'full-access')
+})

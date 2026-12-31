@@ -907,11 +907,12 @@ function SettingsContent({
             </span>
             <select
               aria-label="Default permission for new chats"
-              value={prefs.permissions === 'read' ? 'read' : 'edit'}
+              value={['read', 'limitless'].includes(prefs.permissions) ? prefs.permissions : 'edit'}
               onChange={(e) => setPrefs({ ...prefs, permissions: e.target.value })}
             >
               <option value="read">Read Only</option>
               <option value="edit">Default</option>
+              <option value="limitless">Limitless (abliterated models only)</option>
             </select>
           </label>
           <label className="row entry commandRulesEntry">

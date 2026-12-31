@@ -12,10 +12,15 @@ ipcRenderer.on('studio:screen-locked', (_, locked) => {
 // Full Access requires one continuous, trusted hold on the context ring.
 // Only its synchronous event can request a grant through the bridge.
 const accessHoldMs = 1500
+const limitlessHoldMs = 2000
 let confirmed = false
 let holdingEnter = false
-const fullHoldTarget = (event) =>
-  event.target.closest?.('.contextRingButton[data-full-hold]:not([aria-disabled="true"])')
+let completedEnter = false
+let lastRelease
+const holdTarget = (event) =>
+  event.target.closest?.(
+    '.contextRingButton[data-full-hold]:not([aria-disabled="true"]), .contextRingButton[data-limitless-hold]:not([aria-disabled="true"])'
+  )
 
 function hold(event) {
   const keyboard = event.type === 'keydown'
@@ -26,12 +31,17 @@ function hold(event) {
     event.stopImmediatePropagation()
     return
   }
-  const target = fullHoldTarget(event)
+  const target = holdTarget(event)
   if (!target || !event.isTrusted || event.isComposing || event.repeat || target.matches(':disabled'))
     return
   if (!keyboard && (!event.isPrimary || event.button !== 0)) return
-  if (keyboard) event.preventDefault()
-  if (target.hasAttribute('data-holding')) return
+  const double =
+    lastRelease?.target === target && performance.now() - lastRelease.time <= 350
+  if (double && !target.hasAttribute('data-limitless-hold')) return
+  const limitless = double
+  if (limitless ? !target.hasAttribute('data-limitless-hold') : !target.hasAttribute('data-full-hold'))
+    return
+  if (target.hasAttribute('data-holding') || target.hasAttribute('data-limitless-holding')) return
   if (keyboard) holdingEnter = true
   const controller = new AbortController()
   const listen = { signal: controller.signal, capture: true }
@@ -39,18 +49,20 @@ function hold(event) {
     clearTimeout(timer)
     controller.abort()
     target.removeAttribute('data-holding')
+    target.removeAttribute('data-limitless-holding')
   }
   const timer = setTimeout(() => {
     cancel()
     if (!target.isConnected || target.matches(':disabled, [aria-disabled="true"]')) return
+    if (keyboard) completedEnter = true
     confirmed = true
     try {
-      target.dispatchEvent(new Event('studio:full-hold', { bubbles: true }))
+      target.dispatchEvent(new Event(limitless ? 'studio:limitless-hold' : 'studio:full-hold', { bubbles: true }))
     } finally {
       confirmed = false
     }
-  }, accessHoldMs)
-  target.setAttribute('data-holding', '')
+  }, limitless ? limitlessHoldMs : accessHoldMs)
+  target.setAttribute(limitless ? 'data-limitless-holding' : 'data-holding', '')
   window.addEventListener('blur', cancel, { signal: controller.signal })
   target.addEventListener('blur', cancel, listen)
   document.addEventListener('visibilitychange', cancel, listen)
@@ -85,9 +97,25 @@ function hold(event) {
 window.addEventListener('pointerdown', hold, true)
 window.addEventListener('keydown', hold, true)
 window.addEventListener(
+  'pointerup',
+  (event) => {
+    const target = holdTarget(event)
+    if (target) lastRelease = { target, time: performance.now() }
+  },
+  true
+)
+window.addEventListener(
   'keyup',
-  (e) => {
-    if (e.key === 'Enter' || e.key === ' ') holdingEnter = false
+  (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      const target = holdTarget(event)
+      if (target) lastRelease = { target, time: performance.now() }
+      holdingEnter = false
+      if (completedEnter) {
+        event.preventDefault()
+        completedEnter = false
+      }
+    }
   },
   true
 )
