@@ -14,9 +14,6 @@ const builtin = new Set([
   'glob',
   'list',
   'find',
-  'replace',
-  'create',
-  'patch',
   'run',
   'job',
 ])
@@ -238,7 +235,13 @@ class Engine {
           content: [{ type: 'text', text: item.content }],
         }))
     const available = () =>
-      options.textOnly ? [] : options.tools().filter((tool) => !builtin.has(tool.name))
+      options.textOnly
+        ? []
+        : options.tools().filter(
+            (tool) =>
+              !builtin.has(tool.name) &&
+              (!options.lookupOnly || !['create', 'replace', 'patch'].includes(tool.name))
+          )
     const preload = speculation?.preload || options.candidate?.preload
     const run = {
       cacheID: reuse ? previous.id : sessionID,
@@ -284,7 +287,6 @@ class Engine {
             ? []
             : [
                 ...(!noFolder ? ['read', 'glob', 'grep'] : []),
-                ...(!options.lookupOnly && !noFolder && mode !== 'read' ? ['edit', 'write', 'patch'] : []),
                 ...(!options.fileOnly &&
                 !noFolder &&
                 mode !== 'read' &&

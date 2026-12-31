@@ -56,7 +56,11 @@ for (const allow of [true, false])
     t.after(() => a.engine.close())
     await a.send({ project, text: 'Browse example.com', mode: 'edit', model: 'a' })
     const turn = await done.promise
-    assert.equal(turn.status, allow ? 'completed' : 'failed', JSON.stringify(turn.items.map((i) => i.text)))
+    assert.equal(turn.status, 'completed', JSON.stringify(turn.items.map((i) => i.text)))
+    assert.equal(
+      turn.items.find((item) => item.operation === 'browser')?.status,
+      allow ? 'completed' : 'declined'
+    )
     const names = requests[0].tools.map((t) => t.function.name)
     assert.ok(
       names.includes('studio_browser') &&
@@ -64,7 +68,7 @@ for (const allow of [true, false])
     )
     assert.equal(reviews.length, 1)
     assert.deepEqual(calls, allow ? ['open'] : [])
-    assert.equal(requests.length, allow ? 2 : 1)
+    assert.equal(requests.length, 2)
   })
 test('hosted desktop requests never inherit local controls', () => {
   const tags = [

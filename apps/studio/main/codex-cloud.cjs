@@ -1,7 +1,7 @@
 const { randomUUID } = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
-const { spawn } = require('node:child_process')
+const { execFileSync, spawn } = require('node:child_process')
 const { StringDecoder } = require('node:string_decoder')
 const { launchOptions } = require('./chatgpt-rpc.cjs')
 const { redact } = require('./stream.cjs')
@@ -9,6 +9,9 @@ const { redact } = require('./stream.cjs')
 const environmentId = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
 const maxPrompt = 32000
 const maxOutput = 1024 * 1024
+const setupUrl = 'https://chatgpt.com/codex/settings/environments'
+const setupMessage =
+  'This project needs a GitHub origin and Codex Cloud setup. Configure it at ' + setupUrl
 const threadIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const clean = (value, limit = 2000) =>
   typeof value === 'string'
@@ -22,6 +25,38 @@ const clean = (value, limit = 2000) =>
 function needsApproval(mode, fullAccess) {
   if (mode === 'read') throw Error('Codex Cloud is unavailable in Read Only.')
   return !fullAccess
+}
+
+function hasGitHubOrigin(cwd) {
+  let remote
+  try {
+    remote = execFileSync('git', ['config', '--get', 'remote.origin.url'], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 3000,
+    }).trim()
+  } catch {
+    return false
+  }
+  if (remote.startsWith('git@github.com:'))
+    return /^git@github\.com:[^/]+\/[^/]+(?:\.git)?$/.test(remote)
+  try {
+    const url = new URL(remote)
+    return (
+      ['https:', 'ssh:'].includes(url.protocol) &&
+      url.hostname.toLowerCase() === 'github.com' &&
+      /^\/[^/]+\/[^/]+(?:\.git)?\/?$/.test(url.pathname)
+    )
+  } catch {
+    return false
+  }
+}
+
+function cloudSetupError(stderr) {
+  return /(?:repository|repo|github).*(?:not|missing|unknown|unavailable|does not exist|isn't configured)|(?:not|missing|unknown|unavailable).*(?:repository|repo|github)/i.test(
+    stderr
+  )
 }
 
 class CodexCloud {
@@ -41,6 +76,7 @@ class CodexCloud {
     if (typeof cwd !== 'string' || !cwd || !path.isAbsolute(cwd))
       throw Error('Choose an absolute project folder.')
     if (!fs.statSync(cwd).isDirectory()) throw Error('Choose an existing project folder.')
+    if (!hasGitHubOrigin(cwd)) throw Error(setupMessage)
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > maxPrompt)
       throw Error('Enter a prompt of up to 32,000 characters.')
     if (env !== undefined && (typeof env !== 'string' || !environmentId.test(env)))
@@ -81,7 +117,8 @@ class CodexCloud {
         run.currentStep = text
         if (event.type === 'item.completed') {
           run.steps = [...run.steps.slice(-7), text]
-          if (item.type === 'agent_message') run.finalText = clean(item.text, 16000)
+          if (item.type === 'agent_message' && item.phase !== 'commentary')
+            run.finalText = clean(item.text, 16000)
         }
       }
     }
@@ -105,13 +142,20 @@ class CodexCloud {
     }
     signal?.throwIfAborted()
     if (!program) throw Error('The managed Codex 0.180 runtime could not be installed.')
+    const codexHome =
+      this.chatgpt.local || this.chatgpt.sessionOnly
+        ? this.chatgpt.codexHome
+        : undefined
+    if (this.chatgpt.sessionOnly && !codexHome) {
+      throw Error('Codex Cloud needs a saved ChatGPT sign-in or a signed-in ~/.codex account.')
+    }
     const { options } = launchOptions(
       this.dir,
       cwd,
       false,
       program,
       this.chatgpt.sessionOnly,
-      this.chatgpt.codexHome
+      codexHome
     )
     const id = randomUUID()
     const run = {
@@ -197,7 +241,10 @@ class CodexCloud {
                 ? 'completed'
                 : 'failed'
         run.finished = Date.now()
-        if (run.status === 'failed' && !run.error) run.error = clean(output.stderr) || 'Codex Cloud failed.'
+        if (run.status === 'failed' && !run.error)
+          run.error = cloudSetupError(output.stderr)
+            ? setupMessage
+            : clean(output.stderr) || 'Codex Cloud failed.'
         run.currentStep = run.status === 'completed' ? 'Finished' : run.currentStep
         run.signal = killedBy || undefined
         this.update(run)

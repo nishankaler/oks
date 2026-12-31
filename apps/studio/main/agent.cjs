@@ -6,6 +6,7 @@ const { files, preview, localPath } = require('./library.cjs')
 const { cwd } = require('./workspaces.cjs')
 const { manageArtifact } = require('./artifacts.cjs')
 const { complete } = require('./models.cjs')
+const { patch: applyPatch } = require('./patch.cjs')
 const { Engine } = require('./engine/index.cjs')
 const { controls, cloudRequest, builtinControls, controlStatus } = require('./turn-controls.cjs')
 const { checkKind, testCounts } = require('./shared/checks.cjs')
@@ -937,7 +938,11 @@ class Agent {
     // OpenCode can request several parallel tools. One denial cancels the
     // remainder of this turn without opening more approval dialogs.
     let approvals = Promise.resolve()
-    const approve = (...args) => (approvals = approvals.then(() => review(...args)))
+    const approve = (...args) => {
+      const request = approvals.then(() => review(...args))
+      approvals = request.catch(() => {})
+      return request
+    }
     const approveEdit = (command) => approve(command, false, true)
     const steering = { pending: [], append, generation: 0 }
     if (!child && !profile.readOnly && !chat.plan)
@@ -1307,6 +1312,8 @@ class Agent {
             ].includes(op.studio)
           )
             throw Error('Read only. Ask the user to enable edits.')
+          if (lookupOnly && ['create', 'replace', 'patch'].includes(op.studio))
+            throw Error('This request is limited to project inspection.')
           if (
             child &&
             [
@@ -1329,6 +1336,35 @@ class Agent {
                 : 'Independent research can only inspect the project.'
             )
           switch (op.studio) {
+            case 'create':
+            case 'replace': {
+              const diff = await edit(
+                root,
+                op,
+                approveEdit,
+                signal,
+                (checkpoint) => {
+                  item.checkpoint = remember(checkpoint)
+                }
+              )
+              item.type = 'fileChange'
+              item.changes = [{ path: relative(op.path), diff }]
+              result = (op.studio === 'create' ? 'Created ' : 'Updated ') + op.path
+              break
+            }
+            case 'patch': {
+              const changes = Array.isArray(op.edits)
+                ? await batch(root, op.edits, approveEdit, signal)
+                : await applyPatch(root, op, approveEdit, signal)
+              item.type = 'fileChange'
+              item.changes = changes.map((change) => ({
+                path: relative(change.path),
+                diff: change.diff,
+              }))
+              item.checkpoints = changes.map((change) => remember(change.checkpoint)).filter(Boolean)
+              result = 'Applied ' + changes.length + ' file edit' + (changes.length === 1 ? '.' : 's.')
+              break
+            }
             case 'locate': {
               const rows = await locations
               signal.throwIfAborted()
@@ -1710,12 +1746,13 @@ class Agent {
               throw Error('Unknown action.')
           }
         } catch (e) {
-          if (signal.aborted || e.message === 'Action declined.') {
-            append({ ...item, status: signal.aborted ? 'stopped' : 'declined' })
+          if (signal.aborted) {
+            append({ ...item, status: 'stopped' })
             throw e
           }
-          item.status = 'failed'
-          result = String(e.message)
+          item.status = e.message === 'Action declined.' ? 'declined' : 'failed'
+          result =
+            item.status === 'declined' ? 'Action declined by the user.' : String(e.message)
         }
         result = redacted(String(result)).slice(0, limit)
         if (item.status === 'inProgress') item.status = 'completed'
@@ -1779,7 +1816,7 @@ class Agent {
         last: previous.at(-1)?.id,
         tools: () =>
           nativeTools
-            .agentTools(mode, child, offered())
+            .agentTools(mode, child, offered(), unattendedEdits)
             .filter(
               (tool) =>
                 !fileOnly ||

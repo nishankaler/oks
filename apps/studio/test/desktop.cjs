@@ -1210,6 +1210,7 @@ async function test() {
   )
   await wait(has('Computer use'))
   await wait('!!document.querySelector(".selectedTags")')
+  answers.push('The action was declined.')
   await draft('Test the approval flow')
   await click('button[title="Send message"]')
   await wait(has('Allow once'))
@@ -1217,7 +1218,7 @@ async function test() {
     'document.querySelector(".userMsg .messageMentions .messageMention")?.textContent.includes("Computer use")'
   )
   await click('.approval .button')
-  await wait(has('Action declined'))
+  await wait(has('The action was declined.'))
   await click('.selectedTags button[aria-label="Remove Computer use"]')
   await wait('!document.querySelector(".selectedTags")')
   await draft('@Team')

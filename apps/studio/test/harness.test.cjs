@@ -183,7 +183,7 @@ test('a full local agent turn reads, edits and runs only with approvals, then sw
     'Follow-up',
   ])
   const { chat, turn } = await ctx.send()
-  assert.equal(turn.status, 'completed')
+  assert.equal(turn.status, 'completed', turn.error?.message)
   assert.equal(ctx.actions.length, 4)
   assert.equal(ctx.events.filter((e) => e.method === 'approval').length, 2)
   assert.equal(turn.items.find((item) => item.operation === 'shell').status, 'completed')
@@ -207,12 +207,57 @@ test('read-only mode blocks edits and command execution', async (t) => {
   assert.equal(ctx.events.filter((e) => e.method === 'approval').length, 0)
   assert.equal(fs.existsSync(path.join(ctx.root, 'blocked')), false)
 })
-test('declining an action ends the turn without applying it', async (t) => {
-  const ctx = await harness(t, [{ studio: 'create', path: 'should-not-exist', content: 'no' }], false)
+test('declining a Studio file write returns a denial to the model and completes the turn', async (t) => {
+  const write = {
+    id: 'call_denied_write',
+    type: 'function',
+    function: {
+      name: 'studio_create',
+      arguments: JSON.stringify({ path: 'should-not-exist', content: 'no' }),
+    },
+  }
+  const ctx = await nativeHarness(
+    t,
+    [{ content: null, tool_calls: [write] }, 'The write was declined.'],
+    false
+  )
   const { turn } = await ctx.send()
-  assert.match(turn.error.message, /declined/)
-  assert.equal(ctx.actions.length, 1)
+  assert.equal(turn.status, 'completed', turn.error?.message)
+  assert.ok(ctx.actions[0].tools.some((tool) => tool.function.name === 'studio_create'))
+  assert.ok(!ctx.actions[0].tools.some((tool) => tool.function.name === 'write'))
+  assert.equal(ctx.actions.length, 2)
+  assert.match(ctx.actions[1].messages.find((message) => message.role === 'tool').content, /declined/)
+  assert.ok(turn.items.some((item) => item.status === 'declined'))
   assert.equal(fs.existsSync(path.join(ctx.root, 'should-not-exist')), false)
+})
+test('declining a Studio patch returns the denial to the model without writing files', async (t) => {
+  const patch = {
+    id: 'call_denied_patch',
+    type: 'function',
+    function: {
+      name: 'studio_patch',
+      arguments: JSON.stringify({
+        edits: [
+          { studio: 'create', path: 'patch-first', content: 'no' },
+          { studio: 'create', path: 'patch-later', content: 'no' },
+        ],
+      }),
+    },
+  }
+  const ctx = await nativeHarness(
+    t,
+    [{ content: null, tool_calls: [patch] }, 'The patch was declined.'],
+    false
+  )
+  const { turn } = await ctx.send()
+  assert.equal(turn.status, 'completed', turn.error?.message)
+  assert.ok(ctx.actions[0].tools.some((tool) => tool.function.name === 'studio_patch'))
+  assert.ok(!ctx.actions[0].tools.some((tool) => tool.function.name === 'patch'))
+  assert.equal(ctx.actions.length, 2)
+  assert.match(ctx.actions[1].messages.find((message) => message.role === 'tool').content, /declined/)
+  assert.equal(ctx.events.filter((event) => event.method === 'approval').length, 1)
+  assert.ok(!fs.existsSync(path.join(ctx.root, 'patch-first')))
+  assert.ok(!fs.existsSync(path.join(ctx.root, 'patch-later')))
 })
 test('a rejected selected key cannot fall back to another saved key', async (t) => {
   const ctx = await harness(t, [])
@@ -406,12 +451,14 @@ test('computer use works without being selected, asks for each operation and sta
 })
 
 test('a declined action cannot invoke computer control', async (t) => {
-  const ctx = await harness(t, [{ studio: 'computer', action: 'apps' }], false)
+  const ctx = await harness(t, [{ studio: 'computer', action: 'apps' }, 'The action was declined.'], false)
   ctx.agent.tools = new Toolkit(ctx.dir)
   const invoke = t.mock.fn()
   ctx.agent.tools.computer = new Computer(invoke)
   const { turn } = await ctx.send({ tags: [{ kind: 'builtin', id: 'computer' }] })
-  assert.match(turn.error.message, /declined/)
+  assert.equal(turn.status, 'completed')
+  assert.match(ctx.actions[1].messages.find((message) => message.role === 'tool').content, /declined/)
+  assert.ok(turn.items.some((item) => item.status === 'declined'))
   assert.equal(invoke.mock.callCount(), 0)
 })
 
@@ -449,6 +496,7 @@ test('Full access is bound to one chat, model and writable agent and stays out o
       { studio: 'question', question: 'Continue?' },
       'Finished',
       { studio: 'replace', path: 'test.txt', before: 'first', after: 'second' },
+      'The action was declined.',
     ],
     false
   )
@@ -492,7 +540,8 @@ test('Full access is bound to one chat, model and writable agent and stays out o
   agent.disableFullAccess(chat.id)
   await assert.rejects(ctx.send({ id: chat.id, ...access }), /unavailable/)
   const normal = await ctx.send({ id: chat.id })
-  assert.match(normal.turn.error.message, /declined/)
+  assert.equal(normal.turn.status, 'completed', normal.turn.error?.message)
+  assert.equal(normal.turn.items.find((item) => item.operation === 'replace')?.status, 'declined')
   assert.equal(fs.readFileSync(path.join(root, 'test.txt'), 'utf8'), 'first')
 })
 
@@ -733,13 +782,18 @@ test('in-chat connections resolve a saved name by ID and review the target befor
 })
 
 test('even full access requires fresh approval before linking an account', async (t) => {
-  const ctx = await harness(t, [{ studio: 'connect', app: 'Vercel' }], false)
+  const ctx = await nativeHarness(
+    t,
+    [{ studio: 'connect', app: 'Vercel' }, 'The app request was declined.'],
+    false
+  )
   const link = t.mock.fn()
   ctx.agent.tools = new Toolkit(ctx.dir, { link })
   const project = ctx.agent.library.data.current
   await ctx.agent.enableFullAccess({ project, model: ctx.b.id, profile: 'build' }, async () => true)
   const { turn } = await ctx.send({ accessToken: ctx.agent.grants.get(project).token })
-  assert.match(turn.error.message, /declined/)
+  assert.equal(turn.status, 'completed')
+  assert.match(ctx.actions[1].messages.find((message) => message.role === 'tool').content, /declined/)
   assert.equal(link.mock.callCount(), 0)
 })
 
@@ -1005,24 +1059,39 @@ test('truncated, malformed, and duplicate native calls never reach approvals or 
   assert.ok(!fs.existsSync(path.join(ctx.root, 'blocked')))
 })
 
-test('an approval denial halts the entire native batch before any later call', async (t) => {
+test('denied parallel Studio writes each get a prompt and return a tool result', async (t) => {
+  const calls = ['first', 'later'].map((name) => ({
+    id: 'call_' + name,
+    type: 'function',
+    function: {
+      name: 'studio_create',
+      arguments: JSON.stringify({ path: name, content: 'x' }),
+    },
+  }))
   const ctx = await nativeHarness(
     t,
     [
-      {
-        content: null,
-        tool_calls: [
-          toolCall({ studio: 'create', path: 'first', content: 'x' }),
-          toolCall({ studio: 'create', path: 'later', content: 'y' }),
-        ],
-      },
+      { content: null, tool_calls: calls },
+      'Both actions were declined.',
     ],
     false
   )
   const { turn } = await ctx.send()
-  assert.match(turn.error.message, /declined/)
-  assert.equal(ctx.actions.length, 1)
-  assert.equal(ctx.events.filter((e) => e.method === 'approval').length, 1)
+  assert.equal(turn.status, 'completed', turn.error?.message)
+  assert.ok(ctx.actions[0].tools.some((tool) => tool.function.name === 'studio_create'))
+  assert.ok(!ctx.actions[0].tools.some((tool) => tool.function.name === 'write'))
+  assert.equal(ctx.actions.length, 2)
+  assert.equal(ctx.events.filter((e) => e.method === 'approval').length, 2)
+  assert.equal(turn.items.filter((item) => item.status === 'declined').length, 2)
+  assert.equal(
+    ctx.actions[1].messages.filter((message) => message.role === 'tool').length,
+    2
+  )
+  assert.ok(
+    ctx.actions[1].messages
+      .filter((message) => message.role === 'tool')
+      .every((message) => /declined/.test(message.content))
+  )
   for (const file of ['first', 'later']) assert.ok(!fs.existsSync(path.join(ctx.root, file)))
 })
 
@@ -1094,7 +1163,19 @@ test('an agent with Full Access never asks, and other agents and chats still do'
     { studio: 'connect', app: 'context7' },
     'Finished.',
   ]
-  const ctx = await harness(t, [...steps, steps[0], steps[0], { ...steps[0], path: 'other.txt' }], false)
+  const ctx = await harness(
+    t,
+    [
+      ...steps,
+      steps[0],
+      'Done.',
+      steps[0],
+      'Done.',
+      { ...steps[0], path: 'other.txt' },
+      'Done.',
+    ],
+    false
+  )
   const confirmations = []
   ctx.agent.tools = {
     context: async () => '',
@@ -1118,7 +1199,8 @@ test('an agent with Full Access never asks, and other agents and chats still do'
   assert.deepEqual(confirmations, [true])
   for (const options of [{ project: careful.project }, {}, { project: trusted.project, limited: true }]) {
     const before = ctx.events.filter((e) => e.method === 'approval').length
-    await ctx.send(options)
+    const { turn: followUp } = await ctx.send(options)
+    assert.equal(followUp.status, 'completed', followUp.error?.message)
     assert.equal(ctx.events.filter((e) => e.method === 'approval').length, before + 1)
   }
   assert.equal(fs.existsSync(path.join(ctx.root, 'note.txt')), false)

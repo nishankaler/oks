@@ -279,8 +279,8 @@ function projectScope(text) {
 
 // Filter the wire catalog as well as checking permissions at execution time.
 // Rebuild the selection after connect, which can add tools during this reply.
-function agentTools(mode, child, tags) {
-  if (child) return project
+function agentTools(mode, child, tags, unattendedEdits = false) {
+  if (child) return unattendedEdits ? [...project, ...writable] : project
   const tools = [...project, ...interactive]
   const connected = tags.some((t) => t.kind === 'connection')
   if (connected || mode !== 'read') tools.push(discover)

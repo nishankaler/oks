@@ -2,14 +2,10 @@ const { randomUUID } = require('node:crypto')
 
 function toolCall({ studio, ...args }) {
   if (studio === 'list') studio = 'read'
-  else if (studio === 'replace') {
-    studio = 'edit'
-    args = { path: args.path, oldString: args.before, newString: args.after }
-  } else if (studio === 'create') studio = 'write'
   else if (studio === 'run') {
     studio = 'shell'
     args = { command: Array.isArray(args.argv) ? args.argv.join(' ') : args.argv }
-  } else if (!['read', 'glob', 'grep', 'patch'].includes(studio)) studio = 'studio_' + studio
+  } else if (!['read', 'glob', 'grep'].includes(studio)) studio = 'studio_' + studio
   return {
     id: 'call_' + randomUUID(),
     type: 'function',
