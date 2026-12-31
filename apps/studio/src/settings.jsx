@@ -903,7 +903,7 @@ function SettingsContent({
           <label className="row entry">
             <span className="grow">
               <strong>Default permission for new chats</strong>
-              <small>Full Access is only enabled by holding the permission button.</small>
+              <small>Full Access is only enabled by holding the context ring.</small>
             </span>
             <select
               aria-label="Default permission for new chats"

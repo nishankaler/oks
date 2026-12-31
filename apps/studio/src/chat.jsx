@@ -1247,7 +1247,7 @@ export function Chat({
       case 'auto-accept':
         if (fullAccess) return choosePermission('edit')
         if (accessUnavailable) return notice(accessUnavailable)
-        return notice('Hold the permission button for 1.5 seconds to enable Full Access.')
+        return notice('Hold the context ring for 1.5 seconds to enable Full Access.')
       case 'speed':
         if (fast) {
           setFast(false)
@@ -2159,23 +2159,6 @@ export function Chat({
                     chooseModel(v)
                   }}
                   options={modelOptions}
-                  fullAccess={fullAccess}
-                  context={session.context}
-                  permission={
-                    !shell
-                      ? {
-                          value: accessMode,
-                          disabled: !!(plan || changing),
-                          holdDisabled: !!(plan || changing || accessUnavailable),
-                          hint:
-                            accessUnavailable ||
-                            (fullAccess
-                              ? 'Full Access is on'
-                              : 'Hold the permission button for 1.5 seconds to enable Full Access'),
-                          choose: choosePermission,
-                        }
-                      : undefined
-                  }
                   effort={
                     !shell && selected
                       ? { levels: allowedEfforts, value: effort, change: setEffort, model: selected }
@@ -2203,6 +2186,22 @@ export function Chat({
                 <ContextMeter
                   model={selected}
                   {...{ session, active, running, prefs }}
+                  fullAccess={fullAccess}
+                  permission={
+                    !shell
+                      ? {
+                          value: accessMode,
+                          disabled: !!(plan || changing),
+                          holdDisabled: !!(plan || changing || accessUnavailable),
+                          hint:
+                            accessUnavailable ||
+                            (fullAccess
+                              ? 'Full Access is on'
+                              : 'Hold the context ring for 1.5 seconds to enable Full Access'),
+                          choose: choosePermission,
+                        }
+                      : undefined
+                  }
                   status={() => modal('status')}
                   compact={() => modal('compact')}
                   fresh={() => command('new')}

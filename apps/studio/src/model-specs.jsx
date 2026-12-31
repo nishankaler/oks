@@ -1,4 +1,5 @@
-import { Info, MessageCirclePlus, Minimize2 } from 'lucide-react'
+import { useEffect, useRef } from 'react'
+import { Eye, Info, MessageCirclePlus, Minimize2, Shield, TriangleAlert } from 'lucide-react'
 import { modelSpecs, specFields, specLine, compactNumber, compactAt } from '../main/shared/model-specs.cjs'
 import './model-specs.css'
 
@@ -44,7 +45,27 @@ function percentage(used, size) {
 }
 const count = (n) => n.toLocaleString('en-US')
 const short = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
-export function ContextMeter({ model, session, active, running, prefs, status, compact, fresh }) {
+export function ContextMeter({
+  model,
+  session,
+  active,
+  running,
+  prefs,
+  status,
+  compact,
+  fresh,
+  permission,
+  fullAccess,
+}) {
+  const permissionButton = useRef(null)
+  const holdStarted = useRef(null)
+  useEffect(() => {
+    const target = permissionButton.current
+    if (!target || !permission) return
+    const grant = () => permission.choose('full')
+    target.addEventListener('studio:full-hold', grant)
+    return () => target.removeEventListener('studio:full-hold', grant)
+  }, [permission])
   const usage = session.compacted ? null : current(model, session.context)
   const size = usage?.size || modelSpecs(model).context
   const share = usage && size ? Math.min(1, usage.used / size) : 0
@@ -66,19 +87,76 @@ export function ContextMeter({ model, session, active, running, prefs, status, c
           : size
             ? compactNumber(size) + ' context window'
             : 'Context window'
+  const state = fullAccess ? 'Full Access' : permission?.value === 'read' ? 'Read Only' : 'Default'
+  const usageTitle =
+    usage && size
+      ? `${count(usage.used)} of ${count(size)} context tokens used${usage.reported ? '' : ' · Estimated'}`
+      : label
+  const toggleHint = fullAccess ? 'Click to return to Default' : 'Click to toggle Read Only and Default'
+  const holdHint = permission?.hint || 'Hold the context ring for 1.5 seconds to enable Full Access'
+  const permissionTitle = permission
+    ? `Permissions: ${state} · ${usageTitle} · ${toggleHint}. ${holdHint}. Right-click or press Shift+F10 for context details.`
+    : label
   const ready = session.turns - (active?.compactedThrough || 0) >= 3 && !session.compacted
   return (
     <>
       <button
+        ref={permissionButton}
         type="button"
-        className="icon usageButton"
-        aria-label={label}
-        title={label}
-        popoverTarget="context-window"
+        className={'icon usageButton' + (permission ? ' contextRingButton' : '')}
+        data-full-hold={permission ? '' : undefined}
+        aria-label={permission ? 'Permissions: ' + state : label}
+        aria-pressed={fullAccess || undefined}
+        aria-disabled={permission?.holdDisabled || undefined}
+        title={permissionTitle}
         data-level={level}
         aria-busy={!!session.compacting}
+        disabled={permission?.disabled}
+        onPointerDown={() => {
+          holdStarted.current = performance.now()
+          window.dispatchEvent(new Event('closeModelMenu'))
+          document.getElementById('context-window')?.hidePopover()
+        }}
+        onPointerCancel={() => {
+          holdStarted.current = null
+        }}
+        onKeyDown={(event) => {
+          if (['Enter', ' '].includes(event.key)) {
+            holdStarted.current = performance.now()
+            window.dispatchEvent(new Event('closeModelMenu'))
+            document.getElementById('context-window')?.hidePopover()
+          }
+          if (event.key === 'Escape') holdStarted.current = null
+          if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+            event.preventDefault()
+            document.getElementById('context-window')?.showPopover()
+          }
+        }}
+        onBlur={() => {
+          holdStarted.current = null
+        }}
+        onContextMenu={(event) => {
+          event.preventDefault()
+          document.getElementById('context-window')?.showPopover()
+        }}
+        onClick={() => {
+          if (!permission) {
+            document.getElementById('context-window')?.showPopover()
+            return
+          }
+          const held = holdStarted.current !== null && performance.now() - holdStarted.current >= 1500
+          holdStarted.current = null
+          if (held) return
+          permission.choose(fullAccess ? 'edit' : permission.value === 'read' ? 'edit' : 'read')
+        }}
       >
-        <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" aria-hidden="true">
+        <svg
+          className="contextMeterArc"
+          viewBox="0 0 48 48"
+          fill="none"
+          stroke="currentColor"
+          aria-hidden="true"
+        >
           <circle cx="24" cy="24" r="21" stroke="var(--line)" />
           <circle
             cx="24"
@@ -89,6 +167,11 @@ export function ContextMeter({ model, session, active, running, prefs, status, c
             transform="rotate(-90 24 24)"
           />
         </svg>
+        {permission && (
+          <span className="contextPermissionIcon" aria-hidden="true">
+            {fullAccess ? <TriangleAlert /> : permission.value === 'read' ? <Eye /> : <Shield />}
+          </span>
+        )}
       </button>
       <div id="context-window" className="menu" popover="auto" aria-label="Context window">
         <div className="contextSummary" data-level={level}>

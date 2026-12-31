@@ -158,8 +158,28 @@ async function test() {
     '[...document.querySelectorAll(".menu button")].find(b => b.textContent.trim() === "Plugins")'
   const contextMenu = el('.pluginMenuAnchor .menu')
   await wait(contextMenu + ' && !!(' + pluginAction + ')')
+  assert.equal(
+    await run(
+      'Math.round(document.querySelector(".pluginMenuAnchor .menu").getBoundingClientRect().width)'
+    ),
+    184
+  )
+  assert.equal(
+    await run(
+      'parseFloat(getComputedStyle(document.querySelector(".pluginMenuAnchor .menu")).paddingLeft)'
+    ),
+    8
+  )
   await run(pluginAction + '.click()')
   await wait(el('.pluginMenu input'))
+  assert.equal(
+    await run('Math.round(document.querySelector(".pluginMenu").getBoundingClientRect().width)'),
+    184
+  )
+  assert.equal(
+    await run('parseFloat(getComputedStyle(document.querySelector(".pluginMenu")).paddingLeft)'),
+    8
+  )
   await wait(
     '!document.querySelector(".pluginRows [role=status]") && document.querySelectorAll(".pluginRows button").length > 0'
   )
@@ -202,19 +222,79 @@ async function test() {
     await assert.rejects(studio('send', { ...input, ...bad }), /Open a project folder/)
   const panel = el('.modelPanel')
   await screenshot('s5-pill')
-  await screenshot('s9-short')
+  await screenshot('s10-short')
   await click('.modelLabel')
   await wait(el('.effortInline'))
   await screenshot('s5-pill-slider')
   await wait(panel + '.matches(":popover-open")')
   await screenshot('s5-models')
-  await screenshot('s9-dropdown')
+  await screenshot('s10-dropdown')
+  const geometry = await run(`(() => {
+    const pill = document.querySelector('.modelPill').getBoundingClientRect()
+    const slider = document.querySelector('.effortTrack').getBoundingClientRect()
+    const menu = document.querySelector('.modelPanel').getBoundingClientRect()
+    const name = document.querySelector('.modelRow[data-model="long-model"] .modelRowName')
+    const meta = document.querySelector('.modelRow[data-model="long-model"] .modelMeta')
+    const actions = [...document.querySelectorAll('.modelActions .modelRow')]
+    const firstAction = actions[0].getBoundingClientRect()
+    const lastAction = actions.at(-1).getBoundingClientRect()
+    return {
+      pill: pill.width,
+      menu: menu.width,
+      left: slider.left - pill.left,
+      right: pill.right - slider.right,
+      alignedRight: Math.abs(menu.right - pill.right) < 1,
+      padding: parseFloat(getComputedStyle(document.querySelector('.modelPanel')).paddingLeft),
+      nameWhiteSpace: getComputedStyle(name).whiteSpace,
+      nameOverflow: getComputedStyle(name).textOverflow,
+      nameClips: name.scrollWidth > name.clientWidth,
+      metaWhiteSpace: getComputedStyle(meta).whiteSpace,
+      footerActions: actions.length,
+      footerLeft: firstAction.left - menu.left,
+      footerRight: menu.right - lastAction.right,
+      footerWhiteSpace: getComputedStyle(actions[0]).whiteSpace,
+      footerTextFits: actions.every((action) => {
+        const text = action.querySelector('.modelRowName')
+        return text.scrollWidth <= text.clientWidth
+      }),
+      ariaValue: document.querySelector('.effortTrack input').getAttribute('aria-valuetext'),
+      title: document.querySelector('.effortTrack input').title,
+    }
+  })()`)
+  assert.equal(Math.round(geometry.menu), Math.round(geometry.pill))
+  assert.equal(geometry.alignedRight, true)
+  assert.equal(Math.round(geometry.left), 8)
+  assert.equal(Math.round(geometry.right), 8)
+  assert.equal(geometry.padding, 8)
+  assert.equal(geometry.nameWhiteSpace, 'nowrap')
+  assert.equal(geometry.nameOverflow, 'ellipsis')
+  assert.equal(geometry.nameClips, true)
+  assert.equal(geometry.metaWhiteSpace, 'nowrap')
+  assert.equal(geometry.footerActions, 2)
+  assert.ok(Math.abs(geometry.footerLeft - geometry.footerRight) < 1)
+  assert.equal(geometry.footerWhiteSpace, 'nowrap')
+  assert.equal(geometry.footerTextFits, true)
+  assert.equal(geometry.ariaValue, geometry.title)
+  assert.equal(await run('document.querySelectorAll(".contextRingButton").length'), 1)
+  assert.equal(
+    await run('document.querySelector(".contextRingButton").classList.contains("usageButton")'),
+    true
+  )
+  assert.equal(await run('document.querySelector(".modelControlWrap .contextRingButton") === null'), true)
   const shortWidth = await run(el('.modelPill') + '.getBoundingClientRect().width')
   await click('.modelRow[data-model="long-model"]')
   await wait(el('.modelLabel') + '.textContent.includes("A Very Long Model")')
   const longWidth = await run(el('.modelPill') + '.getBoundingClientRect().width')
   assert.equal(longWidth, shortWidth)
-  await screenshot('s9-long')
+  assert.equal(
+    await run(`(() => {
+      const name = document.querySelector('.modelLabel .modelName')
+      const style = getComputedStyle(name)
+      return style.whiteSpace === 'nowrap' && style.textOverflow === 'ellipsis' && name.scrollWidth > name.clientWidth
+    })()`),
+    true
+  )
+  await screenshot('s10-long')
   await click('.modelLabel')
   await wait(panel + '.matches(":popover-open")')
   await click('.modelRow[data-model="key-test"]')
@@ -230,7 +310,7 @@ async function test() {
   await wait('!' + panel + '.matches(":popover-open")')
   await delay(600)
   await screenshot('s5-perm-hold')
-  await screenshot('s9-hold')
+  await screenshot('s10-hold')
   await mouse('mouseReleased', position)
   await wait('!' + holding)
   assert.notEqual(await run(permission + '.getAttribute("aria-label")'), 'Permissions: Full Access')

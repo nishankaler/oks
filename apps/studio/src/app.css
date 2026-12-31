@@ -658,8 +658,9 @@ input::placeholder {
   border: 1px solid var(--border);
   width: var(--composer-control-width);
   min-width: var(--composer-control-width);
-  margin: var(--composer-menu-inset);
-  padding: var(--composer-menu-inset);
+  box-sizing: border-box;
+  margin: 0;
+  padding: var(--composer-control-padding);
   border-radius: 13px;
   box-shadow: 0 5px 24px #0002;
   z-index: 6;

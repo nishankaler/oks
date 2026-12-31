@@ -146,7 +146,7 @@ async function test() {
   await click('.modelLabel')
   await wait('!!' + effort)
   await evaluate(effort + '.focus()')
-  const level = 'document.querySelector(".effortValue").textContent'
+  const level = 'document.querySelector(".effortTrack input").getAttribute("aria-valuetext")'
   key('Right')
   await wait(level + ' === "Low"')
   key('Up')
@@ -482,7 +482,7 @@ async function test() {
   await click('.modal button.entry')
   await wait('!document.querySelector(".modal")')
   await command('auto-accept')
-  await wait(has('Hold the permission button for 1.5 seconds'))
+  await wait(has('Hold the context ring for 1.5 seconds'))
   await openPermissions()
   await evaluate(input + '.focus()')
   await cdp.sendCommand('Input.dispatchKeyEvent', {

@@ -85,10 +85,50 @@
   border-radius: 50%;
   color: var(--meter, var(--secondary));
 }
-.toolbar .usageButton svg {
-  width: 16px;
-  height: 16px;
+.toolbar .usageButton > svg.contextMeterArc {
+  width: 34px;
+  height: 34px;
   stroke-width: 6;
+}
+.toolbar .contextRingButton {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  isolation: isolate;
+}
+.toolbar .contextRingButton:hover {
+  background: var(--hover);
+}
+.contextPermissionIcon {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.contextPermissionIcon svg {
+  width: 15px;
+  height: 15px;
+}
+.contextRingButton[aria-label='Permissions: Full Access'] .contextPermissionIcon {
+  color: var(--red);
+}
+.contextRingButton[data-holding]::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  inset: 2px;
+  border-radius: 50%;
+  background: conic-gradient(var(--red) var(--hold-angle), transparent var(--hold-angle));
+  animation: fullHold 1.5s linear forwards;
+  mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
+  pointer-events: none;
 }
 .usageButton[data-level='quiet'] {
   --meter: var(--faint);
@@ -111,6 +151,12 @@
   }
   .usageButton[aria-busy='true'] svg {
     animation: spin 900ms linear infinite;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .contextRingButton[data-holding]::after {
+    background: conic-gradient(var(--red) 1turn, transparent 1turn);
+    animation: none;
   }
 }
 #context-window {

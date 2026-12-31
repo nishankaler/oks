@@ -10,7 +10,7 @@
 }
 :root {
   --composer-control-width: 184px;
-  --composer-menu-inset: 8px;
+  --composer-control-padding: 8px;
   --composer-menu-gap: 8px;
 }
 .modelControlWrap {
@@ -28,7 +28,7 @@
   width: var(--composer-control-width);
   height: 46px;
   min-width: var(--composer-control-width);
-  padding: 3px var(--composer-menu-inset);
+  padding: 3px var(--composer-control-padding);
   border-radius: 17px;
   background: var(--soft);
 }
@@ -39,6 +39,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 4px;
   width: 100%;
   min-width: 0;
   height: 16px;
@@ -50,48 +51,6 @@
   height: 18px;
   flex: none;
 }
-.contextRingButton {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  flex: none;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  color: var(--secondary);
-  background: transparent;
-  isolation: isolate;
-}
-.contextUsageArc {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: conic-gradient(var(--studio-accent, #3284f7) var(--context-used), var(--line) 0);
-  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
-  pointer-events: none;
-}
-.contextRingButton > svg {
-  width: 15px;
-  height: 15px;
-}
-.contextRingButton:hover {
-  background: var(--hover);
-}
-.contextRingButton[aria-label='Permissions: Full Access'] {
-  color: var(--red);
-}
-.contextRingButton[data-holding]::after {
-  content: '';
-  position: absolute;
-  inset: -4px;
-  border-radius: 50%;
-  background: conic-gradient(var(--red) var(--hold-angle), transparent var(--hold-angle));
-  animation: fullHold 1.5s linear forwards;
-  mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
-  pointer-events: none;
-}
 .modelLabel .modelName {
   flex: 0 1 auto;
   min-width: 0;
@@ -101,25 +60,13 @@
   white-space: nowrap;
   font-size: 12px;
 }
-.effortName {
-  color: var(--secondary);
-}
 .effortInline {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
+  width: 100%;
   min-width: 0;
 }
-.effortValue {
-  min-width: 68px;
-  color: var(--secondary);
-  font-size: 11px;
-  text-align: left;
-}
 .effortInline .effortTrack {
-  flex: 1;
-  min-width: 70px;
+  width: 100%;
+  min-width: 0;
   margin: 0;
   --size: 18px;
 }
@@ -130,9 +77,9 @@
   right: anchor(right);
   position-try-fallbacks: flip-block;
   width: var(--composer-control-width);
-  max-width: 92vw;
-  margin: var(--composer-menu-inset);
-  padding: var(--composer-menu-inset);
+  box-sizing: border-box;
+  margin: 0;
+  padding: var(--composer-control-padding);
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 22px;
@@ -239,30 +186,41 @@
 .modelRow[aria-pressed='true'] {
   font-weight: 500;
 }
-.modelRow > span:not(.appIcon) {
+.modelRowText {
+  display: block;
   flex: 1;
   min-width: 0;
 }
-.modelRow small {
-  color: var(--secondary);
-  font-weight: 400;
+.modelRowName {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .modelMeta {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.modelMeta * {
-  display: inline;
+  color: var(--secondary);
+  font-weight: 400;
 }
 .modelActions .modelRow {
   justify-content: center;
-  gap: 4px;
-  padding: 5px 6px;
+  gap: 3px;
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  padding: 5px 2px;
   color: var(--secondary);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.modelActions .modelRowName {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .modelRow .appIcon {
   width: 22px;
@@ -283,9 +241,5 @@
 @media (prefers-reduced-motion: reduce) {
   .effortTrack {
     transition: none;
-  }
-  .contextRingButton[data-holding]::after {
-    background: conic-gradient(var(--red) 1turn, transparent 1turn);
-    animation: none;
   }
 }

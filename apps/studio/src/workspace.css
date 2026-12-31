@@ -499,11 +499,6 @@ main:has(.dock:not([hidden])) .conversation .paletteRows {
     display: none;
   }
 }
-@container chat (max-width: 495px) {
-  .toolbar:has(.followUp) .effortName {
-    display: none;
-  }
-}
 @container chat (max-width: 400px) {
   .toolbar:has(.followUp) .modelName {
     display: none;

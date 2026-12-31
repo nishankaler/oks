@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Check, Eye, Plus, RefreshCw, Shield, TriangleAlert } from 'lucide-react'
+import { Check, Plus, RefreshCw } from 'lucide-react'
 import { effortLabel } from '../main/shared/effort.cjs'
-import { SpecLine } from './model-specs'
+import { modelSummary } from './model-specs'
 import './model-control.css'
 
 function EffortSlider({ levels, model, value, change }) {
@@ -18,10 +18,10 @@ function EffortSlider({ levels, model, value, change }) {
     Home: -levels.length,
     End: levels.length,
   }
+  const label = effortLabel(model, levels[Math.round(drag ?? index)])
   return (
     <div className="effortInline" data-dragging={drag !== null || undefined}>
-      <span className="effortValue">{effortLabel(model, levels[Math.round(drag ?? index)])}</span>
-      <div className="effortTrack" style={{ '--at': (drag ?? index) / last }}>
+      <div className="effortTrack" style={{ '--at': (drag ?? index) / last }} title={label}>
         <div className="effortFill" />
         {levels.map((level, i) => (
           <i key={level} style={{ '--stop': i / last }} data-on={i <= (drag ?? index) || undefined} />
@@ -30,7 +30,8 @@ function EffortSlider({ levels, model, value, change }) {
         <input
           type="range"
           aria-label="Effort"
-          aria-valuetext={effortLabel(model, levels[index])}
+          aria-valuetext={label}
+          title={label}
           min="0"
           max={last}
           step="any"
@@ -54,27 +55,22 @@ function EffortSlider({ levels, model, value, change }) {
   )
 }
 
-export function ModelControl({ options, value, choose, children, effort, permission, fullAccess, context }) {
+export function ModelControl({ options, value, choose, children, effort }) {
   const id = useId()
   const panel = useRef(null)
-  const permissionButton = useRef(null)
-  const holdStarted = useRef(null)
   const closeControls = () => {
     if (panel.current?.matches(':popover-open')) panel.current.hidePopover()
   }
-  useEffect(() => {
-    const target = permissionButton.current
-    if (!target) return
-    const grant = () => permission?.choose('full')
-    target.addEventListener('studio:full-hold', grant)
-    return () => target.removeEventListener('studio:full-hold', grant)
-  }, [permission])
   useEffect(() => {
     const open = () => {
       if (!panel.current?.matches(':popover-open')) panel.current?.showPopover()
     }
     window.addEventListener('openModelMenu', open)
-    return () => window.removeEventListener('openModelMenu', open)
+    window.addEventListener('closeModelMenu', closeControls)
+    return () => {
+      window.removeEventListener('openModelMenu', open)
+      window.removeEventListener('closeModelMenu', closeControls)
+    }
   }, [])
   const models = options.filter((row) => row[4])
   const actions = options
@@ -103,70 +99,28 @@ export function ModelControl({ options, value, choose, children, effort, permiss
       data-model={model ? key : undefined}
       data-action={model ? undefined : key}
       aria-pressed={model ? key === value : undefined}
+      title={model ? detail : undefined}
       onClick={() => {
         choose(key)
         closeControls()
       }}
     >
       {icon}
-      <span>
-        {name}
+      <span className="modelRowText">
+        <span className="modelRowName">{name}</span>
         {model && (
           <small className="modelMeta">
-            {detail} <SpecLine model={model} />
+            {detail}
+            {detail && modelSummary(model) ? ' · ' : ''}
+            {modelSummary(model)}
           </small>
         )}
       </span>
       {model && key === value && <Check />}
     </button>
   )
-  const state = fullAccess ? 'Full Access' : permission?.value === 'read' ? 'Read Only' : 'Default'
-  const contextLimit = context?.limit ?? context?.size ?? 0
-  const contextHint = context?.used != null && contextLimit
-    ? `Context · ${context.used.toLocaleString()} of ${contextLimit.toLocaleString()} tokens used`
-    : 'Context usage not reported'
-  const permissionTitle = fullAccess
-    ? `Permissions: Full Access · ${contextHint} · Click to return to Default`
-    : `Permissions: ${state} · ${contextHint} · ${permission?.hint || 'Hold for 1.5 seconds to enable Full Access'}`
   return (
     <>
-      {permission && (
-        <button
-          ref={permissionButton}
-          type="button"
-          className="contextRingButton"
-          data-full-hold=""
-          aria-label={'Permissions: ' + state}
-          aria-pressed={fullAccess || undefined}
-          aria-disabled={permission.holdDisabled || undefined}
-          title={permissionTitle}
-          style={{ '--context-used': `${(context?.limit ?? context?.size) ? Math.min(100, (context.used / (context.limit ?? context.size)) * 100) : 0}%` }}
-          disabled={permission.disabled}
-          onPointerDown={() => {
-            holdStarted.current = performance.now()
-            closeControls()
-          }}
-          onKeyDown={(event) => {
-            if (['Enter', ' '].includes(event.key)) {
-              holdStarted.current = performance.now()
-              closeControls()
-            }
-            if (event.key === 'Escape') holdStarted.current = null
-          }}
-          onBlur={() => {
-            holdStarted.current = null
-          }}
-          onClick={() => {
-            const held = holdStarted.current !== null && performance.now() - holdStarted.current >= 1500
-            holdStarted.current = null
-            if (held) return
-            permission.choose(fullAccess ? 'edit' : permission.value === 'read' ? 'edit' : 'read')
-          }}
-        >
-          <span className="contextUsageArc" aria-hidden="true" />
-          {fullAccess ? <TriangleAlert /> : permission.value === 'read' ? <Eye /> : <Shield />}
-        </button>
-      )}
       <div className="modelControlWrap">
         <div className="modelPill">
           {effort && <EffortSlider {...effort} />}
