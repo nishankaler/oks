@@ -10,9 +10,14 @@ const {
   timingSafeEqual,
 } = require('node:crypto')
 const { redact } = require('./stream.cjs')
+const { validateImages } = require('./context.cjs')
+const { modelSpecs } = require('./shared/model-specs.cjs')
 
 const token = () => randomBytes(32).toString('base64url')
 const hash = (value) => createHash('sha256').update(value).digest('hex')
+const photoTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
+const photoLimit = 8 * 1024 * 1024
+const chunkLimit = 32768
 const safeText = (value, limit = 20000) => {
   let text = ''
   let size = 0
@@ -24,12 +29,66 @@ const safeText = (value, limit = 20000) => {
   }
   return text
 }
+const failure = (status, message) => Object.assign(Error(message), { status })
+function chunkBytes(value) {
+  if (
+    typeof value !== 'string' ||
+    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)
+  )
+    throw failure(400, 'Invalid base64 chunk.')
+  const bytes = Buffer.from(value, 'base64')
+  if (bytes.toString('base64') !== value) throw failure(400, 'Invalid base64 chunk.')
+  if (!bytes.length) throw failure(400, 'Empty photo chunk.')
+  if (bytes.length > chunkLimit) throw failure(413, 'Photo chunks are limited to 32,768 bytes.')
+  return bytes
+}
+function hasImageMagic(bytes, mimeType) {
+  if (mimeType === 'image/png')
+    return bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+  if (mimeType === 'image/jpeg')
+    return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+  return (
+    bytes.length >= 12 &&
+    bytes.toString('ascii', 0, 4) === 'RIFF' &&
+    bytes.toString('ascii', 8, 12) === 'WEBP'
+  )
+}
 
 class Phone {
-  constructor({ dir, library, agent, queue, models, crew, plugins, version, grantFullAccess, leaveFullAccess, notify = () => {} }) {
-    Object.assign(this, { library, agent, queue, models, crew, plugins, version, grantFullAccess, leaveFullAccess, notify })
+  constructor({
+    dir,
+    library,
+    agent,
+    queue,
+    models,
+    crew,
+    plugins,
+    version,
+    grantFullAccess,
+    leaveFullAccess,
+    notify = () => {},
+    now = () => Date.now(),
+  }) {
+    Object.assign(this, {
+      library,
+      agent,
+      queue,
+      models,
+      crew,
+      plugins,
+      version,
+      grantFullAccess,
+      leaveFullAccess,
+      notify,
+      now,
+    })
     this.dir = path.join(dir, 'phone')
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 })
+    this.uploadDir = path.join(this.dir, 'uploads')
+    fs.mkdirSync(this.uploadDir, { recursive: true, mode: 0o700 })
+    fs.chmodSync(this.uploadDir, 0o700)
+    for (const name of fs.readdirSync(this.uploadDir))
+      fs.rmSync(path.join(this.uploadDir, name), { recursive: true, force: true })
     this.settingsFile = path.join(this.dir, 'settings.json')
     this.devicesFile = path.join(this.dir, 'devices.json')
     this.settings = this.read(this.settingsFile, { enabled: false, port: 7443 })
@@ -40,6 +99,7 @@ class Phone {
     this.eventId = 0
     this.pending = new Map()
     this.approvals = new Map()
+    this.photos = new Map()
   }
   read(file, fallback) {
     try {
@@ -174,6 +234,7 @@ class Phone {
           }
         } catch {}
       }, 1000)
+      this.photoTimer = setInterval(() => this.expirePhotos(), 30000)
       this.changed()
     } catch (error) {
       await this.stop()
@@ -182,12 +243,15 @@ class Phone {
   }
   async stop() {
     clearInterval(this.catalogTimer)
+    clearInterval(this.photoTimer)
     this.catalogTimer = null
+    this.photoTimer = null
     const servers = this.servers || []
     this.servers = []
     for (const rows of this.streams.values()) for (const res of rows) res.end()
     this.streams.clear()
     this.pending.clear()
+    this.clearPhotos()
     this.changed()
     await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))))
   }
@@ -233,6 +297,97 @@ class Phone {
       throw Object.assign(Error('Bad JSON.'), { status: 400 })
     }
   }
+  createPhoto(deviceId, body) {
+    if (!photoTypes.has(body.mimeType)) throw failure(415, 'Choose a JPEG, PNG or WebP image.')
+    if (!Number.isSafeInteger(body.size) || body.size < 1) throw failure(400, 'Check the photo size.')
+    if (body.size > photoLimit) throw failure(413, 'Photos are limited to 8 MiB.')
+    this.expirePhotos()
+    if ([...this.photos.values()].filter((row) => row.deviceId === deviceId).length >= 8)
+      throw failure(429, 'A device can have up to eight unfinished uploads.')
+    const id = randomBytes(16).toString('hex')
+    const file = path.join(this.uploadDir, id)
+    fs.writeFileSync(file, '', { flag: 'wx', mode: 0o600 })
+    const now = this.now()
+    this.photos.set(id, {
+      id,
+      deviceId,
+      mimeType: body.mimeType,
+      size: body.size,
+      received: 0,
+      created: now,
+      expires: now + 15 * 60 * 1000,
+      file,
+      complete: false,
+    })
+    return { id }
+  }
+  appendPhotoChunk(deviceId, id, body) {
+    this.expirePhotos()
+    const photo = this.photos.get(id)
+    if (!photo || photo.deviceId !== deviceId) throw failure(404, 'Photo upload not found.')
+    if (photo.complete || !Number.isSafeInteger(body.offset) || body.offset !== photo.received)
+      throw failure(409, 'Photo chunk offset does not match.')
+    const bytes = chunkBytes(body.base64)
+    if (photo.received + bytes.length > photo.size) {
+      this.discardPhoto(id)
+      throw failure(422, 'Photo size does not match.')
+    }
+    fs.appendFileSync(photo.file, bytes)
+    photo.received += bytes.length
+    if (photo.received === photo.size) {
+      const image = fs.readFileSync(photo.file)
+      if (!hasImageMagic(image, photo.mimeType)) {
+        this.discardPhoto(id)
+        throw failure(422, 'Photo data does not match its declared type.')
+      }
+      photo.complete = true
+    }
+    return { nextOffset: photo.received, complete: photo.complete }
+  }
+  photosFor(deviceId, ids) {
+    if (ids === undefined) return { rows: [], images: [] }
+    if (!Array.isArray(ids) || ids.length > 4 || ids.some((id) => typeof id !== 'string'))
+      throw failure(400, 'Choose up to four photos.')
+    if (new Set(ids).size !== ids.length) throw failure(400, 'Choose each photo once.')
+    this.expirePhotos()
+    const rows = ids.map((id) => {
+      const photo = this.photos.get(id)
+      if (!photo || photo.deviceId !== deviceId) throw failure(404, 'Photo upload not found.')
+      if (!photo.complete) throw failure(409, 'Photo upload is not complete.')
+      return photo
+    })
+    const images = validateImages(
+      rows.map((photo) => ({
+        mimeType: photo.mimeType,
+        data: fs.readFileSync(photo.file).toString('base64'),
+      }))
+    )
+    return { rows, images }
+  }
+  supportsImages(id) {
+    const model = this.models().find((row) => row.id === id)
+    return !!model && modelSpecs(model).inputs.includes('image')
+  }
+  discardPhoto(id) {
+    const photo = this.photos.get(id)
+    if (!photo) return
+    this.photos.delete(id)
+    try {
+      fs.unlinkSync(photo.file)
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+  }
+  consumePhotos(rows) {
+    for (const photo of rows) this.discardPhoto(photo.id)
+  }
+  clearPhotos() {
+    for (const id of this.photos.keys()) this.discardPhoto(id)
+  }
+  expirePhotos() {
+    const now = this.now()
+    for (const [id, photo] of this.photos) if (photo.expires <= now) this.discardPhoto(id)
+  }
   async handle(req, res) {
     const send = (status, value = {}) => {
       if (res.destroyed) return
@@ -246,17 +401,17 @@ class Phone {
     const route = `${req.method} ${pathName}`
     const known = [
       'GET /v1/hello', 'GET /v1/catalog', 'GET /v1/chats', 'GET /v1/events',
-      'POST /v1/pair', 'POST /v1/pair/status',
+      'POST /v1/pair', 'POST /v1/pair/status', 'POST /v1/photos',
       ...['POST'].flatMap((method) => [
         `${method} /v1/chats`, `${method} /v1/chats/:id/messages`, `${method} /v1/chats/:id/stop`,
         `${method} /v1/approvals/:id`,
       ]),
     ]
-    const match = pathName.match(/^\/v1\/(?:chats\/([^/]+)|approvals\/([^/]+))$/)
     const detail = req.method === 'GET' && /^\/v1\/chats\/[^/]+$/.test(pathName)
-    const allowed = known.includes(route) || detail
-    if (!allowed && !/^POST \/v1\/chats\/[^/]+\/(?:messages|stop)$/.test(route) && !/^POST \/v1\/approvals\/[^/]+$/.test(route))
-      return send(404)
+    const chatAction = req.method === 'POST' && /^\/v1\/chats\/[^/]+\/(?:messages|stop)$/.test(pathName)
+    const approvalAction = req.method === 'POST' && /^\/v1\/approvals\/[^/]+$/.test(pathName)
+    const photoChunk = req.method === 'POST' && /^\/v1\/photos\/[^/]+\/chunks$/.test(pathName)
+    if (!known.includes(route) && !detail && !chatAction && !approvalAction && !photoChunk) return send(404)
     try {
       let pending
       let auth
@@ -295,7 +450,8 @@ class Phone {
         if (!pending.approved) return send(202, { code: pending.code })
         const deviceToken = token()
         const device = {
-          id: pending.deviceId, name: pending.name, created: Date.now(), lastSeen: Date.now(), tokenSha256: hash(deviceToken),
+          id: pending.deviceId, name: pending.name, created: Date.now(), lastSeen: Date.now(),
+          tokenSha256: hash(deviceToken),
         }
         for (const res of this.streams.get(device.id) || []) res.end()
         this.streams.delete(device.id)
@@ -306,7 +462,7 @@ class Phone {
         return send(200, { token: deviceToken, deviceId: device.id, studioName: safeText(this.library.data.name || 'OpenKey Studio', 150) })
       }
       const { row } = auth
-      if (route === 'GET /v1/hello') return send(200, { protocol: 1, studio: { name: safeText(this.library.data.name || 'OpenKey Studio', 150), version: this.version }, capabilities: ['catalog', 'chats', 'events', 'approvals'] })
+      if (route === 'GET /v1/hello') return send(200, { protocol: 1, studio: { name: safeText(this.library.data.name || 'OpenKey Studio', 150), version: this.version }, capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos'] })
       if (route === 'GET /v1/catalog') {
         const catalog = this.catalog()
         this.catalogEtag = catalog.etag
@@ -327,14 +483,20 @@ class Phone {
       }
       if (route === 'GET /v1/events') return this.stream(req, res, row.id)
       const parts = pathName.split('/').filter(Boolean)
+      if (route === 'POST /v1/photos') return send(201, this.createPhoto(row.id, body))
+      if (photoChunk) return send(200, this.appendPhotoChunk(row.id, decodeURIComponent(parts[2]), body))
       if (route === 'POST /v1/chats') {
         if (typeof body.text !== 'string' || !body.text.trim()) return send(400)
         if (body.permission !== undefined && !['read-only', 'default', 'full-access'].includes(body.permission)) return send(400)
         const project = body.project ? this.library.project(body.project) : this.library.data.projects.find((p) => p.noFolder)
         if (!project) return send(404)
         const model = body.model || this.models()[0]?.id
+        const photos = this.photosFor(row.id, body.photoIds)
+        if (photos.images.length && !this.supportsImages(model))
+          return send(422, { error: 'This model does not accept photos.' })
         const accessToken = await this.accessToken(body.permission, { project: project.id, model })
-        const chat = await this.queue.send({ project: project.id, text: body.text, model, effort: body.effort || 'default', mode: this.permission(body.permission), accessToken, tags: [] })
+        const chat = await this.queue.send({ project: project.id, text: body.text, model, effort: body.effort || 'default', mode: this.permission(body.permission), accessToken, tags: [], images: photos.images })
+        this.consumePhotos(photos.rows)
         return send(201, { id: chat.id })
       }
       if (parts[1] === 'chats' && parts[3] === 'messages' && req.method === 'POST') {
@@ -343,16 +505,30 @@ class Phone {
         if (chat.archived || chat.parent) return send(404)
         if (typeof body.text !== 'string' || !body.text.trim()) return send(400)
         if (body.permission !== undefined && !['read-only', 'default', 'full-access'].includes(body.permission)) return send(400)
+        const photos = this.photosFor(row.id, body.photoIds)
         const permission = body.permission || this.chatPermission(chat)
         const bot = this.crew.of(chat.project)
         if (bot) {
           if (permission === 'full-access' && !bot.full) return send(403, { error: 'Enable Full Access for this agent in Studio.' })
-          const id = this.crew.phoneSend(bot.id, { text: body.text, model: body.model, effort: body.effort, permission })
+          const model = body.model || bot.model || chat.model || this.models()[0]?.id
+          if (photos.images.length && !this.supportsImages(model))
+            return send(422, { error: 'This model does not accept photos.' })
+          const id = this.crew.phoneSend(bot.id, {
+            text: body.text,
+            model,
+            effort: body.effort,
+            permission,
+            images: photos.images,
+          })
+          this.consumePhotos(photos.rows)
           return send(202, { id })
         }
         const model = body.model || chat.model || this.models()[0]?.id
+        if (photos.images.length && !this.supportsImages(model))
+          return send(422, { error: 'This model does not accept photos.' })
         const accessToken = await this.accessToken(permission, { project: chat.project, id: chat.id, model, profile: chat.profile || 'build' })
-        const sent = await this.queue.send({ id: chat.id, project: chat.project, text: body.text, model, effort: body.effort || chat.effort || 'default', mode: this.permission(permission), accessToken, tags: [] })
+        const sent = await this.queue.send({ id: chat.id, project: chat.project, text: body.text, model, effort: body.effort || chat.effort || 'default', mode: this.permission(permission), accessToken, tags: [], images: photos.images })
+        this.consumePhotos(photos.rows)
         return send(202, { id: sent.id })
       }
       if (parts[1] === 'chats' && parts[3] === 'stop' && req.method === 'POST') {
@@ -417,6 +593,7 @@ class Phone {
     const models = this.models().map((row) => ({
       id: row.id, name: safeText(row.label || row.model, 150), provider: safeText(row.provider || row.id.split('-')[0], 80),
       efforts: row.efforts || [], defaultEffort: row.defaultEffort || 'default',
+      images: modelSpecs(row).inputs.includes('image'),
     }))
     const agents = this.crew.list().map((row) => ({
       id: row.id, name: safeText(row.name, 100), model: safeText(row.model || this.crew.conversation(row)?.model || '', 150),
@@ -522,6 +699,7 @@ class Phone {
     this.save(this.devicesFile, this.devices)
     for (const res of this.streams.get(id) || []) res.end()
     this.streams.delete(id)
+    for (const [photoId, photo] of this.photos) if (photo.deviceId === id) this.discardPhoto(photoId)
     this.rate.delete(id)
     this.changed()
   }

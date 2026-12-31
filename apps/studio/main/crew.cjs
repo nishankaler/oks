@@ -150,6 +150,7 @@ class Crew {
         mode: mail.permission === 'read-only' ? 'read' : 'edit',
         effort: mail.effort || chat?.effort || 'default',
         limited,
+        images: mail.images || [],
         autoCompact: true,
         compactWhen: 'context',
       })
@@ -173,6 +174,7 @@ class Crew {
       effort: input.effort,
       permission: input.permission,
       limited: input.permission !== 'full-access',
+      images: input.images || [],
       chain: { left: 6 },
     })
     setImmediate(() => this.deliver())
