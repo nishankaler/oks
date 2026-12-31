@@ -1,4 +1,4 @@
-import { AgentBar, AgentSection } from './agents'
+import { AgentBar } from './agents'
 import { CrewActivity, CrewEditor, CrewList, useCrew } from './crew'
 import { useWorkspaceStyle } from './studio-settings'
 import { useEditorPalette } from './plugin-packs'
@@ -204,10 +204,6 @@ function App() {
   const inOpenBot = !!openBot
   const localSidebar = openBot?.nav.ownSidebar
   const covered = small && drawer && !localSidebar
-  const agentAction = (action, id) => {
-    pull(false)
-    call('openBot', 'go', action, id).catch((error) => notice(error.message))
-  }
   useEffect(() => {
     if (!inOpenBot) return
     const surface = openBotSurface.current
@@ -1537,7 +1533,6 @@ function App() {
               watch={() => watchAgents(true)}
             />
           )}
-          <AgentSection active={openBot?.nav} go={agentAction} open={() => runCommand('agents')} />
           <div className="relative row sideTitle">
             <span className="grow">Projects</span>
             <Icon title="Add project" onClick={() => menu(!adding)}>

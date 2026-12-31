@@ -148,8 +148,6 @@ async function test() {
     await evaluate('document.querySelector(".agentsToggle")?.getAttribute("aria-expanded")'),
     'false'
   )
-  assert.ok(await evaluate('!!document.querySelector(".agentSection + .sideTitle .grow")'))
-  assert.equal(await evaluate('!!document.querySelector(".agentList, .openBotWorkspace")'), false)
   await openModels()
   await wait(rows + '.every(row => !row.querySelector("img") || row.querySelector("img").naturalWidth)')
   const signIn = 'document.querySelector(".modelRow[data-action=add]")'
