@@ -49,6 +49,7 @@ import { useRef, useEffect, useMemo, useReducer, useState } from 'react'
 import {
   ArrowRight,
   Bot,
+  Cloud,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -80,6 +81,7 @@ import {
 } from 'lucide-react'
 import { call, Filter, GitHubIcon, Icon, Modal, Spinner, Wordmark, matches, useLoad } from './ui'
 import { GitHub, Plugins, Servers } from './catalog'
+import { AccountWorkspace } from './account-workspace'
 import { KeyDialog, useAccount } from './keys'
 import { AccountConnections } from './account-connections'
 import { Chat } from './chat'
@@ -1533,6 +1535,12 @@ function App() {
                 {detectedPhone} connected · Pair
               </button>
             ) : null}
+            {account.connected && (
+              <button disabled={account.syncing} onClick={() => modal(account.profile?.workspace ? 'account-chats' : 'switch-account')}>
+                <Cloud />
+                Account chats
+              </button>
+            )}
             {remote.running && (
               <button onClick={() => modal('companion')}>
                 <Smartphone />
@@ -2450,6 +2458,10 @@ function App() {
           close={() => modal('')}
           open={(key) => runCommand('child', key)}
         />
+      )}
+      {dialog === 'account-chats' && account.profile?.workspace && (
+        <AccountWorkspace key={account.profile.workspace} owner={account.profile.workspace}
+          localChat={library.chats.find((chat) => chat.id === id)} close={() => modal('')} />
       )}
       {dialog === 'studio-setup' && (
         <StudioSetup

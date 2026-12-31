@@ -1327,6 +1327,22 @@ const handlers = {
     return gemini.status()
   },
   accountStatus: () => accountSync.status(),
+  async copyToAccount(owner, id, model, source, project) {
+    const chat = library.chat(id)
+    const detail = phone.chatDetail(chat)
+    if (detail.chat.busy) throw Error('Wait for the local reply to finish.')
+    const items = detail.items.filter((item) => ['user', 'assistant'].includes(item.type) && item.text?.trim())
+    if (!items.length) throw Error('This chat has no text to copy.')
+    if (!await ask('Copy this chat to OpenKey?',
+      'The text of ' + items.length + ' messages in “' + detail.chat.title +
+      '” will sync to signed-in devices. Long messages may be shortened. Files and tool results stay on this Mac.',
+      'Copy messages')) return
+    return accountSync.workspace.action(owner, {
+      op: 'import', id: require('node:crypto').randomUUID(), version: 0,
+      title: detail.chat.title, items, model, source, project,
+    }, vault)
+  },
+  accountChat: (owner, body) => accountSync.workspace.action(owner, body, vault),
   paygBalance: (id) => vault.balance(id),
   async marketplace(model) {
     const data = await accountSync.marketplace(model)

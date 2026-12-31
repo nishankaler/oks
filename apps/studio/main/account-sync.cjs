@@ -102,7 +102,10 @@ class SessionStore {
 const unavailable = 'Reconnect OpenKey to sync your wallet and purchases.'
 const unsaved =
   'Models synced, but Studio couldn’t save your session in Keychain. Sign in again to enable automatic sync.'
+const { AccountWorkspace, available } = require('./account-workspace.cjs')
+
 class AccountSync {
+  workspace = new AccountWorkspace()
   constructor({ store, vault, open, canApply, notify, login = browserLogin }) {
     Object.assign(this, { store, vault, open, canApply, notify, login })
     this.state = 'idle'
@@ -132,6 +135,7 @@ class AccountSync {
     this.controller?.abort()
   }
   setProfile(profile, token) {
+    this.workspace.connect(profile?.workspace, profile?.workspace && token?.startsWith('oks1.') ? token : undefined)
     this.profile = profile
     this.walletToken = profile?.canPurchase && token?.startsWith('oks1.') ? token : undefined
     // Standard prices are public. Only account-specific rates require a credential.
@@ -217,6 +221,7 @@ class AccountSync {
     }
   }
   forget() {
+    this.workspace.logout()
     this.cancel()
     this.store.clear()
     this.needsSignIn = false
@@ -252,7 +257,9 @@ class AccountSync {
     try {
       let session
       if (browser) {
-        session = await this.login(this.open, signal, { switchAccount, wallet })
+        const workspace = this.login === browserLogin && await available(signal).catch(() => false)
+        signal.throwIfAborted()
+        session = await this.login(this.open, signal, { switchAccount, wallet, ...(workspace && { workspace }) })
         signal.throwIfAborted()
         this.update('syncing')
       } else {
