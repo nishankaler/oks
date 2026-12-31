@@ -1,6 +1,14 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { accountDrafts, appearance, draftKey, inks, outlines } = require('../src/account-records.mjs')
+const {
+  accountDrafts,
+  appearance,
+  customInk,
+  draftKey,
+  inks,
+  outlines,
+  outlineTint,
+} = require('../src/account-records.mjs')
 
 test('each account retains independent drafts for threads and new project items in memory', () => {
   const first = accountDrafts()
@@ -164,4 +172,33 @@ test('all 16 silhouettes and 12 color names preserve saved, inherited and explic
   assert.equal(appearance([{ target: 'default', value: {} }]), 'ring/graphite')
   assert.equal(appearance([{ target: 'default', value: 'classic/iris/' }]), 'ring/graphite')
   assert.equal(appearance([{ target: 'default', value: 'unknown/aurora' }]), 'ring/graphite')
+})
+
+test('custom sRGB saves the chosen color and adapts just the outline to the background', () => {
+  const value = (ink) => appearance([{ target: 'default', value: 'jellyfish/' + ink }])
+  for (const ink of ['#000000', '#ffffff', '#fca5da', '#0000ff']) {
+    assert.equal(customInk(ink), true)
+    assert.equal(value(ink), 'jellyfish/' + ink)
+  }
+  for (const ink of [
+    '#fff',
+    '#ab12cz',
+    '#FFFFFF',
+    '#abcdef00',
+    '#000000/',
+    '#aaa111\n',
+    'url(#b)',
+    null,
+    [],
+  ]) {
+    assert.equal(customInk(ink), false)
+    assert.equal(outlineTint(ink, false), undefined)
+    assert.equal(value(ink), 'ring/graphite')
+  }
+  assert.equal(outlineTint('#fca5da', false), '#986283')
+  assert.equal(outlineTint('#0000ff', true), '#8d8dff')
+  assert.equal(outlineTint('#ffffff', true), '#ffffff')
+  assert.equal(outlineTint('#000000', false), '#000000')
+  assert.equal(outlineTint('#ffffff', false), '#737373')
+  assert.equal(outlineTint('#000000', true), '#999999')
 })

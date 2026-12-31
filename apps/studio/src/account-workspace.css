@@ -174,7 +174,23 @@
   margin-top: 6px;
 }
 .accountEditor select {
+  min-width: 0;
   text-transform: capitalize;
+}
+.accountEditor input[type='color'] {
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  padding: 3px;
+  cursor: pointer;
+  border-radius: 50%;
+}
+.accountEditor input[type='color']::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.accountEditor input[type='color']::-webkit-color-swatch {
+  border: 1px solid var(--line);
+  border-radius: 50%;
 }
 .accountEditor button,
 .accountHeading button {

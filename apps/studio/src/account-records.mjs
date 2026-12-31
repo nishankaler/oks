@@ -31,12 +31,43 @@ export const inks = [
   'ember',
 ]
 
+export const customInk = (value) => typeof value === 'string' && /^#[0-9a-f]{6}$/.test(value)
+
+// Keep the original sRGB swatch in the account. Match the iOS dots and
+// Classic eyes by adjusting only the outline, in linear light.
+export function outlineTint(value, dark) {
+  if (!customInk(value)) return
+  const rgb = [1, 3, 5].map((i) => {
+    const c = parseInt(value.slice(i, i + 2), 16) / 255
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+  })
+  const luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+  const target = dark ? 0.32 : 0.17
+  if (dark ? luma >= target : luma <= target) return value
+  const end = dark ? 1 : 0
+  const weight = (target - luma) / (end - luma)
+  return (
+    '#' +
+    rgb
+      .map((component) => {
+        const c = component * (1 - weight) + end * weight
+        const adjusted = c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055
+        return Math.round(adjusted * 255)
+          .toString(16)
+          .padStart(2, '0')
+      })
+      .join('')
+  )
+}
+
 export function appearance(styles = [], target = 'default') {
   const value =
     styles.find((row) => row.target === target)?.value ||
     styles.find((row) => row.target === 'default')?.value
   const [shape, ink, extra] = typeof value === 'string' ? value.split('/') : []
-  return outlines.includes(shape) && inks.includes(ink) && extra === undefined ? value : 'ring/graphite'
+  return outlines.includes(shape) && (inks.includes(ink) || customInk(ink)) && extra === undefined
+    ? value
+    : 'ring/graphite'
 }
 
 export function draftKey(id, kind, project) {

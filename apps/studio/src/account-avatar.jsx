@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import { appearance, inks, outlines } from './account-records.mjs'
+import { appearance, customInk, inks, outlines, outlineTint } from './account-records.mjs'
 
 // Resting poses from the iPhone's 230-unit OpenKey mark. The two halves
 // share their control points and seven landmarks. Two dots become eyes.
@@ -255,12 +255,18 @@ export function AccountAvatar({ value, busy, preview = false }) {
   const pose = poses[shape]
   const classic = shape === 'classic'
   const pearl = ink === 'graphite'
+  const custom = customInk(ink)
   const blend = ['lagoon', 'aurora', 'sunset', 'meadow', 'iris', 'ember'].includes(ink)
   const eyes = shape === 'jellyfish' ? -27 : shape === 'planet' ? -7 : (pose?.eyes ?? 0)
   return (
     <svg
       className="accountAvatar"
       data-ink={ink}
+      style={
+        custom
+          ? { color: 'light-dark(' + outlineTint(ink, false) + ',' + outlineTint(ink, true) + ')' }
+          : undefined
+      }
       data-busy={!!busy}
       viewBox="-115 -115 230 230"
       aria-hidden="true"
@@ -273,6 +279,7 @@ export function AccountAvatar({ value, busy, preview = false }) {
         <radialGradient id={'core' + id} gradientUnits="userSpaceOnUse" cx="-32" cy="-44" r="142">
           <stop stopColor="white" />
           <stop offset={pearl ? '.38' : '.15'} stopColor="#edf2ff" />
+          {custom && <stop offset=".76" stopColor={'color-mix(in srgb,' + ink + ' 79%,white)'} />}
           {blend && <stop offset=".53" stopColor="color-mix(in srgb,currentColor 80%,white)" />}
           <stop
             offset="1"
@@ -281,7 +288,9 @@ export function AccountAvatar({ value, busy, preview = false }) {
                 ? '#b0bfe6'
                 : blend
                   ? 'color-mix(in srgb,var(--portrait-end) 86%,white)'
-                  : 'currentColor'
+                  : custom
+                    ? 'color-mix(in srgb,currentColor 79%,white)'
+                    : 'currentColor'
             }
           />
         </radialGradient>
@@ -357,12 +366,21 @@ export function AppearanceEditor({ styles, target, save, close, pending, offline
           value={ink}
           onChange={(e) => setValue(shape + '/' + e.target.value)}
         >
+          {customInk(ink) && <option value={ink}>{ink.toUpperCase()}</option>}
           {inks.map((name) => (
             <option key={name} value={name}>
               {name}
             </option>
           ))}
         </select>
+        <input
+          type="color"
+          aria-label="Custom agent color"
+          title="Custom color"
+          disabled={pending}
+          value={customInk(ink) ? ink : '#5774ff'}
+          onChange={(e) => setValue(shape + '/' + e.target.value)}
+        />
       </div>
       <div className="row">
         <button
