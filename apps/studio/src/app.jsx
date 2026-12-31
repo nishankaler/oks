@@ -187,6 +187,11 @@ function App() {
   useEditorPalette()
   const [library, setLibrary] = useState({ projects: [], chats: [], servers: [] })
   const [phoneStatus, setPhoneStatus] = useState({ devices: [] })
+  const detectedPhone = phoneStatus.detectedIPhone
+    ? 'iPhone'
+    : phoneStatus.detectedIPad
+      ? 'iPad'
+      : null
   const [pages, setPages] = useState(['Chat']),
     [id, select] = useState(null),
     [sidebar, show] = useState(true),
@@ -1516,7 +1521,7 @@ function App() {
                 <Smartphone />
                 {phoneStatus.devices.find((device) => device.online).name} · Online
               </div>
-            ) : phoneStatus.detectedIPhone && !phoneStatus.devices?.length ? (
+            ) : detectedPhone && !phoneStatus.devices?.length ? (
               <button
                 className="phonePresence"
                 onClick={() => {
@@ -1525,7 +1530,7 @@ function App() {
                 }}
               >
                 <Smartphone />
-                iPhone connected · Pair
+                {detectedPhone} connected · Pair
               </button>
             ) : null}
             {remote.running && (

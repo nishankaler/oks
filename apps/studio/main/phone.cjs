@@ -133,6 +133,7 @@ class Phone {
     this.isWindowFocused = isWindowFocused
     this.phoneSettingsOpen = false
     this.detectedIPhone = false
+    this.detectedIPad = false
     this.ioregBusy = false
     this.presenceTimer =
       platform === 'darwin' ? setInterval(() => this.pollIPhone(), 5000) : null
@@ -177,9 +178,11 @@ class Phone {
       (error, stdout = '') => {
         this.ioregBusy = false
         if (error) return
-        const detected = /"[^"]*Product Name"\s*=\s*"[^"]*\b(?:iPhone|iPad)\b[^"]*"/i.test(stdout)
-        if (detected === this.detectedIPhone) return
-        this.detectedIPhone = detected
+        const detectedIPhone = /"[^"]*Product Name"\s*=\s*"[^"]*\biPhone\b[^"]*"/i.test(stdout)
+        const detectedIPad = /"[^"]*Product Name"\s*=\s*"[^"]*\biPad\b[^"]*"/i.test(stdout)
+        if (detectedIPhone === this.detectedIPhone && detectedIPad === this.detectedIPad) return
+        this.detectedIPhone = detectedIPhone
+        this.detectedIPad = detectedIPad
         this.changed()
       }
     )
@@ -384,6 +387,7 @@ class Phone {
       hosts: this.addresses().map((host) => host + ':' + this.settings.port),
       push: { configured: this.pushConfigured(), keyId: this.settings.pushKeyId || '' },
       detectedIPhone: this.detectedIPhone,
+      detectedIPad: this.detectedIPad,
       pending: [...this.pending.values()]
         .filter((row) => row.deviceId && row.expires > Date.now())
         .map(({ name, code, expires, deviceId }) => ({ name, code, expires, deviceId })),

@@ -38,6 +38,7 @@ test('Phone discovery is focused, advertises only while enabled, and reports liv
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   let focused = false
   let ioreg = 0
+  let usbProduct = 'iPhone'
   let spawnArgs
   let killed = 0
   const phone = new Phone({
@@ -60,7 +61,7 @@ test('Phone discovery is focused, advertises only while enabled, and reports liv
       assert.equal(command, 'ioreg')
       assert.deepEqual(args, ['-p', 'IOUSB', '-w0'])
       assert.equal(options.shell, undefined)
-      done(null, '"USB Product Name" = "iPhone"')
+      done(null, `"USB Product Name" = "${usbProduct}"`)
     },
     spawn(command, args) {
       spawnArgs = [command, args]
@@ -74,9 +75,15 @@ test('Phone discovery is focused, advertises only while enabled, and reports liv
   phone.pollIPhone()
   assert.equal(ioreg, 1)
   assert.equal(phone.status().detectedIPhone, true)
+  assert.equal(phone.status().detectedIPad, false)
+  usbProduct = 'iPad'
+  phone.pollIPhone()
+  assert.equal(ioreg, 2)
+  assert.equal(phone.status().detectedIPhone, false)
+  assert.equal(phone.status().detectedIPad, true)
   focused = false
   phone.setPhoneSettingsOpen(true)
-  assert.equal(ioreg, 2)
+  assert.equal(ioreg, 3)
   let closed = 0
   phone.start = async function (port) {
     this.settings.port = port
