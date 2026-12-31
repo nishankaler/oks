@@ -650,7 +650,7 @@ class Phone {
         return send(200, {
           protocol: 1,
           studio: { name: safeText(this.library.data.name || 'OpenKey Studio', 150), version: this.version },
-          capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', 'turnOptions', 'chatOrganization', 'chatBranches', 'followUps', 'pendingApprovals', 'questions', 'agentRuns', 'usage', 'modelDetails', 'turnUsage', ...(this.pushConfigured() ? ['push'] : [])],
+          capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', 'turnOptions', 'chatOrganization', 'chatBranches', 'followUps', 'pendingApprovals', 'questions', 'agentRuns', 'agentPermissions', 'usage', 'modelDetails', 'turnUsage', ...(this.pushConfigured() ? ['push'] : [])],
         })
       if (route === 'GET /v1/catalog') {
         const catalog = await this.refreshCatalog()
@@ -1040,6 +1040,7 @@ class Phone {
     const agents = this.crew.list().map((row) => ({
       id: row.id, name: safeText(row.name, 100), model: safeText(row.model || this.crew.conversation(row)?.model || '', 150),
       chatId: this.crew.conversation(row)?.id || '', busy: row.working,
+      fullAccess: row.full === true || row.permission === 'full-access' || row.permission === 'limitless',
       limitless:
         row.permission === 'limitless' &&
         isAbliteratedModel(

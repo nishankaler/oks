@@ -176,6 +176,13 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
         efforts: [],
         specs: { inputs: ['text'] },
       },
+      {
+        id: 'model-3',
+        model: 'abliterated-qwen',
+        label: 'Uncensored',
+        efforts: [],
+        specs: { inputs: ['text'] },
+      },
     ],
     crew: {
       list: () => crewRows,
@@ -249,6 +256,7 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   assert.equal((await request(`https://${host}/v1/hello`, 'GET', deviceToken)).status, 200)
   const hello = JSON.parse((await request(`https://${host}/v1/hello`, 'GET', deviceToken)).body)
   assert.ok(hello.capabilities.includes('photos'))
+  assert.equal(hello.capabilities.filter((value) => value === 'agentPermissions').length, 1)
   assert.ok(hello.capabilities.includes('turnOptions'))
   assert.ok(hello.capabilities.includes('chatOrganization'))
   assert.ok(hello.capabilities.includes('chatBranches'))
@@ -265,6 +273,13 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
       })
     ).status,
     404
+  )
+  crewRows.push(
+    { id: 'agent-full-flag', name: 'Full flag', model: 'model-1', full: true, permission: 'default', working: false },
+    { id: 'agent-full-permission', name: 'Full permission', model: 'model-2', full: false, permission: 'full-access', working: false },
+    { id: 'agent-limitless', name: 'Limitless', model: 'model-3', full: true, permission: 'limitless', working: false },
+    { id: 'agent-invalid-limitless', name: 'Invalid Limitless', model: 'model-1', full: true, permission: 'limitless', working: false },
+    { id: 'agent-restricted', name: 'Restricted', model: 'model-2', full: false, permission: 'default', working: false },
   )
   const generated = generateKeyPairSync('ec', { namedCurve: 'P-256' })
   const privatePem = generated.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
@@ -428,6 +443,18 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   assert.equal(catalog.status, 200)
   assert.ok(catalog.headers.etag)
   assert.deepEqual(Object.keys(JSON.parse(catalog.body)).sort(), ['agents', 'chatModes', 'etag', 'models', 'permissions', 'plugins', 'projects', 'skills'])
+  assert.deepEqual(JSON.parse(catalog.body).agents.map(({ id, fullAccess, limitless }) => ({
+    id,
+    fullAccess,
+    limitless,
+  })), [
+    { id: 'agent-full-flag', fullAccess: true, limitless: false },
+    { id: 'agent-full-permission', fullAccess: true, limitless: false },
+    { id: 'agent-limitless', fullAccess: true, limitless: true },
+    { id: 'agent-invalid-limitless', fullAccess: true, limitless: false },
+    { id: 'agent-restricted', fullAccess: false, limitless: false },
+  ])
+  crewRows.length = 0
   assert.deepEqual(JSON.parse(catalog.body).chatModes.map(({ id }) => id), ['plan', 'explore', 'text-only'])
   assert.equal(JSON.parse(catalog.body).plugins[0].selectable, true)
   assert.deepEqual(JSON.parse(catalog.body).skills, skillRows)
