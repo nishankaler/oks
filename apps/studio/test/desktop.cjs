@@ -549,6 +549,10 @@ async function test() {
   await wait(input + '.getAttribute("aria-label") === "Permissions: Limitless"')
   await mouse('mouseReleased', limitlessPoint)
   await screenshot('s13-limitless')
+  await wait('document.querySelector(".welcome .brandMark")?.dataset.limitless === "true"')
+  await wait(
+    'Array.from(document.querySelectorAll(".welcome .brandMark circle")).every(dot => dot.style.fill === "var(--limitless-red)")'
+  )
   await screenshot('q-limitless')
   await screenshot('q-welcome')
   await evaluate(
@@ -619,6 +623,7 @@ async function test() {
   await wait(input + '.hasAttribute("data-holding")')
   await wait(input + '.getAttribute("aria-label") === "Permissions: Full Access"')
   await keyEvent('keyUp')
+  await wait('!' + permissionDisabled)
   await keyEvent('keyDown')
   await wait(input + '.hasAttribute("data-limitless-holding")')
   await wait(input + '.getAttribute("aria-label") === "Permissions: Limitless"')
