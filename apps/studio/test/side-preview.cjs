@@ -21,10 +21,22 @@ shell.openExternal = async (url) => external.push(url)
 
 let visits = 0
 const site = http.createServer((req, res) => {
-  if (req.url !== '/favicon.ico') visits++
+  if (req.url === '/favicon.ico') {
+    res.writeHead(200, { 'content-type': 'image/svg+xml' })
+    res.end(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">' +
+        '<rect width="16" height="16" rx="4" fill="#2563eb"/>' +
+        '<path d="M4 3h8v2H6v2h5v2H6v4H4z" fill="white"/></svg>'
+    )
+    return
+  }
+  visits++
   res.writeHead(200, { 'content-type': 'text/html' })
   res.end(
-    '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Field notes</title><h1>Field notes</h1><input placeholder="Note"><a href="/notes">All notes</a>'
+    '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+      '<link rel="icon" href="http://127.0.0.1:' +
+      site.address().port +
+      '/favicon.ico"><title>Field notes</title><h1>Field notes</h1><input placeholder="Note"><a href="/notes">All notes</a>'
   )
 })
 const ready = Promise.withResolvers()
@@ -95,6 +107,17 @@ async function test() {
   await wait(fits, 'Browser button opens the remembered page')
   const browserPage = guest().webContents
   assert.equal(browserPage.getURL(), 'http://' + host + '/remembered')
+  await wait(
+    () => run('document.querySelector(".liveAddress img")?.src.startsWith("data:image/")'),
+    'Show the site favicon beside its address'
+  )
+  if (process.env.STUDIO_TEST_FAVICON) {
+    delete main.show
+    delete main.showInactive
+    main.show()
+    await delay(200)
+    fs.writeFileSync(process.env.STUDIO_TEST_FAVICON, (await main.webContents.capturePage()).toPNG())
+  }
   assert.equal(await run('!!' + element('.modal, .previewSource')), false)
   const browserVisits = visits
   await click('[title="Hide side browser"]')
@@ -107,7 +130,9 @@ async function test() {
   await click('[title="Close website preview"]')
   await wait(() => browserPage.isDestroyed() && !guest(), 'Close the remembered browser page')
   visits = 0
-  await click('[title^="Commands"]')
+  await run(
+    'window.dispatchEvent(new KeyboardEvent("keydown",{key:"P",code:"KeyP",shiftKey:true,metaKey:true,bubbles:true}))'
+  )
   await wait(() => run('!!' + element('.palette')), 'Open the command palette')
   await run(`{
     const input = document.querySelector('textarea[aria-label="Message"]')

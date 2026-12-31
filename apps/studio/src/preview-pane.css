@@ -170,11 +170,24 @@ main:has(.livePane:not([hidden])) .dockBar .scroll {
   justify-content: flex-start;
   color: var(--secondary);
 }
-.liveAddress span {
+.liveAddress > span:not(.siteIcon) {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--fg);
+}
+.liveAddress .siteIcon {
+  display: grid;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  place-items: center;
+}
+.liveAddress .siteIcon img {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  object-fit: contain;
 }
 .liveLocation svg {
   width: 13px;

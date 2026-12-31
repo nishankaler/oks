@@ -462,7 +462,9 @@ export function PreviewPane({ page, hidden: covered, close, options, notice, liv
         </Icon>
         <div className="row grow liveLocation">
           <button className="grow liveAddress" title="Choose preview source" onClick={options}>
-            <Globe />
+            <span className="siteIcon" aria-hidden="true">
+              {status.icon ? <img src={status.icon} alt="" /> : <Globe />}
+            </span>
             <span>{address?.replace(/^https?:\/\//, '').replace(/\/$/, '') || 'Starting localhost…'}</span>
           </button>
           <Icon title="Open in default browser" disabled={!address} onClick={() => control('openExternal')}>

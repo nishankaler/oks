@@ -4,6 +4,81 @@ const { hostSite } = require('./site-files.cjs')
 const { PreviewInspector } = require('./preview-inspect.cjs')
 const { setTimeout: delay } = require('node:timers/promises')
 
+function faviconURL(values) {
+  return values.find((value) => {
+    const url = URL.parse(value)
+    return url?.protocol === 'https:' || (url?.protocol === 'http:' && loopback(url))
+  })
+}
+
+async function faviconDataURL(response) {
+  if (!response.ok) return ''
+  const type = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase()
+  if (!type?.startsWith('image/')) return ''
+  const length = response.headers.get('content-length')
+  if (length && Number(length) > 256 * 1024) return ''
+  const reader = response.body?.getReader()
+  if (!reader) return ''
+  const chunks = []
+  let size = 0
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > 256 * 1024) {
+      await reader.cancel().catch(() => {})
+      return ''
+    }
+    chunks.push(Buffer.from(value))
+  }
+  return `data:${type};base64,${Buffer.concat(chunks).toString('base64')}`
+}
+
+function observeFavicon(pane, wc) {
+  const origin = (value) => {
+    const url = URL.parse(value)
+    return url && ['http:', 'https:'].includes(url.protocol) ? url.origin : ''
+  }
+  pane.faviconRevision = 0
+  pane.faviconOrigin = origin(wc.getURL())
+  const navigation = (value) => {
+    const next = origin(value)
+    if (next === pane.faviconOrigin) return
+    pane.faviconOrigin = next
+    pane.faviconRevision++
+    pane.notify({ icon: '' })
+  }
+  wc.on('did-start-navigation', (_event, url, _inPage, isMainFrame) => {
+    if (!isMainFrame) return
+    pane.faviconRevision++
+    navigation(url)
+  })
+  wc.on('did-navigate', () => navigation(wc.getURL()))
+  wc.on('did-navigate-in-page', () => navigation(wc.getURL()))
+  wc.on('page-favicon-updated', async (_event, values) => {
+    const revision = ++pane.faviconRevision
+    const paneRevision = pane.revision
+    const page = wc.getURL()
+    const pageOrigin = origin(page)
+    pane.notify({ icon: '' })
+    const icon = faviconURL(values)
+    if (!icon || !pageOrigin) return
+    try {
+      const response = await wc.session.fetch(icon, { signal: AbortSignal.timeout(5000) })
+      const data = await faviconDataURL(response)
+      if (
+        !data ||
+        revision !== pane.faviconRevision ||
+        paneRevision !== pane.revision ||
+        page !== wc.getURL() ||
+        pageOrigin !== pane.faviconOrigin
+      )
+        return
+      pane.notify({ icon: data })
+    } catch {}
+  })
+}
+
 // A Studio window displays at most one native view. Manual previews belong to
 // the window. Controlled browser tabs belong to the chat and can be detached
 // without reloading the page or interrupting an approved browser operation.
@@ -229,6 +304,7 @@ class PreviewPanes {
         forward: history.canGoForward(),
       })
     }
+    observeFavicon(pane, wc)
     // A reload can replace the render widget even on the same origin. Reapply
     // the active view's policy so macOS can deliver input while Studio is covered.
     wc.on('dom-ready', () => {
@@ -426,4 +502,4 @@ class PreviewPanes {
     }
   }
 }
-module.exports = { PreviewPanes }
+module.exports = { PreviewPanes, observeFavicon }
