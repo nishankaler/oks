@@ -106,6 +106,7 @@ class Phone {
     this.pending = new Map()
     this.approvals = new Map()
     this.photos = new Map()
+    this.skillCatalog = []
     this.pushKeyFile = path.join(this.dir, 'apns-key.enc')
     this.pushKey = ''
     this.apns = apns || null
@@ -344,7 +345,7 @@ class Phone {
     if (!addresses.length) throw Error('No LAN or Tailscale IPv4 address is available.')
     const tls = await this.certificate()
     this.fingerprint = tls.fingerprint
-    this.catalogEtag = this.catalog().etag
+    this.catalogEtag = (await this.refreshCatalog()).etag
     this.servers = []
     let actualPort = port
     try {
@@ -363,9 +364,9 @@ class Phone {
       }
       this.settings.port = actualPort
       this.save(this.settingsFile, this.settings)
-      this.catalogTimer = setInterval(() => {
+      this.catalogTimer = setInterval(async () => {
         try {
-          const next = this.catalog().etag
+          const next = (await this.refreshCatalog()).etag
           if (next !== this.catalogEtag) {
             this.catalogEtag = next
             this.event({ method: 'catalog/changed', params: { etag: next } })
@@ -607,10 +608,10 @@ class Phone {
         return send(200, {
           protocol: 1,
           studio: { name: safeText(this.library.data.name || 'OpenKey Studio', 150), version: this.version },
-          capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', ...(this.pushConfigured() ? ['push'] : [])],
+          capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', 'turnOptions', ...(this.pushConfigured() ? ['push'] : [])],
         })
       if (route === 'GET /v1/catalog') {
-        const catalog = this.catalog()
+        const catalog = await this.refreshCatalog()
         this.catalogEtag = catalog.etag
         res.setHeader('ETag', `"${catalog.etag}"`)
         return send(200, catalog)
@@ -639,11 +640,12 @@ class Phone {
         const model = body.model || this.models()[0]?.id
         if (body.permission === 'limitless' && !isAbliteratedModel(this.models().find((row) => row.id === model)))
           return send(422, { error: 'Limitless needs an abliterated model.' })
+        const turn = await this.turnOptions(body, project, body.permission)
         const photos = this.photosFor(row.id, body.photoIds)
         if (photos.images.length && !this.supportsImages(model))
           return send(422, { error: 'This model does not accept photos.' })
         const accessToken = await this.accessToken(body.permission, { project: project.id, model })
-        const chat = await this.queue.send({ project: project.id, text: body.text, model, effort: body.effort || 'default', mode: this.permission(body.permission), accessToken, limitless: body.permission === 'limitless', tags: [], images: photos.images })
+        const chat = await this.queue.send({ project: project.id, text: turn.text, model, effort: body.effort || 'default', mode: turn.mode, plan: turn.plan, accessToken, limitless: body.permission === 'limitless', tags: turn.tags, images: photos.images })
         this.consumePhotos(photos.rows)
         return send(201, { id: chat.id })
       }
@@ -655,6 +657,7 @@ class Phone {
         if (body.permission !== undefined && !['read-only', 'default', 'full-access', 'limitless'].includes(body.permission)) return send(400)
         const photos = this.photosFor(row.id, body.photoIds)
         const permission = body.permission || this.chatPermission(chat)
+        const turn = await this.turnOptions(body, this.library.project(chat.project), permission)
         const bot = this.crew.of(chat.project)
         if (bot) {
           if (permission === 'full-access' && !bot.full) return send(403, { error: 'Enable Full Access for this agent in Studio.' })
@@ -666,10 +669,13 @@ class Phone {
           if (photos.images.length && !this.supportsImages(model))
             return send(422, { error: 'This model does not accept photos.' })
           const id = this.crew.phoneSend(bot.id, {
-            text: body.text,
+            text: turn.text,
             model,
             effort: body.effort,
             permission,
+            mode: turn.mode,
+            plan: turn.plan,
+            tags: turn.tags,
             images: photos.images,
           })
           this.consumePhotos(photos.rows)
@@ -681,7 +687,7 @@ class Phone {
         if (photos.images.length && !this.supportsImages(model))
           return send(422, { error: 'This model does not accept photos.' })
         const accessToken = await this.accessToken(permission, { project: chat.project, id: chat.id, model, profile: chat.profile || 'build' })
-        const sent = await this.queue.send({ id: chat.id, project: chat.project, text: body.text, model, effort: body.effort || chat.effort || 'default', mode: this.permission(permission), accessToken, limitless: permission === 'limitless', tags: [], images: photos.images })
+        const sent = await this.queue.send({ id: chat.id, project: chat.project, text: turn.text, model, effort: body.effort || chat.effort || 'default', mode: turn.mode, plan: turn.plan, accessToken, limitless: permission === 'limitless', tags: turn.tags, images: photos.images })
         this.consumePhotos(photos.rows)
         return send(202, { id: sent.id })
       }
@@ -774,13 +780,72 @@ class Phone {
     const plugins = this.plugins().map((row) => ({
       id: row.id, name: safeText(row.name, 100), icon: typeof row.icon === 'string' && row.icon.startsWith('data:') && Buffer.byteLength(row.icon) <= 8192 ? row.icon : null,
       enabled: row.installed !== false && row.disabled !== true,
+      selectable: row.installed !== false && row.disabled !== true,
     }))
     const value = {
       models, permissions: ['read-only', 'default', 'full-access', 'limitless'], agents, plugins,
+      chatModes: [
+        { id: 'plan', name: 'Plan' },
+        { id: 'explore', name: 'Explore' },
+        { id: 'text-only', name: 'Text only' },
+      ],
+      skills: this.skillCatalog,
       projects: this.library.data.projects.map(({ id, name }) => ({ id, name: safeText(name, 150) })),
     }
     value.etag = hash(JSON.stringify(value))
     return value
+  }
+  async refreshCatalog() {
+    const roots = this.library.data.projects
+      .filter((project) => !project.noFolder)
+      .map((project) => project.root)
+    const rows = await Promise.all(
+      [null, ...roots].map((root) => this.agent.tools?.skills(root) || [])
+    )
+    this.skillCatalog = [...new Map(rows.flat().map((skill) => [skill.id, {
+      id: skill.id,
+      name: safeText(skill.name, 120),
+    }])).values()]
+    return this.catalog()
+  }
+  async turnOptions(body, project, permission) {
+    const mode = body.mode
+    if (mode !== undefined && !['plan', 'explore', 'text-only'].includes(mode))
+      throw Object.assign(Error('Choose a supported chat mode.'), { status: 422 })
+    const pluginIds = body.pluginIds ?? []
+    const skillIds = body.skillIds ?? []
+    if (
+      !Array.isArray(pluginIds) ||
+      !Array.isArray(skillIds) ||
+      pluginIds.some((id) => typeof id !== 'string') ||
+      skillIds.some((id) => typeof id !== 'string') ||
+      new Set(pluginIds).size !== pluginIds.length ||
+      new Set(skillIds).size !== skillIds.length
+    )
+      throw Object.assign(Error('Choose available plugins and skills.'), { status: 422 })
+    const plugins = this.plugins().filter((row) => row.installed !== false && row.disabled !== true)
+    const skills = await this.agent.tools?.skills(project.noFolder ? null : project.root) || []
+    if (
+      pluginIds.some((id) => !plugins.some((row) => row.id === id)) ||
+      skillIds.some((id) => !skills.some((row) => row.id === id)) ||
+      (mode === 'text-only' && (pluginIds.length || skillIds.length))
+    )
+      throw Object.assign(Error('Choose available plugins and skills.'), { status: 422 })
+    const tags = [
+      ...pluginIds.map((id) => {
+        const { name } = plugins.find((row) => row.id === id)
+        return { kind: 'plugin', id, name }
+      }),
+      ...skillIds.map((id) => ({ kind: 'skill', id })),
+    ]
+    const chatPermission = mode === 'plan' || mode === 'explore' ? 'read' : this.permission(permission)
+    if (tags.length) await this.agent.tools?.context(tags, project.noFolder ? null : project.root, chatPermission)
+    return {
+      tags,
+      plan: mode === 'plan',
+      mode: chatPermission,
+      text: mode === 'text-only' ? 'Text only: ' + body.text : body.text,
+    }
   }
   stream(req, res, deviceId) {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive' })

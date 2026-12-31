@@ -54,6 +54,8 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   const sentOptions = []
   const fakeEngine = { turns: [] }
   const crewMessages = []
+  const pluginRows = [{ id: 'plugin-review', name: 'Review', installed: true }]
+  const skillRows = [{ id: 'Studio/skills/review.md', name: 'Review' }]
   const storageKey = randomBytes(32)
   const storage = {
     isEncryptionAvailable: () => true,
@@ -77,6 +79,10 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
     history: () => [],
     stop() {},
     respond(id, allow) { this.lastApproval = [id, allow] },
+    tools: {
+      skills: async () => skillRows,
+      context: async () => '',
+    },
   }
   const phone = new Phone({
     dir,
@@ -117,7 +123,7 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
         return 'chat-1'
       },
     },
-    plugins: () => [],
+    plugins: () => pluginRows,
     version: '1.0.0',
     grantFullAccess: async (scope) => {
       const grant = { ...scope, token: 'test-full-access-token' }
@@ -163,6 +169,7 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   assert.equal((await request(`https://${host}/v1/hello`, 'GET', deviceToken)).status, 200)
   const hello = JSON.parse((await request(`https://${host}/v1/hello`, 'GET', deviceToken)).body)
   assert.ok(hello.capabilities.includes('photos'))
+  assert.ok(hello.capabilities.includes('turnOptions'))
   assert.equal(hello.capabilities.includes('push'), false)
   assert.equal(
     (
@@ -335,7 +342,10 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   const catalog = await request(`https://${host}/v1/catalog`, 'GET', deviceToken)
   assert.equal(catalog.status, 200)
   assert.ok(catalog.headers.etag)
-  assert.deepEqual(Object.keys(JSON.parse(catalog.body)).sort(), ['agents', 'etag', 'models', 'permissions', 'plugins', 'projects'])
+  assert.deepEqual(Object.keys(JSON.parse(catalog.body)).sort(), ['agents', 'chatModes', 'etag', 'models', 'permissions', 'plugins', 'projects', 'skills'])
+  assert.deepEqual(JSON.parse(catalog.body).chatModes.map(({ id }) => id), ['plan', 'explore', 'text-only'])
+  assert.equal(JSON.parse(catalog.body).plugins[0].selectable, true)
+  assert.deepEqual(JSON.parse(catalog.body).skills, skillRows)
   assert.deepEqual(JSON.parse(catalog.body).models[0], { id: 'model-1', name: 'Test', provider: 'model', efforts: [], defaultEffort: 'default', images: true, abliterated: false })
   assert.ok(JSON.parse(catalog.body).permissions.includes('limitless'))
   modelName = 'Updated'
@@ -348,6 +358,30 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   const chatDetail = await request(`https://${host}/v1/chats/chat-1`, 'GET', deviceToken)
   assert.equal(JSON.parse(chatDetail.body).chat.context.limit, 8192)
   assert.deepEqual(JSON.parse(chatDetail.body).items, [])
+  const selectedTurn = await request(`https://${host}/v1/chats/chat-1/messages`, 'POST', deviceToken, {
+    text: 'Review this',
+    mode: 'plan',
+    pluginIds: ['plugin-review'],
+    skillIds: ['Studio/skills/review.md'],
+  })
+  assert.equal(selectedTurn.status, 202)
+  assert.equal(sentOptions.at(-1).mode, 'read')
+  assert.equal(sentOptions.at(-1).plan, true)
+  assert.deepEqual(sentOptions.at(-1).tags, [
+    { kind: 'plugin', id: 'plugin-review', name: 'Review' },
+    { kind: 'skill', id: 'Studio/skills/review.md' },
+  ])
+  const invalidTurn = await request(`https://${host}/v1/chats/chat-1/messages`, 'POST', deviceToken, {
+    text: 'Invalid plugin',
+    pluginIds: ['not-installed'],
+  })
+  assert.equal(invalidTurn.status, 422)
+  const textOnlyTurn = await request(`https://${host}/v1/chats/chat-1/messages`, 'POST', deviceToken, {
+    text: 'Answer only',
+    mode: 'text-only',
+  })
+  assert.equal(textOnlyTurn.status, 202)
+  assert.equal(sentOptions.at(-1).text, 'Text only: Answer only')
   const blockedLimitless = await request(`https://${host}/v1/chats/chat-1/messages`, 'POST', deviceToken, {
     text: 'Should be rejected',
     permission: 'limitless',
