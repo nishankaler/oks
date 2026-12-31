@@ -112,3 +112,35 @@ test('Search bounds the question, selection candidates and concurrent work', asy
     if (locations.length === 2) assert.ok(Math.abs(locations[1].line - locations[0].line) >= 7)
   }
 })
+
+test('draft predictions only return ranked locations and can be cancelled without blocking manual searches', async (t) => {
+  const { root, put, search } = fixture(t)
+  const { Predict } = require('../main/predict.cjs')
+  const model = new Predict(root, root)
+  put('src/login.ts', 'export function refreshSession() { return "local only" }')
+  put('credentials.ts', 'export function refreshSession() {}')
+  const project = { root }
+  const owner = {}
+  const files = () => model.files(owner, project, 'Fix refreshSession')
+  assert.deepEqual(await files(), [])
+  model.prefs.enabled = model.prefs.files = true
+  const pending = files()
+  model.cancel(owner, 'files')
+  assert.equal((await search('refreshSession')).rows.length, 1)
+  assert.deepEqual(await pending, [])
+  assert.deepEqual(await files(), [{ path: 'src/login.ts', line: 1 }])
+  assert.deepEqual(await model.files(owner, project, 'password="test-secret"'), [])
+  assert.deepEqual(await model.files(owner, { root, noFolder: true }, 'Fix refreshSession'), [])
+})
+
+test('offline questions about a missing file request its source instead of inventing contents', async (t) => {
+  const { root, put } = fixture(t)
+  const { Predict } = require('../main/predict.cjs')
+  const model = new Predict(root, root)
+  model.prefs.enabled = true
+  put('price.ts', 'export function total(x, y) { return x * y }')
+  const reply = await model.ask(1, { root }, 'offline', { text: 'What does missing.ts do?' })
+  assert.deepEqual(reply.sources, [])
+  assert.match(reply.text, /paste|attach/i)
+  assert.equal(model.status().loaded, false)
+})

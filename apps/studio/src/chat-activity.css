@@ -1,6 +1,13 @@
 .messages .turnActivity {
   margin: 12px 0;
 }
+.messages .activityUsage {
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 9px;
+}
 .messages .activityToggle {
   width: 100%;
   min-height: 28px;
@@ -32,6 +39,32 @@
   border-left: 1px solid var(--line);
   margin: 6px 0 14px 3px;
 }
+.messages .exploration {
+  margin: 5px 0;
+}
+.exploration > summary {
+  min-height: 28px;
+  width: fit-content;
+  max-width: 100%;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.exploration > summary:is(:hover, :focus-visible) {
+  color: var(--fg);
+}
+.exploration > summary > svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+.exploration > summary > svg:last-child {
+  width: 13px;
+  color: var(--faint);
+}
+.exploration:not([open]) > summary > svg:last-child {
+  transform: rotate(-90deg);
+}
 .messages .toolActivity {
   margin: 3px 0;
   font-variant-numeric: tabular-nums;
@@ -61,7 +94,9 @@
   color: var(--red);
 }
 .messages .agentMsg.progressUpdate {
-  margin: 16px 0 8px;
+  margin: 14px 0 7px;
+  font-size: 14px;
+  line-height: 1.55;
 }
 .messages .progressUpdate .icon {
   display: none;
@@ -84,6 +119,15 @@
 }
 .toolHeader .toolTarget {
   color: var(--fg);
+}
+.toolActivity:not([open]) .toolTarget .toolDirectory {
+  display: none;
+}
+.messages .toolActivity.running .toolHeader {
+  color: var(--fg);
+}
+.commandActivity.running .checkUpdate + .activity .spin {
+  display: none;
 }
 .toolActivity[open] .toolTarget {
   white-space: pre-wrap;
@@ -144,7 +188,7 @@
 }
 .messages .activity {
   font-variant-numeric: tabular-nums;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 .activity small {

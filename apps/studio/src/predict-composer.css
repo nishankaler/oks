@@ -1,3 +1,43 @@
+.predictFiles {
+  margin: 0 4px 6px;
+  gap: 5px;
+  color: var(--faint);
+  font-size: 12px;
+}
+.predictFiles button.row {
+  min-width: 0;
+  padding: 4px 6px;
+  gap: 3px;
+  background: var(--soft);
+  color: var(--secondary);
+  border-radius: 7px;
+}
+.predictFiles button.row:hover {
+  background: var(--line);
+  color: var(--fg);
+}
+.predictFiles button.row svg {
+  width: 13px;
+  height: 13px;
+}
+@container chat (max-width: 560px) {
+  .predictFiles > span {
+    display: none;
+  }
+}
+.predictFiles button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+}
+.predictFiles .icon {
+  margin-left: auto;
+}
+.predictFiles .icon svg {
+  width: 14px;
+  height: 14px;
+}
 .predictField:has(.predictGhost) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

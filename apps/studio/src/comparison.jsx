@@ -92,7 +92,7 @@ import { useState } from 'react'
 import { Check, GitFork } from 'lucide-react'
 import { Modal } from './ui'
 import { ModelIcon } from './model-icon'
-import { effortNames } from './studio'
+import { chatEffortNames, supportsEffort } from '../main/shared/effort.cjs'
 export function Compare({ models, preferred, project, initial, update, close, library, sessions, open }) {
   const [prompt, type] = useState(initial.replace(/\/compare\s*$/, ''))
   const [effort, choose] = useState('default'),
@@ -102,6 +102,15 @@ export function Compare({ models, preferred, project, initial, update, close, li
   )
   const [busy, setBusy] = useState(false),
     [error, fail] = useState('')
+  const levels = Object.entries(chatEffortNames).filter(([level]) =>
+    ids.every((id) =>
+      supportsEffort(
+        models.find((m) => m.id === id),
+        level
+      )
+    )
+  )
+  const supported = levels.some(([level]) => level === effort)
   const warm = models.length > 1 && (ids.find((id) => /^(key|cli)-/.test(id)) || ids[0])
   const composing = !!prompt.trim()
   useEffect(() => {
@@ -175,7 +184,10 @@ export function Compare({ models, preferred, project, initial, update, close, li
             onClick={() => pick(ids.includes(m.id) ? ids.filter((id) => id !== m.id) : [...ids, m.id])}
           >
             <ModelIcon model={m.model} />
-            <span className="grow">{m.label}<SpecLine model={m} /></span>
+            <span className="grow">
+              {m.label}
+              <SpecLine model={m} />
+            </span>
             <small>{m.keyLabel}</small>
             {ids.includes(m.id) && <Check />}
           </button>
@@ -201,7 +213,12 @@ export function Compare({ models, preferred, project, initial, update, close, li
           disabled={busy}
           onChange={(e) => choose(e.target.value)}
         >
-          {Object.entries(effortNames).map(([id, label]) => (
+          {!supported && (
+            <option value={effort} disabled>
+              Choose a shared effort
+            </option>
+          )}
+          {levels.map(([id, label]) => (
             <option key={id} value={id}>
               {label} Effort
             </option>
@@ -218,7 +235,7 @@ export function Compare({ models, preferred, project, initial, update, close, li
       <div className="row footer">
         <button
           className="button primary"
-          disabled={busy || !prompt.trim() || ids.length < 2}
+          disabled={busy || !supported || !prompt.trim() || ids.length < 2}
           onClick={run}
         >
           {busy ? <Spinner /> : <GitFork />}Run Comparison · {ids.length}

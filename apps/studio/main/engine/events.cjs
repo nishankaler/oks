@@ -264,6 +264,13 @@ function receiveEvents({
         turn.cached = (turn.cached || 0) + usage.cache.read
         turn.output = (turn.output || 0) + output
         turn.tokens = turn.input + turn.output
+        // The pricing threshold applies to one call, never the sum of a chat.
+        if (turn.performance && input > 272000) {
+          const long = (turn.performance.long ??= { input: 0, cached: 0, output: 0 })
+          long.input += input
+          long.cached += usage.cache.read
+          long.output += output
+        }
         // A provider may count several internal steps toward billing, but only
         // its last step occupies the current context window.
         turn.context = usageContext(
@@ -274,6 +281,8 @@ function receiveEvents({
           tokens: turn.tokens,
           input: turn.input,
           output: turn.output,
+          cached: turn.cached,
+          performance: turn.performance,
           context: turn.context,
         })
         break

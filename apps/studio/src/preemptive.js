@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { call } from './ui'
+import { draftLimit, shortEditLimit } from '../main/shared/preload.cjs'
 
 const modes = {
   balanced: { threshold: 0.75, delay: 50, pause: 420, pausedThreshold: 0.08 },
@@ -36,6 +37,47 @@ export function usePreemptive(setting, draft, options) {
     }
   }, [mode])
 
+  // Local, project-scoped search follows the current text, independent of the
+  // speculative request. Focus never starts a provider call.
+  useLayoutEffect(() => {
+    if (!options?.preload) return
+    return () => {
+      call('preemptive', 'discard', { project: options.project, model: options.model }).catch(() => {})
+    }
+  }, [options?.preload, options?.project, options?.model, options?.id])
+
+  useLayoutEffect(() => {
+    if (!options?.preload) return
+    const prepare = () => {
+      if (document.documentElement.hasAttribute('data-screen-locked')) return
+      const text = draft.trim()
+      call('preemptive', 'prepare', {
+        id: options.id,
+        project: options.project,
+        model: options.model,
+        mode: options.mode,
+        refs: options.refs,
+        tags: options.tags,
+        text: text.length <= draftLimit && !/^[!/]/.test(text) ? text : '',
+      }).catch(() => {})
+    }
+    prepare()
+    window.addEventListener('focus', prepare)
+    document.addEventListener('studio:lockchange', prepare)
+    return () => {
+      window.removeEventListener('focus', prepare)
+      document.removeEventListener('studio:lockchange', prepare)
+    }
+  }, [
+    draft,
+    options?.preload,
+    options?.project,
+    options?.model,
+    options?.id,
+    options?.mode,
+    options?.localOnly && JSON.stringify([options.refs, options.tags]),
+  ])
+
   useLayoutEffect(() => {
     const reader = worker.current
     const input = edit.current
@@ -59,27 +101,44 @@ export function usePreemptive(setting, draft, options) {
     }
     reader.onmessage = ({ data }) => {
       if (data.id !== id || input.selectionStart !== draft.length || /\s$/.test(draft)) return
-      // Requests without a question mark often peak during a pause. Only
-      // use the lower threshold for multi-word drafts after typing stops.
+      // Very short greetings and arithmetic can score low even after a pause.
+      // Keep the normal confidence thresholds for open-ended fragments.
       const confident = data.score >= mode.threshold
-      if (!confident && !(data.paused >= mode.pausedThreshold && /\S+\s+\S+\s+\S+/.test(draft))) return
-      timer = setTimeout(() => {
-        if (
-          document.hidden ||
-          !document.hasFocus() ||
-          document.documentElement.hasAttribute('data-screen-locked')
+      const paused = data.paused >= mode.pausedThreshold && /\S+\s+\S+\s+\S+/.test(draft)
+      const simple =
+        setting === 'aggressive' &&
+        /^(?:hi|hello|hey|thanks|thank you|say hi|\d+(?:\.\d+)? *[+*/×÷-] *\d+(?:\.\d+)?)[!?.]?$/i.test(
+          draft
         )
-          return
-        started = true
-        timer = setTimeout(cancel, 15000)
-        call('preemptive', 'start', { ...options, text: draft.trim() })
-          .then((active) => {
-            if (started && active) setEarly(true)
-          })
-          .catch(cancel)
-      }, confident ? mode.delay : mode.pause)
+      if (!confident && !paused && !simple) return
+      timer = setTimeout(
+        () => {
+          if (
+            document.hidden ||
+            !document.hasFocus() ||
+            document.documentElement.hasAttribute('data-screen-locked')
+          )
+            return
+          started = true
+          timer = setTimeout(cancel, 15000)
+          call('preemptive', 'start', { ...options, text: draft.trim() })
+            .then((startedAt) => {
+              if (started && startedAt) setEarly(startedAt)
+            })
+            .catch(cancel)
+        },
+        // A punctuation mark inside a long, still-growing draft is a poor
+        // reason to spend a model call. Enter always bypasses this timer.
+        confident && !(options.preload && (options.mode === 'edit' || draft.length > 400))
+          ? mode.delay
+          : mode.pause
+      )
     }
-    reader.postMessage({ ...input, id, pause: mode.pause })
+    // A pause in a project edit can cost an entire discarded call.
+    // Keep searching while typing and let Send commit the final wording.
+    const longEdit = options.preload && options.mode === 'edit' && draft.length > shortEditLimit
+    if (options.localOnly || longEdit) reader.postMessage({ reset: true })
+    else reader.postMessage({ ...input, id, pause: mode.pause })
     window.addEventListener('blur', cancel)
     document.addEventListener('visibilitychange', cancel)
     document.addEventListener('studio:lockchange', cancel)
@@ -92,10 +151,14 @@ export function usePreemptive(setting, draft, options) {
   }, [
     mode,
     draft,
+    options?.localOnly,
+    options?.localOnly && JSON.stringify([options.refs, options.tags]),
+    options?.preload,
     options?.project,
     options?.id,
     options?.model,
     options?.mode,
+    options?.accessToken,
     options?.plan,
     options?.fast,
     options?.effort,

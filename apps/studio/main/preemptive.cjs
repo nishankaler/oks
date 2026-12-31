@@ -1,20 +1,31 @@
 const { isDeepStrictEqual } = require('node:util')
-const { redact } = require('./stream.cjs')
+const { setTimeout: delay } = require('node:timers/promises')
+const { draftLimit, shortEditLimit } = require('./shared/preload.cjs')
+const { unsafe } = require('./shared/text-safety.cjs')
 
 function eligible(options) {
   return (
     typeof options.text === 'string' &&
     options.text.length <= 100000 &&
     /^[^/!\s]/.test(options.text) &&
-    redact(options.text) === options.text &&
+    !unsafe(options.text) &&
+    !options.localOnly &&
     !options.shell &&
     !options.goal &&
     options.profile === undefined &&
-    options.accessToken === undefined &&
     !options.images?.length &&
     !options.refs?.length &&
     !options.tags?.length
   )
+}
+
+function standalone(text) {
+  if (text.length > shortEditLimit || /[\r\n`]/.test(text)) return false
+  const edits = /\b(?:add|edit|implement|fix|change|replace|update|remove|rename|delete|refactor|patch)\b/i
+  if (edits.test(text) || /\b(?:files?|repo|codebase|project)\b/i.test(text)) return false
+  if (/^(?:(?:please|can you|could you)\s+)*(?:create|build|make|install|run)\b/i.test(text)) return false
+  const { fileReferences, symbolsIn } = require('./code-context.cjs')
+  return !fileReferences(text).paths.length && !symbolsIn(text).length
 }
 
 // The Responses adapter uses the engine session ID as a provider cache
@@ -41,9 +52,19 @@ class Draft {
   matches(options) {
     return (
       eligible(options) &&
-      ['id', 'project', 'text', 'model', 'mode', 'plan', 'effort', 'fast', 'progressUpdates'].every(
-        (key) => this.options[key] === options[key]
-      )
+      !!this.options.preload === !!options.preload &&
+      [
+        'id',
+        'project',
+        'text',
+        'model',
+        'mode',
+        'accessToken',
+        'plan',
+        'effort',
+        'fast',
+        'progressUpdates',
+      ].every((key) => this.options[key] === options[key])
     )
   }
   start(run, body, request) {
@@ -51,8 +72,16 @@ class Draft {
     if (this.response) throw Error('Draft already started.')
     this.pair = run.pair
     this.body = comparable(run, body)
+    this.started = performance.now()
     this.response = request(this.controller.signal)
-    this.response.catch(() => this.cancel())
+    // A ChatGPT reply resolves in full. For streaming APIs the fetch resolves
+    // at the headers. Never consume a draft stream just to time it.
+    this.response.then(
+      () => {
+        this.ready = performance.now()
+      },
+      () => this.cancel()
+    )
     // Even a complete function call must never reach the temporary session.
     run.finish.resolve()
   }
@@ -74,6 +103,12 @@ class Draft {
     }
     clearTimeout(this.timer)
     this.body = undefined
+    if (run.metrics) {
+      run.metrics.reusedEarly = true
+      // A finished response can sit unused before Send. Exclude that idle time.
+      const end = Math.min(this.sent, this.ready ?? this.sent)
+      run.metrics.earlySavedMs = Math.round(end - this.started)
+    }
     run.signal.addEventListener('abort', () => this.cancel(), { once: true })
     return this.response
   }
@@ -85,7 +120,7 @@ class Preemptive {
     this.drafts.get(owner)?.cancel()
     this.drafts.delete(owner)
   }
-  start(owner, agent, options) {
+  async start(owner, agent, options) {
     this.cancel(owner)
     if (!eligible(options)) return
     const draft = new Draft(options)
@@ -97,19 +132,64 @@ class Preemptive {
       },
       { once: true }
     )
+    if (options.preload) {
+      const preload = owner.preload
+      if (!preload?.matches(options)) return draft.cancel()
+      // The typing predictor can finish before the last keystroke is searched.
+      // Observe the existing scan without starting another search or inference.
+      const signal = draft.controller.signal
+      let status = preload.status(options)
+      while (status.state === 'scanning') {
+        // Once there are candidates, status also verifies file versions on disk.
+        await delay(status.files.length ? 250 : 50, undefined, { signal }).catch(() => {})
+        if (signal.aborted) return
+        status = preload.status(options)
+      }
+      draft.preload = preload.pick(options)
+      if (draft.preload?.related || (draft.preload && draft.preload.text !== options.text))
+        return draft.cancel()
+      if (
+        !draft.preload &&
+        options.mode === 'edit' &&
+        (status.state !== 'no-match' || !standalone(options.text))
+      )
+        return draft.cancel()
+    }
     return agent.preview(options, draft).then(
       () => {
         if (!draft.response) draft.cancel()
-        return this.drafts.get(owner) === draft
+        return this.drafts.get(owner) === draft && performance.timeOrigin + draft.started
       },
       () => draft.cancel()
     )
   }
   submit(owner, options) {
+    const sent = performance.now()
     const draft = this.drafts.get(owner)
     this.drafts.delete(owner)
-    if (draft?.response && draft.matches(options)) return draft
-    draft?.cancel()
+    const early = draft?.response && draft.matches(options)
+    if (early) draft.sent = sent
+    if (early && !options.preload) return draft
+    // Send can beat the speculative request even when local retrieval finished.
+    if (
+      !options.preload ||
+      !eligible(options) ||
+      !owner.preload?.matches(options) ||
+      options.text.length > draftLimit
+    )
+      return draft?.cancel()
+    // Use the current selection even for early requests. take() verifies the
+    // resulting provider body, including any new or reranked excerpts.
+    if (!early) draft?.cancel()
+    const preload = owner.preload.pick(options, true)
+    const pending = early ? draft : new Draft(options)
+    pending.preload = preload?.text === options.text ? preload : undefined
+    if (pending.preload) return pending
+    pending.preparing =
+      early && owner.preload.status(options).state === 'no-match'
+        ? Promise.resolve({ miss: 'no-match' })
+        : owner.preload.finish(options, pending.controller.signal).catch(() => ({ miss: 'error' }))
+    return pending
   }
 }
 module.exports = { Preemptive }

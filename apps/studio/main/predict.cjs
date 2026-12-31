@@ -4,8 +4,10 @@ const { execFile } = require('node:child_process')
 const { createInterface } = require('node:readline')
 const { promisify } = require('node:util')
 const { request, clean, tasks } = require('./predict-prompts.cjs')
+const { hasReranker, install } = require('./predict-install.cjs')
 const { worker, train, hasAdapter } = require('./predict-worker.cjs')
 const { unsafe } = require('./shared/text-safety.cjs')
+const { codeContext } = require('./code-context.cjs')
 
 const defaults = Object.fromEntries(
   [
@@ -21,9 +23,26 @@ const defaults = Object.fromEntries(
 )
 defaults.enabled = false
 defaults.personal = false
+defaults.files = false
+defaults.locate = false
+defaults.compact = false
 const read = promisify(execFile)
 
+// Share a short-lived macOS pressure sample across local workers and typing events.
+let pressure
+function memoryPressure() {
+  if (process.platform !== 'darwin') return Promise.resolve(0)
+  if (pressure && performance.now() < pressure.until) return pressure.level
+  const level = read('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], { timeout: 2000 })
+    .then((r) => Number(r.stdout))
+    .catch(() => 0)
+  pressure = { until: performance.now() + 5000, level }
+  return level
+}
+
 class Predict {
+  scans = new Map()
+  readers = new Map()
   constructor(root, data, changed = () => {}) {
     this.root = root
     this.changed = changed
@@ -33,6 +52,7 @@ class Predict {
       this.supported &&
       fs.existsSync(path.join(root, 'runtime/bin/python3')) &&
       fs.statSync(path.join(root, 'model/model.safetensors'), { throwIfNoEntry: false })?.size === 625229487
+    this.reranker = this.installed && hasReranker(root)
     this.adapter = path.join(root, 'personal-01', 'adapter')
     this.prefs = { ...defaults }
     this.queue = []
@@ -61,6 +81,7 @@ class Predict {
     return {
       supported: this.supported,
       installed: this.installed,
+      reranker: this.reranker,
       setup: this.setup,
       personalAvailable: this.personalAvailable,
       prefs: this.prefs,
@@ -88,7 +109,7 @@ class Predict {
         !['codex', 'claude'].includes(source)
       )
         throw Error('Enable next prompts and choose Codex or Claude Code first.')
-    } else if (action !== 'install' || this.installed || !this.supported) {
+    } else if (action !== 'install' || this.reranker || !this.supported) {
       throw Error('Local installation unavailable.')
     }
     this.stop()
@@ -110,9 +131,9 @@ class Predict {
   }
   async prepare(training, source, signal, progress) {
     if (!training) {
-      const { install } = require('./predict-install.cjs')
       await install(this.root, signal, (phase) => progress({ phase }))
       this.installed = true
+      this.reranker = hasReranker(this.root)
       return
     }
     await this.check()
@@ -139,7 +160,7 @@ class Predict {
     if (key === 'personal' && value && !this.personalAvailable) throw Error('Personal adapter unavailable.')
     const prefs = { ...this.prefs, [key]: value }
     this.persist(prefs)
-    if (!prefs.enabled || !prefs.predict) this.controller?.abort()
+    if (!prefs.enabled || (!prefs.predict && this.setup?.action === 'train')) this.controller?.abort()
     if (!prefs.enabled) this.stop()
     else if (this.child) this.check()
     return this.status()
@@ -151,11 +172,7 @@ class Predict {
             .then((r) => /lowpowermode\s+1\b/i.test(r.stdout))
             .catch(() => false)
         : false,
-      this.prefs.pressure
-        ? read('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], { timeout: 2000 })
-            .then((r) => Number(r.stdout))
-            .catch(() => 0)
-        : 0,
+      this.prefs.pressure ? memoryPressure() : 0,
     ])
     const idle = Date.now() - this.used
     this.pause = power ? 'Low Power Mode is on.' : level >= 4 ? 'Memory pressure is critical.' : ''
@@ -167,6 +184,10 @@ class Predict {
     this.checked = Date.now()
   }
   stop(reason = '') {
+    for (const scan of this.scans.values()) scan.abort()
+    this.scans.clear()
+    for (const reader of this.readers.values()) reader.abort()
+    this.readers.clear()
     clearInterval(this.monitor)
     clearTimeout(this.timeout)
     this.child?.kill()
@@ -177,6 +198,11 @@ class Predict {
     for (const job of jobs) reason ? job.reject(Error(reason)) : job.resolve({ text: '', cancelled: true })
   }
   cancel(owner, channel) {
+    if (!channel || channel === 'files') this.scans.get(owner)?.abort()
+    if (!channel || channel === 'tools') {
+      this.readers.get(owner)?.abort()
+      this.readers.delete(owner)
+    }
     const match = (job) => job.owner === owner && (!channel || job.channel === channel)
     this.queue = this.queue.filter((job) => {
       if (!match(job)) return true
@@ -189,7 +215,135 @@ class Predict {
       if (this.active.started) this.child.kill('SIGUSR1')
     }
   }
+  async files(owner, project, text) {
+    this.cancel(owner, 'files')
+    if (
+      !this.prefs.enabled ||
+      !this.prefs.files ||
+      this.locked ||
+      this.controller ||
+      project.noFolder ||
+      typeof text !== 'string' ||
+      text.length > 400 ||
+      unsafe(text)
+    )
+      return []
+    const scan = new AbortController()
+    this.scans.set(owner, scan)
+    try {
+      if (!this.checked || this.pause || Date.now() - this.checked > 10000) await this.check()
+      if (scan.signal.aborted || this.pause) return []
+      const result = await codeContext({ root: project.root, project }, text, scan.signal)
+      if (scan.signal.aborted || !this.prefs.files) return []
+      return result.rows
+        .filter((row, i, rows) => rows.findIndex((r) => r.path === row.path) === i)
+        .slice(0, 3)
+        .map(({ path, line }) => ({ path, line }))
+    } catch {
+      return []
+    } finally {
+      if (this.scans.get(owner) === scan) this.scans.delete(owner)
+    }
+  }
+  async ask(owner, project, task, input) {
+    if (
+      this.locked ||
+      this.controller ||
+      !this.prefs.enabled ||
+      !this.prefs[task] ||
+      !['offline', 'explain', 'debug', 'code'].includes(task)
+    )
+      throw Error('Local code help is unavailable.')
+    const refs = input.refs || []
+    if (
+      !Array.isArray(refs) ||
+      refs.length > 31 ||
+      !refs.every((file) => typeof file === 'string') ||
+      typeof input.text !== 'string' ||
+      unsafe(input.text)
+    )
+      throw Error('Check the question and file selection.')
+    this.cancel(owner, 'tools')
+    const reader = new AbortController()
+    this.readers.set(owner, reader)
+    const question = input.text.replace(/\s+/g, ' ').slice(0, 400)
+    const result = await codeContext({ root: project.root, project, refs }, question, reader.signal).catch(
+      () => null
+    )
+    if (reader.signal.aborted) return { cancelled: true, text: '' }
+    this.readers.delete(owner)
+    if (
+      result?.missing &&
+      !input.context &&
+      !input.history?.length &&
+      !input.text.includes('\n') &&
+      ['offline', 'explain'].includes(task) &&
+      /^(?:what|where|why|how|explain|describe|summarize|review)\b/i.test(question)
+    )
+      return {
+        text: 'The local search found no readable excerpt for that file. Check its project path or paste the relevant code here.',
+        sources: [],
+      }
+    const rows = result?.rows.slice(0, 3) || []
+    const source = rows
+      .map((row) => row.path + ':' + row.start + '\n```\n' + row.lines.join('\n').slice(0, 3000) + '\n```')
+      .join('\n\n')
+    const answer = await this.run(owner, 'tools', task, { ...input, source })
+    return { ...answer, sources: rows.map(({ path, start }) => ({ path, start })) }
+  }
+  get canLocate() {
+    return this.prefs.enabled && this.prefs.locate && !this.locked && !this.controller
+  }
+  async locate(project, text, signal) {
+    // Model output is a search term only. It never becomes a command, tool name or filesystem path.
+    const cancel = () => this.cancel(signal)
+    signal.throwIfAborted()
+    signal.addEventListener('abort', cancel, { once: true })
+    try {
+      const draft = text.slice(0, 240).replace(/\s+/g, ' ')
+      const query = await this.run(signal, 'tools', 'locate', { text })
+      // Keep explicit paths and identifiers even if the model guesses a different name.
+      if (!query.text && !/\w+\.\w+|[a-z][A-Z]|\w+_\w+/.test(draft)) return []
+      if (signal.aborted || query.cancelled || !this.canLocate) return []
+      const result = await codeContext(
+        { root: project.root, project },
+        (query.text + ' ' + draft).slice(0, 400),
+        signal
+      )
+      return result.rows.slice(0, 8).map(({ path, line }) => ({ path, line }))
+    } finally {
+      signal.removeEventListener('abort', cancel)
+    }
+  }
+  async compact(text, signal, requests = []) {
+    const cancel = () => this.cancel(signal)
+    signal.addEventListener('abort', cancel, { once: true })
+    try {
+      let brief = ''
+      // Carry the prior handoff forward rather than clipping off the start of a long chat.
+      for (let start = 0; start < text.length;) {
+        signal.throwIfAborted()
+        const end = Math.min(start + 12000, text.length)
+        const boundary = end < text.length ? text.lastIndexOf('\n', end) : end
+        const next = boundary > start + 6000 ? boundary : end
+        const context = [brief, text.slice(start, next)].filter(Boolean).join('\n\n')
+        const result = await this.run(signal, 'tools', 'compact', { context })
+        signal.throwIfAborted()
+        if (!result.text) throw Error('Local compaction did not finish. Your history is unchanged.')
+        brief = result.text
+        start = next
+      }
+      // Small models can drop a constraint when folding multiple chunks.
+      const excerpts = [...new Set([requests[0], requests.at(-1)])]
+        .filter((value) => value && !brief.includes(value))
+        .map((value) => value.slice(0, 480))
+      return excerpts.length ? brief + '\n\nEarlier user excerpts: ' + JSON.stringify(excerpts) : brief
+    } finally {
+      signal.removeEventListener('abort', cancel)
+    }
+  }
   run(owner, channel, task, input) {
+    if (this.locked) throw Error('Unlock this Mac to run local AI.')
     if (this.controller) throw Error('Local AI is paused during setup and training.')
     if (
       !this.prefs.enabled ||
@@ -201,6 +355,53 @@ class Predict {
     const payload = request(task, input, this.prefs)
     if (payload.messages.some((m) => unsafe(m.content)))
       throw Error('Remove sensitive text before using local AI.')
+    return this.enqueue(owner, channel, task, input, payload)
+  }
+  get canBatch() {
+    return this.installed && this.prefs.enabled && !this.controller
+  }
+  async rank(owner, query, rows) {
+    if (!this.reranker || !this.canBatch || this.active || unsafe(query)) return
+    const documents = rows.map((row) =>
+      (row.path + '\n' + row.lines[row.line - row.start].trim().slice(0, 180)).replaceAll('<|', '< |')
+    )
+    if (documents.some((doc) => unsafe(doc))) return
+    const result = await this.enqueue(owner, 'tools', 'rank', {}, { query, documents })
+    if (result.scores?.length !== rows.length || !result.scores.every(Number.isFinite)) return
+    return rows
+      .map((row, i) => ({ row, score: result.scores[i] }))
+      .sort((a, b) => b.score - a.score)
+      .map((item) => item.row)
+  }
+  async batch(owner, text, rows, split) {
+    if (!this.canBatch || this.active || rows.length < 2) return rows
+    const files = rows.map((row, i) => i + 1 + '. ' + row.path).join('\n')
+    const messages = [
+      {
+        role: 'system',
+        content:
+          'Plan a single patch for all files unless the user explicitly requests multiple patches. Return only comma-separated file IDs, e.g. 1,2,3. Separate patches with |. Include every ID exactly once.',
+      },
+      {
+        role: 'user',
+        content: (text + '\nFiles:\n' + files + '\nReturn file IDs only.').replaceAll('<|', '< |'),
+      },
+    ]
+    const result = await this.enqueue(owner, 'tools', 'batch', {}, { messages, limit: 20, single: true })
+    const ids = result.text.trim()
+    if (result.truncated || !/^[1-6](?: *[,|] *[1-6])*$/.test(ids)) return rows
+    const groups = ids.split('|').map((group) => group.split(',').map(Number))
+    // Only accept a complete partition of the approved candidates. Model
+    // output never supplies a filename, source text, or a tool invocation.
+    if (split && groups.length === 1) return rows
+    if (
+      groups.flat().length !== rows.length ||
+      !rows.every((_, i) => groups.some((g) => g.includes(i + 1)))
+    )
+      return rows
+    return rows.map((row, i) => ({ ...row, batch: groups.findIndex((g) => g.includes(i + 1)) + 1 }))
+  }
+  enqueue(owner, channel, task, input, payload) {
     this.cancel(owner, channel)
     return new Promise((resolve, reject) => {
       this.queue.push({ owner, channel, task, input, payload, resolve, reject, time: performance.now() })
@@ -246,7 +447,7 @@ class Predict {
         this.active = null
         if (data.error) current.reject(Error('Local generation failed. Try a shorter input.'))
         else if (!current.cancelled) {
-          const { text, ...stats } = data
+          const { text, scores, ...stats } = data
           const result = {
             ...stats,
             task: current.task,
@@ -255,8 +456,11 @@ class Predict {
           }
           this.last = result
           if (current.task === 'predict') this.prediction = result
-          const output = clean(current.task, data, current.input)
-          current.resolve({ ...result, text: unsafe(output) ? '' : output })
+          if (scores || current.task === 'batch') current.resolve({ ...result, scores, text })
+          else {
+            const output = clean(current.task, data, current.input)
+            current.resolve({ ...result, text: unsafe(output) ? '' : output })
+          }
         }
         this.next()
       })
@@ -264,10 +468,10 @@ class Predict {
     }
     this.timeout = setTimeout(
       () => this.stop('The local model timed out.'),
-      job.payload.side ? 180000 : 60000
+      job.payload.side || job.payload.compact ? 180000 : 60000
     ).unref()
     const personal = job.task === 'predict' && this.prefs.personal
     this.child.stdin.write(JSON.stringify({ ...job.payload, personal }) + '\n')
   }
 }
-module.exports = { Predict }
+module.exports = { Predict, memoryPressure }

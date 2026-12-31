@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Check, ChevronDown, Eye, Plus, RefreshCw, Shield, Store, TriangleAlert } from 'lucide-react'
-import { chatEffortNames } from './studio'
+import { effortLabel } from '../main/shared/effort.cjs'
 import { SpecLine } from './model-specs'
 import './model-control.css'
 
-function EffortSlider({ levels, value, change }) {
+function EffortSlider({ levels, model, value, change }) {
   const last = Math.max(1, levels.length - 1)
   const index = Math.max(0, levels.indexOf(value))
   // The knob follows the pointer freely, then glides to the nearest level.
@@ -20,7 +20,7 @@ function EffortSlider({ levels, value, change }) {
   }
   return (
     <div className="effortInline" data-dragging={drag !== null || undefined}>
-      <span className="effortValue">{chatEffortNames[levels[Math.round(drag ?? index)]]}</span>
+      <span className="effortValue">{effortLabel(model, levels[Math.round(drag ?? index)])}</span>
       <div className="effortTrack" style={{ '--at': (drag ?? index) / last }}>
         <div className="effortFill" />
         {levels.map((level, i) => (
@@ -30,7 +30,7 @@ function EffortSlider({ levels, value, change }) {
         <input
           type="range"
           aria-label="Effort"
-          aria-valuetext={chatEffortNames[levels[index]]}
+          aria-valuetext={effortLabel(model, levels[index])}
           min="0"
           max={last}
           step="any"
@@ -190,7 +190,9 @@ export function ModelControl({ options, value, choose, children, effort, permiss
             onClick={() => expand((open) => !open)}
           >
             {children}
-            {effort && !expanded && <span className="effortName">{chatEffortNames[effort.value]}</span>}
+            {effort && !expanded && (
+              <span className="effortName">{effortLabel(effort.model, effort.value)}</span>
+            )}
           </button>
           {expanded && effort && <EffortSlider {...effort} />}
           <button

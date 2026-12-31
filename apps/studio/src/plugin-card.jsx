@@ -144,7 +144,7 @@ export function PluginCard({
     changed && 'Update available',
     listing?.legacy && 'Legacy',
   ].filter(Boolean)
-  const item = listing || pack || plugin || account || card
+  const item = listing || pack || plugin || account || connection || card
   const status = (row) => connectionStatus(row) + ' · ' + row.tools.length + ' tools'
   return (
     <article

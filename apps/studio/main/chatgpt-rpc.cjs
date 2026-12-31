@@ -309,7 +309,7 @@ class ChatGPTServer extends EventEmitter {
       }
     })
   }
-  async newThread({ model, instructions, signal } = {}) {
+  async newThread({ model, instructions, signal, serviceTier } = {}) {
     if (this.local && !supportsIsolation(this.version))
       throw Error('Update Codex to use this account for isolated Studio chats.')
     const result = await this.request(
@@ -317,6 +317,7 @@ class ChatGPTServer extends EventEmitter {
       {
         model,
         modelProvider: 'openai',
+        ...(serviceTier && { serviceTier }),
         ephemeral: true,
         // Explicit isolation excludes the user's instructions, MCP servers and
         // built-in tools. Codex rejects cwd and sandbox overrides in this mode.
@@ -339,6 +340,8 @@ class ChatGPTServer extends EventEmitter {
       !id ||
       result.thread.ephemeral !== true ||
       result.modelProvider !== 'openai' ||
+      (serviceTier === 'priority' && result.serviceTier !== serviceTier) ||
+      (serviceTier === 'default' && result.serviceTier && result.serviceTier !== serviceTier) ||
       result.approvalPolicy !== 'never' ||
       result.sandbox?.type !== 'readOnly' ||
       result.sandbox.networkAccess !== false ||

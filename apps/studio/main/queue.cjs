@@ -15,9 +15,28 @@ class Queue {
         threadId: id,
         paused: row?.paused,
         queue:
-          row?.items.map(({ key, options }) => ({ key, text: redact(options.text).slice(0, 200) })) || [],
+          row?.items.map(({ key, options }) => ({
+            key,
+            text: redact(options.text).slice(0, 200),
+            canSteer: this.canSteer(options),
+          })) || [],
       },
     })
+  }
+  canSteer(options) {
+    if (
+      !options.model ||
+      options.shell ||
+      options.goal ||
+      options.tags?.length ||
+      options.refs?.length ||
+      options.images?.length ||
+      options.text.length > 10000 ||
+      !this.agent.steering.has(options.id)
+    )
+      return false
+    const chat = this.agent.library.chat(options.id)
+    return chat.model === options.model && chat.mode === options.mode && chat.plan === !!options.plan
   }
   disableFullAccess(id) {
     // Resuming a paused queue must never restore a revoked grant.
@@ -69,6 +88,22 @@ class Queue {
       this.notify(id)
     }
   }
+  async steer(id, row, index) {
+    const options = row.items[index].options
+    if (!this.canSteer(options)) throw Error('This message needs its own reply. It is still queued.')
+    // Keep the original in place until the running reply accepts the full text.
+    row.busy = true
+    try {
+      await this.agent.steer(id, options.text)
+      row.items.splice(index, 1)
+      if (!row.items.length) this.rows.delete(id)
+    } finally {
+      row.busy = false
+      this.notify(id)
+      // Completion may have tried to advance the queue during the handoff.
+      if (row.items.length) setImmediate(() => this.next(id))
+    }
+  }
   change(id, key, action) {
     const row = this.rows.get(id)
     if (!row || row.busy) return
@@ -80,6 +115,7 @@ class Queue {
     }
     const i = row.items.findIndex((item) => item.key === key)
     if (i < 0) return
+    if (action === 'steer') return this.steer(id, row, i)
     if (action === 'up' || action === 'down') {
       const next = i + (action === 'up' ? -1 : 1)
       if (row.items[next]) {

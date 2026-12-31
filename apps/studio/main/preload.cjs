@@ -11,6 +11,7 @@ ipcRenderer.on('studio:screen-locked', (_, locked) => {
 
 // Full Access requires one continuous, trusted hold on the permission button.
 // Only its synchronous event can request a grant through the bridge.
+const accessHoldMs = 1500
 let confirmed = false
 let holdingEnter = false
 const fullHoldTarget = (event) =>
@@ -48,7 +49,7 @@ function hold(event) {
     } finally {
       confirmed = false
     }
-  }, 1500)
+  }, accessHoldMs)
   target.setAttribute('data-holding', '')
   window.addEventListener('blur', cancel, { signal: controller.signal })
   target.addEventListener('blur', cancel, listen)
@@ -93,6 +94,7 @@ window.addEventListener(
 
 contextBridge.exposeInMainWorld('studio', {
   platform: process.platform,
+  accessHoldMs,
   async call(name, ...args) {
     if (typeof name !== 'string') throw Error('Unknown operation')
     if (name === 'enableFullAccess') {

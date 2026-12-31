@@ -1,6 +1,9 @@
+import { EditResult, PreviewResult } from './turn-result'
 import { Dictation } from './dictation'
-import { CodeActions, PredictCode, usePredictComposer } from './predict-composer'
+import { CodeActions, PredictCode, SuggestedFiles, usePredictComposer } from './predict-composer'
+import { usePredictPrefs } from './predict'
 import { usePreemptive } from './preemptive'
+import { PreloadMenu } from './preload-menu'
 import { PluginMenu } from './plugin-menu'
 import { ModelControl } from './model-control'
 import { ChatModelDetails, ContextMeter, SpecLine } from './model-specs'
@@ -18,6 +21,7 @@ import { markdownEdit, quoteMessage } from './writing.mjs'
 import { markdownProseDirection } from '../main/shared/textDirection.mjs'
 import { cool, warm } from './cold.mjs'
 import { chatEffortNames, Presets, useChatDisplay, useStored } from './studio'
+import { effortLabel, supportsEffort, supportsPriority } from '../main/shared/effort.cjs'
 import { WelcomeMark } from './logo/WelcomeMark'
 import { nextGreeting, timeOfDay } from './greetings.mjs'
 import { Jump, WebSearch, Help } from './workflows'
@@ -37,12 +41,12 @@ import {
   Blocks,
   CornerUpRight,
   ArrowUp,
-  Zap,
   Check,
   ChevronDown,
   Clipboard,
   FileCode2,
   FolderOpen,
+  FolderSearch,
   Globe,
   PanelRightOpen,
   Paperclip,
@@ -146,20 +150,42 @@ function Status({ session, active, selected, mode, close }) {
     </Modal>
   )
 }
-function groupItems(items, enabled) {
-  if (!enabled) return items
+function groupItems(items, grouped, live = false) {
+  if (!grouped && !live) return items
   const rows = []
   for (const row of items) {
+    const operation = row.operation || row.title?.split(' ', 1)[0]
+    const inspect = /^(read|list|find|grep|symbols|glob|diff|locate)$/.test(operation)
+    const command = live && !row.turn && /^(shell|run|bash)$/.test(operation) && row.exit === 0
     if (
-      row.status === 'completed' &&
-      row.type === 'command' &&
-      /^(read|list|find|grep|symbols|glob|diff)( |$)/.test(row.title)
+      row.type !== 'command' ||
+      row.status !== 'completed' ||
+      row.check ||
+      row.background ||
+      row.exit ||
+      row.skipped ||
+      (!inspect && !command)
     ) {
-      if (rows.at(-1)?.type === 'exploration') rows.at(-1).steps.push(row)
-      else rows.push({ type: 'exploration', id: row.id, steps: [row] })
-    } else rows.push(row)
+      rows.push(row)
+      continue
+    }
+    const last = rows.at(-1)
+    const group =
+      last?.type === 'exploration' ? last : { type: 'exploration', id: row.id, steps: [], counts: {} }
+    if (group !== last) rows.push(group)
+    group.steps.push(row)
+    const kind = command
+      ? 'command'
+      : operation === 'read'
+        ? 'read'
+        : operation === 'diff'
+          ? 'diff'
+          : 'search'
+    group.counts[kind] = (group.counts[kind] || 0) + 1
   }
-  return rows
+  return rows.flatMap((row) =>
+    row.type === 'exploration' && row.steps.length < (grouped ? 2 : 3) ? row.steps : row
+  )
 }
 const Message = memo(function Message({
   item,
@@ -172,7 +198,9 @@ const Message = memo(function Message({
   approval,
   interim,
   check,
+  canUndo,
 }) {
+  const result = item.turn?.result?.answer === item.id ? item.turn.result : null
   const [copied, set] = useState(false)
   if (item.type === 'tasks') return <Tasks entries={item.entries} />
   if (item.type === 'agentMessage' || item.type === 'plan')
@@ -183,6 +211,7 @@ const Message = memo(function Message({
           dir={markdownProseDirection(item.text)}
           className={item.live ? 'agentMsg live' : interim ? 'agentMsg progressUpdate' : 'agentMsg'}
         >
+          {result?.preview && <PreviewResult preview={result.preview} />}
           {item.live ? (
             <span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.text}</span>
           ) : (
@@ -190,6 +219,7 @@ const Message = memo(function Message({
               {item.text}
             </Markdown>
           )}
+          {result?.edits && <EditResult edits={result.edits} command={command} canUndo={canUndo} />}
           <Icon
             title="Copy message"
             onClick={async () => {
@@ -537,9 +567,7 @@ export function Chat({
   const accountModel = selected?.protocol === 'chatgpt'
   const allowedEfforts = ['gemini', 'gemini-acp'].includes(selected?.protocol)
     ? ['default']
-    : accountModel
-      ? effortLevels.filter((level) => level === 'default' || selected.efforts?.includes(level))
-      : effortLevels.filter((level) => !['xhigh', 'minimal', 'none'].includes(level))
+    : effortLevels.filter((level) => supportsEffort(selected, level))
   const [changing, change] = useState(false)
   const [effort, setEffort] = useState(
     choices?.effort || active?.effort || (!active && defaults?.effort) || 'default'
@@ -639,9 +667,21 @@ export function Chat({
           interim,
           session.preview?.itemId
         ),
-        grouped
+        grouped,
+        running && !concise && level === 'normal'
       ),
-    [session.items, session.preview?.itemId, first, interim, grouped, updates, summaries, concise]
+    [
+      session.items,
+      session.preview?.itemId,
+      first,
+      interim,
+      grouped,
+      updates,
+      summaries,
+      concise,
+      running,
+      level,
+    ]
   )
   const latestReply = rows.findLast(
     (row) =>
@@ -933,8 +973,8 @@ export function Chat({
   const [unlocking, setUnlocking] = useState(false)
   const [appLink, linkApp] = useState(null)
   const [goal, setGoal] = useState(!!choices?.goal)
-  const canSteer =
-    running && !shell && !tags.length && !refs.length && !images.length && !shareFile && !goal
+  const plain = !shell && !goal && !images.length && !tags.length && !shareFile
+  const canSteer = session.busy && plain && !refs.length && draft.length <= 10000
   const steerOnEnter = canSteer && prefs.followUp === 'steer' && !session.queue?.length
   const directApp = !shell && !running && requestedApp(draft)
   const message = {
@@ -949,42 +989,80 @@ export function Chat({
     plan,
   }
   const idle = !running && !session.compacting && !session.queue?.length && !historyLoading && !changing
-  const plain = !shell && !goal && !refs.length && !images.length && !tags.length && !shareFile
-  const writing = idle && plain && !suspended && !directApp && !appLink
+  const composing =
+    idle && !shell && !goal && !images.length && !shareFile && !suspended && !directApp && !appLink
+  const writing = composing && !refs.length && !tags.length
   const [match, popup] = useState(null)
+  const blocked =
+    !composing ||
+    tags.length ||
+    dialog ||
+    match ||
+    menu ||
+    filesToReview ||
+    editImage ||
+    session.error ||
+    session.interrupted ||
+    session.requests.length ||
+    (foldPaste && draft)
   const predict = usePredictComposer({
     rows,
+    project: project?.noFolder ? undefined : project?.id,
+    refs: inspected ? [...new Set([...refs, inspected])] : refs,
     shell,
     draft,
     setDraft,
     textarea,
     items: session.items,
-    blocked: !!(
-      !writing ||
-      dialog ||
-      match ||
-      menu ||
-      filesToReview ||
-      editImage ||
-      session.error ||
-      session.interrupted ||
-      session.requests.length ||
-      (foldPaste && draft)
-    ),
+    blocked: !!(blocked || refs.length),
   })
-  const canStart =
-    !bot &&
-    project &&
+  const canPrepare =
+    !bot && project && selected && composing && !predict.open && (!dialog || dialog === 'compose')
+  const [filesOn, setFilesOn] = useState(false)
+  const fileProject =
+    !bot && !project?.noFolder && !active?.cwd && prefs.preemptive === 'aggressive'
+      ? project?.id
+      : undefined
+  const canStart = canPrepare && writing
+  const preload = !!(
+    filesOn &&
+    fileProject &&
     selected &&
-    writing &&
-    !fullAccess &&
-    !predict.open &&
-    (!dialog || dialog === 'compose')
+    !shell &&
+    !goal &&
+    !images.length &&
+    !shareFile &&
+    !directApp &&
+    !appLink
+  )
   const preemptive = usePreemptive(
     prefs.preemptive,
     draft,
-    canStart ? { ...message, autoCompact: !!prefs.autoCompact, compactWhen: prefs.compactWhen } : null
+    canStart
+      ? {
+          ...message,
+          preload,
+          accessToken: fullAccess ? grant.token : undefined,
+          autoCompact: !!prefs.autoCompact,
+          compactWhen: prefs.compactWhen,
+        }
+      : preload
+        ? { ...message, preload, refs, tags: tags.map(({ kind, id }) => ({ kind, id })), localOnly: true }
+        : null
   )
+  useLayoutEffect(() => {
+    setFilesOn(false)
+    if (!fileProject || !selected) return
+    let current = true
+    call('preemptive', 'restore', { project: fileProject, model: selected.id })
+      .then((enabled) => {
+        if (current) setFilesOn(enabled)
+      })
+      .catch(() => {})
+    return () => {
+      current = false
+    }
+  }, [fileProject, selected?.id])
   useEffect(() => linkApp(null), [greetingKey])
   async function unlockModel() {
     if (!locked || unlocking) return
@@ -1037,6 +1115,7 @@ export function Chat({
     const sent = await send(
       {
         ...message,
+        ...(writing && preload && { preload: true }),
         text: draft.trim(),
         refs: paths,
         images,
@@ -1352,14 +1431,23 @@ export function Chat({
         />
       )
     return item.type === 'exploration' ? (
-      <details className="action" key={item.id} open={level === 'detailed' || undefined}>
+      <details
+        className="action exploration"
+        key={'explore-' + item.id}
+        open={level === 'detailed' || undefined}
+      >
         <summary>
-          <ChevronDown />
-          Inspected project · {item.steps.length} steps
+          <FolderSearch aria-hidden="true" />
+          <span>
+            {Object.entries(item.counts)
+              .map(
+                ([kind, count]) => count + ' ' + kind + (count === 1 ? '' : kind === 'search' ? 'es' : 's')
+              )
+              .join(' · ')}
+          </span>
+          <ChevronDown aria-hidden="true" />
         </summary>
-        {item.steps.map((row) => (
-          <Message key={row.id} item={row} command={messageCommand} />
-        ))}
+        <div className="activitySteps">{item.steps.map(renderRow)}</div>
       </details>
     ) : item.type === 'userMessage' ? (
       <Prompt
@@ -1377,6 +1465,7 @@ export function Chat({
         detailed={level === 'detailed'}
         read={narration.read}
         playing={narration.playing === item.id}
+        canUndo={!running && !project.noFolder && item.turn?.id === last?.turn?.id}
         interim={interim.has(item.id)}
         check={updates && item.check}
         thinking={thinking && item === last ? session : null}
@@ -1770,7 +1859,7 @@ export function Chat({
                         ? 'Enter a command to run immediately…'
                         : 'Enter a command to review and run…'
                       : home
-                        ? 'Ask anything, @ for context, / for commands'
+                        ? 'Ask anything, @ for plugins and context, / for commands'
                         : steerOnEnter
                           ? 'Steer the current reply…'
                           : running
@@ -1926,6 +2015,21 @@ export function Chat({
               />
             </div>
             {predict.rewrite}
+            {predict.suggestFiles &&
+              !blocked &&
+              !predict.open &&
+              !bot &&
+              project &&
+              !project.noFolder &&
+              draft.length >= 5 &&
+              draft.length <= 400 &&
+              refs.length < 30 && (
+                <SuggestedFiles
+                  key={JSON.stringify([project.id, active?.id, draft])}
+                  project={project.id}
+                  {...{ draft, refs, addRefs, textarea }}
+                />
+              )}
             <div className="row toolbar">
               <div className="relative pluginMenuAnchor">
                 <Icon title="Add context" onClick={() => toggle(!menu)}>
@@ -2073,8 +2177,8 @@ export function Chat({
                       : undefined
                   }
                   effort={
-                    !shell && selected && allowedEfforts.length
-                      ? { levels: allowedEfforts, value: effort, change: setEffort }
+                    !shell && selected
+                      ? { levels: allowedEfforts, value: effort, change: setEffort, model: selected }
                       : undefined
                   }
                 >
@@ -2125,18 +2229,32 @@ export function Chat({
                 />
               )}
               {canSteer && draft.trim() && (
-                <Icon title="Steer current reply" disabled={!!pending || changing} onClick={steer}>
+                <button
+                  type="button"
+                  className="followUp"
+                  title="Steer current reply"
+                  aria-label="Steer current reply"
+                  data-default={steerOnEnter}
+                  disabled={!!pending || changing}
+                  onClick={steer}
+                >
                   <CornerUpRight />
-                </Icon>
+                  <span>Steer</span>
+                </button>
               )}
               {running && draft.trim() && (
-                <Icon
+                <button
+                  type="button"
+                  className="followUp"
                   title="Queue message"
+                  aria-label="Queue message"
+                  data-default={!steerOnEnter}
                   disabled={!!pending || (!shell && !selected) || changing}
                   onClick={() => submit(null, 'queue')}
                 >
                   <ListPlus />
-                </Icon>
+                  <span>Queue</span>
+                </button>
               )}
               {running || session.compacting ? (
                 <button
@@ -2151,13 +2269,7 @@ export function Chat({
                 <button
                   className="send"
                   aria-label="Send message"
-                  title={
-                    preemptive.early
-                      ? 'Send message · Model started early'
-                      : shell || selected || directApp
-                        ? 'Send message'
-                        : 'Connect a model to send'
-                  }
+                  title={shell || selected || directApp ? 'Send message' : 'Connect a model to send'}
                   disabled={
                     !!appLink ||
                     !draft.trim() ||
@@ -2167,7 +2279,7 @@ export function Chat({
                   }
                   onClick={submit}
                 >
-                  {preemptive.early ? <Zap fill="currentColor" /> : <ArrowUp />}
+                  <ArrowUp />
                 </button>
               )}
             </div>
@@ -2201,6 +2313,24 @@ export function Chat({
                 <Monitor />
                 <span>{active?.cwd || 'Local'}</span>
               </button>
+            )}
+            {fileProject && !shell && selected && (
+              <PreloadMenu
+                key={threadId}
+                enabled={filesOn}
+                early={preemptive.early}
+                disabled={!canPrepare && !filesOn}
+                message={message}
+                session={session}
+                draft={draft}
+                change={async (enable) => {
+                  try {
+                    setFilesOn(await call('preemptive', 'files', { ...message, enable }))
+                  } catch (error) {
+                    notice(error.message)
+                  }
+                }}
+              />
             )}
             {branch && (
               <button title="Choose branch" className="branchName" onClick={() => command('branch')}>
@@ -2335,9 +2465,12 @@ export function Chat({
       {dialog === 'speed' && (
         <Modal title="Model speed" close={() => modal('')}>
           <p>
-            Priority service may cost more or use more credits. OpenKey and compatible direct providers
-            receive a priority request. The selected endpoint may decline or ignore it. Switching models
-            resets speed.
+            Priority service may cost more or use more credits. Switching models resets speed.
+            {accountModel
+              ? selected.priority
+                ? ' This model supports Codex Fast. Standard speed is used unless you enable it.'
+                : ' This ChatGPT model does not offer Fast.'
+              : ' The selected endpoint may decline or ignore a priority request.'}
           </p>
           <div className="row footer">
             <button
@@ -2351,7 +2484,7 @@ export function Chat({
             </button>
             <button
               className="button primary"
-              disabled={!selected || !['chat', 'responses'].includes(selected.protocol || 'chat')}
+              disabled={!supportsPriority(selected)}
               onClick={() => {
                 setFast(true)
                 modal('')
@@ -2404,7 +2537,7 @@ export function Chat({
                 modal('')
               }}
             >
-              {chatEffortNames[v]}
+              {effortLabel(selected, v)}
               {v === effort && <Check />}
             </button>
           ))}
@@ -2536,6 +2669,7 @@ export function Chat({
 }
 
 function Consult({ id, model, kind, close, command }) {
+  const prefs = usePredictPrefs()
   const compact = kind === 'compact',
     title = kind === 'title'
   const [answer, show] = useState(''),
@@ -2602,7 +2736,13 @@ function Consult({ id, model, kind, close, command }) {
             />
           )}
           <small>
-            Uses one request on {model.label} · {model.keyLabel}
+            {compact && prefs.enabled && prefs.compact ? (
+              'Summarizes on this Mac. Future requests include the summary.'
+            ) : (
+              <>
+                Uses one request on {model.label} · {model.keyLabel}
+              </>
+            )}
           </small>
           {error && <p className="error">{error}</p>}
           <div className="row footer">

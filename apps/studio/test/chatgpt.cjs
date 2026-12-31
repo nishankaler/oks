@@ -405,6 +405,8 @@ async function test() {
   await click('.bottomnav button')
   await click('.settingsDetail .button[title="Sign out"]')
   await wait(el('.settingsDetail .openKeySignIn'))
+  // ChatGPT can connect independently after signing out of OpenKey.
+  await wait(el('.settingsDetail .gptSignIn'))
   assert.equal(await run('!!document.querySelector(".accountConnections[aria-label=Accounts]")'), true)
   await click('.settingsBack')
   await click(model)
