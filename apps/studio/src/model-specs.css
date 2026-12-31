@@ -17,14 +17,54 @@
   }
 }
 @keyframes limitlessGlow {
-  50% {
-    filter: drop-shadow(0 0 5px #ff334e);
+  0%,
+  100% {
+    box-shadow: 0 0 2px 1px #b0000030;
+  }
+  48% {
+    box-shadow: 0 0 8px 3px #ff1a1a55;
+  }
+  62% {
+    box-shadow: 0 0 3px 1px #b0000040;
   }
 }
 @keyframes limitlessFlicker {
   25%,
   75% {
     opacity: 0.2;
+  }
+}
+@keyframes limitlessReveal {
+  from {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes limitlessJawChatter {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  28% {
+    transform: translateY(0.8px);
+  }
+  56% {
+    transform: translateY(-0.5px);
+  }
+  78% {
+    transform: translateY(0.4px);
+  }
+}
+@keyframes limitlessVignette {
+  0% {
+    box-shadow: inset 0 0 34px 12px #ff1a1a2b;
+  }
+  100% {
+    box-shadow: inset 0 0 0 0 transparent;
   }
 }
 .modelSpecLine,
@@ -152,17 +192,40 @@
   color: light-dark(#8f1022, #ff334e);
 }
 .contextRingButton[data-limitless] .limitlessIcon {
-  fill: none;
+  fill: currentColor;
   stroke: currentColor;
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-width: 1.5;
+  stroke-width: 1;
+  overflow: visible;
+}
+.contextRingButton[data-limitless] .limitlessBones,
+.contextRingButton[data-limitless] .limitlessTeeth {
+  fill: none;
+  stroke-width: 1.1;
+}
+.contextRingButton[data-limitless] .limitlessJaw {
+  transform-box: fill-box;
+  transform-origin: center top;
+}
+.contextRingButton[data-limitless] .limitlessSocket,
+.contextRingButton[data-limitless] .limitlessNose {
+  fill: #21030a;
+  stroke: #21030a;
+}
+.contextRingButton[data-limitless] {
+  animation: limitlessGlow 2.4s ease-in-out infinite;
 }
 .contextRingButton[data-limitless-activated] .limitlessIcon {
-  animation: limitlessFlicker 700ms steps(2, end);
+  animation:
+    limitlessReveal 700ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    limitlessFlicker 700ms steps(2, end);
 }
-.contextRingButton[data-limitless] .limitlessIcon {
-  animation: limitlessGlow 4s ease-in-out infinite;
+.contextRingButton[data-limitless-activated] .limitlessJaw {
+  animation: limitlessJawChatter 460ms steps(1, end);
+}
+.composer[data-limitless-activated] {
+  animation: limitlessVignette 850ms ease-out both;
 }
 .contextRingButton[data-holding]::after {
   content: '';
@@ -181,7 +244,7 @@
   z-index: 1;
   inset: 2px;
   border-radius: 50%;
-  background: conic-gradient(from -90deg, #8b0017 0deg, #1b0207 var(--hold-angle), transparent var(--hold-angle));
+  background: conic-gradient(from -90deg, #b00000 0deg, #ff1a1a var(--hold-angle), transparent var(--hold-angle));
   animation: limitlessHold 2s linear forwards;
   mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
   pointer-events: none;
@@ -217,6 +280,11 @@
   }
   .contextRingButton[data-limitless] .limitlessIcon,
   .contextRingButton[data-limitless-activated] .limitlessIcon {
+    animation: none;
+  }
+  .contextRingButton[data-limitless],
+  .contextRingButton[data-limitless-activated] .limitlessJaw,
+  .composer[data-limitless-activated] {
     animation: none;
   }
 }

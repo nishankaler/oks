@@ -40,10 +40,20 @@ function current(model, context) {
 }
 function LimitlessIcon() {
   return (
-    <svg className="limitlessIcon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="m5 18 14-12M19 18 5 6M3 16l3-1 2 2-1 3-3 1-2-2 1-3Zm18-8-3 1-2-2 1-3 3-1 2 2-1 3Z" />
-      <path d="M8 14V9a4 4 0 0 1 8 0v5l-1 1v2H9v-2l-1-1Z" />
-      <path d="M10 10h.01M14 10h.01M11 13h2" />
+    <svg className="limitlessIcon" viewBox="0 0 28 28" aria-hidden="true">
+      <g className="limitlessBones">
+        <path d="M4.2 4.2 23.8 23.8M23.8 4.2 4.2 23.8" />
+        <circle cx="4" cy="4" r="2.1" />
+        <circle cx="24" cy="24" r="2.1" />
+        <circle cx="24" cy="4" r="2.1" />
+        <circle cx="4" cy="24" r="2.1" />
+      </g>
+      <path className="limitlessCranium" d="M14 3.8c-4.3 0-7.1 3.1-7.1 7.1 0 2.6 1.1 4.6 2.6 5.8h9c1.5-1.2 2.6-3.2 2.6-5.8 0-4-2.8-7.1-7.1-7.1Z" />
+      <path className="limitlessJaw" d="M9.4 15.8v4.1c0 1.5 1.1 2.5 2.6 2.5h4c1.5 0 2.6-1 2.6-2.5v-4.1Z" />
+      <ellipse className="limitlessSocket" cx="11.1" cy="11.2" rx="1.7" ry="2.1" />
+      <ellipse className="limitlessSocket" cx="16.9" cy="11.2" rx="1.7" ry="2.1" />
+      <path className="limitlessNose" d="M14 13.1c-.3-.5-.9-.5-1.2 0l-.7 1.3c-.3.5.1 1.1.7 1.1h2.4c.6 0 1-.6.7-1.1Z" />
+      <path className="limitlessTeeth" d="M12 16.1v2.2m2-2.2v2.2m2-2.2v2.2" />
     </svg>
   )
 }
@@ -88,8 +98,14 @@ export function ContextMeter({
     if (limitless && !previousLimitless.current) {
       target.setAttribute('data-limitless-activated', '')
       const timer = setTimeout(() => target.removeAttribute('data-limitless-activated'), 700)
+      const composer = target.closest('.chat')?.querySelector('.composer')
+      composer?.setAttribute('data-limitless-activated', '')
+      const vignette = setTimeout(() => composer?.removeAttribute('data-limitless-activated'), 850)
       previousLimitless.current = true
-      return () => clearTimeout(timer)
+      return () => {
+        clearTimeout(timer)
+        clearTimeout(vignette)
+      }
     }
     previousLimitless.current = limitless
   }, [limitless])
