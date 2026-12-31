@@ -584,7 +584,7 @@ class Phone {
       }
       if (route === 'POST /v1/pair/status') {
         if (pending.denied) {
-          this.pending.delete(secret)
+          this.pending.delete(pairingSecret)
           return send(401)
         }
         if (!pending.approved) return send(202, { code: pending.code })

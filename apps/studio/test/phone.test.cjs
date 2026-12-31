@@ -690,6 +690,18 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   const expiredSecret = new URL(expired.url).searchParams.get('s')
   phone.pending.get(expiredSecret).expires = Date.now() - 1
   assert.equal((await request(`https://${host}/v1/pair/status`, 'POST', expiredSecret, {})).status, 401)
+  const denied = phone.pairLink()
+  const deniedSecret = new URL(denied.url).searchParams.get('s')
+  const deniedPair = await request(`https://${host}/v1/pair`, 'POST', deniedSecret, {
+    name: 'Denied iPhone',
+    deviceId: 'denied-device',
+  })
+  assert.equal(deniedPair.status, 202)
+  await phone.configure('deny', { deviceId: 'denied-device' })
+  const deniedStatus = await request(`https://${host}/v1/pair/status`, 'POST', deniedSecret, {})
+  assert.equal(deniedStatus.status, 401)
+  assert.deepEqual(JSON.parse(deniedStatus.body), {})
+  assert.equal(phone.pending.has(deniedSecret), false)
   assert.equal((await request(`https://${host}/v1/unknown`, 'GET', deviceToken)).status, 404)
   assert.equal((await request(`https://${host}/v1/hello`, 'POST', deviceToken, {})).status, 404)
   phone.rate.delete('phone-1')
