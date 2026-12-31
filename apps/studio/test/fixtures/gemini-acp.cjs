@@ -57,7 +57,25 @@ input.on('line', (line) => {
       },
     })
   } else if (message.method === 'authenticate') {
-    write({ id: message.id, result: {} })
+    if (process.env.STUDIO_GEMINI_FAKE_PERSONAL_UNSUPPORTED) {
+      write({
+        id: message.id,
+        error: {
+          code: -32000,
+          message:
+            'This client is no longer supported for Gemini Code Assist for individuals. Set GOOGLE_CLOUD_PROJECT or GOOGLE_CLOUD_PROJECT_ID for Google Cloud or Enterprise.',
+        },
+      })
+    } else if (
+      process.env.STUDIO_GEMINI_FAKE_EXPECTED_PROJECT &&
+      (process.env.GOOGLE_CLOUD_PROJECT !== process.env.STUDIO_GEMINI_FAKE_EXPECTED_PROJECT ||
+        process.env.GOOGLE_CLOUD_PROJECT_ID !== process.env.STUDIO_GEMINI_FAKE_EXPECTED_PROJECT)
+    ) {
+      write({
+        id: message.id,
+        error: { code: -32000, message: 'Google Cloud project environment was not passed.' },
+      })
+    } else write({ id: message.id, result: {} })
   } else if (message.method === 'session/new') {
     const availableModes = [
       { id: 'mode-default', name: 'Default', description: 'Prompts for approval' },

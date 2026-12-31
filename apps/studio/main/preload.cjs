@@ -126,12 +126,23 @@ contextBridge.exposeInMainWorld('studio', {
   accessHoldMs,
   async call(name, ...args) {
     if (typeof name !== 'string') throw Error('Unknown operation')
+    if (
+      name === 'setGeminiProject' &&
+      (args.length !== 1 ||
+        typeof args[0] !== 'string' ||
+        !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(args[0]))
+    )
+      throw Error('Enter a valid Google Cloud project ID.')
     if (name === 'enableFullAccess') {
       if (!confirmed) return false
       confirmed = false
     }
-    const { value, error } = await ipcRenderer.invoke('studio:invoke', name, args)
-    if (error) throw Error(error)
+    const { value, error, code } = await ipcRenderer.invoke('studio:invoke', name, args)
+    if (error) {
+      const failure = Error(error)
+      if (typeof code === 'string') failure.code = code
+      throw failure
+    }
     return value
   },
   terminal(fn) {

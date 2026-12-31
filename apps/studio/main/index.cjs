@@ -1313,6 +1313,11 @@ const handlers = {
       owner.focus()
     })
   },
+  setGeminiProject(id) {
+    if (typeof id !== 'string' || !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(id))
+      throw Error('Enter a valid Google Cloud project ID.')
+    return gemini.setProject(id)
+  },
   cancelGemini: () => gemini.cancel(),
   async disconnectGemini() {
     if (agent.active.size || agent.consults.size) throw Error('Finish active chats before signing out.')
@@ -2642,7 +2647,7 @@ else {
           return { value }
         } catch (e) {
           log('Failure · ' + key, e.message)
-          return { error: e.message }
+          return { error: e.message, ...(typeof e.code === 'string' ? { code: e.code } : {}) }
         }
       })
       createWindow()

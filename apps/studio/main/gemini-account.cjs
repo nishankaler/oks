@@ -5,6 +5,9 @@ const { randomUUID } = require('node:crypto')
 const { agentEnvironment } = require('./environment.cjs')
 const { redact, publicDelta } = require('./stream.cjs')
 const { GeminiAcp } = require('./gemini-acp.cjs')
+const projectIdPattern = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/
+const personalAccountMessage =
+  'Google no longer lets personal Google accounts sign in to Gemini CLI. Use a free Gemini API key, or enter your Google Cloud project if you use Google Workspace or Cloud.'
 
 const models = [
   { model: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
@@ -29,6 +32,12 @@ class GeminiAccount {
     this.sharedHome = sharedHome
     this.marker = path.join(dir, 'gemini-connected')
     this.modelFile = path.join(dir, 'gemini-models.json')
+    this.projectFile = path.join(dir, 'gemini-project')
+    this.project = ''
+    try {
+      const project = fs.readFileSync(this.projectFile, 'utf8').trim()
+      if (projectIdPattern.test(project)) this.project = project
+    } catch {}
     this.runtimes = runtimes
     this.notify = notify
     this.create = createAcp
@@ -46,6 +55,7 @@ class GeminiAccount {
       connected: this.connected(),
       state: this.state || 'idle',
       usingSharedSignIn: this.sharedHome,
+      project: this.project,
       progress: this.progress,
       downloadSize: this.runtimes?.size('gemini') || 0,
       message: this.message || '',
@@ -61,8 +71,23 @@ class GeminiAccount {
     return {
       ...agentEnvironment(),
       GEMINI_CLI_HOME: home,
+      ...(this.project
+        ? {
+            GOOGLE_CLOUD_PROJECT: this.project,
+            GOOGLE_CLOUD_PROJECT_ID: this.project,
+          }
+        : {}),
       ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
     }
+  }
+  setProject(id) {
+    if (typeof id !== 'string' || !projectIdPattern.test(id))
+      throw Error('Enter a valid Google Cloud project ID.')
+    fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 })
+    fs.writeFileSync(this.projectFile, id + '\n', { mode: 0o600 })
+    fs.chmodSync(this.projectFile, 0o600)
+    this.project = id
+    return this.emit()
   }
   configHome() {
     return this.sharedHome ? this.externalHome : this.home
@@ -136,7 +161,14 @@ class GeminiAccount {
       onReturn?.()
       return this.emit(this.status(), true)
     } catch (error) {
-      if (!controller.signal.aborted) throw error
+      if (!controller.signal.aborted) {
+        if (/no longer supported for Gemini Code Assist for individuals/i.test(error.message || '')) {
+          const friendly = Error(personalAccountMessage)
+          friendly.code = 'gemini-personal-unsupported'
+          throw friendly
+        }
+        throw error
+      }
       return this.status()
     } finally {
       this.closeClient(client)

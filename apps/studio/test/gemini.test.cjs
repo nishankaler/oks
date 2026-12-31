@@ -62,6 +62,40 @@ test('Gemini Google sign-in caches ACP models in Studio’s isolated home', asyn
   assert.ok(restarted.list().some((model) => model.model === 'gemini-2.5-pro'))
 })
 
+test('Gemini guides personal accounts and passes a saved Cloud project to ACP', async (t) => {
+  const expected = 'studio-test-project'
+  const { gemini } = fixture(t, false, { STUDIO_GEMINI_FAKE_PERSONAL_UNSUPPORTED: '1' })
+  await assert.rejects(gemini.connect(), (error) => {
+    assert.equal(error.code, 'gemini-personal-unsupported')
+    assert.equal(
+      error.message,
+      'Google no longer lets personal Google accounts sign in to Gemini CLI. Use a free Gemini API key, or enter your Google Cloud project if you use Google Workspace or Cloud.'
+    )
+    return true
+  })
+  const { dir, gemini: projectGemini } = fixture(t, false, {
+    STUDIO_GEMINI_FAKE_EXPECTED_PROJECT: expected,
+  })
+  const status = projectGemini.setProject(expected)
+  assert.equal(status.project, expected)
+  assert.equal(projectGemini.environment().GOOGLE_CLOUD_PROJECT, expected)
+  assert.equal(projectGemini.environment().GOOGLE_CLOUD_PROJECT_ID, expected)
+  const stat = fs.statSync(path.join(dir, 'gemini-project'))
+  assert.equal(stat.mode & 0o777, 0o600)
+  const connected = await projectGemini.connect()
+  assert.equal(connected.connected, true)
+  const restarted = new GeminiAccount({ dir, runtimes: { find: () => fake, size: () => 0 } })
+  assert.equal(restarted.status().project, expected)
+  assert.equal(restarted.environment().GOOGLE_CLOUD_PROJECT, expected)
+  assert.equal(restarted.environment().GOOGLE_CLOUD_PROJECT_ID, expected)
+})
+
+test('Gemini rejects invalid Google Cloud project IDs', (t) => {
+  const { gemini } = fixture(t)
+  assert.throws(() => gemini.setProject('not valid'), /valid Google Cloud project ID/)
+  assert.throws(() => gemini.setProject('abc'), /valid Google Cloud project ID/)
+})
+
 test('Gemini can use the existing CLI sign-in home without opening its credential file', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-gemini-shared-'))
   const userHome = path.join(dir, 'user')
