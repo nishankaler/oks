@@ -3,6 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
+const { randomUUID } = require('node:crypto')
 const { Crew } = require('../main/crew.cjs')
 const { Library } = require('../main/library.cjs')
 const { unattended } = require('../main/agent.cjs')
@@ -49,6 +50,52 @@ test('agents remember notes, reject keys and leave no project behind', (t) => {
   assert.equal(crew.remove(row.id), root)
   assert.throws(() => agent.library.project(row.project))
   assert.equal(unattended.getStore(), undefined)
+})
+test('agents keep one top-level conversation and route mail to the latest one', async (t) => {
+  const { dir, agent, crew } = fixture(t)
+  const source = crew.create({ name: 'Scout', model: 'm' })
+  const target = crew.create({ name: 'Builder', model: 'm' })
+  const top = [1, 2, 3].map((updated) => ({
+    id: 'local-' + randomUUID(),
+    project: target.project,
+    title: 'Conversation ' + updated,
+    updated,
+    model: 'm',
+  }))
+  const child = {
+    id: 'local-' + randomUUID(),
+    project: target.project,
+    title: 'Child activity',
+    parent: top[0].id,
+    updated: 99,
+    model: 'm',
+  }
+  const sourceChat = {
+    id: 'local-' + randomUUID(),
+    project: source.project,
+    title: 'Source conversation',
+    updated: 1,
+    model: 'm',
+  }
+  agent.library.data.chats.push(...top, child, sourceChat)
+  agent.library.save()
+  const loaded = new Crew(dir, agent)
+  const conversation = loaded.chats(target).filter((chat) => !chat.archived && !chat.parent)
+  assert.deepEqual(
+    conversation.map((chat) => chat.id),
+    [top[2].id]
+  )
+  assert.ok(top.slice(0, 2).every((chat) => chat.archived))
+  assert.equal(child.archived, undefined)
+
+  const sent = []
+  agent.send = async (options) => {
+    sent.push(options)
+    return { id: options.id, project: options.project, updated: Date.now() }
+  }
+  loaded.message(sourceChat, target.id, 'Use the kept conversation.', false)
+  await settle()
+  assert.equal(sent[0].id, top[2].id)
 })
 
 function team(t) {

@@ -60,6 +60,10 @@ export function ModelControl({ options, value, choose, children, effort, permiss
   const permissionButton = useRef(null)
   const holdStarted = useRef(null)
   const [expanded, expand] = useState(false)
+  const closeControls = () => {
+    expand(false)
+    if (panel.current?.matches(':popover-open')) panel.current.hidePopover()
+  }
   useEffect(() => {
     const target = permissionButton.current
     if (!target) return
@@ -121,7 +125,7 @@ export function ModelControl({ options, value, choose, children, effort, permiss
       aria-pressed={model ? key === value : undefined}
       onClick={() => {
         choose(key)
-        if (model) expand(false)
+        closeControls()
       }}
     >
       {icon}
@@ -155,9 +159,13 @@ export function ModelControl({ options, value, choose, children, effort, permiss
           disabled={permission.disabled || permission.holdDisabled}
           onPointerDown={() => {
             holdStarted.current = performance.now()
+            closeControls()
           }}
           onKeyDown={(event) => {
-            if (['Enter', ' '].includes(event.key)) holdStarted.current = performance.now()
+            if (['Enter', ' '].includes(event.key)) {
+              holdStarted.current = performance.now()
+              closeControls()
+            }
             if (event.key === 'Escape') holdStarted.current = null
           }}
           onBlur={() => {

@@ -44,6 +44,27 @@ class Crew {
     this.mail = []
     this.chains = new Map()
     this.replies = new Map()
+    this.keepConversations()
+  }
+  keepConversations() {
+    let changed = false
+    for (const row of this.rows) {
+      const top = this.chats(row).filter((chat) => !chat.parent)
+      if (top.length < 2) continue
+      const kept = top.reduce((latest, chat) =>
+        (chat.updated || 0) > (latest.updated || 0) ? chat : latest
+      )
+      for (const chat of top) {
+        if (chat === kept && chat.archived) {
+          delete chat.archived
+          changed = true
+        } else if (chat !== kept && !chat.archived) {
+          chat.archived = true
+          changed = true
+        }
+      }
+    }
+    if (changed) this.agent.library.save()
   }
   save() {
     fs.writeFileSync(this.file + '.tmp', JSON.stringify(this.rows), { mode: 0o600 })
@@ -56,6 +77,11 @@ class Crew {
   }
   chats(row) {
     return this.agent.library.data.chats.filter((c) => c.project === row.project)
+  }
+  conversation(row) {
+    return this.chats(row)
+      .filter((c) => !c.archived && !c.parent)
+      .sort((a, b) => (b.updated || 0) - (a.updated || 0))[0]
   }
   working(row) {
     return this.chats(row).some((c) => this.agent.active.has(c.id))
@@ -112,9 +138,7 @@ class Crew {
   }
   start(row, mail) {
     const { text, limited, chain } = mail
-    const chat = this.chats(row)
-      .filter((c) => !c.archived && !c.parent)
-      .sort((a, b) => b.updated - a.updated)[0]
+    const chat = this.conversation(row)
     const model = row.model || chat?.model
     if (!model) throw Error('Choose a model for ' + row.name + '.')
     return this.agent

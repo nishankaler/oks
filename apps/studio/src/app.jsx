@@ -216,7 +216,9 @@ function App() {
     const surface = openBotSurface.current
     const resize = new ResizeObserver(() => {
       const bounds = surface.getBoundingClientRect()
-      const drawerWidth = covered ? document.querySelector('.shell > .side').getBoundingClientRect().width : 0
+      const drawerWidth = covered
+        ? document.querySelector('.shell > .side').getBoundingClientRect().width
+        : 0
       call('openBot', 'layout', bounds.x, bounds.y, drawerWidth).catch((error) => notice(error.message))
     })
     resize.observe(surface)
@@ -275,7 +277,19 @@ function App() {
     const probe = document.createElement('span')
     root.append(probe)
     const colors = [
-      'bg', 'side', 'fg', 'secondary', 'faint', 'soft', 'border', 'line', 'hover', 'selected', 'red', 'green', 'composer',
+      'bg',
+      'side',
+      'fg',
+      'secondary',
+      'faint',
+      'soft',
+      'border',
+      'line',
+      'hover',
+      'selected',
+      'red',
+      'green',
+      'composer',
     ]
     const theme = Object.fromEntries(
       colors.map((key) => {
@@ -514,6 +528,10 @@ function App() {
   }, [marketChoice])
   const project = library.projects.find((p) => p.id === library.current)
   const folder = project?.noFolder ? null : project
+  const agentProjects = new Set([
+    ...library.projects.filter((p) => p.agent).map((p) => p.id),
+    ...crew.map((agent) => agent.project),
+  ])
   const live = usePreview(
     project,
     id,
@@ -528,6 +546,9 @@ function App() {
     (url) => setPrefs((old) => (old.lastBrowserUrl === url ? old : { ...old, lastBrowserUrl: url }))
   )
   const active = library.chats.find((c) => c.id === id)
+  const agentProject = agentProjects.has(project?.id) || agentProjects.has(active?.project)
+  const agent = crew.find((row) => row.project === (active?.project || project?.id))
+  const headerTitle = agentProject ? agent?.name || project?.name || active?.title : active?.title
   const parentChat = active?.parent && library.chats.find((c) => c.id === active.parent)
   const current = id || project?.id || 'new'
   const persisted = useRef(new Map())
@@ -578,7 +599,10 @@ function App() {
   openPanel.current = (name) => {
     if (dialog || org.dialog || document.querySelector('.veil, dialog[open]'))
       return notice('Close the current dialog before opening ' + name + '.')
-    if (!active && ['organize', 'artifacts', 'cd', 'share', 'move', 'children', 'pop-out', 'unshare'].includes(name))
+    if (
+      !active &&
+      ['organize', 'artifacts', 'cd', 'share', 'move', 'children', 'pop-out', 'unshare'].includes(name)
+    )
       return notice('Choose a desktop conversation first.')
     if (!folder && (folderCommands.has(name) || name === 'cd'))
       return notice('Open a project folder to use this command.')
@@ -621,7 +645,9 @@ function App() {
   const inbox = library.chats
     .filter((c) => unread.includes(c.id) || sessions[c.id]?.requests.length || sessions[c.id]?.busy)
     .sort((a, b) => Number(!!sessions[b.id]?.requests.length) - Number(!!sessions[a.id]?.requests.length))
-  const opened = recent.map((key) => library.chats.find((c) => c.id === key && !c.archived)).filter(Boolean)
+  const opened = recent
+    .map((key) => library.chats.find((c) => c.id === key && !c.archived))
+    .filter((chat) => chat && !agentProjects.has(chat.project))
   useEffect(() => {
     if (!id || page !== 'Chat') return
     tabs((list) => (list.includes(id) ? list : [...list.slice(-9), id]))
@@ -1099,7 +1125,8 @@ function App() {
       if (name === 'cd' && project?.noFolder) messageId = null
       if (isProjectTool(name)) return folder ? modal(name) : notice('Open a project first.')
       if (name === 'workflows') return project ? modal(name) : notice('Open a project first.')
-      if (['acp', 'claude', 'devin'].includes(name)) return project ? modal(name) : notice('Open a project first.')
+      if (['acp', 'claude', 'devin'].includes(name))
+        return project ? modal(name) : notice('Open a project first.')
       if (name === 'actions') return project ? modal('actions') : notice('Open a project first.')
       if (name === 'quote') {
         const next = [drafts[current], quoteMessage(messageId)].filter(Boolean).join('\n\n')
@@ -1235,7 +1262,7 @@ function App() {
       if (name === 'git') return project ? modal('git') : notice('Open a project first.')
       if (name === 'new') return runCommand('chat')
       if (name === 'search') return modal('search')
-      if (name === 'rename') return modal(active)
+      if (name === 'rename') return agentProject ? undefined : modal(active)
       if (name === 'theme') return modal('theme')
       if (name === 'terminal' || name === 'new-terminal') return launch.current(name === 'new-terminal')
       if (name === 'login') return addKey()
@@ -1282,6 +1309,7 @@ function App() {
         return
       }
       if (name === 'title') {
+        if (agentProject) return
         const next = await call('rename', target.id, messageId)
         setLibrary(next)
         return
@@ -1420,7 +1448,8 @@ function App() {
       {(!inSettings || inOpenBot) && visibleSide && (
         <aside
           onClickCapture={(event) => {
-            if (!inOpenBot || event.target.closest('.traffic, .agentSection, .sideResize, .agentControl')) return
+            if (!inOpenBot || event.target.closest('.traffic, .agentSection, .sideResize, .agentControl'))
+              return
             if (event.target.closest('button, a')) call('openBot', 'close')
           }}
           className="side"
@@ -1437,10 +1466,18 @@ function App() {
             />
             {openBot ? (
               <div className="row agentControl">
-                <Icon title="Organize agents" disabled={!openBot.nav.agents} onClick={() => agentAction('organize')}>
+                <Icon
+                  title="Organize agents"
+                  disabled={!openBot.nav.agents}
+                  onClick={() => agentAction('organize')}
+                >
                   <ListFilter />
                 </Icon>
-                <Icon title="Search agents" disabled={!openBot.nav.agents} onClick={() => agentAction('search')}>
+                <Icon
+                  title="Search agents"
+                  disabled={!openBot.nav.agents}
+                  onClick={() => agentAction('search')}
+                >
                   <Search />
                 </Icon>
               </div>
@@ -1486,7 +1523,10 @@ function App() {
                 Project tools
               </button>
             )}
-            <button className={!inOpenBot && page === 'Plugins' ? 'chosen' : ''} onClick={() => go('Plugins')}>
+            <button
+              className={!inOpenBot && page === 'Plugins' ? 'chosen' : ''}
+              onClick={() => go('Plugins')}
+            >
               <Puzzle />
               Plugins
             </button>
@@ -1655,7 +1695,7 @@ function App() {
                   {guest.pending ? guest.pending + ' pending' : 'Sharing'}
                 </button>
               )}
-              {active?.title && <b>{active.title}</b>}
+              {headerTitle && <b>{headerTitle}</b>}
               {active && (
                 <Icon title="Chat options" onClick={() => modal(active)}>
                   <Ellipsis />
@@ -1730,7 +1770,7 @@ function App() {
                 Changes
               </button>
             )}
-            <button onClick={() => modal('tabs')}>Tabs · {opened.length}</button>
+            {!agentProject && <button onClick={() => modal('tabs')}>Tabs · {opened.length}</button>}
             <button onClick={() => modal('shortcuts')}>More</button>
           </div>
         )}
@@ -1744,7 +1784,7 @@ function App() {
             </small>
           </div>
         )}
-        {isChat && !small && opened.length > 1 && (
+        {isChat && !small && !agentProject && opened.length > 1 && (
           <div className="row chatTabs scroll">
             {opened.map((c) => (
               <div className={'row terminalTab ' + (id === c.id ? 'chosen' : '')} key={c.id}>
@@ -1784,6 +1824,7 @@ function App() {
               stashed={savedDrafts[current] || []}
               stash={(next) => setSavedDrafts((rows) => ({ ...rows, [current]: next }))}
               project={project}
+              agentProject={agentProject}
               bot={crew.find((a) => a.project === project?.id)}
               projects={library.projects}
               chats={library.chats}
@@ -2460,7 +2501,9 @@ function App() {
       {(dialog === 'key' || dialog === 'switch-account' || dialog === 'setup-key') && (
         <KeyDialog
           account={account}
-          returnToAccount={dialog === 'setup-key' || (dialog === 'key' && inSettings && section === 'account')}
+          returnToAccount={
+            dialog === 'setup-key' || (dialog === 'key' && inSettings && section === 'account')
+          }
           switchAccount={dialog === 'switch-account'}
           browse={page === 'Marketplace' ? undefined : browse}
           close={(signedIn) => modal(dialog === 'setup-key' && signedIn ? 'studio-setup' : '')}
@@ -2483,14 +2526,17 @@ function App() {
           <form
             onSubmit={async (e) => {
               e.preventDefault()
+              if (agentProjects.has(dialog.project)) return
               setLibrary(await call('rename', dialog.id, e.target.elements.title.value))
               modal('')
             }}
           >
-            <label>
-              Title
-              <input required autoFocus name="title" defaultValue={dialog.title} />
-            </label>
+            {!agentProjects.has(dialog.project) && (
+              <label>
+                Title
+                <input required autoFocus name="title" defaultValue={dialog.title} />
+              </label>
+            )}
             <div className="chatActions">
               {[
                 ['pin', dialog.pinned ? 'Unpin' : 'Pin', Pin],
@@ -2547,10 +2593,12 @@ function App() {
                 <Trash2 />
                 Remove
               </button>
-              <button className="button primary">
-                <Pencil />
-                Rename
-              </button>
+              {!agentProjects.has(dialog.project) && (
+                <button className="button primary">
+                  <Pencil />
+                  Rename
+                </button>
+              )}
             </div>
           </form>
         </Modal>

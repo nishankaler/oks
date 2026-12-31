@@ -180,6 +180,7 @@ class Engine {
     }
   }
   run(options) {
+    if (options.pair.protocol === 'gemini-acp') return options.pair.runGemini(options)
     return this.withServer((server) => this.prompt(server, options), options.signal)
   }
   async prompt(server, options) {

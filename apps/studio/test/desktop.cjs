@@ -48,11 +48,16 @@ global.fetch = async (url, options) => {
 }
 const errors = []
 let main
+let reveal
 const ready = Promise.withResolvers()
 app.on('browser-window-created', (_event, win) => {
-  win.show = win.showInactive = () => {}
-  if (main) return
+  if (main) {
+    win.show = win.showInactive = () => {}
+    return
+  }
   main = win
+  reveal = win.show.bind(win)
+  win.show = win.showInactive = () => {}
   win.webContents.on('console-message', (e) => {
     if (e.level === 'error') errors.push(e.message)
   })
@@ -134,14 +139,14 @@ async function test() {
   )
   assert.match(await evaluate(rows + '[5].textContent'), /Custom.*Specs unavailable/)
   await click('.modelLabel')
-  await wait(effort)
+  await wait('!!' + effort)
   await evaluate(effort + '.focus()')
   const level = 'document.querySelector(".effortValue").textContent'
   key('Right')
   await wait(level + ' === "Low"')
-  key('ArrowUp')
+  key('Up')
   await wait(level + ' === "Medium"')
-  key('ArrowDown')
+  key('Down')
   await wait(level + ' === "Low"')
   key('End')
   await wait(level + ' === "High"')
@@ -220,6 +225,7 @@ async function test() {
   assert.match(initial, /\?$/)
   await click('aside nav button:first-child')
   await wait(heading + ' !== ' + JSON.stringify(initial))
+  reveal?.()
   const next = await evaluate(heading)
   assert.match(next, /\?$/)
   const mark = 'document.querySelector(".welcome .brandMark")'
@@ -274,13 +280,13 @@ async function test() {
   await wait(has('Finish signing in through Safari'))
   await draft('List the newest deployment')
   authorization.resolve()
-  await wait('!!document.querySelector(".chips .appIcon img")')
+  await wait('!!document.querySelector(".selectedTags .connectorIcon")')
   assert.equal(attempts, 1)
   assert.equal(
     await evaluate('document.querySelector("textarea[aria-label=Message]").value'),
     'List the newest deployment'
   )
-  await click('.chips .appIcon')
+  await click('.selectedTags button')
   await draft('')
   Connections.prototype.link = originalLink
   console.log('Passed direct app request, cancel, @ sign-in, draft preservation and chat attachment.')
@@ -331,6 +337,7 @@ async function test() {
   await mouse('mouseMoved', position)
   await mouse('mousePressed', position)
   await wait(holding)
+  await wait('!document.querySelector(".modelPanel")?.matches(":popover-open")')
   await delay(250)
   await mouse('mouseReleased', position)
   await wait('!' + holding)
@@ -342,6 +349,7 @@ async function test() {
   await evaluate('window.dispatchEvent(new Event("blur"))')
   await wait('!' + holding)
   await mouse('mouseReleased', position)
+  await evaluate('window.dispatchEvent(new Event("focus"))')
   await restoreDefault()
   await mouse('mouseMoved', position)
   await mouse('mousePressed', position)
@@ -491,11 +499,9 @@ async function test() {
   await wait(has('Action declined'))
   await draft('@Team')
   await wait('!!document.querySelector(".paletteRows .appIcon img")?.naturalWidth')
-  const teamLogo = await evaluate('document.querySelector(".paletteRows .appIcon img").src')
   await click('.paletteRows .appIcon')
-  await wait('!!document.querySelector(".chips .appIcon img")')
-  assert.equal(await evaluate('document.querySelector(".chips .appIcon img").src'), teamLogo)
-  await click('.chips .appIcon')
+  await wait('!!document.querySelector(".selectedTags .connectorIcon")')
+  await click('.selectedTags button')
   await evaluate(
     '[...document.querySelectorAll(".side nav button")].find(b => b.innerText.trim() === "Plugins").click()'
   )

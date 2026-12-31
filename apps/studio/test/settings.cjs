@@ -118,7 +118,9 @@ async function run() {
     )
   const shot = async (name) => {
     if (!process.env.STUDIO_SHOTS) return
-    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
+    await evaluate(
+      'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))'
+    )
     win.webContents.invalidate()
     await delay(250)
     const image = await win.webContents.capturePage()
@@ -183,9 +185,7 @@ async function run() {
   assert.equal(signIns, 1)
   console.log('Passed one-time setup, update, saved session, optional permissions and reload.')
   await wait('!!' + find(draft))
-  await wait(
-    background('html') + '===' + black + ' && document.documentElement.dataset.theme==="system"'
-  )
+  await wait(background('html') + '===' + black + ' && document.documentElement.dataset.theme==="system"')
   assert.equal(await evaluate(background('.side')), 'rgb(0, 0, 0)')
   assert.equal(await evaluate(background('.composer')), 'rgb(11, 11, 11)')
   assert.equal(await evaluate('localStorage.getItem("background-dark")'), null)
@@ -215,7 +215,7 @@ async function run() {
   assert.equal(await selected(), 'account')
   await wait('!!' + find('.settingsDetail .gptSignIn'))
   await wait('!!' + find('.settingsDetail .claudeConnect'))
-  assert.equal(await evaluate('document.querySelectorAll(".settingsDetail .accountProvider").length'), 4)
+  assert.equal(await evaluate('document.querySelectorAll(".settingsDetail .accountProvider").length'), 5)
   assert.equal(await evaluate('!!document.querySelector(".settingsDetail .accountProviderDetails")'), false)
   assert.equal(signIns, 1)
   assert.equal(await evaluate('!!document.querySelector(".side")'), false)
@@ -231,9 +231,43 @@ async function run() {
   await shot('s4-account')
   await click('[aria-label="Expand ChatGPT details"]')
   await wait('!!' + find('.settingsDetail .accountProviderDetails .gptPanel'))
+  const alignment = await evaluate(`(() => {
+    const row = document.querySelector('.accountProvider[aria-label="ChatGPT account"] .accountProviderRow')
+    const icon = row.querySelector('.appIcon, svg')
+    const name = row.querySelector('.accountIdentity strong')
+    const details = row.parentElement.querySelector('.accountProviderDetails')
+    return {
+      iconWidth: icon.getBoundingClientRect().width,
+      nameGap: name.getBoundingClientRect().left - icon.getBoundingClientRect().right,
+      detailsGap:
+        details.getBoundingClientRect().left +
+        parseFloat(getComputedStyle(details).paddingLeft) -
+        name.getBoundingClientRect().left,
+    }
+  })()`)
+  assert.equal(alignment.iconWidth, 24)
+  assert.equal(Math.round(alignment.nameGap), 12)
+  assert.equal(Math.round(alignment.detailsGap), 0)
   await shot('s4-account-open')
   await click('[aria-label="Collapse ChatGPT details"]')
   assert.equal(await evaluate('!!document.querySelector(".settingsDetail .accountProviderDetails")'), false)
+  await click('[aria-label="Expand Gemini details"]')
+  await wait('!!' + find('.settingsDetail .geminiKeyPanel'))
+  assert.equal(
+    await evaluate(
+      'document.querySelector(".settingsDetail .accountProvider[aria-label=\\"Gemini account\\"] .accountProviderRow .button")?.textContent.trim()'
+    ),
+    'Sign in with Google'
+  )
+  assert.equal(
+    await evaluate(
+      'Array.from(document.querySelectorAll(".settingsDetail .accountProvider[aria-label=\\"Gemini account\\"] button")).filter((button) => button.textContent.trim() === "Sign in with Google").length'
+    ),
+    1
+  )
+  assert.equal(await evaluate('!!document.querySelector(".settingsDetail .geminiKeyPanel button")'), true)
+  await shot('s6-gemini')
+  await click('[aria-label="Collapse Gemini details"]')
   await section('connections')
   await wait('!!' + find('.settingsDetail .claudeConnect'))
   await wait('!!' + find('.settingsDetail .gptSignIn'))
@@ -264,7 +298,9 @@ async function run() {
   await key('Enter')
   await wait('document.body.innerText.includes("Accessibility")')
   assert.equal(await selected(), 'computer')
-  await evaluate('[...document.querySelectorAll(".settingsDetail button")].find(b=>b.innerText==="Run setup again").click()')
+  await evaluate(
+    '[...document.querySelectorAll(".settingsDetail button")].find(b=>b.innerText==="Run setup again").click()'
+  )
   await click('.studioSetup footer button:first-child')
   await wait('!' + find('.studioSetup'))
   const testBrowser =

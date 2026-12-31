@@ -24,21 +24,62 @@ export function trigger(text, caret, shell = false, noFolder = false) {
 }
 export const projectName = (name) => (/^openkey\s*-\s*studio$/i.test(name) ? 'OpenKey Studio' : name)
 export const folderCommands = new Set([
-  'acp', 'claude', 'devin', 'terminal', 'new-terminal', 'terminal-title', 'suspend', 'shell', 'actions',
-  'quick', 'open', 'find', 'path', 'git', 'files', 'ide-context', 'diff', 'repositories',
-  'review', 'init', 'worktree', 'worktrees', 'branch', 'preview', 'editor', 'auto',
-  'automations', 'codebase', 'workflows', 'knowledge', 'tasks', 'symbols', 'tests', 'problems',
-  'review-notes', 'project-tools', 'project-defaults', 'replace', 'debug', 'language', 'explore', 'undo', 'redo',
+  'acp',
+  'claude',
+  'devin',
+  'terminal',
+  'new-terminal',
+  'terminal-title',
+  'suspend',
+  'shell',
+  'actions',
+  'quick',
+  'open',
+  'find',
+  'path',
+  'git',
+  'files',
+  'ide-context',
+  'diff',
+  'repositories',
+  'review',
+  'init',
+  'worktree',
+  'worktrees',
+  'branch',
+  'preview',
+  'editor',
+  'auto',
+  'automations',
+  'codebase',
+  'workflows',
+  'knowledge',
+  'tasks',
+  'symbols',
+  'tests',
+  'problems',
+  'review-notes',
+  'project-tools',
+  'project-defaults',
+  'replace',
+  'debug',
+  'language',
+  'explore',
+  'undo',
+  'redo',
 ])
-export function commands({ active, plan, noFolder = false }) {
+export function commands({ active, plan, noFolder = false, canRename = true }) {
   const cmd = (name, description) => ({ name, description, id: name, kind: 'command' })
   return [
-    cmd('plan', plan ? 'Leave plan mode' : noFolder ? 'Propose a plan' : 'Inspect the project and propose a plan'),
+    cmd(
+      'plan',
+      plan ? 'Leave plan mode' : noFolder ? 'Propose a plan' : 'Inspect the project and propose a plan'
+    ),
     cmd('web', 'Choose a search provider or MCP tool for this message'),
     cmd('details', 'Toggle completed tool activity'),
     cmd('import-editor', 'Import projects and connections from VS Code, Cursor, Windsurf or Antigravity'),
-    cmd('import-t3','Select and import conversations from a local T3 database'),
-    cmd('repositories','Link Git repositories or open a multi-repository worktree group'),
+    cmd('import-t3', 'Select and import conversations from a local T3 database'),
+    cmd('repositories', 'Link Git repositories or open a multi-repository worktree group'),
     cmd('companion', 'Pair a phone or browser and manage background activity'),
     cmd('agents', 'Open Agents to manage teams, channels and tasks'),
     cmd('triage', 'Troubleshoot Studio and draft an issue with optional diagnostics'),
@@ -86,7 +127,12 @@ export function commands({ active, plan, noFolder = false }) {
     cmd('views', 'Save sidebar filters for status, project, group and title'),
     cmd('project-defaults', 'Pin this project or set the default model and effort'),
     ...(active ? [cmd('organize', 'Group, snooze, settle or wake this chat')] : []),
-    cmd('compare', noFolder ? 'Compare replies to one prompt in separate chats' : 'Run one prompt on several models, optionally in separate worktrees'),
+    cmd(
+      'compare',
+      noFolder
+        ? 'Compare replies to one prompt in separate chats'
+        : 'Run one prompt on several models, optionally in separate worktrees'
+    ),
     cmd('beside', 'Read another chat side by side and quote replies'),
     cmd('git', 'Stage, commit, push, review pull requests and issues'),
     ...(active ? [cmd('pop-out', 'Open this chat in a new window')] : []),
@@ -117,7 +163,7 @@ export function commands({ active, plan, noFolder = false }) {
       ? [
           cmd('copy', 'Copy this conversation as Markdown'),
           cmd('export-json', 'Save a portable text transcript'),
-          cmd('title', 'Generate a new chat title with the selected model'),
+          ...(canRename ? [cmd('title', 'Generate a new chat title with the selected model')] : []),
           cmd('jump', 'Find a message in this conversation'),
           cmd('background', 'Keep working on this chat in the background'),
           cmd('close', 'Close the chat tab'),
@@ -129,7 +175,7 @@ export function commands({ active, plan, noFolder = false }) {
           cmd('compact', 'Summarize earlier messages with the selected model'),
           cmd('btw', 'Ask a side question outside the conversation'),
           cmd('trim', 'Keep only the last two turns in context'),
-          cmd('rename', 'Edit chat title'),
+          ...(canRename ? [cmd('rename', 'Edit chat title')] : []),
           cmd('pin', active.pinned ? 'Unpin chat' : 'Pin chat'),
           cmd('archive', active.archived ? 'Restore chat' : 'Archive chat'),
           cmd(

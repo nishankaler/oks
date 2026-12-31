@@ -39,7 +39,7 @@ const {
 
 const { Vault } = require('./openkey.cjs')
 const { AccountSync, SessionStore } = require('./account-sync.cjs')
-let runtimes, claude, accountSync, chatgpt, chatgptApps, appDirectoryRequest, appDirectoryError
+let runtimes, claude, gemini, accountSync, chatgpt, chatgptApps, appDirectoryRequest, appDirectoryError
 async function refreshChatGPTApps() {
   if (!chatgpt?.account || chatgpt.local) return []
   if (!appDirectoryRequest) {
@@ -1188,6 +1188,29 @@ const handlers = {
       return claude.disconnect()
     return claude.status()
   },
+  geminiStatus: () => gemini.status(),
+  connectGemini() {
+    const owner = window
+    return gemini.connect(() => {
+      if (!owner || owner.isDestroyed()) return
+      if (owner.isMinimized()) owner.restore()
+      owner.show()
+      owner.focus()
+    })
+  },
+  cancelGemini: () => gemini.cancel(),
+  async disconnectGemini() {
+    if (agent.active.size || agent.consults.size) throw Error('Finish active chats before signing out.')
+    if (
+      await ask(
+        'Sign out of Gemini?',
+        'Studio will remove the Gemini CLI sign-in stored in its own account folder.',
+        'Sign out'
+      )
+    )
+      return gemini.disconnect()
+    return gemini.status()
+  },
   accountStatus: () => accountSync.status(),
   paygBalance: (id) => vault.balance(id),
   async marketplace(model) {
@@ -1960,6 +1983,14 @@ else {
         runtimes,
         emit: (params) => broadcast({ method: 'claude/status', params }),
       })
+      gemini = new (require('./gemini-account.cjs').GeminiAccount)({
+        dir: data,
+        runtimes,
+        notify: (status, changed) => {
+          broadcast({ method: 'gemini/status', params: status })
+          if (changed) broadcast({ method: 'keys/updated', params: {} })
+        },
+      })
       chatgpt = new (require('./chatgpt-account.cjs').ChatGPTAccount)({
         dir: data,
         runtimes,
@@ -1995,7 +2026,7 @@ else {
               path.join(app.getPath('home'), '.openkey', 'models.json')
             )
           : null
-      models = new Models(data, safeStorage, vault, chatgpt, terminalModels)
+      models = new Models(data, safeStorage, vault, chatgpt, terminalModels, gemini)
       agent = new Agent(data, library, models, require('./stream.cjs').paceUpdates(emit), tools)
       crew = agent.crew = new (require('./crew.cjs').Crew)(data, agent)
       tools.controlStop = new ControlStop(require('electron').globalShortcut, (id) => agent.stop(id))
@@ -2348,6 +2379,7 @@ else {
       draining ??= terminals.dispose().then(() => app.quit())
       return
     }
+    gemini?.shutdown()
     localCode.install?.abort()
     localCode.stop()
     predict.controller?.abort()

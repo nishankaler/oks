@@ -14,6 +14,15 @@ test('command prefixes match complete command names and deny takes precedence', 
   assert.equal(commandDecision('npm test', '', ''), 'ask')
 })
 
+test('allow prefixes never approve compound commands and deny checks every command segment', () => {
+  for (const separator of [';', '&', '|', '`', '$(', '>', '<', '\n']) {
+    const command = 'git status ' + separator + ' rm -rf x'
+    assert.equal(commandDecision(command, 'git status', ''), 'ask', separator)
+    assert.equal(commandDecision(command, 'git status', 'rm'), 'deny', separator)
+  }
+  assert.equal(commandDecision('ls; rm -rf x', 'ls', 'rm -rf'), 'deny')
+})
+
 test('command prefixes only change shell permissions in Default mode', () => {
   const permissions = rules({
     noFolder: false,

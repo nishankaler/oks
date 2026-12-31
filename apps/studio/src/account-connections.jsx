@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { SquareTerminal } from 'lucide-react'
 import { ChatGPTPanel } from './chatgpt-account'
 import { ClaudePanel as ClaudePlanPanel } from './claude-account'
@@ -8,6 +8,11 @@ import { call, Link, Spinner } from './ui'
 import { modelLabel } from '../main/model-label.cjs'
 
 const anthropic = { base: 'https://api.anthropic.com/v1', protocol: 'messages', label: 'Anthropic' }
+const google = {
+  base: 'https://generativelanguage.googleapis.com/v1beta',
+  protocol: 'gemini',
+  label: 'Gemini',
+}
 
 export function AccountConnections({
   keys,
@@ -26,6 +31,7 @@ export function AccountConnections({
       return (
         <>
           <ChatGPTPanel detectedOnly onChoose={onChoose} />
+          <GeminiPanel models={keys || []} updateKeys={updateKeys} onChoose={onChoose} />
           {openClaude && <ClaudePlanPanel ready={claudeReady} onChoose={openClaude} />}
           <LocalAgentRows firstTime />
         </>
@@ -34,6 +40,7 @@ export function AccountConnections({
       <section className="accountConnections" aria-label="Optional connections">
         <h3>Optional connections</h3>
         <ChatGPTPanel onChoose={onChoose} />
+        <GeminiPanel models={keys || []} updateKeys={updateKeys} onChoose={onChoose} />
         <LocalAgentRows firstTime />
         {openClaude && <ClaudePlanPanel ready={claudeReady} onChoose={openClaude} />}
         <ClaudePanel
@@ -57,6 +64,15 @@ export function AccountConnections({
         onExpand={() => expand('chatgpt')}
         onChoose={onChoose}
       />
+      <GeminiPanel
+        models={keys || []}
+        updateKeys={updateKeys}
+        onChoose={onChoose}
+        compact
+        expanded={expanded === 'gemini'}
+        onToggle={() => toggle('gemini')}
+        onExpand={() => expand('gemini')}
+      />
       {openClaude && (
         <ClaudePlanPanel
           compact
@@ -78,6 +94,280 @@ export function AccountConnections({
       />
       <LocalAgentAccount expanded={expanded === 'local'} onToggle={() => toggle('local')} />
     </section>
+  )
+}
+
+function GeminiPanel({
+  models,
+  updateKeys,
+  onChoose,
+  compact = false,
+  expanded = true,
+  onToggle = () => {},
+  onExpand = () => {},
+}) {
+  const [account, setAccount] = useState(null)
+  const [error, fail] = useState('')
+  const [pending, request] = useState('')
+  const signedIn = models.filter((model) => model.protocol === 'gemini-acp')
+  const keyed = models.filter((model) => model.base === google.base && model.protocol === 'gemini')
+  useEffect(() => {
+    let initial = true
+    const stop = window.studio.listen(({ method, params }) => {
+      if (method !== 'gemini/status') return
+      initial = false
+      setAccount(params)
+    })
+    call('geminiStatus')
+      .then((status) => {
+        if (initial) setAccount(status)
+      })
+      .catch((e) => {
+        if (initial) setAccount({ message: e.message })
+      })
+    return () => {
+      initial = false
+      stop()
+    }
+  }, [])
+  async function run(method, id) {
+    fail('')
+    request(method)
+    try {
+      const result = await call(method, id)
+      if (result && typeof result === 'object' && 'connected' in result) setAccount(result)
+      if (method === 'disconnectModel') updateKeys(result)
+    } catch (e) {
+      fail(e.message)
+    } finally {
+      request('')
+    }
+  }
+  const busy = !!pending || ['browser', 'downloading'].includes(account?.state)
+  const status = !account
+    ? 'Checking Gemini…'
+    : account.connected
+      ? 'Signed in with Google'
+      : keyed.length
+        ? 'API key · ' + keyed.length + (keyed.length === 1 ? ' model' : ' models')
+        : busy
+          ? account.state === 'downloading'
+            ? 'Downloading Gemini CLI… ' + (account.progress ?? 0) + '%'
+            : 'Finish sign-in in your browser'
+          : 'Not connected'
+  if (compact)
+    return (
+      <section className="accountProvider" aria-label="Gemini account">
+        <div className="accountProviderRow">
+          <ModelIcon model="gemini" />
+          <button
+            className="accountIdentity"
+            aria-label={(expanded ? 'Collapse' : 'Expand') + ' Gemini details'}
+            aria-expanded={expanded}
+            onClick={onToggle}
+          >
+            <strong>Gemini</strong>
+            <small title={status}>{status}</small>
+          </button>
+          <button
+            className="button"
+            disabled={busy}
+            onClick={() => {
+              if (account?.connected) onToggle()
+              else {
+                onExpand()
+                run('connectGemini')
+              }
+            }}
+          >
+            {busy ? <Spinner /> : account?.connected ? 'Manage' : 'Sign in with Google'}
+          </button>
+        </div>
+        {expanded && (
+          <div className="accountProviderDetails">
+            {error && (
+              <p className="gptAlert" role="alert">
+                {error}
+              </p>
+            )}
+            {(account?.connected || busy) && (
+              <div className="row">
+                {account?.connected && (
+                  <button className="button" disabled={busy} onClick={() => run('disconnectGemini')}>
+                    Sign out
+                  </button>
+                )}
+                {busy && (
+                  <>
+                    <small role="status">{status}</small>
+                    <button className="button" onClick={() => run('cancelGemini')}>
+                      Cancel
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+            {account?.connected && (
+              <div className="geminiModels">
+                <strong>Available models</strong>
+                <span>
+                  {signedIn.length
+                    ? signedIn.map((model) => model.modelLabel || model.label).join(' · ')
+                    : 'Gemini models are unavailable.'}
+                </span>
+              </div>
+            )}
+            <GeminiKeyPanel models={keyed} updateKeys={updateKeys} onChoose={onChoose} />
+          </div>
+        )}
+      </section>
+    )
+  return (
+    <section className="gptPanel" aria-label="Gemini account">
+      <div className="row gptTop">
+        <ModelIcon model="gemini" />
+        <div className="grow">
+          <strong>Gemini</strong>
+          <small>{status}</small>
+        </div>
+        <button className="button" disabled={busy} onClick={() => run('connectGemini')}>
+          {busy ? <Spinner /> : account?.connected ? 'Manage' : 'Sign in with Google'}
+        </button>
+      </div>
+      <GeminiKeyPanel models={keyed} updateKeys={updateKeys} onChoose={onChoose} />
+    </section>
+  )
+}
+
+function GeminiKeyPanel({ models, updateKeys, onChoose }) {
+  const [adding, setAdding] = useState(false)
+  const [choices, setChoices] = useState([])
+  const [selected, select] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, fail] = useState('')
+  const current = models.find((model) => model.id === selected) || models[0]
+  function edit(open) {
+    setAdding(open)
+    setChoices([])
+    fail('')
+  }
+  async function connect(event) {
+    event.preventDefault()
+    const data = new FormData(event.currentTarget)
+    const key = String(data.get('key') || '').trim()
+    if (!key) return fail('Enter your Gemini API key.')
+    setBusy(true)
+    fail('')
+    try {
+      if (!choices.length) {
+        setChoices((await call('discoverModels', { ...google, key })) || [])
+        return
+      }
+      const result = await call('connectModel', {
+        ...google,
+        key,
+        model: data.get('model'),
+        label: 'Gemini · ' + modelLabel(String(data.get('model') || '')),
+      })
+      if (!result) return
+      updateKeys(result.keys)
+      select(result.id)
+      edit(false)
+    } catch (e) {
+      fail(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="geminiKeyPanel">
+      <div className="row">
+        <strong className="grow">Gemini API key</strong>
+        {!adding && (
+          <button className="button" onClick={() => edit(true)}>
+            {current ? 'Add key' : 'Add API key'}
+          </button>
+        )}
+      </div>
+      {adding ? (
+        <form onSubmit={connect}>
+          <label>
+            Gemini API key
+            <input
+              required
+              name="key"
+              type="password"
+              autoComplete="off"
+              readOnly={busy}
+              onChange={() => {
+                if (choices.length) setChoices([])
+                fail('')
+              }}
+            />
+          </label>
+          {choices.length > 0 && (
+            <label>
+              Gemini model
+              <select name="model" disabled={busy}>
+                {choices.map(({ id }) => (
+                  <option key={id} value={id}>
+                    {modelLabel(id)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="row">
+            <button className="button primary" disabled={busy}>
+              {busy ? <Spinner /> : choices.length ? 'Connect model' : 'Find models'}
+            </button>
+            <button type="button" className="button" disabled={busy} onClick={() => edit(false)}>
+              Cancel
+            </button>
+            <Link url="https://aistudio.google.com/app/apikey">Get an API key ↗</Link>
+          </div>
+        </form>
+      ) : current ? (
+        <div className="row">
+          <select
+            aria-label="Gemini model"
+            value={current.id}
+            onChange={(event) => select(event.target.value)}
+          >
+            {models.map((model) => (
+              <option key={model.id} value={model.id}>
+                {modelLabel(model.model)}
+              </option>
+            ))}
+          </select>
+          <button className="button primary" onClick={() => onChoose?.(current.id)}>
+            Use in chat
+          </button>
+          <button
+            className="button"
+            onClick={() =>
+              call('disconnectModel', current.id)
+                .then(updateKeys)
+                .catch((e) => fail(e.message))
+            }
+          >
+            Remove
+          </button>
+        </div>
+      ) : (
+        <small>Add a Gemini API key to use Gemini models directly.</small>
+      )}
+      {error && !adding && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
   )
 }
 

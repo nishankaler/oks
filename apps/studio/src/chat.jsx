@@ -406,6 +406,7 @@ function useMessageAction(action) {
 }
 export function Chat({
   suspended,
+  agentProject,
   greetingKey,
   composerChoices,
   project,
@@ -534,9 +535,11 @@ export function Chat({
     [options, missing, account.connected, account.needsSignIn]
   )
   const accountModel = selected?.protocol === 'chatgpt'
-  const allowedEfforts = accountModel
-    ? effortLevels.filter((level) => level === 'default' || selected.efforts?.includes(level))
-    : effortLevels.filter((level) => !['xhigh', 'minimal', 'none'].includes(level))
+  const allowedEfforts = ['gemini', 'gemini-acp'].includes(selected?.protocol)
+    ? ['default']
+    : accountModel
+      ? effortLevels.filter((level) => level === 'default' || selected.efforts?.includes(level))
+      : effortLevels.filter((level) => !['xhigh', 'minimal', 'none'].includes(level))
   const [changing, change] = useState(false)
   const [effort, setEffort] = useState(
     choices?.effort || active?.effort || (!active && defaults?.effort) || 'default'
@@ -1073,7 +1076,7 @@ export function Chat({
       mode: mode === 'read' ? 'read' : 'edit',
     })
   }, [threadId, project?.id, selected?.id, modelId, plan, effort, fast, goal, mode, grant])
-  const available = commands({ active, plan, noFolder: project?.noFolder })
+  const available = commands({ active, plan, noFolder: project?.noFolder, canRename: !agentProject })
   function restore(options) {
     setDraft(options.text)
     setTags(options.tags || [])

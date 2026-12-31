@@ -37,9 +37,10 @@ function providerValue(row, text) {
 
 // Account credentials and user-added model endpoints have separate storage and transport.
 class Models {
-  constructor(dir, storage, vault, chatgpt, cli) {
+  constructor(dir, storage, vault, chatgpt, cli, gemini) {
     this.cli = cli
     this.chatgpt = chatgpt
+    this.gemini = gemini
     this.file = path.join(dir, 'studio-models.json')
     this.storage = storage
     this.credentials = new (require('./credentials.cjs').Credentials)()
@@ -51,6 +52,7 @@ class Models {
       ...this.vault.list(),
       ...(this.cli?.list() || []),
       ...(this.chatgpt?.list() || []),
+      ...(this.gemini?.list() || []),
       ...this.rows.map(({ id, model, label, base, protocol = 'chat', specs }) => ({
         id,
         model,
@@ -161,6 +163,7 @@ class Models {
   read(id) {
     if (this.cli && id?.startsWith('cli-')) return this.cli.read(id)
     if (this.chatgpt && id?.startsWith('chatgpt-')) return this.chatgpt.read(id)
+    if (this.gemini && id?.startsWith('gemini-cli-')) return this.gemini.read(id)
     if (!id?.startsWith('provider-')) return this.vault.read(id)
     const row = this.rows.find((r) => r.id === id)
     if (!row) throw Error('Choose a connected model.')
@@ -168,6 +171,7 @@ class Models {
   }
   async unlock(id) {
     if (this.cli && id?.startsWith('cli-')) return this.cli.check(id)
+    if (this.gemini && id?.startsWith('gemini-cli-')) return this.gemini.read(id)
     if (this.chatgpt && id?.startsWith('chatgpt-')) {
       this.chatgpt.read(id)
       return
@@ -182,13 +186,17 @@ class Models {
     signal?.throwIfAborted()
     // The linked account checks its session in runChatGPT. Direct providers
     // and CLI entries were already resolved by the local read.
-    if (/^(cli|chatgpt|provider)-/.test(id)) return pair
+    if (/^(cli|chatgpt|gemini-cli|provider)-/.test(id)) return pair
     return this.vault.forRequest(id, signal, pair)
   }
   async verify(id, signal) {
     if (this.cli && id?.startsWith('cli-')) {
       signal?.throwIfAborted()
       return this.cli.read(id)
+    }
+    if (this.gemini && id?.startsWith('gemini-cli-')) {
+      signal?.throwIfAborted()
+      return this.gemini.read(id)
     }
     if (this.chatgpt && id?.startsWith('chatgpt-')) return this.chatgpt.verify(id, signal)
     return id?.startsWith('provider-') ? this.read(id) : this.vault.verify(id, signal)
@@ -230,6 +238,7 @@ async function generate(pair, chat, signal, delta, usage, summary) {
 
 async function complete(pair, chat, signal, delta, usage, summary) {
   if (pair.protocol === 'chatgpt') return pair.runChatGPT(chat, signal, delta, usage)
+  if (pair.protocol === 'gemini-acp') return pair.runGemini({ chat, signal, delta })
   if (!pair.base) return request(pair.key, chat, signal, delta, usage, summary)
   if (pair.model !== chat.model || /(?:openkey_p1|ok_live_p1)\./.test(pair.key))
     throw Error('Provider and model do not match.')

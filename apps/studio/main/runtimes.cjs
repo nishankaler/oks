@@ -12,6 +12,12 @@ const codex = (target, vendor, size, digest) => ({
   digest,
   root: `package/vendor/${vendor}`,
 })
+const gemini = {
+  url: 'https://registry.npmjs.org/@google/gemini-cli/-/gemini-cli-0.74.1.tgz',
+  size: 25074423,
+  digest: 'QeBEtT+qh/1nqv+MxV6gGlGNzitJ0X5B2cy77vmAz35vlcwxYYGua1H7KsSn38MUsEceL7IqV7Ok/kgoAb/ZJg==',
+  root: 'package',
+}
 // From the 2.1.352 manifest, after checking Anthropic's signature on it.
 const claude = (target, size, digest) => ({
   url: `https://downloads.claude.ai/claude-code-releases/2.1.352/${target}/claude`,
@@ -84,6 +90,18 @@ const releases = {
         '8biBqj5XLrjfB1PKB5/WlZjKUGhQ8koRBVi5CIRwg97ZXlcd039vizJ3gOfr/3z/0sUaI+9Rx8GVEtS+fsQ5sA=='
       ),
     },
+  },
+  gemini: {
+    label: 'Gemini CLI',
+    version: '0.74.1',
+    program: 'bundle/gemini.js',
+    keep: ['bundle', 'package.json'],
+    algorithm: 'sha512',
+    encoding: 'base64',
+    space: 512 * 1024 ** 2,
+    targets: Object.fromEntries(
+      ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64'].map((target) => [target, gemini])
+    ),
   },
 }
 

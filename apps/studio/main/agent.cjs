@@ -49,6 +49,7 @@ const limit = 16000
 const { redact: redacted } = require('./stream.cjs')
 const { hasStudioAction, messagePosition } = require('./shared/studio-reply.mjs')
 function validEffort(effort, protocol) {
+  if (['gemini', 'gemini-acp'].includes(protocol)) return effort === 'default'
   if (['default', 'low', 'medium', 'high'].includes(effort)) return true
   return protocol === 'chatgpt' && ['xhigh', 'minimal', 'none'].includes(effort)
 }

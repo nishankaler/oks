@@ -15,7 +15,10 @@ function matchesCommandPrefix(prefixes, command) {
 }
 function commandDecision(command, allow, deny) {
   const text = typeof command === 'string' ? command.trimStart() : ''
-  if (matchesCommandPrefix(commandPrefixes(deny), text)) return 'deny'
+  const segments = text.split(/(?:;|&|\||`|\$\(|>|<|\r?\n)/)
+  const denied = commandPrefixes(deny)
+  if (segments.some((segment) => matchesCommandPrefix(denied, segment))) return 'deny'
+  if (/[;&|`><]|\$\(|\r?\n/.test(text)) return 'ask'
   if (matchesCommandPrefix(commandPrefixes(allow), text)) return 'allow'
   return 'ask'
 }
