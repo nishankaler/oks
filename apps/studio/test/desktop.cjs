@@ -32,12 +32,18 @@ const fakeModel = {
   label: 'Fixture',
   upstreamModel: 'abliterated-fixture',
   protocol: 'chatgpt',
+  priority: true,
   efforts: ['default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
 }
 const modelIds = ['claude-sonnet-4', 'google/gemini-2.5-pro', 'deepseek-r1', 'ollama/llama3.2', 'custom']
 Vault.prototype.list = () => [
   fakeModel,
-  ...modelIds.map((model, i) => ({ id: 'model-' + i, model, label: 'Fixture' })),
+  ...modelIds.map((model, i) => ({
+    id: 'model-' + i,
+    model,
+    label: 'Fixture',
+    protocol: i === 4 ? 'custom' : undefined,
+  })),
 ]
 Vault.prototype.read = () => ({
   model: fakeModel.model,
@@ -215,6 +221,12 @@ async function test() {
   await wait(level + ' === "Persistent"')
   key('Home')
   await wait(level + ' === "Default"')
+  key('Left')
+  await wait(level + ' === "Fast"')
+  assert.equal(await evaluate('document.querySelector(".effortTrack").hasAttribute("data-fast")'), true)
+  key('Right')
+  await wait(level + ' === "Default"')
+  assert.equal(await evaluate('document.querySelector(".effortTrack").hasAttribute("data-fast")'), false)
   await wait(level + ' === "Default"')
   key('Enter')
   await wait('!!document.querySelector(".modelPanel[data-open]")')
@@ -257,6 +269,30 @@ async function test() {
   await wait('!document.querySelector(".modelPanel[data-open]")')
   key('Home')
   await wait(level + ' === "Default"')
+  const sliderStart = modelPoint
+  const sliderFast = await evaluate(`(() => {
+    const rect = document.querySelector('.effortTrack').getBoundingClientRect()
+    return { x: Math.round(rect.left + 11), y: Math.round(rect.top + rect.height / 2) }
+  })()`)
+  await modelMouse('mouseMoved', sliderStart)
+  await modelMouse('mousePressed', sliderStart, 1)
+  for (let frame = 1; frame <= 5; frame++) {
+    const point = {
+      x: Math.round(sliderStart.x + ((sliderFast.x - sliderStart.x) * frame) / 5),
+      y: sliderStart.y,
+    }
+    await modelMouse('mouseMoved', point, 1)
+    if (process.env.STUDIO_TEST_PREVIEWS)
+      await screenshot('sk-slider-' + frame, '.effortInline', 200, 90, 0)
+  }
+  await modelMouse('mouseReleased', sliderFast)
+  await wait(level + ' === "Fast"')
+  await wait('document.querySelector(".effortTrack").hasAttribute("data-fast")')
+  if (process.env.STUDIO_TEST_PREVIEWS)
+    await screenshot('sk-slider-6', '.effortInline', 200, 90, 0)
+  key('Right')
+  await wait(level + ' === "Default"')
+  assert.equal(await evaluate('document.querySelector(".effortTrack").hasAttribute("data-fast")'), false)
   if (process.env.STUDIO_TEST_PREVIEWS) {
     await screenshot('s12-default')
     await screenshot('q-slider-closed')
@@ -289,6 +325,15 @@ async function test() {
       modelLogos[index]
     )
   }
+  await openModels()
+  await evaluate('document.querySelector(".modelRow[data-model=\\\"model-4\\\"]").click()')
+  await wait(control + '.dataset.value === "model-4"')
+  await evaluate(effort + '.focus()')
+  key('Home')
+  await wait(level + ' === "Default"')
+  key('Left')
+  await wait(level + ' === "Default"')
+  assert.equal(await evaluate('document.querySelector(".effortTrack").hasAttribute("data-fast")'), false)
   await wait('!document.querySelector(".modelPanel[data-open]")')
   console.log('Passed the model menu, logo slider, click/drag behavior and tiered efforts.')
   const shellAction =

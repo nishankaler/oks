@@ -2203,7 +2203,15 @@ export function Chat({
                   options={modelOptions}
                   effort={
                     !shell && selected
-                      ? { levels: allowedEfforts, value: effort, change: setEffort, model: selected }
+                      ? {
+                          levels: allowedEfforts,
+                          value: effort,
+                          change: setEffort,
+                          model: selected,
+                          fast,
+                          setFast,
+                          canFast: supportsPriority(selected),
+                        }
                       : undefined
                   }
                 />
