@@ -18,12 +18,24 @@
 .cloudTask,
 .cloudSetup,
 .cloudRun {
+  box-sizing: border-box;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 12px;
-  margin: 0 auto 12px;
   max-width: 900px;
   padding: 16px;
+  width: 100%;
+}
+.cloudTask,
+.cloudSetup,
+.cloudRuns {
+  box-sizing: border-box;
+  max-width: 900px;
+  width: 100%;
+}
+.cloudTask,
+.cloudSetup {
+  margin: 0 auto 12px;
 }
 .cloudTask label {
   display: block;
@@ -59,7 +71,6 @@
 }
 .cloudRuns {
   margin: 24px auto;
-  max-width: 900px;
 }
 .cloudRuns h2 {
   font-size: 1.05rem;
@@ -69,6 +80,9 @@
   color: var(--secondary);
   display: block;
   margin-top: 6px;
+}
+.cloudRun {
+  margin: 0 0 12px;
 }
 .cloudStatus {
   border-radius: 999px;

@@ -180,6 +180,25 @@ test('the cloud computer tool describes its plan, repo boundary, and intended lo
   assert.match(tool.description, /cannot use this Mac's files outside the repo, apps, or screen/)
 })
 
+test('Cloud computer UI labels statuses, freezes terminal elapsed time, and hides setup URLs', async () => {
+  const { elapsed, runError, setupMessage, setupUrl, statusLabel } = await import(
+    '../src/cloud-computer-utils.mjs'
+  )
+  assert.deepEqual(
+    ['running', 'stopping', 'completed', 'failed', 'stopped', 'detached'].map(statusLabel),
+    ['Running', 'Stopping', 'Done', 'Failed', 'Stopped', 'Detached']
+  )
+  assert.equal(elapsed({ status: 'running', started: 1000 }, 61000), '1m 0s')
+  assert.equal(elapsed({ status: 'stopping', started: 1000, finished: 5000 }, 61000), '4s')
+  assert.equal(elapsed({ status: 'completed', started: 1000, finished: 61000 }, 120000), '1m 0s')
+  assert.equal(elapsed({ status: 'detached', started: 1000 }, 120000), '')
+  assert.deepEqual(runError(`Repository is not configured: ${setupUrl}`), {
+    text: setupMessage,
+    setup: true,
+  })
+  assert.deepEqual(runError('Codex failed'), { text: 'Codex failed', setup: false })
+})
+
 test('cloud computer runs persist safely, cap history, and detach active runs on reload', () => {
   const { service, dir, cwd, runtimes, chatgpt, cleanup } = setup()
   try {

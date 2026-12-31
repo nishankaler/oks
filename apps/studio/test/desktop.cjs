@@ -1478,6 +1478,22 @@ async function test() {
     await click('.modal [title="Close"]')
     await evaluate('Array.from(document.querySelectorAll(".side nav button")).find(button => button.innerText.trim() === "Cloud computer").click()')
     await wait('!!document.querySelector(".cloudComputerPage .cloudRun")')
+    assert.equal(await evaluate('document.querySelector(".cloudComputerPage .cloudStatus")?.textContent.trim()'), 'Running')
+    assert.equal(
+      await evaluate('document.querySelector(".cloudSetup p")?.textContent.trim()'),
+      'Add a GitHub origin to this project and set up its repository in Codex.'
+    )
+    assert.equal(
+      await evaluate('document.querySelector(".cloudSetup")?.textContent.includes("https://chatgpt.com/codex/settings/environments")'),
+      false
+    )
+    const cloudLayout = await evaluate(`(() => {
+      const setup = document.querySelector('.cloudSetup').getBoundingClientRect()
+      const runs = document.querySelector('.cloudRuns').getBoundingClientRect()
+      return { left: Math.abs(setup.left - runs.left), width: Math.abs(setup.width - runs.width) }
+    })()`)
+    assert.ok(cloudLayout.left < 1, `Cloud computer setup and runs left edges differ by ${cloudLayout.left}px`)
+    assert.ok(cloudLayout.width < 1, `Cloud computer setup and runs widths differ by ${cloudLayout.width}px`)
     await click('header [aria-label="Light"]')
     await wait('document.documentElement.dataset.theme === "light"')
     await screenshot('s21-cloud-light')

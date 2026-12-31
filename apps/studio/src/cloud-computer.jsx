@@ -1,13 +1,8 @@
 import { useEffect, useState } from 'react'
 import { ArrowUpRight, Check, ChevronDown, CircleAlert, LoaderCircle, Square } from 'lucide-react'
 import { call } from './ui'
+import { elapsed, runError, setupMessage, setupUrl, statusLabel } from './cloud-computer-utils.mjs'
 import './cloud-computer.css'
-
-const setupUrl = 'https://chatgpt.com/codex/settings/environments'
-const elapsed = (started, finished) => {
-  const seconds = Math.max(0, Math.floor(((finished || Date.now()) - started) / 1000))
-  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
-}
 
 export function CloudComputer({ project, openChat, notice }) {
   const [runs, setRuns] = useState([])
@@ -73,7 +68,7 @@ export function CloudComputer({ project, openChat, notice }) {
           <CircleAlert />
           <div>
             <strong>Set up this project for a cloud computer</strong>
-            <p>{details.message || 'Add a GitHub origin and configure the repository in Codex environments.'}</p>
+            <p>{setupMessage}</p>
             <button className="link" onClick={() => call('openCodexCloudUrl', setupUrl)}>
               Open Codex environments <ArrowUpRight />
             </button>
@@ -99,57 +94,64 @@ export function CloudComputer({ project, openChat, notice }) {
       )}
       <section className="cloudRuns" aria-label="Cloud computer runs">
         <h2>Runs</h2>
-        {!runs.length ? <p className="empty">No cloud computer runs yet.</p> : runs.map((run) => (
-          <article className="cloudRun" key={run.id}>
-            <div className="row">
-              <strong className="grow">{run.prompt || 'Cloud computer task'}</strong>
-              <span className={'cloudStatus ' + run.status}>{run.status}</span>
-            </div>
-            <small>{[run.repo, run.project, elapsed(run.started, run.finished)].filter(Boolean).join(' · ')}</small>
-            {run.currentStep && <p className="cloudCurrent">{run.currentStep}</p>}
-            {!!run.steps?.length && (
-              <div className="cloudSteps">
-                {run.steps.slice(-3).map((step, index) => <small key={run.id + '-' + index}>{step}</small>)}
-                {run.steps.length > 3 && (
-                  <details>
-                    <summary><ChevronDown /> Show all steps</summary>
-                    {run.steps.slice(0, -3).map((step, index) => <small key={run.id + '-old-' + index}>{step}</small>)}
-                  </details>
-                )}
-              </div>
-            )}
-            {run.finalText && <p className="cloudFinal">{run.finalText}</p>}
-            {run.error && (
-              <p className="cloudError">
-                {run.error}
-                {run.error.includes(setupUrl) && (
-                  <button className="link" onClick={() => call('openCodexCloudUrl', setupUrl)}>
-                    Configure Codex environments <ArrowUpRight />
-                  </button>
-                )}
-              </p>
-            )}
-            <div className="row cloudActions">
-              {(run.status === 'running' || run.status === 'stopping') && (
-                <button className="button" onClick={() => call('codexCloudStop', run.id)}><Square /> Stop</button>
-              )}
-              {run.chatId && <button className="button" onClick={() => openChat(run.chatId)}>Open chat</button>}
-              {run.threadId && (
-                <div className="cloudFollow grow">
-                  <input
-                    aria-label="Follow-up task"
-                    placeholder="Ask a follow-up…"
-                    value={followUps[run.id] || ''}
-                    onChange={(event) => setFollowUps((rows) => ({ ...rows, [run.id]: event.target.value }))}
-                  />
-                  <button className="button" disabled={busy || !(followUps[run.id] || '').trim()} onClick={() => followUp(run)}>
-                    Continue
-                  </button>
+        {!runs.length ? (
+          <p className="empty">No cloud computer runs yet.</p>
+        ) : (
+          runs.map((run) => {
+            const error = runError(run.error)
+            return (
+              <article className="cloudRun" key={run.id}>
+                <div className="row">
+                  <strong className="grow">{run.prompt || 'Cloud computer task'}</strong>
+                  <span className={'cloudStatus ' + run.status}>{statusLabel(run.status)}</span>
                 </div>
-              )}
-            </div>
-          </article>
-        ))}
+                <small>{[run.repo, run.project, elapsed(run)].filter(Boolean).join(' · ')}</small>
+                {run.currentStep && <p className="cloudCurrent">{run.currentStep}</p>}
+                {!!run.steps?.length && (
+                  <div className="cloudSteps">
+                    {run.steps.slice(-3).map((step, index) => <small key={run.id + '-' + index}>{step}</small>)}
+                    {run.steps.length > 3 && (
+                      <details>
+                        <summary><ChevronDown /> Show all steps</summary>
+                        {run.steps.slice(0, -3).map((step, index) => <small key={run.id + '-old-' + index}>{step}</small>)}
+                      </details>
+                    )}
+                  </div>
+                )}
+                {run.finalText && <p className="cloudFinal">{run.finalText}</p>}
+                {error.text && (
+                  <p className="cloudError">
+                    {error.text}
+                    {error.setup && (
+                      <button className="link" onClick={() => call('openCodexCloudUrl', setupUrl)}>
+                        Open Codex environments <ArrowUpRight />
+                      </button>
+                    )}
+                  </p>
+                )}
+                <div className="row cloudActions">
+                  {(run.status === 'running' || run.status === 'stopping') && (
+                    <button className="button" onClick={() => call('codexCloudStop', run.id)}><Square /> Stop</button>
+                  )}
+                  {run.chatId && <button className="button" onClick={() => openChat(run.chatId)}>Open chat</button>}
+                  {run.threadId && (
+                    <div className="cloudFollow grow">
+                      <input
+                        aria-label="Follow-up task"
+                        placeholder="Ask a follow-up…"
+                        value={followUps[run.id] || ''}
+                        onChange={(event) => setFollowUps((rows) => ({ ...rows, [run.id]: event.target.value }))}
+                      />
+                      <button className="button" disabled={busy || !(followUps[run.id] || '').trim()} onClick={() => followUp(run)}>
+                        Continue
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </article>
+            )
+          })
+        )}
       </section>
     </main>
   )
