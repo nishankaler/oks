@@ -154,3 +154,57 @@ test('a reopened panel reads the existing stream once and removes a deleted thre
     ['list', 'read', 'list']
   )
 })
+
+test('selected detail failures still publish fresh sibling summaries without replacing the previous messages', async (t) => {
+  const known = { id: 'a', version: 2, items: [{ text: 'Prior' }] }
+  let online = false
+  const { updates, offline, actions } = fixture(t, {
+    selected: 'a',
+    known,
+    load: ({ op }) => {
+      const row = { id: 'a', version: 3 }
+      if (op === 'list') return { records: [row, { id: 'b', title: 'Renamed on iPhone' }] }
+      if (!online) throw Error('Try again')
+      return { ...row, items: [{ text: 'Latest' }] }
+    },
+  })
+  await flush()
+  assert.equal(offline.at(-1), true)
+  assert.equal(updates.at(-1)?.data.records[1].title, 'Renamed on iPhone')
+  assert.equal(updates.at(-1)?.current, known)
+  online = true
+  t.mock.timers.tick(2000)
+  await flush()
+  assert.equal(offline.at(-1), false)
+  assert.equal(updates.at(-1).current.items[0].text, 'Latest')
+  assert.deepEqual(
+    actions.map((item) => item.op),
+    ['list', 'read', 'list', 'read']
+  )
+})
+
+test('an older poll cannot replace a newer already accepted edit or last reply', async (t) => {
+  const known = { id: 'a', version: 4, items: [{ text: 'Newest' }] }
+  const row = { id: 'a', version: 3 }
+  const { updates } = fixture(t, {
+    selected: 'a',
+    known,
+    load: ({ op }) => (op === 'list' ? { records: [row] } : { ...row, items: [{ text: 'Earlier' }] }),
+  })
+  await flush()
+  assert.ok(updates.every(({ current }) => current === known))
+})
+
+test('a different device starting a new turn is read even while the local stream is still pending', async (t) => {
+  const known = { id: 'chat', busy: true, version: 2, running: 'local', items: [] }
+  const row = { id: 'chat', busy: true, version: 4, running: 'remote' }
+  const { updates } = fixture(t, {
+    selected: 'chat',
+    known,
+    live: 'local',
+    pending: true,
+    load: ({ op }) => (op === 'list' ? { records: [row] } : { ...row, items: [{ text: 'Remote' }] }),
+  })
+  await flush()
+  assert.equal(updates.at(-1).current.items[0].text, 'Remote')
+})

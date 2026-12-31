@@ -221,3 +221,29 @@ test('branch instructions use only identifiers and selected revision and cannot 
   assert.equal(result.id, fork.id)
   assert.deepEqual(calls, ['presence', 'branch'])
 })
+
+test('when a reopened stream has a newer checkpoint, only the matching preview can extend it', () => {
+  const draft = {
+    pending: true,
+    running: body.id,
+    text: body.text,
+    turn: { id: body.id, version: 5, running: user.id, answer: part.id, text: part.text + next.text },
+  }
+  const checkpoint = {
+    ...start.record,
+    version: 6,
+    items: [user, { type: 'assistant', id: part.id, text: part.text, status: 'partial' }],
+  }
+  const updated = visibleTurn(checkpoint, draft)
+  assert.equal(updated.items.at(-1).text, part.text + next.text)
+  assert.equal(updated.items.length, 2)
+  assert.equal(checkpoint.items.at(-1).text, part.text)
+  for (const row of [
+    { ...checkpoint, running: 'later' },
+    { ...checkpoint, items: [user, { ...checkpoint.items[1], id: 'other' }] },
+    { ...checkpoint, items: [user, { ...checkpoint.items[1], text: 'Different' }] },
+    { ...checkpoint, items: [user, { ...checkpoint.items[1], text: draft.turn.text + ' ahead' }] },
+    finished,
+  ])
+    assert.equal(visibleTurn(row, draft), row)
+})

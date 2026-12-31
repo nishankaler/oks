@@ -80,6 +80,8 @@ class AccountWorkspace {
     this.platform = platform
     this.recheck = recheck
     this.epoch = 0
+    this.listSequence = 0
+    this.lastList = 0
     this.streams = new Set()
   }
   async perform(owner, body, progress) {
@@ -257,14 +259,26 @@ class AccountWorkspace {
     // A revision belongs to one continuous sign-in. Always ask the authenticated
     // service before reusing a snapshot, even when the workspace looks idle.
     const { epoch, snapshot } = this
+    const sequence = ++this.listSequence
     const result = await this.perform(owner, { op: 'list', revision: snapshot?.revision || '' })
     if (this.epoch !== epoch) throw Error('OpenKey account changed.')
-    const data = result?.unchanged ? snapshot : result
-    if (!Array.isArray(data?.records) || (result.unchanged && result.revision !== snapshot.revision)) {
-      if (this.snapshot === snapshot) this.snapshot = undefined
+    // A delayed unchanged response only validates the revision it requested.
+    // Another window may already have installed a newer verified list.
+    const superseded = sequence < this.lastList
+    const data = superseded || result?.unchanged ? this.snapshot : result
+    if (
+      !Array.isArray(data?.records) ||
+      (result?.unchanged
+        ? !snapshot || result.revision !== snapshot.revision
+        : !Array.isArray(result?.records))
+    ) {
+      if (!superseded && this.snapshot === snapshot) this.snapshot = undefined
       throw Error('Could not verify account chats.')
     }
-    if (this.snapshot === snapshot) this.snapshot = data.revision ? data : undefined
+    if (!superseded) {
+      this.lastList = sequence
+      this.snapshot = data.revision ? data : undefined
+    }
     const models = vault.keys
       .filter((key) => !key.hidden && key.purchase)
       .map((key) => ({

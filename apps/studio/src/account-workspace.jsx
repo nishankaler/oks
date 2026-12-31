@@ -23,7 +23,8 @@ function useRecords(owner, { paused = false, selected = '', pending = false, liv
   const [offline, setOffline] = useState(false)
   const [revision, bump] = useState(0)
   const record = data.records.find((row) => row.id === selected)
-  const current = record && chat?.id === selected && (chat.version >= record.version || live) ? chat : null
+  const current =
+    record && chat?.id === selected && (chat.version >= record.version || live || offline) ? chat : null
 
   useEffect(() => {
     if (paused) return
@@ -126,18 +127,19 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
   const [selected, select] = useState(initial)
   const [project, setProject] = useState('')
   const [unfiled, setUnfiled] = useState(false)
+  const [restoring, restore] = useState('')
   const [kind, setKind] = useState('chat')
   const [saving, setSaving] = useState(false)
   const [editing, edit] = useState('')
   const [error, fail] = useState('')
-  const slot = draftKey(selected, kind, project)
+  const slot = restoring || draftKey(selected, kind, project)
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.read(slot))
   const { title, text } = draft
   const pending = draft.pending || saving
   const { data, current, record, offline, ready, accept, refresh } = useRecords(owner, {
     selected: selected || draft.running,
     pending,
-    live: !!draft.turn,
+    live: draft.turn?.running,
   })
   const visible = visibleTurn(current, draft)
   const list = useRef()
@@ -146,9 +148,10 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
   const projects = data.records.filter((row) => row.kind === 'project')
   const removed = !!project && ready && !projects.some((row) => row.id === project)
   const orphans = drafts.removedProjects(data)
+  const removedThreads = drafts.removedThreads(data)
   const choice = draftModel(data.models, draft, current)
   const review = needsReview(draft, current)
-  const recovered = draft.attempt && data.records.some((row) => row.id === draft.attempt)
+  const recovered = draft.attempt && data.records.find((row) => row.id === draft.attempt)
   const canSubmit =
     ready &&
     !pending &&
@@ -162,7 +165,7 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
     (kind === 'project' || choice) &&
     (kind !== 'chat' || !!text.trim())
   const updateDraft = (fields) =>
-    drafts.edit(slot, fields, selected ? { version: current?.version } : { choice })
+    drafts.edit(slot, fields, selected ? { version: current?.version, choice: current } : { choice })
 
   useEffect(() => {
     if (list.current && following.current) list.current.scrollTop = list.current.scrollHeight
@@ -172,6 +175,7 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
     if (id !== selected) following.current = true
     setProject(folder)
     setUnfiled(false)
+    restore('')
     setKind(type)
     edit('')
     fail('')
@@ -239,7 +243,7 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
 
   async function submit(event) {
     event.preventDefault()
-    if (!canSubmit) return
+    if (!canSubmit || drafts.read(slot) !== draft) return
     following.current = true
     const id = selected || draft.attempt || crypto.randomUUID()
     const body = {
@@ -255,11 +259,7 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
     }
     fail('')
     try {
-      const result = await drafts.send(
-        slot,
-        (preview) => sendTurn(window.studio, owner, body, preview),
-        kind === 'chat' ? id : undefined
-      )
+      const result = await drafts.send(slot, (preview) => sendTurn(window.studio, owner, body, preview), id)
       accept(result)
       if (kind === 'project') {
         open('', 'chat', result.id)
@@ -317,6 +317,23 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
                 >
                   {item.kind === 'agent' ? 'Agent' : item.kind === 'project' ? 'Project' : 'Chat'} draft{' '}
                   {index + 1}
+                </button>
+              ))}
+            </section>
+          )}
+          {removedThreads.length > 0 && (
+            <section>
+              <h3>Drafts from removed conversations</h3>
+              {removedThreads.map((id, index) => (
+                <button
+                  type="button"
+                  key={id}
+                  className="accountRow"
+                  aria-current={id === slot}
+                  disabled={pending || id === slot}
+                  onClick={() => open(id, 'chat', '')}
+                >
+                  Message draft {index + 1}
                 </button>
               ))}
             </section>
@@ -390,7 +407,7 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
               ))}
             </select>
           )}
-          {localChat && !selected && ready && !removed && kind === 'chat' && choice && (
+          {localChat && !selected && !restoring && ready && !removed && kind === 'chat' && choice && (
             <button type="button" disabled={pending || offline} onClick={copy}>
               Copy local chat “{localChat.title || 'New chat'}”
             </button>
@@ -441,6 +458,25 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
           </div>
           {offline && <p role="status">Sync paused. Reconnecting…</p>}
           {error && <p role="alert">{error}</p>}
+          {selected && removedThreads.includes(selected) && !recovered && (
+            <button
+              type="button"
+              disabled={offline || !ready || pending}
+              onClick={() => {
+                // Keep the original slot separate from an unfinished New chat.
+                // The next explicit send gets a fresh ID and no prior context.
+                open('', 'chat', '')
+                restore(selected)
+              }}
+            >
+              Use draft in a new chat
+            </button>
+          )}
+          {restoring && !recovered && !pending && (
+            <small role="status">
+              Only this draft will go into the new chat. Review the model before sending.
+            </small>
+          )}
           {removed && !selected && !pending && !recovered && (
             <div className="row">
               <small role="status" className="grow">
@@ -465,10 +501,25 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
           {recovered && !pending && (
             <div className="row">
               <small role="status" className="grow">
-                Your previous attempt created a chat.
+                Your previous attempt created{' '}
+                {recovered.kind === 'agent'
+                  ? 'an agent'
+                  : recovered.kind === 'project'
+                    ? 'a project'
+                    : 'a chat'}
+                .
               </small>
-              <button type="button" onClick={() => open(draft.attempt)}>
-                Review chat
+              <button
+                type="button"
+                onClick={() =>
+                  recovered.kind === 'project' ? open('', 'chat', recovered.id) : open(recovered.id)
+                }
+              >
+                {recovered.kind === 'project'
+                  ? 'Open project'
+                  : recovered.kind === 'agent'
+                    ? 'Review agent'
+                    : 'Review chat'}
               </button>
               <button type="button" onClick={() => drafts.edit(slot, { attempt: undefined })}>
                 Start separately

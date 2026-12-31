@@ -1,5 +1,5 @@
-// Only list and read are safe to replay. Keep the previous complete snapshot
-// visible if the selected conversation fails to load after its summary changes.
+// Only list and read are safe to replay. A failed detail read should keep
+// the last transcript visible without blocking changes to the other chats.
 export function watchRecords(view, { selected, known, pending, live, load, publish, setOffline }) {
   const { document } = view
   let generation = 0
@@ -19,15 +19,19 @@ export function watchRecords(view, { selected, known, pending, live, load, publi
     pause()
     if (document.hidden || !document.hasFocus()) return
     const run = generation
+    let summaries
     try {
       const data = await load({ op: 'list' })
       if (run !== generation) return
       const row = data.records.find((item) => item.id === selected)
+      if (row && row.version < known?.version) throw Error('Waiting for the latest conversation.')
       // During a local stream, the preview supplies the partial text. Still
       // refresh the sidebar, and reconcile remote stops and completed replies.
-      const streaming = live && row?.busy && known?.id === selected
+      const streaming =
+        live && row?.busy && known?.id === selected && (!row.running || row.running === live)
       if (!row) known = null
       else if (!streaming && (row.version !== known?.version || row.busy !== known?.busy)) {
+        summaries = data
         const detail = await load({ op: 'read', id: row.id })
         if (run !== generation) return
         if (detail.id !== row.id || detail.version < row.version || !Array.isArray(detail.items))
@@ -42,6 +46,7 @@ export function watchRecords(view, { selected, known, pending, live, load, publi
     } catch {
       if (run !== generation) return
       setOffline(true)
+      if (summaries) publish(summaries, known)
       timer = setTimeout(sync, retry)
       retry = Math.min(8000, retry * 2)
     }

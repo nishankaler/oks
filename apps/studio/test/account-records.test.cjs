@@ -202,3 +202,92 @@ test('custom sRGB saves the chosen color and adapts just the outline to the back
   assert.equal(outlineTint('#ffffff', false), '#737373')
   assert.equal(outlineTint('#000000', true), '#999999')
 })
+
+test('interrupted title-only agent and project creation keep their identity without polling a chat', async () => {
+  const drafts = accountDrafts()
+  for (const kind of ['agent', 'project']) {
+    const slot = draftKey('', kind, 'team')
+    drafts.edit(slot, { title: 'Notes' })
+    const request = Promise.withResolvers()
+    const send = drafts.send(slot, () => request.promise, 'created-' + kind)
+    assert.equal(drafts.read(slot).pending, true)
+    assert.equal(drafts.read(slot).running, undefined)
+    request.reject(Error('offline'))
+    await assert.rejects(send, /offline/)
+    drafts.edit(slot, { title: 'Notes edited' })
+    assert.equal(drafts.read(slot).attempt, 'created-' + kind)
+    drafts.edit(slot, { title: '' })
+    assert.equal(drafts.read(slot).attempt, undefined)
+  }
+})
+
+test('only the same account can recover an unsent draft from a removed thread without overwriting its new chat', async () => {
+  const drafts = accountDrafts()
+  const unfiled = draftKey('', 'chat', '')
+  drafts.edit(unfiled, { text: 'Separate thought' })
+  drafts.edit('gone', { text: 'Continue' }, { choice: { source: 'paid', model: 'first' }, version: 7 })
+  drafts.edit('existing', { text: 'Still here' })
+  drafts.edit('blank', { text: ' ' })
+  drafts.edit('agent/project', { title: 'New agent' })
+  const data = { loaded: true, records: [{ id: 'existing' }] }
+  assert.deepEqual(drafts.removedThreads({ ...data, loaded: false }), [])
+  assert.deepEqual(drafts.removedThreads(data), ['gone'])
+  assert.deepEqual(accountDrafts().removedThreads(data), [])
+  assert.deepEqual(drafts.removedThreads({ loaded: true, records: [...data.records, { id: 'gone' }] }), [])
+  const wait = Promise.withResolvers()
+  const submit = drafts.send('gone', () => wait.promise, 'new-id')
+  assert.deepEqual(drafts.removedThreads(data), [])
+  wait.reject(Error('offline'))
+  await assert.rejects(submit, /offline/)
+  assert.deepEqual(drafts.removedThreads(data), ['gone'])
+  assert.equal(drafts.read('gone').model, 'paid/first')
+  assert.equal(drafts.read('gone').attempt, 'new-id')
+  await drafts.send('gone', () => 'sent', 'new-id')
+  assert.deepEqual(drafts.removedThreads(data), [])
+  assert.equal(drafts.read(unfiled).text, 'Separate thought')
+})
+
+test('unverifiable create responses leave the original draft and attempt ready for review', async () => {
+  const { sendTurn } = require('../src/account-records.mjs')
+  for (const [op, response] of [
+    ['project', null],
+    ['agent', { id: 'other' }],
+    ['agent', { id: 'requested', kind: 'chat', version: 1, items: [], busy: false }],
+    ['project', { id: 'requested' }],
+    ['send', { id: 'requested' }],
+  ]) {
+    const drafts = accountDrafts()
+    const slot = draftKey('', op === 'send' ? 'chat' : op, '')
+    const body = { op, id: 'requested', version: 0 }
+    drafts.edit(slot, { title: 'Keep', text: 'Retain' })
+    const studio = { call: async () => response }
+    await assert.rejects(
+      drafts.send(slot, () => sendTurn(studio, 'owner', body), body.id),
+      /verify/
+    )
+    assert.equal(drafts.read(slot).attempt, body.id)
+    assert.equal(drafts.read(slot).text, 'Retain')
+  }
+})
+
+test('agent and project receipts confirm the exact request without sharing other agent data', async () => {
+  const { sendTurn } = require('../src/account-records.mjs')
+  for (const op of ['project', 'agent']) {
+    const settings = op === 'agent' ? { model: 'model', source: 'allocation', instructions: 'Plan' } : {}
+    const body = { id: 'requested', version: 0, title: ' New ', op, ...settings }
+    const row = { id: body.id, kind: op, version: 1, busy: false, title: 'New', items: [], ...settings }
+    const accept = (response) => sendTurn({ call: async () => response }, 'owner', body)
+    assert.deepEqual(await accept(row), row)
+    for (const wrong of [{ version: 2 }, { title: 'Other' }, { items: null }, { busy: true }])
+      await assert.rejects(accept({ ...row, ...wrong }), /verify/)
+    if (op === 'agent') {
+      for (const wrong of [
+        { instructions: 'Changed' },
+        { model: 'other' },
+        { source: 'other' },
+        { project: 'other' },
+      ])
+        await assert.rejects(accept({ ...row, ...wrong }), /verify/)
+    }
+  }
+})

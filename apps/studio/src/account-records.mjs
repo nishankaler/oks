@@ -89,39 +89,79 @@ export function needsReview(draft, current) {
   return !!current && !draft.pending && !!draft.text.trim() && draft.version !== current.version
 }
 
+// Creating an agent or project is acknowledged only by its complete first
+// revision. Keep the user's draft if the service can't confirm these fields.
+function confirmsCreation(row, body) {
+  if (
+    row.kind !== body.op ||
+    row.version !== 1 ||
+    row.busy !== false ||
+    row.running ||
+    row.title !== body.title?.trim() ||
+    !Array.isArray(row.items) ||
+    row.items.length
+  )
+    return false
+  if (body.op === 'project') return true
+  return (
+    row.model === body.model &&
+    row.source === body.source &&
+    (row.project ?? '') === (body.project ?? '') &&
+    (row.instructions ?? '') === (body.instructions ?? '').trim()
+  )
+}
+
 // The subscription outlives an open panel so a pending turn is still visible
 // if the same account reopens it. Never attach this listener to a local tool.
 export async function sendTurn(studio, owner, body, preview) {
-  if (body.op !== 'send' || !studio.accountProgress) return studio.call('accountChat', owner, body)
-  const request = crypto.randomUUID()
-  const stop = studio.accountProgress((event) => {
-    if (event?.owner !== owner || event.request !== request || event.preview?.id !== body.id) return
-    preview(event.preview)
-  })
+  const request = body.op === 'send' && studio.accountProgress ? crypto.randomUUID() : undefined
+  const stop =
+    request &&
+    studio.accountProgress((event) => {
+      if (event?.owner !== owner || event.request !== request || event.preview?.id !== body.id) return
+      preview(event.preview)
+    })
   try {
-    return await studio.call('accountChat', owner, body, request)
+    const row = request
+      ? await studio.call('accountChat', owner, body, request)
+      : await studio.call('accountChat', owner, body)
+    if (
+      !row ||
+      row.id !== body.id ||
+      ((body.op === 'agent' || body.op === 'project') && !confirmsCreation(row, body)) ||
+      (body.op === 'send' &&
+        (!Array.isArray(row.items) || !Number.isSafeInteger(row.version) || row.version <= body.version))
+    )
+      throw Error('Could not verify the saved result. Check the account list before retrying.')
+    return row
   } finally {
-    stop()
+    stop?.()
   }
 }
 
 export function visibleTurn(row, draft) {
   const turn = draft.turn
-  if (
-    !turn ||
-    !draft.pending ||
-    draft.running !== turn.id ||
-    (row &&
-      (row.id !== turn.id ||
-        row.version > turn.version ||
-        (row.version === turn.version && row.running !== turn.running)))
-  )
-    return row
-  // A poll can see the accepted user message first. Replace just this
-  // turn's partial text instead of appending it twice.
-  const items = row?.items ?? []
-  const index = items.findIndex((item) => item.id === turn.running)
-  const previous = index < 0 ? items : items.slice(0, index)
+  if (!turn || !draft.pending || draft.running !== turn.id || (row && row.id !== turn.id)) return row
+  if (row && row.version >= turn.version) {
+    if (!row.busy || row.running !== turn.running) return row
+    // Reopening may load a checkpoint beyond the acceptance version. Only
+    // extend that exact in-flight answer, keeping newer or different text.
+    const last = row.items.at(-1)
+    if (last?.type === 'assistant') {
+      if (
+        last.id !== turn.answer ||
+        last.status !== 'partial' ||
+        !turn.text?.startsWith(last.text) ||
+        turn.text.length <= last.text.length
+      )
+        return row
+      return { ...row, items: [...row.items.slice(0, -1), { ...last, text: turn.text }] }
+    }
+    if (!last || (last.id !== turn.running && last.id !== turn.photo)) return row
+    if (!turn.answer || !turn.text) return row
+    return { ...row, items: [...row.items, { type: 'assistant', id: turn.answer, text: turn.text }] }
+  }
+  const previous = row?.items ?? []
   const addition = [{ type: 'user', id: turn.running, text: draft.text.trim() }]
   if (turn.answer && turn.text) addition.push({ type: 'assistant', id: turn.answer, text: turn.text })
   return { ...row, id: turn.id, running: turn.running, busy: true, items: [...previous, ...addition] }
@@ -163,6 +203,13 @@ export function accountDrafts() {
   }
   return {
     read,
+    removedThreads(data) {
+      if (!data.loaded) return []
+      const existing = new Set(data.records.map((row) => row.id))
+      return [...entries].flatMap(([slot, draft]) =>
+        !slot.includes('/') && !existing.has(slot) && !draft.pending && draft.text.trim() ? [slot] : []
+      )
+    },
     removedProjects(data) {
       if (!data.loaded) return []
       const existing = new Set(data.records.filter((row) => row.kind === 'project').map((row) => row.id))
@@ -185,12 +232,13 @@ export function accountDrafts() {
       // Retain the original allocation and context across polls and failed sends.
       if (choice && !next.model) next.model = modelKey(choice)
       if (version && !draft.text.trim()) next.version = version
-      if (!next.text.trim()) delete next.attempt
+      if (!next.text.trim() && !next.title.trim()) delete next.attempt
       change(id, next)
     },
-    async send(id, submit, running) {
+    async send(id, submit, request) {
       const draft = read(id)
       if (draft.pending) throw Error('A request is pending.')
+      const running = id.startsWith('agent/') || id.startsWith('project/') ? undefined : request
       let pending = { ...draft, pending: true, running }
       change(id, pending)
       try {
@@ -203,10 +251,10 @@ export function accountDrafts() {
         if (read(id) === pending) change(id)
         return result
       } catch (error) {
-        // A dropped response can follow a successful claim. Reuse the new
-        // chat ID on manual retry so version zero cannot create a second chat.
+        // An interrupted create may have committed. Reuse the same ID on
+        // manual retry for chats, agents and projects.
         if (read(id) === pending)
-          change(id, running && running !== id ? { ...draft, attempt: running } : draft)
+          change(id, request && request !== id ? { ...draft, attempt: request } : draft)
         throw error
       }
     },

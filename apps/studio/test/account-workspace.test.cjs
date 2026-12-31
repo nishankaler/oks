@@ -15,11 +15,13 @@ test('Studio announces presence, keeps sessions outside IPC and rejects stale wo
   assert.ok(await available(AbortSignal.timeout(5000)))
   const workspace = new AccountWorkspace()
   workspace.connect('owner', 'test-grant')
-  const vault = { keys: [
-    { purchase: 'purchase-one', model: 'example', secret: 'private' },
-    { purchase: 'purchase-two', model: 'hidden', hidden: true },
-    { model: 'local' },
-  ] }
+  const vault = {
+    keys: [
+      { purchase: 'purchase-one', model: 'example', secret: 'private' },
+      { purchase: 'purchase-two', model: 'hidden', hidden: true },
+      { model: 'local' },
+    ],
+  }
   const result = await workspace.action('owner', { op: 'list' }, vault)
   assert.equal(result.models.length, 1)
   assert.match(result.models[0].source, /^[a-f0-9]{64}$/)
@@ -50,12 +52,18 @@ test('Mac presence survives a restart, wakes immediately and never reuses an ins
   app.connect('owner', 'initial')
   const presence = requests[0][1]
   assert.equal(presence.platform, { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }[process.platform])
-  assert.match(presence.installation, /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)
+  assert.match(
+    presence.installation,
+    /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
+  )
   assert.ok(presence.name && Buffer.byteLength(presence.name) <= 80)
   app.connect('owner', 'initial')
   t.mock.timers.tick(45000)
   app.announce()
-  assert.deepEqual(requests.map(([, body]) => body), [presence, presence, presence])
+  assert.deepEqual(
+    requests.map(([, body]) => body),
+    [presence, presence, presence]
+  )
   app.disconnect()
   t.mock.timers.tick(45000)
   assert.equal(requests.length, 3)
@@ -63,7 +71,10 @@ test('Mac presence survives a restart, wakes immediately and never reuses an ins
   reopened.connect('owner', 'initial')
   assert.deepEqual(requests.at(-1)[1], presence)
   reopened.connect('owner', 'replacement')
-  assert.deepEqual(requests.slice(-2), [['Bearer initial', { op: 'logout' }], ['Bearer replacement', presence]])
+  assert.deepEqual(requests.slice(-2), [
+    ['Bearer initial', { op: 'logout' }],
+    ['Bearer replacement', presence],
+  ])
   reopened.logout()
   t.mock.timers.tick(45000)
   assert.deepEqual(requests.at(-1), ['Bearer replacement', { op: 'logout' }])
@@ -92,7 +103,11 @@ test('the authorized workspace lists, updates and resets versioned agent styles'
   const update = { op: 'style', target: agent, value: 'jellyfish/violet', version: 0 }
   const reset = { op: 'style', target: 'default', value: '', version: 1 }
   await assert.rejects(workspace.action('other', update), /Sign in/)
-  assert.deepEqual(await workspace.action('owner', update), { target: agent, value: update.value, version: 1 })
+  assert.deepEqual(await workspace.action('owner', update), {
+    target: agent,
+    value: update.value,
+    version: 1,
+  })
   assert.deepEqual(await workspace.action('owner', reset), { target: 'default', value: '', version: 2 })
   assert.deepEqual(requests, [update, reset])
 })
@@ -192,3 +207,36 @@ test('a failed detail or unverifiable conditional response requires a fresh full
   await list()
   assert.deepEqual(revisions, ['', 'known', '', ''])
 })
+
+for (const conditional of [true, false]) {
+  test(
+    'a delayed ' + (conditional ? 'conditional' : 'full') + ' list cannot resurrect a deleted chat',
+    async (t) => {
+      const app = new AccountWorkspace()
+      const slow = Promise.withResolvers()
+      let calls = 0
+      t.mock.method(global, 'fetch', async (_url, opts) => {
+        const { op } = JSON.parse(opts.body)
+        if (op !== 'list') return Response.json({})
+        if (++calls === 1) return Response.json({ revision: 'old', records: [{ id: 'gone' }] })
+        if (calls === 2) return slow.promise
+        return Response.json({ revision: 'latest', records: [] })
+      })
+      app.connect('owner', 'synthetic')
+      t.after(() => app.disconnect())
+      const list = () => app.action('owner', { op: 'list' }, { keys: [] })
+      await list()
+      const earlier = list()
+      const current = await list()
+      slow.resolve(
+        Response.json(
+          conditional
+            ? { revision: 'old', unchanged: true }
+            : { revision: 'intermediate', records: [{ id: 'gone', version: 2 }] }
+        )
+      )
+      assert.deepEqual(await earlier, current)
+      assert.equal(calls, 3)
+    }
+  )
+}
