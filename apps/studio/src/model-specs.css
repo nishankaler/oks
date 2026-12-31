@@ -195,26 +195,16 @@
   color: light-dark(#8f1022, #ff334e);
 }
 .contextRingButton[data-limitless] .limitlessIcon {
-  fill: currentColor;
-  stroke: currentColor;
+  fill: var(--limitless-red);
+  stroke: var(--limitless-red);
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-width: 1;
   overflow: visible;
 }
-.contextRingButton[data-limitless] .limitlessBones,
-.contextRingButton[data-limitless] .limitlessTeeth {
-  fill: none;
-  stroke-width: 1.1;
-}
-.contextRingButton[data-limitless] .limitlessJaw {
+.contextRingButton[data-limitless] .limitlessChatter {
   transform-box: fill-box;
-  transform-origin: center top;
-}
-.contextRingButton[data-limitless] .limitlessSocket,
-.contextRingButton[data-limitless] .limitlessNose {
-  fill: #21030a;
-  stroke: #21030a;
+  transform-origin: center;
 }
 .contextRingButton[data-limitless] {
   animation: limitlessGlow 2.4s ease-in-out infinite;
@@ -224,7 +214,7 @@
     limitlessReveal 700ms cubic-bezier(0.2, 0.8, 0.2, 1),
     limitlessFlicker 700ms steps(2, end);
 }
-.contextRingButton[data-limitless-activated] .limitlessJaw {
+.contextRingButton[data-limitless-activated] .limitlessChatter {
   animation: limitlessJawChatter 460ms steps(1, end);
 }
 .composer[data-limitless-activated] {
@@ -286,7 +276,7 @@
     animation: none;
   }
   .contextRingButton[data-limitless],
-  .contextRingButton[data-limitless-activated] .limitlessJaw,
+  .contextRingButton[data-limitless-activated] .limitlessChatter,
   .composer[data-limitless-activated] {
     animation: none;
   }

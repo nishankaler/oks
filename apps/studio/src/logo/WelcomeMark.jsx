@@ -7,7 +7,7 @@ import { accessWarning, fps, opening, plan, prepareWarning, resting, settle } fr
 function animate(svg, transient) {
   const dots = Array.from(svg.children)
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-  let idle, shown, current, next, work, warningDone, morphing, morphTimeout
+  let idle, shown, current, next, work, warningDone, morphing
   let warmup = prepareWarning()
   let index = -1,
     position = 0,
@@ -20,31 +20,34 @@ function animate(svg, transient) {
     preparation = 0
   let limitlessMode = false
 
-  function limitlessPoints() {
-    const points = []
-    const add = (x, y, r = 11) => points.push({ x, y, r, opacity: 1, fill: 'var(--limitless-red)' })
-    for (const reverse of [false, true]) {
-      const start = reverse ? [178, -160] : [-178, -160]
-      const end = reverse ? [-178, 160] : [178, 160]
-      for (let i = 0; i < 10; i++) {
-        const t = i / 9
-        add(start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t, 9)
-      }
-      for (const [x, y] of [start, end]) {
-        for (const a of [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2, Math.PI / 4, (5 * Math.PI) / 4])
-          add(x + Math.cos(a) * 15, y + Math.sin(a) * 15, 10)
-      }
-    }
-    for (let i = 0; i < 14; i++) {
-      const a = (i * Math.PI * 2) / 14
-      add(Math.cos(a) * 75, -15 + Math.sin(a) * 76, 11)
-    }
-    for (let i = 0; i < 8; i++) add(-35 + i * 10, 95, 9)
-    for (const x of [-38, -28, 28, 38]) add(x, -20, 10)
-    for (const y of [5, 15]) add(0, y, 9)
-    return points
-  }
-  const skull = limitlessPoints()
+  const skull = Object.freeze(
+    [
+      { x: -106, y: -44, r: 13 }, { x: -123, y: -71, r: 13 }, { x: -132, y: -101, r: 13 },
+      { x: -135, y: -133, r: 13 }, { x: -130, y: -164, r: 13 }, { x: -118, y: -193, r: 13 },
+      { x: -99, y: -219, r: 13 }, { x: -75, y: -239, r: 13 }, { x: -47, y: -254, r: 13 },
+      { x: -16, y: -261, r: 13 }, { x: 16, y: -261, r: 13 }, { x: 47, y: -254, r: 13 },
+      { x: 75, y: -239, r: 13 }, { x: 99, y: -219, r: 13 }, { x: 118, y: -193, r: 13 },
+      { x: 130, y: -164, r: 13 }, { x: 135, y: -133, r: 13 }, { x: 132, y: -101, r: 13 },
+      { x: 123, y: -71, r: 13 }, { x: 106, y: -44, r: 13 }, { x: -94, y: -14, r: 12 },
+      { x: -74, y: 12, r: 11 }, { x: 94, y: -14, r: 12 }, { x: 74, y: 12, r: 11 },
+      { x: -44, y: 28, r: 9 }, { x: -22, y: 28, r: 9 }, { x: 0, y: 28, r: 9 },
+      { x: 22, y: 28, r: 9 }, { x: 44, y: 28, r: 9 }, { x: -40, y: 60, r: 10 },
+      { x: -20, y: 60, r: 10 }, { x: 0, y: 60, r: 10 }, { x: 20, y: 60, r: 10 },
+      { x: 40, y: 60, r: 10 }, { x: -50, y: -110, r: 31 }, { x: 50, y: -110, r: 31 },
+      { x: -10, y: -40, r: 10 }, { x: 10, y: -40, r: 10 }, { x: -235, y: 113, r: 17 },
+      { x: -225, y: 83, r: 17 }, { x: 225, y: 278, r: 17 }, { x: 235, y: 248, r: 17 },
+      { x: -187, y: 113, r: 11 }, { x: -156, y: 125, r: 11 }, { x: -125, y: 136, r: 11 },
+      { x: -93, y: 147, r: 11 }, { x: -62, y: 158, r: 11 }, { x: -31, y: 169, r: 11 },
+      { x: 0, y: 181, r: 11 }, { x: 31, y: 192, r: 11 }, { x: 62, y: 203, r: 11 },
+      { x: 93, y: 214, r: 11 }, { x: 125, y: 225, r: 11 }, { x: 156, y: 236, r: 11 },
+      { x: 187, y: 248, r: 11 }, { x: 225, y: 83, r: 17 }, { x: 235, y: 113, r: 17 },
+      { x: -235, y: 248, r: 17 }, { x: -225, y: 278, r: 17 }, { x: 187, y: 113, r: 11 },
+      { x: 156, y: 125, r: 11 }, { x: 125, y: 136, r: 11 }, { x: 93, y: 147, r: 11 },
+      { x: 62, y: 158, r: 11 }, { x: 31, y: 169, r: 11 }, { x: 0, y: 181, r: 11 },
+      { x: -31, y: 192, r: 11 }, { x: -62, y: 203, r: 11 }, { x: -93, y: 214, r: 11 },
+      { x: -125, y: 225, r: 11 }, { x: -156, y: 236, r: 11 }, { x: -187, y: 248, r: 11 },
+    ].map((point) => Object.freeze({ ...point, opacity: 1, fill: 'var(--limitless-red)' }))
+  )
 
   function paint(points) {
     if (shown === points) return
@@ -75,13 +78,6 @@ function animate(svg, transient) {
       return
     }
     const start = performance.now()
-    morphTimeout = setTimeout(() => {
-      cancelAnimationFrame(morphing)
-      morphing = 0
-      morphTimeout = 0
-      paint(to)
-      done?.()
-    }, 800)
     const frame = (now) => {
       const t = Math.min(1, (now - start) / 650)
       const eased = t * t * (3 - 2 * t)
@@ -94,8 +90,6 @@ function animate(svg, transient) {
       if (t < 1) morphing = requestAnimationFrame(frame)
       else {
         morphing = 0
-        clearTimeout(morphTimeout)
-        morphTimeout = 0
         done?.()
       }
     }
@@ -106,6 +100,7 @@ function animate(svg, transient) {
   // machine is busy the current effect holds its final pose until ready.
   function prepare(deadline) {
     preparation = 0
+    if (limitlessMode) return
     do {
       if (!work) {
         if (warmup.next().done) {
@@ -125,7 +120,7 @@ function animate(svg, transient) {
   }
 
   function schedule() {
-    if (!visible || paused || reduced.matches) return
+    if (limitlessMode || !visible || paused || reduced.matches) return
     if ((work || warmup) && !preparation) preparation = requestIdleCallback(prepare, { timeout: 50 })
     if ((current || next) && !animation) animation = requestAnimationFrame(tick)
   }
@@ -134,9 +129,7 @@ function animate(svg, transient) {
     cancelAnimationFrame(animation)
     cancelAnimationFrame(morphing)
     cancelIdleCallback(preparation)
-    clearTimeout(morphTimeout)
     animation = preparation = morphing = 0
-    morphTimeout = 0
     last = null
   }
 
@@ -165,7 +158,7 @@ function animate(svg, transient) {
     }
     if (current) paint(current[Math.round(position)])
     else {
-      paint(resting)
+      paint(limitlessMode ? skull : resting)
       position = 0
       last = null
     }
@@ -228,7 +221,7 @@ function animate(svg, transient) {
   reduced.addEventListener('change', update)
   return {
     warn(done) {
-      if (reduced.matches) return done(false)
+      if (limitlessMode || reduced.matches) return done(false)
       stop()
       current = accessWarning(shown || resting)
       warmup = null
@@ -239,6 +232,11 @@ function animate(svg, transient) {
       schedule()
     },
     cancelWarning() {
+      if (limitlessMode) {
+        warningDone?.(false)
+        warningDone = null
+        return
+      }
       if (!warningDone) return
       stop()
       warningDone = null
@@ -261,11 +259,10 @@ function animate(svg, transient) {
       if (limitlessMode === value) return
       stop()
       next = work = current = null
+      if (value) warningDone?.(false)
+      warningDone = null
       limitlessMode = value
-      if (value) {
-        if (reduced.matches || document.hidden || !document.hasFocus() || !visible) paint(skull)
-        else morph(skull)
-      }
+      if (value) morph(skull)
       else morph(resting, update)
     },
     dispose() {

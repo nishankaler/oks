@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import { Eye, Info, MessageCirclePlus, Minimize2, Shield, TriangleAlert } from 'lucide-react'
 import { modelSpecs, specFields, specLine, compactNumber, compactAt } from '../main/shared/model-specs.cjs'
 import './model-specs.css'
@@ -39,21 +39,35 @@ function current(model, context) {
     : null
 }
 function LimitlessIcon() {
+  const maskId = 'limitless-' + useId().replaceAll(':', '')
   return (
-    <svg className="limitlessIcon" viewBox="0 0 28 28" aria-hidden="true">
-      <g className="limitlessBones">
-        <path d="M4.2 4.2 23.8 23.8M23.8 4.2 4.2 23.8" />
-        <circle cx="4" cy="4" r="2.1" />
-        <circle cx="24" cy="24" r="2.1" />
-        <circle cx="24" cy="4" r="2.1" />
-        <circle cx="4" cy="24" r="2.1" />
+    <svg className="limitlessIcon" viewBox="0 0 24 24" aria-hidden="true">
+      <defs>
+        <mask id={maskId}>
+          <rect width="24" height="24" fill="#fff" />
+          <ellipse cx="9.3" cy="8.6" rx="2" ry="2.2" fill="#000" />
+          <ellipse cx="14.7" cy="8.6" rx="2" ry="2.2" fill="#000" />
+          <path d="M12 10.7l-1.1 1.9h2.2z" fill="#000" />
+          <path d="M10.6 14v1.6M12 14v1.6M13.4 14v1.6" stroke="#000" strokeWidth=".7" />
+        </mask>
+      </defs>
+      <g className="limitlessChatter">
+        <g stroke="var(--limitless-red)" strokeWidth="2.2" strokeLinecap="round">
+          <path d="M4.5 16.2 19.5 22M19.5 16.2 4.5 22" />
+        </g>
+        <g fill="var(--limitless-red)">
+          <circle cx="3.6" cy="15" r="1.5" />
+          <circle cx="4.4" cy="17.6" r="1.5" />
+          <circle cx="20.4" cy="15" r="1.5" />
+          <circle cx="19.6" cy="17.6" r="1.5" />
+          <circle cx="3.6" cy="23" r="1.3" />
+          <circle cx="20.4" cy="23" r="1.3" />
+          <g mask={'url(#' + maskId + ')'}>
+            <circle cx="12" cy="8.4" r="6.6" />
+            <rect x="8.6" y="11" width="6.8" height="5.4" rx="1.6" />
+          </g>
+        </g>
       </g>
-      <path className="limitlessCranium" d="M14 3.8c-4.3 0-7.1 3.1-7.1 7.1 0 2.6 1.1 4.6 2.6 5.8h9c1.5-1.2 2.6-3.2 2.6-5.8 0-4-2.8-7.1-7.1-7.1Z" />
-      <path className="limitlessJaw" d="M9.4 15.8v4.1c0 1.5 1.1 2.5 2.6 2.5h4c1.5 0 2.6-1 2.6-2.5v-4.1Z" />
-      <ellipse className="limitlessSocket" cx="11.1" cy="11.2" rx="1.7" ry="2.1" />
-      <ellipse className="limitlessSocket" cx="16.9" cy="11.2" rx="1.7" ry="2.1" />
-      <path className="limitlessNose" d="M14 13.1c-.3-.5-.9-.5-1.2 0l-.7 1.3c-.3.5.1 1.1.7 1.1h2.4c.6 0 1-.6.7-1.1Z" />
-      <path className="limitlessTeeth" d="M12 16.1v2.2m2-2.2v2.2m2-2.2v2.2" />
     </svg>
   )
 }
