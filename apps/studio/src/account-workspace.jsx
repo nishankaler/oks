@@ -2,10 +2,18 @@ import { useEffect, useState, useRef, useSyncExternalStore } from 'react'
 import { GitFork, MessageCircle, Palette } from 'lucide-react'
 import { Modal, call } from './ui'
 import { AccountAvatar, AppearanceEditor } from './account-avatar'
-import { appearance, branchRequest, draftKey, sendTurn, visibleTurn } from './account-records.mjs'
+import {
+  appearance,
+  branchRequest,
+  draftKey,
+  draftModel,
+  modelKey,
+  needsReview,
+  sendTurn,
+  visibleTurn,
+} from './account-records.mjs'
+import { watchRecords } from './account-poll.mjs'
 import './account-workspace.css'
-
-const key = (row) => row.source + '/' + row.model
 
 // The sidebar yields polling to the open workspace. Only the selected thread's
 // messages are read, and neither surface sends messages to the local runner.
@@ -16,59 +24,22 @@ function useRecords(owner, { paused = false, selected = '', pending = false, liv
   const [revision, bump] = useState(0)
   const record = data.records.find((row) => row.id === selected)
   const current = record && chat?.id === selected && (chat.version >= record.version || live) ? chat : null
-  // A panel reopened mid-turn still needs its first snapshot. A mounted
-  // panel with the selected transcript doesn't need to poll during a stream.
-  const suspended = paused || (live && !!current)
 
   useEffect(() => {
-    if (suspended) return
-    let generation = 0
-    let timer
-    let known = current
-    async function sync() {
-      const run = ++generation
-      clearTimeout(timer)
-      if (document.hidden || !document.hasFocus()) return
-      let busy = pending
-      try {
-        const result = await call('accountChat', owner, { op: 'list' })
-        if (run !== generation) return
-        setData({ ...result, loaded: true })
-        busy ||= result.records.some((row) => row.busy)
-        const item = result.records.find((row) => row.id === selected)
-        if (!item) {
-          known = null
-          setChat(null)
-        } else if (item.version !== known?.version || item.busy !== known?.busy) {
-          const detail = await call('accountChat', owner, { op: 'read', id: item.id })
-          if (run !== generation) return
-          if (detail.id !== item.id || detail.version < item.version || !Array.isArray(detail.items))
-            throw Error('Conversation changed. Refreshing…')
-          known = detail
-          setChat(detail)
-        }
-        setOffline(false)
-      } catch {
-        if (run !== generation) return
-        setOffline(true)
-      }
-      timer = setTimeout(sync, busy ? 1200 : 8000)
-    }
-    function pause() {
-      generation++
-      clearTimeout(timer)
-    }
-    sync()
-    document.addEventListener('visibilitychange', sync)
-    window.addEventListener('focus', sync)
-    window.addEventListener('blur', pause)
-    return () => {
-      pause()
-      document.removeEventListener('visibilitychange', sync)
-      window.removeEventListener('focus', sync)
-      window.removeEventListener('blur', pause)
-    }
-  }, [owner, suspended, selected, pending, revision])
+    if (paused) return
+    return watchRecords(window, {
+      selected,
+      known: current,
+      pending,
+      live,
+      load: (body) => call('accountChat', owner, body),
+      publish: (result, detail) => {
+        setData({ ...result, loaded: true, refreshed: revision })
+        setChat(detail)
+      },
+      setOffline,
+    })
+  }, [owner, paused, selected, pending, live, revision])
   function accept(row) {
     if (!Array.isArray(row?.items) || !row.id || row.kind === 'project') return
     const { items, instructions, ...summary } = row
@@ -78,7 +49,15 @@ function useRecords(owner, { paused = false, selected = '', pending = false, liv
       records: [summary, ...latest.records.filter((item) => item.id !== row.id)],
     }))
   }
-  return { data, record, current, offline, accept, refresh: () => bump((n) => n + 1) }
+  return {
+    data,
+    record,
+    current,
+    offline,
+    ready: data.refreshed === revision,
+    accept,
+    refresh: () => bump((n) => n + 1),
+  }
 }
 
 function RecordList({ data, project, selected, pending, open, compact, editDefault }) {
@@ -146,7 +125,6 @@ export function AccountSidebar({ owner, paused, open }) {
 export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
   const [selected, select] = useState(initial)
   const [project, setProject] = useState('')
-  const [model, setModel] = useState('')
   const [kind, setKind] = useState('chat')
   const [saving, setSaving] = useState(false)
   const [editing, edit] = useState('')
@@ -155,7 +133,7 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.read(slot))
   const { title, text } = draft
   const pending = draft.pending || saving
-  const { data, current, record, offline, accept, refresh } = useRecords(owner, {
+  const { data, current, record, offline, ready, accept, refresh } = useRecords(owner, {
     selected: selected || draft.running,
     pending,
     live: !!draft.turn,
@@ -165,9 +143,22 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
   const following = useRef(true)
   const action = (body) => call('accountChat', owner, body)
   const projects = data.records.filter((row) => row.kind === 'project')
-  const choice = data.models.find(
-    (row) => key(row) === (current ? key(current) : model || key(data.models[0] || {}))
-  )
+  const choice = draftModel(data.models, draft, current)
+  const review = needsReview(draft, current)
+  const recovered = draft.attempt && data.records.some((row) => row.id === draft.attempt)
+  const canSubmit =
+    ready &&
+    !pending &&
+    !editing &&
+    !offline &&
+    !review &&
+    !recovered &&
+    (!selected || current) &&
+    !current?.busy &&
+    (kind === 'project' || choice) &&
+    (kind !== 'chat' || !!text.trim())
+  const updateDraft = (fields) =>
+    drafts.edit(slot, fields, selected ? { version: current?.version } : { choice })
 
   useEffect(() => {
     if (list.current && following.current) list.current.scrollTop = list.current.scrollHeight
@@ -198,10 +189,10 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
     fail('')
     try {
       await action(body)
+      edit('')
     } catch (error) {
       fail(error.message)
     } finally {
-      edit('')
       setSaving(false)
       refresh()
     }
@@ -242,18 +233,9 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
 
   async function submit(event) {
     event.preventDefault()
-    if (
-      pending ||
-      editing ||
-      offline ||
-      (selected && !current) ||
-      current?.busy ||
-      (kind !== 'project' && !choice) ||
-      (kind === 'chat' && !text.trim())
-    )
-      return
+    if (!canSubmit) return
     following.current = true
-    const id = selected || crypto.randomUUID()
+    const id = selected || draft.attempt || crypto.randomUUID()
     const body = {
       id,
       version: current?.version || 0,
@@ -327,7 +309,7 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
               <summary>Computers</summary>
               {data.computers.map((pc) => (
                 <p key={pc.id}>
-                  {pc.name} · {pc.online ? 'Online' : 'Offline'}
+                  {pc.name} · {offline ? 'Unknown' : pc.online ? 'Online' : 'Offline'}
                 </p>
               ))}
             </details>
@@ -354,6 +336,7 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
               styles={data.styles}
               close={() => edit('')}
               pending={pending}
+              offline={offline}
               save={saveStyle}
             />
           )}
@@ -364,26 +347,26 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
               placeholder="Name"
               value={title}
               disabled={pending}
-              onChange={(e) => drafts.edit(slot, { title: e.target.value })}
+              onChange={(e) => updateDraft({ title: e.target.value })}
             />
           )}
           {kind !== 'project' && (
             <select
               aria-label="Model"
               disabled={!!selected || pending}
-              value={choice ? key(choice) : ''}
-              onChange={(e) => setModel(e.target.value)}
+              value={choice ? modelKey(choice) : ''}
+              onChange={(e) => drafts.edit(slot, { model: e.target.value })}
             >
               {!choice && <option value="">Choose an active model</option>}
               {data.models.map((row) => (
-                <option key={key(row)} value={key(row)}>
+                <option key={modelKey(row)} value={modelKey(row)}>
                   {row.model} · {row.label}
                 </option>
               ))}
             </select>
           )}
           {localChat && !selected && kind === 'chat' && choice && (
-            <button type="button" disabled={pending} onClick={copy}>
+            <button type="button" disabled={pending || offline} onClick={copy}>
               Copy local chat “{localChat.title || 'New chat'}”
             </button>
           )}
@@ -427,6 +410,33 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
           </div>
           {offline && <p role="status">Sync paused. Reconnecting…</p>}
           {error && <p role="alert">{error}</p>}
+          {recovered && !pending && (
+            <div className="row">
+              <small role="status" className="grow">
+                Your previous attempt created a chat.
+              </small>
+              <button type="button" onClick={() => open(draft.attempt)}>
+                Review chat
+              </button>
+              <button type="button" onClick={() => drafts.edit(slot, { attempt: undefined })}>
+                Start separately
+              </button>
+            </div>
+          )}
+          {review && !offline && !current.busy && (
+            <div className="row">
+              <small role="status" className="grow">
+                This conversation changed. Review the latest messages and model before sending.
+              </small>
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => drafts.edit(slot, { version: current.version })}
+              >
+                Keep draft
+              </button>
+            </div>
+          )}
           {kind !== 'project' && (
             <textarea
               disabled={pending}
@@ -437,7 +447,7 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
               placeholder={
                 draft.turn ? 'Replying…' : kind === 'agent' ? 'Agent instructions' : 'Ask OpenKey'
               }
-              onChange={(e) => drafts.edit(slot, { text: e.target.value })}
+              onChange={(e) => updateDraft({ text: e.target.value })}
             />
           )}
           {visible?.busy ? (
@@ -445,18 +455,7 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
               Stop
             </button>
           ) : (
-            <button
-              type="submit"
-              className="button primary"
-              disabled={
-                pending ||
-                offline ||
-                (selected && !current) ||
-                (kind !== 'project' && !choice) ||
-                (kind === 'chat' && !text.trim()) ||
-                !!editing
-              }
-            >
+            <button type="submit" className="button primary" disabled={!canSubmit}>
               {kind === 'chat' ? 'Send' : 'Create'}
             </button>
           )}

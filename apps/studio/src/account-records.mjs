@@ -13,6 +13,17 @@ export function draftKey(id, kind, project) {
   return id || kind + '/' + project
 }
 
+export const modelKey = (row) => row.source + '/' + row.model
+
+export function draftModel(models, draft, current) {
+  const key = current ? modelKey(current) : draft.model
+  return key ? models.find((row) => modelKey(row) === key) : models[0]
+}
+
+export function needsReview(draft, current) {
+  return !!current && !draft.pending && !!draft.text.trim() && draft.version !== current.version
+}
+
 // The subscription outlives an open panel so a pending turn is still visible
 // if the same account reopens it. Never attach this listener to a local tool.
 export async function sendTurn(studio, owner, body, preview) {
@@ -86,8 +97,15 @@ export function accountDrafts() {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
-    edit(id, fields) {
-      if (!read(id).pending) change(id, { ...read(id), ...fields })
+    edit(id, fields, { choice, version } = {}) {
+      const draft = read(id)
+      if (draft.pending) return
+      const next = { ...draft, ...fields }
+      // Retain the original allocation and context across polls and failed sends.
+      if (choice && !next.model) next.model = modelKey(choice)
+      if (version && !draft.text.trim()) next.version = version
+      if (!next.text.trim()) delete next.attempt
+      change(id, next)
     },
     async send(id, submit, running) {
       const draft = read(id)
@@ -102,7 +120,9 @@ export function accountDrafts() {
         change(id)
         return result
       } catch (error) {
-        change(id, draft)
+        // A dropped response can follow a successful claim. Reuse the new
+        // chat ID on manual retry so version zero cannot create a second chat.
+        change(id, running && running !== id ? { ...draft, attempt: running } : draft)
         throw error
       }
     },

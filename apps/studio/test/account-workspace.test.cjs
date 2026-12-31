@@ -140,3 +140,55 @@ test('conditional lists refresh model visibility, reject mismatched snapshots an
   await assert.rejects(list(), /verify/)
   assert.deepEqual(revisions, ['', 'opaque', 'opaque', ''])
 })
+
+test('renewal and sign-out abort pending requests without cancelling grant revocation', async (t) => {
+  const app = new AccountWorkspace()
+  const requests = []
+  t.mock.method(global, 'fetch', async (_url, { body, signal }) => {
+    requests.push({ op: JSON.parse(body).op, signal })
+    return Response.json({})
+  })
+  app.connect('owner', 'first')
+  t.after(() => app.disconnect())
+  const pending = app.action('owner', { op: 'send' })
+  app.connect('owner', 'first')
+  assert.equal(requests[1].signal.aborted, false)
+  app.connect('owner', 'renewal')
+  await assert.rejects(pending, /changed/)
+  const read = app.action('owner', { op: 'read' })
+  app.logout()
+  await assert.rejects(read, /changed/)
+  assert.deepEqual(
+    requests.map(({ op, signal }) => [op, signal.aborted]),
+    [
+      ['presence', true],
+      ['send', true],
+      ['logout', false],
+      ['presence', true],
+      ['read', true],
+      ['logout', false],
+    ]
+  )
+})
+
+test('a failed detail or unverifiable conditional response requires a fresh full list', async (t) => {
+  const app = new AccountWorkspace()
+  const revisions = []
+  t.mock.method(global, 'fetch', async (_url, opts) => {
+    const { op, revision } = JSON.parse(opts.body)
+    if (op === 'read') return new Response(null, { status: 404 })
+    if (op !== 'list') return Response.json({})
+    revisions.push(revision)
+    if (revision) return Response.json({ unchanged: true, revision: 'different' })
+    return Response.json({ revision: 'known', records: [{ id: 'one', version: 1 }] })
+  })
+  app.connect('owner', 'grant')
+  t.after(() => app.disconnect())
+  const list = () => app.action('owner', { op: 'list' }, { keys: [] })
+  await list()
+  await assert.rejects(list(), /verify/)
+  await list()
+  await assert.rejects(app.action('owner', { op: 'read', id: 'one' }), /sync/)
+  await list()
+  assert.deepEqual(revisions, ['', 'known', '', ''])
+})

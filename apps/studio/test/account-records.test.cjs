@@ -48,3 +48,64 @@ test('an agent inherits the account appearance unless a valid override exists', 
   assert.equal(appearance([{ target: 'default', value: 'x/blue' }]), 'ring/graphite')
   assert.equal(appearance(), 'ring/graphite')
 })
+
+test('a new draft keeps its allocation after list reorder, reopen and failure, never silently switching', async () => {
+  const { draftModel } = require('../src/account-records.mjs')
+  const first = { source: 'first', model: 'same' }
+  const other = { source: 'other', model: 'same' }
+  const drafts = accountDrafts()
+  const slot = draftKey('', 'agent', '')
+  const selected = draftModel([first, other], drafts.read(slot))
+  assert.equal(selected, first)
+  drafts.edit(slot, { title: 'My agent' }, { choice: selected })
+  drafts.edit(slot, { text: 'Write' }, { choice: other })
+  await assert.rejects(
+    drafts.send(slot, () => Promise.reject(Error('offline'))),
+    /offline/
+  )
+  const reopened = drafts.read(draftKey('', 'agent', ''))
+  assert.equal(draftModel([other, first], reopened), first)
+  assert.equal(draftModel([other], reopened), undefined)
+  drafts.edit(slot, { model: 'other/same' })
+  assert.equal(draftModel([first, other], drafts.read(slot)), other)
+  assert.equal(draftModel([first, other], reopened, other), other)
+})
+
+test('draft review uses the last acknowledged thread version, including after interruption', async () => {
+  const { needsReview } = require('../src/account-records.mjs')
+  const drafts = accountDrafts()
+  drafts.edit('a', { text: 'Continue' }, { version: 1 })
+  assert.equal(needsReview(drafts.read('a'), { version: 1 }), false)
+  await assert.rejects(
+    drafts.send('a', () => Promise.reject(Error('interrupted'))),
+    /interrupted/
+  )
+  const current = { version: 2 }
+  drafts.edit('a', { text: 'Continue please' }, current)
+  assert.equal(needsReview(drafts.read('a'), current), true)
+  drafts.edit('a', { version: current.version })
+  assert.equal(needsReview(drafts.read('a'), current), false)
+  drafts.edit('a', { text: '' }, current)
+  assert.equal(needsReview(drafts.read('a'), { version: 3 }), false)
+})
+
+test('an interrupted new chat retains its ID for reconciliation until explicitly separated or cleared', async () => {
+  const drafts = accountDrafts()
+  const id = draftKey('', 'chat', '')
+  drafts.edit(id, { text: 'Original' })
+  const interrupt = () => {
+    throw Error('Response interrupted')
+  }
+  await assert.rejects(drafts.send(id, interrupt, 'created'), /interrupted/)
+  assert.equal(drafts.read(id).attempt, 'created')
+  drafts.edit(id, { text: 'Original with edits' })
+  assert.equal(drafts.read(id).attempt, 'created')
+  drafts.edit(id, { attempt: undefined })
+  assert.equal(drafts.read(id).text, 'Original with edits')
+  assert.equal(drafts.read(id).attempt, undefined)
+  await assert.rejects(drafts.send(id, interrupt, 'fresh'), /interrupted/)
+  drafts.edit(id, { text: '' })
+  assert.equal(drafts.read(id).attempt, undefined)
+  await assert.rejects(drafts.send('thread', interrupt, 'thread'), /interrupted/)
+  assert.equal(drafts.read('thread').attempt, undefined)
+})

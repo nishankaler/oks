@@ -40,13 +40,14 @@ function installation(dir) {
   }
 }
 
-async function request(token, body, progress) {
+async function request(token, body, progress, session) {
   const live = body.op === 'send' && typeof progress === 'function'
+  const timeout = AbortSignal.timeout(body.op === 'send' ? 180000 : 12000)
   const response = await fetch(endpoint, {
     method: 'POST',
     redirect: 'error',
     cache: 'no-store',
-    signal: AbortSignal.timeout(body.op === 'send' ? 180000 : 12000),
+    signal: session ? AbortSignal.any([session, timeout]) : timeout,
     headers: {
       Authorization: 'Bearer ' + token,
       'Content-Type': 'application/json',
@@ -76,7 +77,7 @@ class AccountWorkspace {
     this.epoch = 0
   }
   async perform(owner, body, progress) {
-    const { token, epoch } = this
+    const { token, epoch, snapshot } = this
     if (!token || owner !== this.owner) throw Error('Sign in again to sync chats.')
     try {
       const check = () => {
@@ -90,18 +91,25 @@ class AccountWorkspace {
           ((preview) => {
             check()
             progress(preview)
-          })
+          }),
+        this.session.signal
       )
       check()
+      if (body.op === 'read') {
+        const row = snapshot?.records.find((item) => item.id === body.id)
+        if (
+          data?.id !== body.id ||
+          !Array.isArray(data.items) ||
+          !Number.isSafeInteger(data.version) ||
+          data.version < (row?.version ?? 1)
+        )
+          throw Error('Could not verify account conversation.')
+      }
       return data
     } catch (error) {
-      if (
-        this.epoch === epoch &&
-        this.token === token &&
-        this.owner === owner &&
-        [401, 403].includes(error.status)
-      )
-        this.recheck?.()
+      if (this.epoch !== epoch) throw Error('OpenKey account changed.')
+      if (body.op === 'read' && this.snapshot === snapshot) this.snapshot = undefined
+      if ([401, 403].includes(error.status)) this.recheck?.()
       throw error
     }
   }
@@ -130,6 +138,7 @@ class AccountWorkspace {
     if (this.token && this.token !== token) this.logout()
     else this.disconnect()
     if (!token || !owner) return
+    this.session = new AbortController()
     this.token = token
     this.owner = owner
     this.announce()
@@ -139,6 +148,8 @@ class AccountWorkspace {
   disconnect() {
     clearInterval(this.timer)
     this.epoch++
+    this.session?.abort()
+    this.session = undefined
     this.snapshot = undefined
     this.token = undefined
     this.owner = undefined
@@ -170,10 +181,12 @@ class AccountWorkspace {
     const { epoch, snapshot } = this
     const result = await this.perform(owner, { op: 'list', revision: snapshot?.revision || '' })
     if (this.epoch !== epoch) throw Error('OpenKey account changed.')
-    if (result.unchanged && (!snapshot || result.revision !== snapshot.revision))
+    const data = result?.unchanged ? snapshot : result
+    if (!Array.isArray(data?.records) || (result.unchanged && result.revision !== snapshot.revision)) {
+      if (this.snapshot === snapshot) this.snapshot = undefined
       throw Error('Could not verify account chats.')
-    const data = result.unchanged ? snapshot : result
-    if (Array.isArray(data.records) && data.revision && this.snapshot === snapshot) this.snapshot = data
+    }
+    if (this.snapshot === snapshot) this.snapshot = data.revision ? data : undefined
     const models = vault.keys
       .filter((key) => !key.hidden && key.purchase)
       .map((key) => ({

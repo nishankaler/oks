@@ -79,14 +79,27 @@ export function AccountAvatar({ value, busy }) {
   )
 }
 
-export function AppearanceEditor({ styles, target, save, close, pending }) {
+export function AppearanceEditor({ styles, target, save, close, pending, offline }) {
   // Hold the version shown when editing began. A concurrent edit must conflict.
-  const [version] = useState(() => styles.find((row) => row.target === target)?.version ?? 0)
+  const latest = styles.find((row) => row.target === target)?.version ?? 0
+  const [version, setVersion] = useState(latest)
+  const changed = latest !== version
   const [value, setValue] = useState(() => appearance(styles, target))
   const [shape, ink] = value.split('/')
   return (
     <div className="accountEditor">
       <small>{target === 'default' ? 'Default appearance' : 'Agent appearance'}</small>
+      {changed && (
+        <div className="row">
+          <AccountAvatar value={appearance(styles, target)} />
+          <small className="grow" role="status">
+            Appearance changed on another device.
+          </small>
+          <button type="button" disabled={pending || offline} onClick={() => setVersion(latest)}>
+            Keep my edits
+          </button>
+        </div>
+      )}
       <div className="row">
         <AccountAvatar value={value} />
         <select
@@ -117,7 +130,7 @@ export function AppearanceEditor({ styles, target, save, close, pending }) {
       <div className="row">
         <button
           type="button"
-          disabled={pending || !version}
+          disabled={pending || !version || offline || changed}
           onClick={() => save({ op: 'style', target, version, value: '' })}
         >
           {target === 'default' ? 'Reset' : 'Use default'}
@@ -128,7 +141,7 @@ export function AppearanceEditor({ styles, target, save, close, pending }) {
         </button>
         <button
           type="button"
-          disabled={pending}
+          disabled={pending || offline || changed}
           onClick={() => save({ op: 'style', target, version, value })}
         >
           Save
