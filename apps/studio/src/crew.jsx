@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Activity, Bot, Pencil, Plus } from 'lucide-react'
+import { ModelIcon } from './model-icon'
 import { call, Icon, Modal, useLoad } from './ui'
 import { PluginMenu } from './plugin-menu'
 import './crew.css'
@@ -44,49 +45,95 @@ function CrewFiles({ agent, working }) {
 }
 
 export function CrewActivity({ agents, chats, sessions, open, edit, close }) {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  const messages = chats.flatMap((chat) => {
+    const recipient = agents.find((agent) => agent.project === chat.project)
+    return (sessions[chat.id]?.items || []).flatMap((item) => {
+      if (item.type !== 'userMessage') return []
+      const text = Array.isArray(item.content)
+        ? item.content.map((part) => part.text || '').join('')
+        : typeof item.content === 'string'
+          ? item.content
+          : ''
+      const match = text.match(/^(?:Message|Reply) from ([^,\n(]+)[^\n]*\n([\s\S]*)/)
+      const sender = agents.find((agent) => agent.name === match?.[1])
+      if (!recipient || !sender || sender.id === recipient.id) return []
+      const preview = (match[2] || '').replace(/(?:openkey_p1|ok_live_p1)\.[\w-]+/g, '[redacted]')
+      return [{ from: sender.name, to: recipient.name, preview: preview.slice(0, 100), updated: chat.updated }]
+    })
+  })
+  const message = messages.sort((a, b) => (a.updated || 0) - (b.updated || 0)).at(-1)
   return (
     <Modal title="Agent activity" close={close}>
       <div className="crewActivity">
-        {agents.map((agent) => {
+        {!agents.length ? (
+          <div className="crewEmpty">
+            <p>No agents yet.</p>
+            <button className="button primary" onClick={() => edit({})}>
+              Create an agent
+            </button>
+          </div>
+        ) : agents.map((agent) => {
           const own = chats.filter((c) => c.project === agent.project && !c.parent)
-          const { waiting, working, live, text } = agentState(own, sessions)
-          const today = (agent.starts || []).filter((t) => Date.now() - t < 86400000).length
+          const { waiting, working, live } = agentState(own, sessions)
+          const session = live || sessions[own[0]?.id]
+          const latest = [...(session?.items || [])].reverse()
+          const current = latest.find((item) => item.status === 'inProgress' && item.operation)
+          const label = (item) => {
+            if (['shell', 'run', 'bash'].includes(item.operation))
+              return item.status === 'inProgress' ? 'Running a command' : 'Ran a command'
+            const target = (item.title || item.step?.target || '').replace(/^[\w-]+ · /, '')
+            const verbs = {
+              read: ['Reading', 'Read'],
+              edit: ['Editing', 'Edited'],
+              write: ['Writing', 'Wrote'],
+              patch: ['Updating', 'Updated'],
+              grep: ['Searching', 'Searched'],
+              glob: ['Finding files in', 'Found files in'],
+              browser: ['Using preview', 'Used preview'],
+            }[item.operation] || item.operation || 'Worked on'
+            const safe = target.replace(/(?:openkey_p1|ok_live_p1)\.[\w-]+/g, '[redacted]')
+            const verb = Array.isArray(verbs) ? verbs[item.status === 'inProgress' ? 0 : 1] : verbs
+            return [verb, safe].filter(Boolean).join(' ')
+          }
+          const steps = latest.filter((item) => item.operation || item.step).slice(0, 3).reverse()
+          const last = latest[0]
+          const status = agent.error ? 'Error' : waiting ? 'Waiting for approval' : working ? 'Working' :
+            last?.type === 'agentMessage' && last.status === 'completed' ? 'Done' : 'Idle'
           return (
-            <section key={agent.id} aria-label={agent.name}>
-              <div className="row">
-                <Bot />
+            <section className="crewCard" key={agent.id} aria-label={agent.name}>
+              <div className="row crewCardHeader">
+                <span className="crewAvatar"><Bot /></span>
                 <b className="grow">{agent.name}</b>
-                {working && (
-                  <button type="button" className="button" onClick={() => call('crewStop', agent.id)}>
-                    Stop
-                  </button>
-                )}
-                <button type="button" className="button" onClick={() => edit(agent)}>
-                  Edit
-                </button>
-                <button type="button" className="button primary" onClick={() => open(agent, own[0])}>
-                  Open
-                </button>
+                {agent.model && <ModelIcon model={agent.model} />}
+                <span className={'crewState ' + status.toLowerCase().replaceAll(' ', '-')}>{status}</span>
               </div>
-              <p aria-live="polite">
-                {waiting
-                  ? text
-                  : working
-                    ? live.progress || text
-                    : own[0]
-                      ? 'Idle · ' + own[0].title
-                      : 'Idle'}
+              <p className="crewCurrent" aria-live="polite">
+                {status === 'Error' ? agent.error : status === 'Waiting for approval' ? 'Waiting for your approval' :
+                  current ? label(current) : session?.progress || (own[0] ? own[0].title : 'No active chat')}
               </p>
-              <small>
-                {agent.daily
-                  ? 'Started on its own ' + today + ' of ' + agent.daily + ' times in the last 24 hours'
-                  : 'Only works when you or another agent messages it'}
-              </small>
-              {agent.error && <p role="alert">{agent.error}</p>}
-              <CrewFiles agent={agent} working={working} />
+              <small>{session?.started ? elapsed(now - session.started) :
+                own[0]?.updated ? elapsed(now - own[0].updated) : '—'}</small>
+              {!!steps.length && (
+                <ol className="crewTimeline">
+                  {steps.map((item, index) => <li key={item.id || index}>{label(item)}</li>)}
+                </ol>
+              )}
+              <div className="row crewActions">
+                <button className="button" disabled={!working} onClick={() => call('crewStop', agent.id)}>Stop</button>
+                <button className="button primary" onClick={() => open(agent, own[0])}>Open chat</button>
+              </div>
             </section>
           )
         })}
+        {message && <div className="crewMessage" aria-live="polite">
+          <span>{message.from} <b>→</b> {message.to}</span>
+          <small>{message.preview || 'Agent message'}</small>
+        </div>}
       </div>
     </Modal>
   )
