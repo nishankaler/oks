@@ -2238,29 +2238,8 @@ else {
         compare: (options) =>
           require('./compare.cjs').compare({ library, models, queue, ask, dir: data }, options),
         sequences: () => sequences,
-        usage: () => {
-          const profile = accountSync.status().profile
-          const status = chatgpt.status()
-          const membership = profile?.membership?.id
-          const plan = status.plan || (
-            typeof membership === 'string' ? membership.replace(/^\w/, (first) => first.toUpperCase()) : undefined
-          )
-          const models = (status.limits || []).flatMap((limit) => {
-            const window = limit.windows?.[0]
-            return window ? [{
-              id: limit.id,
-              remainingPercent: window.remaining,
-              ...(window.resetsAt && { resetsAt: window.resetsAt }),
-            }] : []
-          })
-          return {
-            ...(plan && { plan }),
-            ...(Number.isSafeInteger(profile?.walletCents) && profile.walletCents >= 0 && {
-              balanceUSD: profile.walletCents / 100,
-            }),
-            ...(models.length && { models }),
-          }
-        },
+        usage: () =>
+          require('./phone.cjs').phoneUsage(chatgpt.status(), accountSync.status().profile),
         version: app.getVersion(),
         storage: require('./credentials.cjs').quietStorage(safeStorage),
         grantFullAccess: async (scope) => {

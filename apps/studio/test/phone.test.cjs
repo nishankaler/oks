@@ -14,8 +14,24 @@ const {
   verify,
   X509Certificate,
 } = require('node:crypto')
-const { Phone } = require('../main/phone.cjs')
+const { Phone, phoneUsage } = require('../main/phone.cjs')
 const { APNs } = require('../main/apns.cjs')
+
+test('Phone usage omits provider data that is unavailable', () => {
+  assert.deepEqual(phoneUsage({
+    plan: 'Pro',
+    models: [{ id: 'chatgpt-user-gpt-5', model: 'gpt-5' }],
+    limits: [
+      { id: 'gpt-5', windows: [{ remaining: 75, resetsAt: 1800000000000 }] },
+      { id: 'codex', windows: [{ remaining: 50, resetsAt: 1800000000000 }] },
+    ],
+  }, { membership: { id: 'pro' }, walletCents: 1250 }), {
+    plan: 'Pro',
+    balanceUSD: 12.5,
+    models: [{ id: 'chatgpt-user-gpt-5', remainingPercent: 75, resetsAt: 1800000000000 }],
+  })
+  assert.deepEqual(phoneUsage({}, {}), {})
+})
 
 function request(url, method = 'GET', token, body, headers = {}) {
   return new Promise((resolve, reject) => {

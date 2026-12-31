@@ -17,6 +17,33 @@ const { modelSpecs } = require('./shared/model-specs.cjs')
 const { isAbliteratedModel } = require('./shared/model-access.cjs')
 const { APNs } = require('./apns.cjs')
 
+function phoneUsage(status = {}, profile = {}) {
+  const membership = profile?.membership?.id
+  const plan = status.plan || (
+    typeof membership === 'string' ? membership.replace(/^\w/, (first) => first.toUpperCase()) : undefined
+  )
+  const modelIds = new Map((status.models || []).flatMap((model) => [
+    [model.id, model.id],
+    ...(typeof model.model === 'string' ? [[model.model, model.id]] : []),
+  ]))
+  const models = (status.limits || []).flatMap((limit) => {
+    const window = limit.windows?.[0]
+    const id = modelIds.get(limit.id)
+    return window && id ? [{
+      id,
+      remainingPercent: window.remaining,
+      ...(window.resetsAt && { resetsAt: window.resetsAt }),
+    }] : []
+  })
+  return {
+    ...(plan && { plan }),
+    ...(Number.isSafeInteger(profile?.walletCents) && profile.walletCents >= 0 && {
+      balanceUSD: profile.walletCents / 100,
+    }),
+    ...(models.length && { models }),
+  }
+}
+
 const token = () => randomBytes(32).toString('base64url')
 const hash = (value) => createHash('sha256').update(value).digest('hex')
 const photoTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
@@ -1250,4 +1277,4 @@ class Phone {
   }
 }
 
-module.exports = { Phone }
+module.exports = { Phone, phoneUsage }
