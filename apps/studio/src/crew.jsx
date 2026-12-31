@@ -108,11 +108,27 @@ export function CrewActivity({ agents, chats, sessions, open, edit, close }) {
           }
           const steps = latest.filter((item) => item.operation || item.step).slice(0, 3).reverse()
           const last = latest[0]
+          const lastStep = steps.at(-1)
           const status = agent.error ? 'Error' : waiting ? 'Waiting for approval' : working ? 'Working' :
             last?.type === 'agentMessage' &&
             (last.status === 'completed' || last.turn?.status === 'completed')
               ? 'Done'
               : 'Idle'
+          const duration =
+            status === 'Done' ? last?.turn?.duration : session?.started ? now - session.started : undefined
+          const time = Number.isFinite(duration)
+            ? duration < 1000
+              ? duration > 0 ? Math.round(duration) + 'ms' : '<1ms'
+              : elapsed(duration)
+            : status === 'Done'
+              ? '—'
+              : own[0]?.updated ? elapsed(now - own[0].updated) : '—'
+          const currentText =
+            status === 'Error' ? agent.error :
+              status === 'Waiting for approval' ? 'Waiting for your approval' :
+                status === 'Done' ? (lastStep ? label(lastStep) : 'Finished') :
+                  current ? label(current) :
+                    session?.progress || (own[0] ? own[0].title : 'No active chat')
           return (
             <section className="crewCard" key={agent.id} aria-label={agent.name}>
               <div className="row crewCardHeader">
@@ -122,11 +138,9 @@ export function CrewActivity({ agents, chats, sessions, open, edit, close }) {
                 <span className={'crewState ' + status.toLowerCase().replaceAll(' ', '-')}>{status}</span>
               </div>
               <p className="crewCurrent" aria-live="polite">
-                {status === 'Error' ? agent.error : status === 'Waiting for approval' ? 'Waiting for your approval' :
-                  current ? label(current) : session?.progress || (own[0] ? own[0].title : 'No active chat')}
+                {currentText}
               </p>
-              <small>{session?.started ? elapsed(now - session.started) :
-                own[0]?.updated ? elapsed(now - own[0].updated) : '—'}</small>
+              <small>{time}</small>
               {!!steps.length && (
                 <ol className="crewTimeline">
                   {steps.map((item, index) => <li key={item.id || index}>{label(item)}</li>)}

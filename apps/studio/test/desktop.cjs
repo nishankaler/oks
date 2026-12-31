@@ -1039,6 +1039,13 @@ async function test() {
       'document.querySelector(".crewMessage")?.textContent.includes("Scout") && document.querySelector(".crewMessage")?.textContent.includes("Builder")'
     )
     await wait('!!document.querySelector(\'.crewCard[aria-label="Builder"] .crewState.working\')')
+    await wait('document.querySelector(\'.crewCard[aria-label="Scout"] .crewState\')?.textContent === "Done"')
+    const scoutActivity = await evaluate(`({
+      step: document.querySelector('.crewCard[aria-label="Scout"] .crewCurrent')?.textContent.trim(),
+      elapsed: document.querySelector('.crewCard[aria-label="Scout"] small')?.textContent.trim(),
+    })`)
+    assert.equal(scoutActivity.step, 'Sent a message')
+    assert.notEqual(scoutActivity.elapsed, '0s')
     await screenshot('q-activity')
     releaseCrewMessage?.()
     await wait(
