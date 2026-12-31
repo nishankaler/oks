@@ -33,6 +33,69 @@ test('Phone usage omits provider data that is unavailable', () => {
   assert.deepEqual(phoneUsage({}, {}), {})
 })
 
+test('Phone discovery is focused, advertises only while enabled, and reports live devices', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-phone-presence-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  let focused = false
+  let ioreg = 0
+  let spawnArgs
+  let killed = 0
+  const phone = new Phone({
+    dir,
+    library: { data: { projects: [], chats: [] } },
+    agent: {},
+    queue: {},
+    models: () => [],
+    crew: {},
+    plugins: () => [],
+    compare: () => {},
+    sequences: () => [],
+    usage: () => ({}),
+    version: 'test',
+    notify: () => {},
+    platform: 'darwin',
+    isWindowFocused: () => focused,
+    execFile(command, args, options, done) {
+      ioreg++
+      assert.equal(command, 'ioreg')
+      assert.deepEqual(args, ['-p', 'IOUSB', '-w0'])
+      assert.equal(options.shell, undefined)
+      done(null, '"USB Product Name" = "iPhone"')
+    },
+    spawn(command, args) {
+      spawnArgs = [command, args]
+      return { once() {}, kill() { killed++ } }
+    },
+  })
+  t.after(() => phone.dispose())
+  phone.pollIPhone()
+  assert.equal(ioreg, 0)
+  focused = true
+  phone.pollIPhone()
+  assert.equal(ioreg, 1)
+  assert.equal(phone.status().detectedIPhone, true)
+  focused = false
+  phone.setPhoneSettingsOpen(true)
+  assert.equal(ioreg, 2)
+  let closed = 0
+  phone.start = async function (port) {
+    this.settings.port = port
+    this.servers = [{ close: (done) => { closed++; done() } }]
+    this.advertise()
+  }
+  await phone.configure('start', { port: 7443 })
+  assert.deepEqual(spawnArgs, [
+    'dns-sd',
+    ['-R', 'OpenKey Studio', '_openkey._tcp', 'local', '7443'],
+  ])
+  phone.devices = [{ id: 'paired', name: 'My iPhone', lastSeen: Date.now() }]
+  phone.streams.set('paired', new Set([{ end() {} }]))
+  assert.equal(phone.status().devices[0].online, true)
+  await phone.configure('stop')
+  assert.equal(killed, 1)
+  assert.equal(closed, 1)
+})
+
 function request(url, method = 'GET', token, body, headers = {}) {
   return new Promise((resolve, reject) => {
     const req = https.request(url, {

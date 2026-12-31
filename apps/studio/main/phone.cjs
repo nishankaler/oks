@@ -2,7 +2,8 @@ const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
 const https = require('node:https')
-const { execFileSync } = require('node:child_process')
+const childProcess = require('node:child_process')
+const { execFileSync } = childProcess
 const {
   createHash,
   createPrivateKey,
@@ -104,6 +105,10 @@ class Phone {
     now = () => Date.now(),
     storage,
     apns,
+    platform = process.platform,
+    execFile = childProcess.execFile,
+    spawn = childProcess.spawn,
+    isWindowFocused = () => false,
   }) {
     Object.assign(this, {
       library,
@@ -122,6 +127,16 @@ class Phone {
       now,
       storage,
     })
+    this.platform = platform
+    this.execFile = execFile
+    this.spawn = spawn
+    this.isWindowFocused = isWindowFocused
+    this.phoneSettingsOpen = false
+    this.detectedIPhone = false
+    this.ioregBusy = false
+    this.presenceTimer =
+      platform === 'darwin' ? setInterval(() => this.pollIPhone(), 5000) : null
+    this.presenceTimer?.unref()
     this.dir = path.join(dir, 'phone')
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 })
     this.uploadDir = path.join(this.dir, 'uploads')
@@ -144,7 +159,59 @@ class Phone {
     this.pushKeyFile = path.join(this.dir, 'apns-key.enc')
     this.pushKey = ''
     this.apns = apns || null
+    this.advertiser = null
     this.loadPushKey()
+  }
+  pollIPhone() {
+    if (
+      this.platform !== 'darwin' ||
+      (!this.phoneSettingsOpen && !this.isWindowFocused()) ||
+      this.ioregBusy
+    )
+      return
+    this.ioregBusy = true
+    this.execFile(
+      'ioreg',
+      ['-p', 'IOUSB', '-w0'],
+      { encoding: 'utf8', timeout: 3000, maxBuffer: 2 * 1024 * 1024 },
+      (error, stdout = '') => {
+        this.ioregBusy = false
+        if (error) return
+        const detected = /"[^"]*Product Name"\s*=\s*"[^"]*\b(?:iPhone|iPad)\b[^"]*"/i.test(stdout)
+        if (detected === this.detectedIPhone) return
+        this.detectedIPhone = detected
+        this.changed()
+      }
+    )
+  }
+  setPhoneSettingsOpen(open) {
+    this.phoneSettingsOpen = open === true
+    if (this.phoneSettingsOpen) this.pollIPhone()
+  }
+  advertise() {
+    if (this.platform !== 'darwin' || this.advertiser) return
+    const child = this.spawn(
+      'dns-sd',
+      ['-R', 'OpenKey Studio', '_openkey._tcp', 'local', String(this.settings.port)],
+      { stdio: 'ignore' }
+    )
+    this.advertiser = child
+    child.once('error', () => {
+      if (this.advertiser === child) this.advertiser = null
+    })
+    child.once('exit', () => {
+      if (this.advertiser === child) this.advertiser = null
+    })
+  }
+  stopAdvertiser() {
+    const child = this.advertiser
+    this.advertiser = null
+    child?.kill()
+  }
+  dispose() {
+    clearInterval(this.presenceTimer)
+    this.presenceTimer = null
+    return this.stop()
   }
   read(file, fallback) {
     try {
@@ -316,10 +383,16 @@ class Phone {
       fingerprint: this.fingerprint || '',
       hosts: this.addresses().map((host) => host + ':' + this.settings.port),
       push: { configured: this.pushConfigured(), keyId: this.settings.pushKeyId || '' },
+      detectedIPhone: this.detectedIPhone,
       pending: [...this.pending.values()]
         .filter((row) => row.deviceId && row.expires > Date.now())
         .map(({ name, code, expires, deviceId }) => ({ name, code, expires, deviceId })),
-      devices: this.devices.map(({ id, name, lastSeen }) => ({ id, name, lastSeen })),
+      devices: this.devices.map(({ id, name, lastSeen }) => ({
+        id,
+        name,
+        lastSeen,
+        online: !!this.streams.get(id)?.size,
+      })),
     }
   }
   async configure(action, value) {
@@ -408,6 +481,7 @@ class Phone {
         } catch {}
       }, 1000)
       this.photoTimer = setInterval(() => this.expirePhotos(), 30000)
+      this.advertise()
       this.changed()
     } catch (error) {
       await this.stop()
@@ -415,6 +489,7 @@ class Phone {
     }
   }
   async stop() {
+    this.stopAdvertiser()
     clearInterval(this.catalogTimer)
     clearInterval(this.photoTimer)
     this.catalogTimer = null
@@ -1160,11 +1235,13 @@ class Phone {
     const rows = this.streams.get(deviceId) || new Set()
     rows.add(res)
     this.streams.set(deviceId, rows)
+    this.changed()
     const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), 15000)
     res.on('close', () => {
       clearInterval(heartbeat)
       rows.delete(res)
       if (!rows.size) this.streams.delete(deviceId)
+      this.changed()
     })
   }
   writeEvent(res, event) {

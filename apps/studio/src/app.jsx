@@ -186,6 +186,7 @@ const offerSetup = new URLSearchParams(location.search).get('setup')
 function App() {
   useEditorPalette()
   const [library, setLibrary] = useState({ projects: [], chats: [], servers: [] })
+  const [phoneStatus, setPhoneStatus] = useState({ devices: [] })
   const [pages, setPages] = useState(['Chat']),
     [id, select] = useState(null),
     [sidebar, show] = useState(true),
@@ -804,6 +805,9 @@ function App() {
     call('keys')
       .then(updateKeys)
       .catch((e) => notice(e.message, true))
+    call('phone', 'status')
+      .then(setPhoneStatus)
+      .catch(() => {})
     const onNotice = (e) => {
       const detail = e.detail
       notice(typeof detail === 'string' ? detail : detail?.message, !!detail?.error)
@@ -817,6 +821,7 @@ function App() {
         .catch((e) => notice(e.message, true))
     if (!viewId) receiveLink()
     const stop = window.studio.listen((event) => {
+      if (event.method === 'phone/status') return setPhoneStatus(event.params)
       if (event.method === 'openbot/dismiss') return pull(false)
       if (event.method === 'openbot/sidebar') return (innerWidth < 768 ? pull : show)((value) => !value)
       if (event.method === 'openbot/status')
@@ -1501,6 +1506,23 @@ function App() {
               <SquarePen />
               New chat<kbd>⌘N</kbd>
             </button>
+            {phoneStatus.devices?.find((device) => device.online) ? (
+              <div className="phonePresence" role="status">
+                <Smartphone />
+                {phoneStatus.devices.find((device) => device.online).name} · Online
+              </div>
+            ) : phoneStatus.detectedIPhone && !phoneStatus.devices?.length ? (
+              <button
+                className="phonePresence"
+                onClick={() => {
+                  setSection('phone')
+                  go('Settings')
+                }}
+              >
+                <Smartphone />
+                iPhone connected · Pair
+              </button>
+            ) : null}
             {remote.running && (
               <button onClick={() => modal('companion')}>
                 <Smartphone />

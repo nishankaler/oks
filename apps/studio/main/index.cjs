@@ -671,6 +671,10 @@ const handlers = {
   },
   hostState: (action, on) => (action ? background.set(action, on) : background.status()),
   phone: async (action, data) => {
+    if (action === 'settings-page') {
+      phone.setPhoneSettingsOpen(data)
+      return phone.status()
+    }
     if (action === 'choose-push-key') {
       const { filePaths } = await dialog.showOpenDialog(window, {
         title: 'Choose Apple Push Notification key',
@@ -2276,6 +2280,7 @@ else {
           agent.leaveFullAccess(id)
         },
         notify: (status) => broadcast({ method: 'phone/status', params: status }),
+        isWindowFocused: () => !!window && !window.isDestroyed() && window.isFocused(),
       })
       importPhonePushArgs(pendingPhonePushArgs || process.argv)
       pendingPhonePushArgs = null
@@ -2656,7 +2661,7 @@ else {
     models?.cli?.clear()
     watches.close()
     companion.stop()
-    phone?.stop()
+    phone?.dispose()
     guests.close()
     shares.close()
     bundleShares.close()

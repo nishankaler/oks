@@ -328,6 +328,10 @@ function searchSettings(terms) {
 export function Settings(props) {
   const { section, setSection, back, blocked, notice } = props
   const { title, description } = sections.find(({ id }) => id === section)
+  useEffect(() => {
+    call('phone', 'settings-page', section === 'phone').catch(() => {})
+    return () => call('phone', 'settings-page', false).catch(() => {})
+  }, [section])
   const [query, search] = useState('')
   const [compact, resize] = useState(compactWindow.matches)
   const [collapsed, collapse] = useState(false)
