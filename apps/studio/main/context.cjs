@@ -1,4 +1,5 @@
 const { files, preview, changes, diff } = require('./library.cjs')
+const { digest } = require('./checkpoints.cjs')
 const { redact } = require('./stream.cjs')
 const ignored = new Set([
   'dist',
@@ -48,8 +49,27 @@ async function grep(root, query, signal, pattern) {
   }
   return { results, truncated: !!queue.length }
 }
-async function projectDiff(root, rel) {
-  if (rel) return diff(root, rel)
+async function projectDiff(root, rel, items = []) {
+  if (rel)
+    return diff(root, rel, 'all', async () => {
+      // The UI previews untracked files. For a model checking an edit, a
+      // truncated copy of the file can hide the change it needs to verify.
+      const item = items.findLast(
+        (row) => row.type === 'fileChange' && row.changes.some((change) => change.path === rel)
+      )
+      const saved = item?.checkpoint || item?.checkpoints?.find((entry) => entry.path === rel)
+      const patch = item?.changes.find((change) => change.path === rel)?.diff
+      if (
+        item?.status === 'completed' &&
+        saved?.path === rel &&
+        saved.before &&
+        patch &&
+        patch.length <= 4096 &&
+        digest(await preview(root, rel)) === saved.after
+      )
+        return 'No Git baseline. Latest verified edit to ' + rel + ':\n' + patch
+      return 'No Git baseline for ' + rel + '. Use a targeted read or grep to check current contents.'
+    })
   const rows = await changes(root)
   return (
     rows

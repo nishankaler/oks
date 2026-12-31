@@ -652,13 +652,12 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
             <span className="grow">
               <strong>Preemptive generation</strong>
               <small>
-                Send likely complete drafts and chat context to the selected model before you press Send.
-                Edits cancel the request, but it can still use credits or quota. Tools wait for Send.
+                Enable Preload files in a project to prepare matching code, tests and layout rules locally
+                while you type. Switching windows keeps your draft ready.
               </small>
               <small>
-                Balanced checks again when you pause. Aggressive starts sooner and may cost more. A
-                lightning bolt on Send means the model started early. With project preload on, open Preload
-                diagnostics to see early starts and reuse.
+                Cloud generation waits for Send by default. Open Preload on to see the selected files, model
+                calls, tokens and estimated cost.
               </small>
             </span>
             <select
@@ -671,6 +670,14 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
               <option value="aggressive">Aggressive</option>
             </select>
           </label>
+          {['balanced', 'aggressive'].includes(prefs.preemptive) && (
+            <SwitchRow
+              label="Early cloud replies for short drafts"
+              description="Share short single-line drafts, context and eligible excerpts before Send. Balanced waits for a pause and Aggressive starts sooner. Cancelled drafts may still use quota. Longer drafts and all actions wait for Send."
+              checked={prefs.earlyCloud === true}
+              change={(earlyCloud) => setPrefs({ ...prefs, earlyCloud })}
+            />
+          )}
         </>
       )}
       <h3>Read aloud</h3>

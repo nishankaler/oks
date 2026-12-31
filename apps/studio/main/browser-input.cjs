@@ -49,9 +49,12 @@ let sequence = 0
 
 // Only this fixed function runs in a separate Chromium world. All arguments
 // are data, and the page never receives any Studio API or execution bridge.
-function interact({ action, selector, x, y, text, direction, identity }) {
+function interact({ action, selector, x, y, text, direction, identity, labels }) {
   if (action === 'layout') {
     const controls = []
+    const closedMenus = []
+    const wrapped = []
+    const clipped = []
     for (const el of document.querySelectorAll('a,button,summary,[role="button"]')) {
       if (controls.length >= 14) break
       const rect = el.getBoundingClientRect()
@@ -65,12 +68,48 @@ function interact({ action, selector, x, y, text, direction, identity }) {
       )
         continue
       const name = (el.getAttribute('aria-label') || el.innerText || '').trim().slice(0, 48)
-      if (name) controls.push([name, Math.round(rect.height)])
+      if (!name) continue
+      controls.push([name, Math.round(rect.height)])
+      // Compare only labels already visible in the original viewport. Never
+      // open a disclosure or return new text from a collapsed menu.
+      if (labels?.length && el.matches('details:not([open]) > summary') && el.closest('header,nav')) {
+        const alsoContains = new Set()
+        const items = el.parentElement.querySelectorAll('button,a')
+        for (let i = 0; i < Math.min(32, items.length); i++) {
+          const item = items[i]
+          if (item.closest('[hidden],[inert],[aria-hidden="true"],summary')) continue
+          const label = (item.getAttribute('aria-label') || item.textContent || '').trim()
+          if (labels.includes(label)) alsoContains.add(label)
+        }
+        if (alsoContains.size) closedMenus.push({ name, alsoContains: [...alsoContains] })
+      }
+      if (el.scrollWidth > el.clientWidth + 1 && el.clientWidth) clipped.push(name)
+      // Measure actual text rows. Fixed heights and inline icons make the
+      // outer control height an unreliable indication that a label fits.
+      const range = document.createRange()
+      const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+      let top = Infinity
+      let bottom = -Infinity
+      let height = 0
+      for (let i = 0; i < 32 && nodes.nextNode(); i++) {
+        if (!nodes.currentNode.data.trim()) continue
+        range.selectNodeContents(nodes.currentNode)
+        for (const part of range.getClientRects()) {
+          if (!part.width || !part.height) continue
+          top = Math.min(top, part.top)
+          bottom = Math.max(bottom, part.bottom)
+          height = Math.max(height, part.height)
+        }
+      }
+      if (height && bottom - top > height * 1.5) wrapped.push(name)
     }
     return {
       width: innerWidth,
       overflow: Math.max(0, document.documentElement.scrollWidth - innerWidth),
       controls,
+      ...(closedMenus.length && { closedMenus }),
+      wrapped,
+      clipped,
     }
   }
   if (action === 'page')

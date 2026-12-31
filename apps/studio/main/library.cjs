@@ -1,5 +1,6 @@
 const fs = require('node:fs')
 const fsp = fs.promises
+const { isMainThread } = require('node:worker_threads')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { promisify } = require('node:util')
@@ -98,7 +99,10 @@ async function localPath(root, relative = '') {
     relative.split(/[\\/]/).some((s) => s === '..' || hidden.test(s))
   )
     throw Error('Unavailable path.')
-  const full = await fsp.realpath(path.join(root, relative))
+  // File scans have a dedicated worker. Avoid the trip through the libuv
+  // thread pool per entry while preserving the same canonical-path check.
+  const file = path.join(root, relative)
+  const full = isMainThread ? await fsp.realpath(file) : fs.realpathSync.native(file)
   const resolved = path.relative(root, full)
   if (
     resolved.startsWith('..' + path.sep) ||
@@ -109,8 +113,12 @@ async function localPath(root, relative = '') {
     throw Error('Unavailable path.')
   return full
 }
-async function files(root, relative) {
-  const list = await fsp.readdir(await localPath(root, relative), { withFileTypes: true })
+async function files(root, relative, exact = false) {
+  const folder = await localPath(root, relative)
+  if (exact && folder !== path.join(root, relative)) throw Error('Unavailable path.')
+  const list = isMainThread
+    ? await fsp.readdir(folder, { withFileTypes: true })
+    : fs.readdirSync(folder, { withFileTypes: true })
   return list
     .filter((f) => !hidden.test(f.name) && (f.isDirectory() || f.isFile()))
     .map((f) => ({ name: f.name, dir: f.isDirectory(), path: path.join(relative || '', f.name) }))
@@ -206,7 +214,7 @@ async function changes(root, source = 'all') {
       path: row.slice(3),
     }))
 }
-async function diff(root, relative, source = 'all') {
+async function diff(root, relative, source = 'all', untracked = preview) {
   if (
     !relative ||
     relative.split('/').some((s) => hidden.test(s) || s === '..') ||
@@ -232,7 +240,7 @@ async function diff(root, relative, source = 'all') {
     !(await git(root, ['--literal-pathspecs', 'ls-files', '--', relative])).trim() ||
     (source === 'all' && !(await git(root, ['rev-parse', '--verify', 'HEAD']).catch(() => '')))
   )
-    return preview(root, relative)
+    return untracked(root, relative)
   return 'No changes for this source.'
 }
 function repoName(value) {

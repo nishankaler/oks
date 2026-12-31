@@ -43,7 +43,7 @@ const sections = [
       [
         'predict',
         'Next prompt',
-        'Suggest a follow-up after a reply. Press Tab to use it or Escape to dismiss.',
+        'Suggest a follow-up for an unresolved issue. Tab inserts it for review. Escape dismisses it.',
       ],
       ['complete', 'Complete as you type', 'Suggest a few words when you pause at the end of a draft.'],
       [
@@ -99,11 +99,15 @@ const sections = [
   [
     'Power and memory',
     [
-      ['idle', 'Unload after five minutes', 'Release model memory after five minutes without a request.'],
+      [
+        'idle',
+        'Unload after one minute',
+        'Release idle model memory. Prepared draft files stay available.',
+      ],
       [
         'pressure',
         'Respond to memory pressure',
-        'Unload after 30 idle seconds during a warning, or immediately at critical pressure.',
+        'Skip cold suggestions and unload after 10 idle seconds during a warning, or immediately at critical pressure.',
       ],
       ['lowPower', 'Battery saver', 'Pause local AI while macOS Low Power Mode is on.'],
     ],

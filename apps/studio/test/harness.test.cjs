@@ -487,15 +487,18 @@ test('Full access is bound to one chat, model and writable agent and stays out o
   assert.equal(fs.readFileSync(path.join(root, 'test.txt'), 'utf8'), 'first')
 })
 
-test('leaving Full access revokes idle chats and leaves other running replies alone', async (t) => {
+test('leaving Full Access revokes only the selected chat and stops only its reply', async (t) => {
   const { agent, b } = await harness(t, [])
-  const stop = t.mock.method(agent, 'stop', () => {})
+  const here = new AbortController()
+  const busy = new AbortController()
   for (const id of ['here', 'idle', 'busy']) agent.setGrant(id, { model: b.id })
-  agent.active.set('busy', new AbortController())
+  agent.active.set('here', here)
+  agent.active.set('busy', busy)
   agent.leaveFullAccess('here')
   agent.active.clear()
-  assert.deepEqual([...agent.grants.keys()], ['busy'])
-  assert.ok(!stop.mock.calls.some((call) => call.arguments[0] === 'busy'))
+  assert.deepEqual([...agent.grants.keys()], ['idle', 'busy'])
+  assert.equal(here.signal.aborted, true)
+  assert.equal(busy.signal.aborted, false)
 })
 
 test('turning off Full access stops the active reply and removes grants from queued messages', async (t) => {

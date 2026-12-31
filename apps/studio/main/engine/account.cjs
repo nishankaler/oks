@@ -1,4 +1,6 @@
 const { randomUUID } = require('node:crypto')
+const path = require('node:path')
+const { digest, read } = require('../checkpoints.cjs')
 const { publicSummary } = require('./summary.cjs')
 const { redact } = require('../stream.cjs')
 const { hasStudioAction } = require('../shared/studio-reply.mjs')
@@ -77,6 +79,11 @@ async function controlReply(run, body, res, signal) {
 // constraints keep the entire original tool definition, including nested rules.
 function signature(schema) {
   if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return
+  if (typeof schema.description === 'string') {
+    const { description, ...rest } = schema
+    const field = signature(rest)
+    return field && field + ' ' + JSON.stringify(description)
+  }
   const keys = Object.keys(schema)
   if (!keys.length) return 'any'
   const { type } = schema
@@ -86,6 +93,11 @@ function signature(schema) {
       return 'string|null'
   }
   if (keys.length === 2) {
+    if (type === 'string' && Number.isSafeInteger(schema.minLength) && schema.minLength >= 0)
+      return 'string length>=' + schema.minLength
+    if (type === 'integer' && Number.isSafeInteger(schema.exclusiveMinimum))
+      return 'integer>' + schema.exclusiveMinimum
+    if (type === 'integer' && Number.isSafeInteger(schema.minimum)) return 'integer>=' + schema.minimum
     if (
       type === 'string' &&
       Array.isArray(schema.enum) &&
@@ -98,7 +110,15 @@ function signature(schema) {
       if (item) return '[' + item + ']'
     }
   }
-  if (type !== 'object' || keys.some((k) => !['type', 'properties', 'required'].includes(k))) return
+  if (
+    type !== 'object' ||
+    keys.some(
+      (k) =>
+        !['type', 'properties', 'required'].includes(k) &&
+        !(k === 'additionalProperties' && schema[k] === false)
+    )
+  )
+    return
   const { properties, required = [] } = schema
   if (!properties || typeof properties !== 'object' || Array.isArray(properties)) return
   if (!Array.isArray(required) || required.some((k) => !Object.hasOwn(properties, k))) return
@@ -109,7 +129,7 @@ function signature(schema) {
     if (!field) return
     fields.push(name + (required.includes(name) ? ':' : '?:') + field)
   }
-  return '{' + fields.join(',') + '}'
+  return '{' + fields.join(',') + '}' + (schema.additionalProperties === false ? ' only listed fields' : '')
 }
 
 // Schema key order can vary when tools come from separate plugins. Keep arrays
@@ -150,10 +170,10 @@ function toolCatalog(schema) {
 function confirmedPatch(run, messages) {
   const pending = run.afterPatch
   run.afterPatch = undefined
-  if (!pending || run.step !== 2 || run.steering.generation) return
+  if (!pending || run.step !== pending.step + 1 || run.steering.generation) return
   const result = messages.at(-1)
   const request = messages.at(-2)
-  const user = messages.at(-3)
+  const user = messages.findLast((message) => message.role === 'user')
   const original = run.candidate?.options.text
   if (
     !original ||
@@ -172,7 +192,22 @@ function confirmedPatch(run, messages) {
     return
   const [header, ...files] = result.content.trimEnd().split('\n')
   if (header !== 'Success. Updated the following files:' || files.length !== run.patchPaths.length) return
-  if (run.patchPaths.every((file) => files.includes('M ' + file))) return pending.text
+  const change = run.turn.items.findLast((item) => item.type === 'fileChange')
+  if (change?.operation !== 'patch' || change.status !== 'completed') return
+  const saved = change.checkpoints || (change.checkpoint ? [change.checkpoint] : [])
+  if (saved.length !== files.length) return
+  const root = run.candidate.preload.root
+  try {
+    for (const file of run.patchPaths) {
+      const entry = saved.find((row) => row.path === file)
+      if (!entry || !files.includes('M ' + file) || entry.before === entry.after) return
+      if (digest(read(root, path.join(root, file)).text) !== entry.after) return
+    }
+    return pending.text
+  } catch {
+    // Follow up with the model if the file was moved, removed or replaced.
+    return
+  }
 }
 
 const parallel = new Set([
@@ -195,32 +230,35 @@ function toolCall(name, args, index) {
 
 // Validate the whole response before handing any of it to OpenCode. A batch
 // only saves a model round trip. Every call still has its own permission check.
-function batchCalls(calls, schema) {
-  if (!Array.isArray(calls) || calls.length < 2 || calls.length > batchLimit) throw Error()
+function validateCalls(calls, schema, batch) {
+  if (!Array.isArray(calls) || (batch && calls.length < 2) || calls.length > batchLimit) throw Error()
   const { Ajv } = require(process.versions.electron ? '../../build/ai-sdk.cjs' : '../ai-sdk.mjs')
   const ajv = new Ajv({ ownProperties: true })
   const seen = new Set()
   return calls.map((call, index) => {
     const name = call.name
     const input = call.arguments
-    const params = schema.find((tool) => tool.name === name)?.parameters
+    const tool = schema.find((item) => item.name === name)
+    const params = tool?.parameters
     if (
-      !parallel.has(name) ||
-      !params ||
+      !tool ||
+      (batch && (!parallel.has(name) || !params?.properties)) ||
       Object.keys(call).length !== 2 ||
       !input ||
       Array.isArray(input) ||
       typeof input !== 'object' ||
-      (name === 'studio_format' && input.check !== true) ||
-      Object.keys(input).some((field) => !Object.hasOwn(params.properties, field)) ||
-      !ajv.validate(params, input)
+      (batch && name === 'studio_format' && input.check !== true) ||
+      (batch && Object.keys(input).some((field) => !Object.hasOwn(params.properties, field))) ||
+      (params !== undefined && !ajv.validate(params, input))
     )
       throw Error()
     if (
+      batch &&
       name === 'studio_browser' &&
       (!['open', 'inspect'].includes(input.action) || (input.action === 'open' && !input.url))
     )
       throw Error()
+    if (!batch) return toolCall(name, JSON.stringify(input), index)
     const args = JSON.stringify(
       Object.fromEntries(
         Object.keys(input)
@@ -243,12 +281,14 @@ async function accountReply(run, body, res, signal) {
   const generation = run.steering.generation
   const confirmed = confirmedPatch(run, body.messages)
   if (confirmed) return respond(res, run, { role: 'assistant', content: confirmed })
+  if (run.step + (run.repairs || 0) > run.callLimit) throw Error('Model call limit reached for this turn.')
   const patch = run.compactTools && names.includes('patch')
   const group = names.filter((name) => parallel.has(name))
   // Keep the schema identical on later steps so verified follow-ups can send
   // just the new tool results. Release a conditional reply on the first patch only.
-  const conditional = patch && run.patchPaths?.length > 1
-  const canFinish = conditional && run.step === 1 && !generation
+  const conditional = patch && run.patchPaths?.length > 0
+  const beforeWrite = run.step === 1 || run.onlyReads === true
+  const canFinish = conditional && !generation && (run.step === 1 || (run.fileOnly && run.onlyReads))
   if (names.length) {
     body.outputSchema = {
       type: 'object',
@@ -273,14 +313,20 @@ async function accountReply(run, body, res, signal) {
           batchLimit +
           ' checks are independent. Encode a JSON array of distinct calls in payload, each {"name":"read","arguments":{"path":"file"}}. Allowed: ' +
           group.join(', ') +
-          '. Group targeted reads, searches and status first. After edits group lint, type checks, independent tests and diff checks. Only read-only shell checks, format with check=true and at most one browser open or inspect on an already running site. Separate writes, server starts and actions needing earlier results.',
+          '. A single call uses its own name, never batch. Only use fields in the signature. Group missing ranges and searches.' +
+          (run.fileOnly
+            ? ''
+            : ' After edits batch independent tests, lint, types, diff and preview of a running site. Only read-only shell checks, format with check=true and at most one browser open or inspect per batch. Separate dependent actions, writes and server starts.'),
       run.updates &&
         'Use update for a short, public progress sentence alongside a function call at a meaningful milestone. Leave it empty for routine calls and answers.',
       'OpenCode checks permissions for each call. Never put calls in the answer.',
       patch &&
         'Studio provides the patch tool. Use the supplied file contents directly when sufficient. For edits return name "patch" and raw *** Begin Patch through *** End Patch in payload. Studio handles approval and execution. For other tools encode the JSON argument object in payload, e.g. {"path":"src/app.ts"} for read.',
+      patch &&
+        run.fileOnly &&
+        'For separate patches, submit each in the requested order, waiting for its result before sending the next. Use answer after the final result or to explain a blocker.',
       conditional &&
-        'Only for a first-step patch that completes the full request, put a reply in onSuccess for release after success. Leave empty for later steps, pending checks or other work.',
+        'When one patch completes the task, put the final reply in onSuccess, even after lookups or calculations. Studio checks each changed path and its saved contents before releasing the reply. Leave it empty if checks, preview, further edits or other work remain.',
       toolCatalog(schema),
     ]
       .filter(Boolean)
@@ -305,32 +351,47 @@ async function accountReply(run, body, res, signal) {
     return res.writeHead(400).end()
   }
   const early = run.step === 1 && run.candidate?.take(run, body)
-  const scope = !early && !generation && names.length ? (run.accountScope ??= {}) : undefined
-  const summary = publicSummary(run)
-  const reply = early
-    ? await early.then((result) => {
-        run.usage = result.usage
-        summary.write(result.note)
-        return result.reply
-      })
-    : await run.pair.runChatGPT(
-        body,
-        signal,
-        undefined,
-        (value) => {
-          run.usage = value
-        },
-        summary.write,
-        scope
-      )
-  summary.finish()
-  if (run.metrics) run.metrics.calls++
-  const delta = { role: 'assistant' }
-  if (!names.length) delta.content = reply
-  else if (generation !== run.steering.generation)
-    delta.content = 'Pending action canceled after your update.'
-  else {
-    try {
+  const scope =
+    !early && !generation && names.length ? (run.accountScope ??= { metrics: run.metrics }) : undefined
+  const request = async (repair) => {
+    const summary = publicSummary(run)
+    const reply =
+      early && !repair
+        ? await early.then((result) => {
+            run.usage = result.usage
+            summary.write(result.note)
+            return result.reply
+          })
+        : await run.pair.runChatGPT(
+            repair
+              ? {
+                  ...body,
+                  toolInstructions:
+                    body.toolInstructions +
+                    (beforeWrite
+                      ? '\nThe latest response was malformed. None of its calls ran. Keep any earlier lookup results. Return a valid envelope for the next step.'
+                      : '\nThe patch succeeded. The next response was malformed and none of its checks ran. Do not repeat the patch. Return only the remaining read-only checks or an accurate final answer.') +
+                    ' Use only documented fields. Prefer existing check commands and escape backslashes in both JSON layers.',
+                }
+              : body,
+            signal,
+            undefined,
+            (value) => {
+              run.usage = value
+            },
+            summary.write,
+            scope
+          )
+    summary.finish()
+    if (run.metrics) run.metrics.calls++
+    return reply
+  }
+  const decode = (reply, repair) => {
+    const delta = { role: 'assistant' }
+    if (!names.length) delta.content = reply
+    else if (generation !== run.steering.generation)
+      delta.content = 'Pending action canceled after your update.'
+    else {
       const { name, payload, update, onSuccess } = JSON.parse(reply)
       if (typeof payload !== 'string') throw Error()
       if (name === 'answer') delta.content = payload
@@ -338,12 +399,18 @@ async function accountReply(run, body, res, signal) {
         const raw =
           patch && name === 'patch' && /^\*\*\* Begin Patch\r?\n[\s\S]*\n\*\*\* End Patch\s*$/.test(payload)
         const input = raw ? { patchText: payload } : JSON.parse(payload)
-        if (name === 'batch' && group.length) delta.tool_calls = batchCalls(input, schema)
-        else {
-          if (!names.includes(name) || !input || Array.isArray(input) || typeof input !== 'object')
-            throw Error()
-          delta.tool_calls = [toolCall(name, JSON.stringify(input), 0)]
-        }
+        const batch = name === 'batch' && group.length > 0
+        delta.tool_calls = validateCalls(batch ? input : [{ name, arguments: input }], schema, batch)
+        if (
+          repair &&
+          !beforeWrite &&
+          delta.tool_calls.some(
+            (call) =>
+              !parallel.has(call.function.name) ||
+              ['studio_browser', 'studio_format'].includes(call.function.name)
+          )
+        )
+          throw Error()
         if (run.updates && typeof update === 'string' && update.trim() && !hasStudioAction(update))
           delta.content = redact(update.trim()).slice(0, 600)
         if (
@@ -355,15 +422,80 @@ async function accountReply(run, body, res, signal) {
           !hasStudioAction(onSuccess)
         )
           run.afterPatch = {
+            step: run.step,
             id: delta.tool_calls[0].id,
             args: delta.tool_calls[0].function.arguments,
             text: redact(onSuccess.trim()),
           }
       }
+    }
+    return delta
+  }
+  // Decode the entire reply before dispatch. After a completed patch only
+  // re-request checks. Never guess how to unescape a broken command.
+  const parsed = async (repair) => {
+    const reply = await request(repair)
+    try {
+      return decode(reply, repair)
     } catch {
-      throw Error('ChatGPT returned an invalid structured reply. No action was taken.')
+      const invalid = Error(
+        'ChatGPT returned an invalid structured reply. No action from that reply was taken.'
+      )
+      const usage = run.usage
+      if (usage && run.turn) {
+        run.turn.input = (run.turn.input || 0) + usage.prompt_tokens
+        run.turn.output = (run.turn.output || 0) + usage.completion_tokens
+        run.turn.cached = (run.turn.cached || 0) + usage.prompt_tokens_details.cached_tokens
+        run.turn.tokens = run.turn.input + run.turn.output
+        if (usage.prompt_tokens > 272000 && run.metrics) {
+          const long = (run.metrics.long ??= { input: 0, cached: 0, output: 0 })
+          long.input += usage.prompt_tokens
+          long.cached += usage.prompt_tokens_details.cached_tokens
+          long.output += usage.completion_tokens
+        }
+      }
+      run.usage = undefined
+      const previous = body.messages.at(-2)
+      const result = body.messages.at(-1)
+      const change = run.turn?.items?.findLast((item) => item.type === 'fileChange')
+      const applied =
+        previous?.role === 'assistant' &&
+        previous.tool_calls?.length === 1 &&
+        previous.tool_calls[0].function?.name === 'patch' &&
+        result?.role === 'tool' &&
+        result.tool_call_id === previous.tool_calls[0].id &&
+        typeof result.content === 'string' &&
+        result.content.startsWith('Success. Updated the following files:\n') &&
+        change?.operation === 'patch' &&
+        change.status === 'completed'
+      if (
+        repair ||
+        (!beforeWrite && !applied) ||
+        run.callLimit <= run.step ||
+        run.repairs ||
+        generation ||
+        run.steering.generation ||
+        signal.aborted
+      )
+        throw invalid
+      run.repairs = 1
+      if (run.metrics) run.metrics.repairs = 1
+      run.emit('studio/progress', {
+        message: applied
+          ? 'Requesting the remaining checks again'
+          : 'Correcting an invalid response before continuing',
+      })
+      return parsed(true)
     }
   }
+  const delta = await parsed(false)
+  run.onlyReads =
+    beforeWrite &&
+    delta.tool_calls?.every((call) =>
+      ['read', 'grep', 'glob', 'studio_symbols', 'studio_locate', 'studio_compute'].includes(
+        call.function.name
+      )
+    )
   if (run.metrics && delta.tool_calls?.length > 1) run.metrics.batches++
   if (scope?.current && delta.tool_calls) {
     scope.current.calls = delta.tool_calls.map((call) => ({

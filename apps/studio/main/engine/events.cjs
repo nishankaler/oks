@@ -88,16 +88,59 @@ function receiveEvents({
   approve,
   signal,
   finish,
+  conserveMemory = process.platform === 'darwin' && require('node:os').totalmem() <= 8 * 1024 ** 3,
 }) {
   const messages = new Map()
   const tools = new Map()
   const edits = new Map()
   const previews = new Map()
+  const checks = new Map()
+  let ended = false
+  let accounted
+  function recordUsage(input, cached, output, report) {
+    accounted = report
+    turn.input = (turn.input || 0) + input
+    turn.cached = (turn.cached || 0) + cached
+    turn.output = (turn.output || 0) + output
+    turn.tokens = turn.input + turn.output
+    // The pricing threshold applies to one call, never the sum of a chat.
+    if (turn.performance && input > 272000) {
+      const long = (turn.performance.long ??= { input: 0, cached: 0, output: 0 })
+      long.input += input
+      long.cached += cached
+      long.output += output
+    }
+    // The last step determines the current context, even for a cumulative bill.
+    turn.context = usageContext({ ...pair, id: turn.model }, { total_tokens: input + output, ...report })
+    emit('studio/usage', {
+      tokens: turn.tokens,
+      input: turn.input,
+      output: turn.output,
+      cached: turn.cached,
+      performance: turn.performance,
+      context: turn.context,
+    })
+  }
   const stop = () => {
+    ended = true
+    for (const check of checks.values()) check.resolve()
+    checks.clear()
     for (const controller of previews.values()) controller.abort()
     previews.clear()
   }
-  finish.promise.then(stop, stop)
+  finish.promise.then(stop, () => {
+    stop()
+    // Declining a tool can interrupt the step before its usage event. The
+    // account transport already returned a distinct report for this call.
+    const last = pair?.protocol === 'chatgpt' && reported?.()
+    if (last && last !== accounted)
+      recordUsage(
+        last.prompt_tokens,
+        last.prompt_tokens_details.cached_tokens,
+        last.completion_tokens,
+        last
+      )
+  })
   async function permission(data) {
     let decision = 'reject'
     const files = data.metadata?.files || []
@@ -122,7 +165,24 @@ function receiveEvents({
       }
       return
     }
-    if (signal.aborted) return
+    // A parallel lint and typecheck can hold two copies of the source tree
+    // while the preview server compiles. Keep the model batch, approvals and
+    // lightweight checks parallel, but stagger these two on an 8 GB Mac.
+    const id = data.source?.id
+    if (
+      conserveMemory &&
+      data.action === 'shell' &&
+      !checks.has(id) &&
+      ['lint', 'types'].includes(tools.get(id)?.check)
+    ) {
+      const previous = [...checks.values()].at(-1)
+      checks.set(id, Promise.withResolvers())
+      if (previous) {
+        if (turn.performance) turn.performance.staggered = (turn.performance.staggered || 0) + 1
+        await previous.promise
+      }
+    }
+    if (signal.aborted || ended) return
     await api('session/' + sessionID + '/permission/' + data.id + '/reply', { decision }, signal)
   }
   return (type, data) => {
@@ -205,6 +265,8 @@ function receiveEvents({
       }
       case 'session.tool.failed':
       case 'session.tool.success': {
+        checks.get(data.id)?.resolve()
+        checks.delete(data.id)
         const item = tools.get(data.id)
         if (!item) break
         previews.get(data.id)?.abort()
@@ -257,34 +319,13 @@ function receiveEvents({
         break
       case 'session.step.ended': {
         const usage = data.tokens
-        if (!usage) break
-        const input = usage.input + usage.cache.read + usage.cache.write
-        const output = usage.output + usage.reasoning
-        turn.input = (turn.input || 0) + input
-        turn.cached = (turn.cached || 0) + usage.cache.read
-        turn.output = (turn.output || 0) + output
-        turn.tokens = turn.input + turn.output
-        // The pricing threshold applies to one call, never the sum of a chat.
-        if (turn.performance && input > 272000) {
-          const long = (turn.performance.long ??= { input: 0, cached: 0, output: 0 })
-          long.input += input
-          long.cached += usage.cache.read
-          long.output += output
-        }
-        // A provider may count several internal steps toward billing, but only
-        // its last step occupies the current context window.
-        turn.context = usageContext(
-          { ...pair, id: turn.model },
-          { total_tokens: input + output, ...reported() }
+        if (!usage || ended) break
+        recordUsage(
+          usage.input + usage.cache.read + usage.cache.write,
+          usage.cache.read,
+          usage.output + usage.reasoning,
+          reported()
         )
-        emit('studio/usage', {
-          tokens: turn.tokens,
-          input: turn.input,
-          output: turn.output,
-          cached: turn.cached,
-          performance: turn.performance,
-          context: turn.context,
-        })
         break
       }
       case 'session.execution.succeeded':

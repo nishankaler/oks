@@ -54,6 +54,13 @@ SessionStore.prototype.clear = () => {
 }
 require(path.join(source, 'main/engine/runtime.cjs'))
 global.fetch = async (url, options) => {
+  if (
+    url === 'https://openkey.site/api/openkey/workspace/hello' &&
+    (options.method ?? 'GET') === 'GET' &&
+    !options.headers &&
+    !options.body
+  )
+    return Response.json({ capabilities: [] })
   if (url === 'https://openkey.site/api/openkey/studio/models') {
     assert.match(options.headers.Authorization, /^Bearer oks1\./)
     return Response.json({ payments: [], proxyKeys: [], walletCents: 0 })
@@ -266,16 +273,19 @@ async function test() {
   await click('.gptChoose')
   await wait(el(model) + '.dataset.value.startsWith("chatgpt-")')
   assert.equal(await run(el(model) + '.getAttribute("role")'), 'slider')
-  assert.ok(await run(el(model) + '.getAttribute("aria-valuetext")))
+  assert.ok(await run(el(model) + '.getAttribute("aria-valuetext")'))
   assert.equal(await run(el(input) + '.value'), 'What is a loop?')
   await click('[aria-label="Send message"]')
   await wait(has('A loop repeats an action.'))
   await send('One more example')
   await wait(has('Each iteration processes one item.'))
   await wait(el('.usageButton'))
-  await click('.usageButton')
+  await run(
+    el('.usageButton') + '.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, button: 2 }))'
+  )
   await wait(el('#context-window:popover-open'))
   assert.match(await run(el('#context-window') + '.innerText'), /127,969 remaining/)
+  assert.match(await run(el('#context-window .contextPercent') + '.innerText'), /<1% full/)
   await click('#context-window button')
   await wait(el('.modal .planWindows'))
   await wait(has('34 tokens reported'))
@@ -283,7 +293,7 @@ async function test() {
   assert.equal(await run(el('.contextReport progress') + '.max'), 128000)
   assert.equal(await run(el('.contextReport progress') + '.value'), 31)
   assert.match(await run(el('.chatModelFacts') + '.innerText'), /127,969 remaining/)
-  assert.match(await run(el('.usageButton') + '.getAttribute("aria-label")'), /<1% context/)
+  assert.match(await run(el('.usageButton') + '.title'), /31 of 128,000 context tokens used/)
   assert.match(await run(el('.chatModelFacts') + '.innerText'), /Not reported/)
   assert.equal((await studio('keys'))[0].specs.context, 128000)
   await screenshot('ChatGPT-status')

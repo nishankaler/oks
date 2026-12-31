@@ -222,4 +222,28 @@ async function approvedCommand(project, request, ask, ready) {
   ready?.(url)
   return command
 }
-module.exports = { launchers, approvedCommand, currentAction }
+// Suggest a fresh loopback address only for a recognized package script.
+// This never runs a command. The normal shell and browser approvals still apply.
+async function previewPlan(root, styles) {
+  const { dev, rows } = await launchers({ root })
+  if (dev?.source !== 'package.json' || dev.previewUrl || !/^(dev|serve|start)(:web)?$/.test(dev.name))
+    return
+  const launch = await webLaunch(dev)
+  if (!launch.url) return
+  const checks = rows
+    .filter(
+      (r) =>
+        r.source === 'package.json' &&
+        /^(?:lint|typecheck|type-check)$/.test(r.name) &&
+        /^(?:eslint(?: \.)?|tsc --noEmit)$/.test(r.body)
+    )
+    .map((r) => r.command)
+  const match = styles
+    .flatMap((r) => r.lines)
+    .map((line) => /@media\b.*?\b(max|min)-width:\s*(\d+)px/.exec(line))
+    .find((m) => m && Number(m[2]) > 320 && Number(m[2]) < 2560)
+  const at = match && Number(match[2])
+  const around = match ? [at, at + (match[1] === 'max' ? 1 : -1)] : [768]
+  return { ...launch, checks, widths: [...new Set([390, ...around, 1024, 1440])].sort((a, b) => a - b) }
+}
+module.exports = { launchers, approvedCommand, currentAction, previewPlan }

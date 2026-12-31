@@ -3,11 +3,11 @@ const path = require('node:path')
 const { execFile } = require('node:child_process')
 const { createInterface } = require('node:readline')
 const { promisify } = require('node:util')
-const { request, clean, tasks } = require('./predict-prompts.cjs')
+const { request, clean, tasks, followUp, retainRequests } = require('./predict-prompts.cjs')
 const { hasReranker, install } = require('./predict-install.cjs')
 const { worker, train, hasAdapter } = require('./predict-worker.cjs')
 const { unsafe } = require('./shared/text-safety.cjs')
-const { codeContext } = require('./code-context.cjs')
+const { codeContext, requestedGroups } = require('./code-context.cjs')
 
 const defaults = Object.fromEntries(
   [
@@ -174,11 +174,12 @@ class Predict {
         : false,
       this.prefs.pressure ? memoryPressure() : 0,
     ])
+    this.constrained = level >= 2
     const idle = Date.now() - this.used
     this.pause = power ? 'Low Power Mode is on.' : level >= 4 ? 'Memory pressure is critical.' : ''
     if (
       this.pause ||
-      (!this.active && ((this.prefs.idle && idle >= 300000) || (level >= 2 && idle >= 30000)))
+      (!this.active && ((this.prefs.idle && idle >= 60000) || (this.constrained && idle >= 10000)))
     )
       this.stop(this.pause)
     this.checked = Date.now()
@@ -333,11 +334,7 @@ class Predict {
         brief = result.text
         start = next
       }
-      // Small models can drop a constraint when folding multiple chunks.
-      const excerpts = [...new Set([requests[0], requests.at(-1)])]
-        .filter((value) => value && !brief.includes(value))
-        .map((value) => value.slice(0, 480))
-      return excerpts.length ? brief + '\n\nEarlier user excerpts: ' + JSON.stringify(excerpts) : brief
+      return retainRequests(brief, requests)
     } finally {
       signal.removeEventListener('abort', cancel)
     }
@@ -355,6 +352,22 @@ class Predict {
     const payload = request(task, input, this.prefs)
     if (payload.messages.some((m) => unsafe(m.content)))
       throw Error('Remove sensitive text before using local AI.')
+    if (task === 'predict' && input.context?.includes('Assistant: ')) {
+      const hint = followUp(input.context)
+      if (hint !== undefined) {
+        this.cancel(owner, channel)
+        return Promise.resolve({ text: hint, task, local: true })
+      }
+    }
+    if (task === 'complete') {
+      const draft = input.text.trimEnd()
+      const checks = /^(?:please )?run (?:the )?(?:tests?|lint|build|type ?checks?) and$/i.test(draft)
+      if (checks || /[.!?]$|\b(?:don['’]?t|never|except|without|not|only)$/i.test(draft)) {
+        this.cancel(owner, channel)
+        const text = checks ? (draft === input.text ? ' ' : '') + 'show me the results' : ''
+        return Promise.resolve({ text, task, local: true })
+      }
+    }
     return this.enqueue(owner, channel, task, input, payload)
   }
   get canBatch() {
@@ -374,7 +387,10 @@ class Predict {
       .map((item) => item.row)
   }
   async batch(owner, text, rows, split) {
-    if (!this.canBatch || this.active || rows.length < 2) return rows
+    if (!split || rows.length < 2) return rows
+    const requested = requestedGroups(text, rows)
+    if (requested) return requested
+    if (!this.canBatch || this.active) return rows
     const files = rows.map((row, i) => i + 1 + '. ' + row.path).join('\n')
     const messages = [
       {
@@ -393,7 +409,7 @@ class Predict {
     const groups = ids.split('|').map((group) => group.split(',').map(Number))
     // Only accept a complete partition of the approved candidates. Model
     // output never supplies a filename, source text, or a tool invocation.
-    if (split && groups.length === 1) return rows
+    if (groups.length === 1) return rows
     if (
       groups.flat().length !== rows.length ||
       !rows.every((_, i) => groups.some((g) => g.includes(i + 1)))
@@ -411,13 +427,20 @@ class Predict {
   async next() {
     if (this.active || !this.queue.length) return
     const job = (this.active = this.queue.shift())
-    this.used = Date.now()
-    if (!this.checked || this.pause || this.used - this.checked > 10000) await this.check()
+    if (!this.checked || this.pause || Date.now() - this.checked > 10000) await this.check()
     if (this.active !== job) return
-    if (job.cancelled) {
+    // An optional suggestion must not swap out the ranker or start a second
+    // model while the system is reclaiming memory. Explicit requests still run.
+    const hint = job.task === 'predict' || job.task === 'complete'
+    if (
+      job.cancelled ||
+      (hint && ((this.constrained && !this.child) || (this.last?.task === 'rank' && this.child)))
+    ) {
+      if (!job.cancelled) job.resolve({ text: '', cancelled: true })
       this.active = null
       return this.next()
     }
+    this.used = Date.now()
     job.cold = !this.child
     if (!this.child) {
       this.last = undefined

@@ -110,6 +110,7 @@ class LocalCompletion {
   cancel(owner) {
     this.requests.get(owner)?.abort()
     this.requests.delete(owner)
+    if (owner === this.ranking) this.ranking = undefined
   }
   stop() {
     clearTimeout(this.timer)
@@ -117,9 +118,9 @@ class LocalCompletion {
     this.worker?.child.kill()
     this.worker = null
   }
-  start() {
+  start(background = false) {
     clearTimeout(this.timer)
-    this.timer = setTimeout(() => this.stop(), 120000).unref()
+    this.timer = setTimeout(() => this.stop(), background ? 60000 : 120000).unref()
     if (this.worker) return this.worker
     // Keep the socket short enough for macOS and private to this user.
     const dir = fs.mkdtempSync('/tmp/studio-code-')
@@ -168,10 +169,14 @@ class LocalCompletion {
       return ''
     // Editor completions take priority over background ranking on the single local slot.
     if (choices && this.requests.size) return ''
-    const worker = this.start()
+    if (this.ranking) this.cancel(this.ranking)
+    if (choices) this.ranking = owner
+    const worker = this.start(!!choices)
     const controller = new AbortController()
     this.requests.set(owner, controller)
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(choices ? 300 : 30000)])
+    // Loading weights can take seconds. The initial file selection is already
+    // available to Send. Limit ranking to 300 ms once the server can respond.
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
     const prompt = choices
       ? before
       : '<|fim_prefix|>' + before + '<|fim_suffix|>' + after + '<|fim_middle|>'
@@ -179,7 +184,8 @@ class LocalCompletion {
       for (;;) {
         if (worker.failed) throw Error('The local completion engine could not start.')
         if (fs.existsSync(worker.socket)) {
-          const result = await request(worker.socket, prompt, signal, choices)
+          const active = choices ? AbortSignal.any([signal, AbortSignal.timeout(300)]) : signal
+          const result = await request(worker.socket, prompt, active, choices)
           if (result) {
             const text = JSON.parse(result).content
             return typeof text === 'string' && text.trim() ? text.split(/[\r\n]/)[0].trimEnd() : ''
@@ -191,7 +197,10 @@ class LocalCompletion {
       if (controller.signal.aborted) return ''
       throw error
     } finally {
-      if (this.requests.get(owner) === controller) this.requests.delete(owner)
+      if (this.requests.get(owner) === controller) {
+        this.requests.delete(owner)
+        if (this.ranking === owner) this.ranking = undefined
+      }
     }
   }
 }
