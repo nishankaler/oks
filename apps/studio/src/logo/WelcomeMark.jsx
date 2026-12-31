@@ -7,7 +7,7 @@ import { accessWarning, fps, opening, plan, prepareWarning, resting, settle } fr
 function animate(svg, transient) {
   const dots = Array.from(svg.children)
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-  let idle, shown, current, next, work, warningDone, morphing
+  let idle, shown, current, next, work, warningDone, morphing, morphTimeout
   let warmup = prepareWarning()
   let index = -1,
     position = 0,
@@ -75,6 +75,13 @@ function animate(svg, transient) {
       return
     }
     const start = performance.now()
+    morphTimeout = setTimeout(() => {
+      cancelAnimationFrame(morphing)
+      morphing = 0
+      morphTimeout = 0
+      paint(to)
+      done?.()
+    }, 800)
     const frame = (now) => {
       const t = Math.min(1, (now - start) / 650)
       const eased = t * t * (3 - 2 * t)
@@ -87,6 +94,8 @@ function animate(svg, transient) {
       if (t < 1) morphing = requestAnimationFrame(frame)
       else {
         morphing = 0
+        clearTimeout(morphTimeout)
+        morphTimeout = 0
         done?.()
       }
     }
@@ -125,7 +134,9 @@ function animate(svg, transient) {
     cancelAnimationFrame(animation)
     cancelAnimationFrame(morphing)
     cancelIdleCallback(preparation)
+    clearTimeout(morphTimeout)
     animation = preparation = morphing = 0
+    morphTimeout = 0
     last = null
   }
 
