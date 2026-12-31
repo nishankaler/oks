@@ -63,6 +63,7 @@ Agents keep their own chats, permissions and workspace files. Review permissions
 
 - **General** includes engine status, default permissions, send keys, follow-ups, sleep prevention, tab restoration and the terminal shell. **Personalization** manages your own instructions and memory preferences. **Browser** controls built-in browsing and blocked addresses. **Appearance** controls colors, chat text, animation and scrolling.
 - **Notifications** lets you choose alerts for replies, approvals and watched pull requests. **Chat & voice** controls tool activity, model summaries, the speaking rate for Read aloud and transcription models for compatible providers.
+- **Phone** lets your iPhone use Studio agents over the same local network. With account sync enabled on both devices, turn on **Phone** and **Studio agents on iPhone**. Compare the code on both devices before choosing **Allow** on your Mac. This grants Phone access to chats, agents, computer tools and approvals. Turn the switch off or sign out of Studio to revoke account access. QR pairings are managed separately.
 - Open **Keyboard shortcuts** to change chat key bindings. Go to **Projects** to set defaults for individual projects.
 - Use **Chats & storage** for archived chats, imports, draft recovery and automatic compaction. **About Studio** includes update checks, diagnostics, logs and the performance monitor.
 

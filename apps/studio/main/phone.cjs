@@ -17,6 +17,7 @@ const { validateImages } = require('./context.cjs')
 const { modelSpecs } = require('./shared/model-specs.cjs')
 const { isAbliteratedModel } = require('./shared/model-access.cjs')
 const { APNs } = require('./apns.cjs')
+const { PhoneAccount } = require('./phone-account.cjs')
 
 function phoneUsage(status = {}, profile = {}) {
   const membership = profile?.membership?.id
@@ -62,6 +63,20 @@ const safeText = (value, limit = 20000) => {
   return text
 }
 const failure = (status, message) => Object.assign(Error(message), { status })
+function turnOutcome(turn) {
+  if (['interrupted', 'stopped', 'cancelled'].includes(turn?.status)) return 'interrupted'
+  if (turn?.error || turn?.status === 'failed') return 'failed'
+  if (turn?.status === 'completed') return 'completed'
+}
+
+// An edit starts as commandExecution and finishes as fileChange. Match its
+// original ID without ever sending diffs, checkpoints, paths or tool output.
+function editReceipt(item) {
+  if (typeof item.id !== 'string' || !/^[\w-]{1,128}$/.test(item.id)) return null
+  const title = ['edit', 'write', 'patch', 'format'].includes(item.operation) ? item.operation : 'edit'
+  return { id: item.id, type: 'tool', title, status: turnOutcome(item) || 'inProgress' }
+}
+
 function chunkBytes(value) {
   if (
     typeof value !== 'string' ||
@@ -105,6 +120,8 @@ class Phone {
     now = () => Date.now(),
     storage,
     apns,
+    workspace,
+    approveAccount,
     platform = process.platform,
     execFile = childProcess.execFile,
     spawn = childProcess.spawn,
@@ -153,6 +170,7 @@ class Phone {
     this.rate = new Map()
     this.events = []
     this.eventId = 0
+    this.turns = new WeakMap()
     this.pending = new Map()
     this.approvals = new Map()
     this.photos = new Map()
@@ -162,6 +180,8 @@ class Phone {
     this.apns = apns || null
     this.advertiser = null
     this.loadPushKey()
+    this.account = new PhoneAccount(this, workspace, approveAccount)
+    workspace?.bindStudio(this.account)
   }
   pollIPhone() {
     if (
@@ -193,9 +213,12 @@ class Phone {
   }
   advertise() {
     if (this.platform !== 'darwin' || this.advertiser) return
+    const service = this.account.service
     const child = this.spawn(
       'dns-sd',
-      ['-R', 'OpenKey Studio', '_openkey._tcp', 'local', String(this.settings.port)],
+      service
+        ? ['-R', 'OpenKey-' + service.id, '_openkey._tcp.', 'local.', String(this.settings.port)]
+        : ['-R', 'OpenKey Studio', '_openkey._tcp', 'local', String(this.settings.port)],
       { stdio: 'ignore' }
     )
     this.advertiser = child
@@ -214,7 +237,7 @@ class Phone {
   dispose() {
     clearInterval(this.presenceTimer)
     this.presenceTimer = null
-    return this.stop()
+    return this.stop(true)
   }
   read(file, fallback) {
     try {
@@ -341,6 +364,7 @@ class Phone {
   sendPush(event, payload) {
     if (!this.pushConfigured()) return
     for (const device of this.devices) {
+      if (this.account.denial(device)) continue
       if (!device.push?.events.includes(event) || this.streams.get(device.id)?.size) continue
       this.apns
         .send(device.push, payload)
@@ -388,10 +412,13 @@ class Phone {
       push: { configured: this.pushConfigured(), keyId: this.settings.pushKeyId || '' },
       detectedIPhone: this.detectedIPhone,
       detectedIPad: this.detectedIPad,
+      account: this.account.status(),
       pending: [...this.pending.values()]
-        .filter((row) => row.deviceId && row.expires > Date.now())
+        .filter((row) => !row.account && row.deviceId && row.expires > Date.now())
         .map(({ name, code, expires, deviceId }) => ({ name, code, expires, deviceId })),
-      devices: this.devices.map(({ id, name, lastSeen }) => ({
+      devices: this.devices.filter((device) =>
+        !Object.hasOwn(device, 'accountScope') || this.account.session?.scope === device.accountScope
+      ).map(({ id, name, lastSeen }) => ({
         id,
         name,
         lastSeen,
@@ -401,9 +428,13 @@ class Phone {
   }
   async configure(action, value) {
     if (action === 'status') return this.status()
+    if (action === 'account-access') {
+      this.account.configure(value)
+      return this.status()
+    }
     if (action === 'pair') return this.pairLink()
     if (action === 'approve' || action === 'deny') {
-      const row = [...this.pending.values()].find((p) => p.deviceId === value.deviceId)
+      const row = [...this.pending.values()].find((p) => !p.account && p.deviceId === value.deviceId)
       if (!row || row.expires <= Date.now()) throw Error('Pairing request expired.')
       row.approved = action === 'approve'
       row.denied = action === 'deny'
@@ -485,6 +516,8 @@ class Phone {
         } catch {}
       }, 1000)
       this.photoTimer = setInterval(() => this.expirePhotos(), 30000)
+      this.account.activate()
+      this.account.service?.session.renew()
       this.advertise()
       this.changed()
     } catch (error) {
@@ -492,7 +525,7 @@ class Phone {
       throw error
     }
   }
-  async stop() {
+  async stop(quitting = false) {
     this.stopAdvertiser()
     clearInterval(this.catalogTimer)
     clearInterval(this.photoTimer)
@@ -500,6 +533,8 @@ class Phone {
     this.photoTimer = null
     const servers = this.servers || []
     this.servers = []
+    if (quitting) this.account.dispose()
+    else this.account.disable()
     for (const rows of this.streams.values()) for (const res of rows) res.end()
     this.streams.clear()
     this.pending.clear()
@@ -534,7 +569,7 @@ class Phone {
     })
     return row ? { row } : null
   }
-  async body(req) {
+  async body(req, required = false) {
     if (req.headers['content-type'] !== 'application/json') return null
     let size = 0
     const chunks = []
@@ -544,7 +579,8 @@ class Phone {
       chunks.push(chunk)
     }
     try {
-      return JSON.parse(Buffer.concat(chunks).toString() || '{}')
+      const json = Buffer.concat(chunks).toString()
+      return JSON.parse(!json && !required ? '{}' : json)
     } catch {
       throw Object.assign(Error('Bad JSON.'), { status: 400 })
     }
@@ -641,8 +677,15 @@ class Phone {
     for (const [id, photo] of this.photos) if (photo.expires <= now) this.discardPhoto(id)
   }
   async handle(req, res) {
+    let auth
+    const denial = () => auth && this.account.denial(auth.row)
     const send = (status, value = {}) => {
       if (res.destroyed) return
+      const blocked = denial()
+      if (blocked) {
+        status = blocked
+        value = {}
+      }
       res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
       res.end(JSON.stringify(value))
     }
@@ -651,11 +694,15 @@ class Phone {
     const url = new URL(req.url, 'https://phone.invalid')
     const pathName = url.pathname
     const route = `${req.method} ${pathName}`
+    const accountPair = route === 'POST /v1/pair/account'
+    const cancelPair = route === 'POST /v1/pair/account/cancel'
+    const service = this.account.service
+    if ((accountPair || cancelPair) && !this.account.live(service)) return send(404)
     const pushRoute = route === 'POST /v1/push' && this.pushConfigured()
     const known = [
       'GET /v1/hello', 'GET /v1/catalog', 'GET /v1/chats', 'GET /v1/events', 'GET /v1/approvals',
       'GET /v1/usage',
-      'POST /v1/pair', 'POST /v1/pair/status', 'POST /v1/photos',
+      'POST /v1/pair', 'POST /v1/pair/account', 'POST /v1/pair/account/cancel', 'POST /v1/pair/status', 'POST /v1/photos',
       ...['POST'].flatMap((method) => [
         `${method} /v1/chats`, `${method} /v1/chats/:id/messages`, `${method} /v1/chats/:id/stop`,
         `${method} /v1/approvals/:id`,
@@ -676,15 +723,19 @@ class Phone {
       return send(404)
     try {
       let pending
-      let auth
       let pairingSecret
-      if (route === 'POST /v1/pair' || route === 'POST /v1/pair/status') {
+      if (accountPair || cancelPair || route === 'POST /v1/pair' || route === 'POST /v1/pair/status') {
         pairingSecret = /^Bearer ([\w-]{43})$/.exec(req.headers.authorization || '')?.[1]
-        pending = this.pending.get(pairingSecret)
-        if (!pending || pending.expires <= Date.now() || (route === 'POST /v1/pair' && pending.deviceId)) return send(401)
+        if (!pairingSecret) return send(401)
+        if (!accountPair) {
+          if (cancelPair || (route === 'POST /v1/pair/status' && !this.pending.has(pairingSecret)))
+            pairingSecret = 'account:' + hash(pairingSecret)
+          pending = this.pending.get(pairingSecret)
+          if (!pending || pending.expires <= Date.now() || (route === 'POST /v1/pair' && pending.deviceId)) return send(401)
+        }
       } else {
         auth = this.deviceFor(req)
-        if (!auth) return send(401)
+        if (!auth || denial()) return send(401)
         const now = Date.now()
         auth.row.lastSeen = now
         const requests = (this.rate.get(auth.row.id) || []).filter((time) => now - time < 1000)
@@ -693,8 +744,17 @@ class Phone {
         this.rate.set(auth.row.id, requests)
         this.save(this.devicesFile, this.devices)
       }
-      const body = ['POST', 'PATCH'].includes(req.method) ? await this.body(req) : {}
+      const body = ['POST', 'PATCH'].includes(req.method) ? await this.body(req, cancelPair) : {}
+      if (denial()) return send(401)
       if (['POST', 'PATCH'].includes(req.method) && !body) return send(415)
+      if (accountPair) return this.account.begin(service, hash(pairingSecret), body, send)
+      if (pending && (this.pending.get(pairingSecret) !== pending || pending.expires <= Date.now())) return send(401)
+      if (cancelPair) {
+        if (typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) return send(400)
+        if (pending.account !== service || !this.account.live(service)) return send(401)
+        if (!this.account.cancel(pending)) return send(401)
+        return send(200)
+      }
       if (route === 'POST /v1/pair') {
         if (typeof body.name !== 'string' || typeof body.deviceId !== 'string' || !body.deviceId.trim()) return send(400)
         pending.name = safeText(body.name, 80) || 'iPhone'
@@ -705,6 +765,8 @@ class Phone {
         return send(202, { code: pending.code })
       }
       if (route === 'POST /v1/pair/status') {
+        if (pending.account && (!this.account.live(pending.account) ||
+            this.devices.some((row) => row.id === pending.deviceId))) return send(401)
         if (pending.denied) {
           this.pending.delete(pairingSecret)
           return send(401)
@@ -714,12 +776,14 @@ class Phone {
         const device = {
           id: pending.deviceId, name: pending.name, created: Date.now(), lastSeen: Date.now(),
           tokenSha256: hash(deviceToken),
+          ...(pending.account && { accountScope: pending.account.session.scope }),
         }
         for (const res of this.streams.get(device.id) || []) res.end()
         this.streams.delete(device.id)
         this.devices = [...this.devices.filter((row) => row.id !== device.id), device]
         this.save(this.devicesFile, this.devices)
-        this.pending.delete(pairingSecret)
+        if (pending.account) this.account.cancel()
+        else this.pending.delete(pairingSecret)
         this.changed()
         return send(200, { token: deviceToken, deviceId: device.id, studioName: safeText(this.library.data.name || 'OpenKey Studio', 150) })
       }
@@ -917,10 +981,12 @@ class Phone {
         if (body.permission === 'limitless' && !isAbliteratedModel(this.models().find((row) => row.id === model)))
           return send(422, { error: 'Limitless needs an abliterated model.' })
         const turn = await this.turnOptions(body, project, body.permission)
+        if (denial()) return send(401)
         const photos = this.photosFor(row.id, body.photoIds)
         if (photos.images.length && !this.supportsImages(model))
           return send(422, { error: 'This model does not accept photos.' })
-        const accessToken = await this.accessToken(body.permission, { project: project.id, model })
+        const accessToken = await this.accessToken(body.permission, { project: project.id, model }, row.accountScope)
+        if (denial()) return send(401)
         const chat = await this.queue.send({ project: project.id, text: turn.text, model, effort: body.effort || 'default', mode: turn.mode, plan: turn.plan, accessToken, limitless: body.permission === 'limitless', tags: turn.tags, images: photos.images })
         this.consumePhotos(photos.rows)
         return send(201, { id: chat.id })
@@ -934,6 +1000,7 @@ class Phone {
         const photos = this.photosFor(row.id, body.photoIds)
         const permission = body.permission || this.chatPermission(chat)
         const turn = await this.turnOptions(body, this.library.project(chat.project), permission)
+        if (denial()) return send(401)
         if (body.delivery !== undefined) {
           if (!['steer', 'queue'].includes(body.delivery))
             return send(422, { error: 'Choose steer or queue delivery.' })
@@ -983,7 +1050,8 @@ class Phone {
           return send(422, { error: 'Limitless needs an abliterated model.' })
         if (photos.images.length && !this.supportsImages(model))
           return send(422, { error: 'This model does not accept photos.' })
-        const accessToken = await this.accessToken(permission, { project: chat.project, id: chat.id, model, profile: chat.profile || 'build' })
+        const accessToken = await this.accessToken(permission, { project: chat.project, id: chat.id, model, profile: chat.profile || 'build' }, row.accountScope)
+        if (denial()) return send(401)
         if (body.delivery === 'queue') {
           const queuedId = this.queue.enqueue({
             id: chat.id, project: chat.project, text: turn.text, model,
@@ -1044,14 +1112,17 @@ class Phone {
         ? 'read-only'
         : 'default'
   }
-  async accessToken(permission, scope) {
+  async accessToken(permission, scope, accountScope) {
     if (!['full-access', 'limitless'].includes(permission)) {
       this.leaveFullAccess?.(scope.id || scope.project)
       return undefined
     }
     const key = scope.id || scope.project
+    if (accountScope && permission === 'limitless' && (!scope.id || !this.library.chat(scope.id).limitless))
+      throw failure(403, 'Enable Limitless in Studio first.')
     const grant = this.agent.grants?.get(key) || (scope.id && this.agent.grants?.get(scope.project))
     if (grant && grant.model === scope.model && grant.profile === (scope.profile || 'build')) return grant.token
+    if (accountScope) throw failure(403, 'Enable Full Access in Studio first.')
     const result = await this.grantFullAccess?.({ ...scope, profile: scope.profile || 'build' })
     if (!result?.token) throw Object.assign(Error('Full Access is unavailable for this chat.'), { status: 403 })
     return result.token
@@ -1066,6 +1137,11 @@ class Phone {
   }
   chatDetail(chat) {
     const turns = this.agent.history(chat.id)
+    // The current turn only enters history on completion. Tie its ID to the
+    // actual execution controller so a later reply cannot inherit that ID.
+    const active = this.agent.active.get(chat.id)
+    const id = active ? this.turns.get(active) : turns.at(-1)?.id
+    const status = active ? 'inProgress' : turnOutcome(turns.at(-1))
     const model = this.models().find((row) => row.id === chat.model)
     const reported = turns.findLast((turn) => turn.context)?.context
     const context = {
@@ -1078,6 +1154,7 @@ class Phone {
       return turn.items.map((item) => {
       if (item.type === 'userMessage') return { id: item.id, type: 'user', text: safeText(item.content?.filter((v) => v.type === 'text').map((v) => v.text).join('\n')) }
       if (item.type === 'agentMessage') return { id: item.id, type: 'assistant', text: safeText(item.text), ...(item.id === lastAssistant && Object.keys(usage).length && { usage }) }
+      if (item.type === 'fileChange') return editReceipt(item)
       if (['commandExecution', 'toolCall'].includes(item.type)) return { id: item.id, type: 'tool', title: safeText(item.command || item.operation || 'Tool', 200), status: safeText(item.status || 'completed', 40), detail: safeText(item.aggregatedOutput || item.detail || '', 4096) }
       return null
       })
@@ -1085,7 +1162,11 @@ class Phone {
     const queued = (this.queue.rows.get(chat.id)?.items || []).map(({ key, options }) => ({
       id: key, text: safeText(options.text, 200), delivery: 'queue',
     }))
-    return { chat: { id: chat.id, title: safeText(chat.title || 'New chat', 150), updated: chat.updated || 0, model: chat.model, effort: chat.effort || 'default', permission: this.chatPermission(chat), busy: this.agent.active.has(chat.id), context, agent: this.crew.of(chat.project)?.id || null }, items, queued }
+    return {
+      chat: { id: chat.id, title: safeText(chat.title || 'New chat', 150), updated: chat.updated || 0, model: chat.model, effort: chat.effort || 'default', permission: this.chatPermission(chat), busy: this.agent.active.has(chat.id), context, agent: this.crew.of(chat.project)?.id || null },
+      items, queued,
+      ...(status && typeof id === 'string' && /^[\w-]{1,128}$/.test(id) && { turn: { id, status } }),
+    }
   }
   turnUsage(turn) {
     const values = {
@@ -1244,7 +1325,7 @@ class Phone {
     res.on('close', () => {
       clearInterval(heartbeat)
       rows.delete(res)
-      if (!rows.size) this.streams.delete(deviceId)
+      if (!rows.size && this.streams.get(deviceId) === rows) this.streams.delete(deviceId)
       this.changed()
     })
   }
@@ -1264,16 +1345,28 @@ class Phone {
           requestId,
         })
     }
-    if (message.method === 'turn/completed' && this.crew) {
+    const outcome = message.method === 'turn/completed' && turnOutcome(message.params?.turn)
+    if (message.method === 'turn/started' || message.method === 'turn/completed') {
+      const active = this.agent.active.get(message.params?.threadId)
+      const id = message.params?.turnId || message.params?.turn?.id
+      if (active && typeof active === 'object' && id) {
+        if (message.method === 'turn/started') this.turns.set(active, id)
+        else if (this.turns.has(active) && this.turns.get(active) !== id) return
+      }
+    }
+    if (outcome && this.crew) {
       const threadId = message.params?.threadId
       const chat = threadId && this.library.chat(threadId)
       const bot = chat && this.crew.of(chat.project)
-      if (bot && this.crew.conversation(bot)?.id === threadId)
+      if (bot && this.crew.conversation(bot)?.id === threadId) {
+        const result = { completed: 'finished', interrupted: 'stopped', failed: 'failed' }[outcome]
         this.sendPush('agent/completed', {
-          aps: { alert: { title: 'OpenKey', body: safeText(bot.name, 80) + ' finished' } },
+          aps: { alert: { title: 'OpenKey', body: safeText(bot.name, 80) + ' ' + result } },
           event: 'agent/completed',
           threadId,
+          status: outcome,
         })
+      }
     }
     const methods = ['turn/started', 'turn/completed', 'item/started', 'item/completed', 'item/agentMessage/delta', 'item/commandExecution/outputDelta', 'approval', 'approval/resolved', 'chat/updated', 'crew/changed', 'catalog/changed']
     if (!methods.includes(message.method)) {
@@ -1288,12 +1381,27 @@ class Phone {
     }
     if (message.method === 'approval') this.approvals.set(message.id, message.params?.threadId)
     if (message.method === 'approval/resolved') this.approvals.delete(message.params?.requestId)
-    let params = this.redactObject(message.params || {})
-    if (params.item) {
-      const item = this.summarizeItem(params.item)
+    const input = message.params || {}
+    let params
+    if (message.method === 'turn/started' || message.method === 'turn/completed') {
+      const usage = message.method === 'turn/completed' ? this.turnUsage(input.turn || {}) : {}
+      params = {
+        threadId: safeText(input.threadId, 200),
+        turnId: safeText(input.turnId || input.turn?.id, 200),
+        turn: {
+          id: safeText(input.turn?.id || input.turnId, 200),
+          status: message.method === 'turn/started' ? 'inProgress' : outcome,
+          error: !!input.turn?.error,
+          ...(Object.keys(usage).length && { usage }),
+        },
+      }
+    } else if (input.item) {
+      const item = input.item.type === 'fileChange'
+        ? editReceipt(input.item)
+        : this.summarizeItem(this.redactObject(input.item))
       if (!item) return
-      params = { ...params, item }
-    }
+      params = { ...this.redactObject({ threadId: input.threadId, turnId: input.turnId }), item }
+    } else params = this.redactObject(input)
     if (message.method === 'approval')
       params = this.approvalInfo(
         message.id,
@@ -1301,19 +1409,6 @@ class Phone {
       )
     if (message.method === 'crew/changed') params = { agents: this.catalog().agents }
     if (message.method === 'catalog/changed') params = { etag: this.catalog().etag }
-    if (message.method === 'turn/started' || message.method === 'turn/completed') {
-      const usage = message.method === 'turn/completed' ? this.turnUsage(message.params?.turn || {}) : {}
-      params = {
-        threadId: params.threadId,
-        turnId: params.turnId,
-        turn: {
-          id: params.turn?.id,
-          status: params.turn?.status,
-          error: !!params.turn?.error,
-          ...(Object.keys(usage).length && { usage }),
-        },
-      }
-    }
     if (message.method === 'item/commandExecution/outputDelta') params = { ...params, delta: safeText(params.delta, 2048) }
     if (message.method === 'chat/updated' && params.chat) {
       const chat = params.chat
@@ -1325,7 +1420,11 @@ class Phone {
     const event = { id: ++this.eventId, method: message.method, params }
     this.events.push(event)
     if (this.events.length > 1000) this.events.shift()
-    for (const rows of this.streams.values()) for (const res of rows) this.writeEvent(res, event)
+    for (const [id, rows] of this.streams) {
+      const device = this.devices.find((device) => device.id === id)
+      if (device && this.account.denial(device)) continue
+      for (const res of rows) this.writeEvent(res, event)
+    }
     const next = this.catalog().etag
     if (this.catalogEtag && next !== this.catalogEtag && message.method !== 'catalog/changed') {
       this.catalogEtag = next
@@ -1350,12 +1449,15 @@ class Phone {
   }
   remove(id) {
     this.devices = this.devices.filter((row) => row.id !== id)
+    this.closeDevice(id)
     this.save(this.devicesFile, this.devices)
+    this.changed()
+  }
+  closeDevice(id) {
     for (const res of this.streams.get(id) || []) res.end()
     this.streams.delete(id)
     for (const [photoId, photo] of this.photos) if (photo.deviceId === id) this.discardPhoto(photoId)
     this.rate.delete(id)
-    this.changed()
   }
 }
 

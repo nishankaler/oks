@@ -17,6 +17,105 @@ const {
 const { Phone, phoneUsage } = require('../main/phone.cjs')
 const { APNs } = require('../main/apns.cjs')
 
+function statusPhone(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-phone-status-'))
+  const chat = { id: 'one', project: 'project' }
+  const bot = { id: 'a', name: 'Scout' }
+  const history = []
+  const pushes = []
+  const phone = new Phone({
+    dir,
+    platform: 'test',
+    library: { data: { projects: [], chats: [chat] }, chat: (id) => id === chat.id && chat },
+    agent: { active: new Map(), history: () => history },
+    crew: { of: () => bot, conversation: () => chat, list: () => [bot] },
+    queue: { rows: new Map() },
+    models: () => [],
+    plugins: () => [],
+    apns: { async send(device, payload) { pushes.push(payload); return { status: 200 } } },
+  })
+  phone.addresses = () => []
+  phone.pushConfigured = () => true
+  phone.devices = [{ id: 'device', push: { events: ['agent/completed'] } }]
+  t.after(async () => {
+    await phone.dispose()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  return { phone, chat, history, pushes }
+}
+
+test('Phone status reports the latest known turn without private error details', (t) => {
+  const { phone, chat, history, pushes } = statusPhone(t)
+  for (const [status, outcome, verb] of [
+    ['completed', 'completed', 'finished'],
+    ['failed', 'failed', 'failed'],
+    ['interrupted', 'interrupted', 'stopped'],
+    ['stopped', 'interrupted', 'stopped'],
+  ]) {
+    const turn = { id: 'turn-' + status, status, items: [], text: 'PRIVATE' }
+    if (status === 'failed') turn.error = { message: 'PRIVATE' }
+    history.push(turn)
+    phone.event({ method: 'turn/completed', params: { threadId: chat.id, turnId: turn.id, turn } })
+    assert.deepEqual(phone.chatDetail(chat).turn, { id: turn.id, status: outcome })
+    const event = phone.events.findLast((row) => row.method === 'turn/completed')
+    assert.deepEqual(event.params.turn, { id: turn.id, status: outcome, error: !!turn.error })
+    assert.deepEqual(pushes.pop(), {
+      aps: { alert: { title: 'OpenKey', body: 'Scout ' + verb } },
+      event: 'agent/completed',
+      threadId: chat.id,
+      status: outcome,
+    })
+  }
+  assert.equal(JSON.stringify(phone.chatDetail(chat)).includes('PRIVATE'), false)
+  assert.equal(JSON.stringify(phone.events).includes('PRIVATE'), false)
+  phone.streams.set('device', new Set([{ write() {}, end() {} }]))
+  phone.event({ method: 'turn/completed', params: { threadId: chat.id, turn: history.at(-1) } })
+  assert.equal(pushes.length, 0)
+})
+
+test('Phone status keeps busy and historical turns separate across a replay gap', (t) => {
+  const { phone, chat, history, pushes } = statusPhone(t)
+  const old = { id: 'old', status: 'failed', items: [] }
+  history.push(old)
+  phone.agent.active.set(chat.id, new AbortController())
+  assert.equal(phone.chatDetail(chat).turn, undefined)
+  phone.event({ method: 'turn/started', params: { threadId: chat.id, turnId: 'current' } })
+  phone.events.length = 0
+  phone.event({ method: 'turn/completed', params: { threadId: chat.id, turn: old } })
+  assert.equal(pushes.length, 0)
+  assert.equal(phone.events.length, 0)
+  assert.deepEqual(phone.chatDetail(chat).turn, { id: 'current', status: 'inProgress' })
+  phone.agent.active.set(chat.id, new AbortController())
+  assert.equal(phone.chatDetail(chat).turn, undefined)
+  phone.agent.active.delete(chat.id)
+  history.push({ id: 'partial', items: [] })
+  assert.equal(phone.chatDetail(chat).turn, undefined)
+})
+
+test('Phone status closes edit tools without projecting file contents into events or history', (t) => {
+  const { phone, chat, history } = statusPhone(t)
+  for (const operation of ['edit', 'write', 'patch', 'format']) {
+    const start = {
+      type: 'commandExecution', operation, id: operation + '-id', status: 'inProgress',
+      command: operation + ' · PRIVATE',
+    }
+    const params = { threadId: chat.id, turnId: 'current' }
+    phone.event({ method: 'item/started', params: { ...params, item: start } })
+    const end = {
+      ...start, type: 'fileChange', status: 'completed', changes: [{ path: 'PRIVATE', diff: 'PRIVATE' }],
+      checkpoint: { file: 'PRIVATE' }, aggregatedOutput: 'PRIVATE',
+    }
+    phone.event({ method: 'item/completed', params: { ...params, item: end } })
+    history.push({ id: operation, items: [end], status: 'completed' })
+    const expected = { id: start.id, type: 'tool', title: operation, status: 'completed' }
+    assert.equal(phone.events.findLast((row) => row.method === 'item/started').params.item.title, operation)
+    assert.deepEqual(phone.events.at(-1).params, { ...params, item: expected })
+    assert.deepEqual(phone.chatDetail(chat).items.at(-1), expected)
+  }
+  assert.equal(JSON.stringify(phone.events).includes('PRIVATE'), false)
+  assert.equal(JSON.stringify(phone.chatDetail(chat)).includes('PRIVATE'), false)
+})
+
 test('Phone usage omits provider data that is unavailable', () => {
   assert.deepEqual(phoneUsage({
     plan: 'Pro',
@@ -644,6 +743,7 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
     aps: { alert: { title: 'OpenKey', body: 'Test Agent finished' } },
     event: 'agent/completed',
     threadId: 'chat-1',
+    status: 'completed',
   })
   assert.equal(JSON.stringify(completionPayload).includes(sentinel), false)
   agentConversation = false

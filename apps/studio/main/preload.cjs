@@ -150,6 +150,11 @@ contextBridge.exposeInMainWorld('studio', {
     ipcRenderer.on('studio:terminal', onEvent)
     return () => ipcRenderer.removeListener('studio:terminal', onEvent)
   },
+  accountProgress(fn) {
+    const onProgress = (_, data) => fn(data)
+    ipcRenderer.on('studio:account-progress', onProgress)
+    return () => ipcRenderer.removeListener('studio:account-progress', onProgress)
+  },
   listen(fn) {
     const onEvent = (_, data) => fn(data)
     ipcRenderer.on('studio:event', onEvent)

@@ -115,6 +115,7 @@ function setScreenLocked(locked) {
   screenLocked = locked
   predict.locked = locked
   if (locked) {
+    phone?.account.cancel()
     predict.controller?.abort()
     predict.stop()
   }
@@ -1408,7 +1409,9 @@ const handlers = {
     const chat = library.chat(id)
     const detail = phone.chatDetail(chat)
     if (detail.chat.busy) throw Error('Wait for the local reply to finish.')
-    const items = detail.items.filter((item) => ['user', 'assistant'].includes(item.type) && item.text?.trim())
+    const items = detail.items
+      .filter((item) => ['user', 'assistant'].includes(item.type) && item.text?.trim())
+      .map(({ type, text }) => ({ type, text }))
     if (!items.length) throw Error('This chat has no text to copy.')
     if (!await ask('Copy this chat to OpenKey?',
       'The text of ' + items.length + ' messages in “' + detail.chat.title +
@@ -1419,7 +1422,7 @@ const handlers = {
       title: detail.chat.title, items, model, source, project,
     }, vault)
   },
-  accountChat: (owner, body) => accountSync.workspace.action(owner, body, vault),
+  accountChat: (owner, body, progress) => accountSync.workspace.action(owner, body, vault, progress),
   paygBalance: (id) => vault.balance(id),
   async marketplace(model) {
     const data = await accountSync.marketplace(model)
@@ -1432,7 +1435,7 @@ const handlers = {
     if (accountSync.busy || agent.active.size || agent.consults.size) return
     await accountSync.sync()
   },
-  async signIn(switchAccount = false, wallet = false) {
+  async signIn(switchAccount = false, wallet = false, upgrade = false) {
     if (accountSync.busy) throw Error('Already syncing models.')
     if (agent.active.size || agent.consults.size) throw Error('Finish active OpenKey chats first.')
     if (app.isPackaged && !process.env.STUDIO_DATA_DIR && !app.isDefaultProtocolClient('openkey-studio'))
@@ -1441,6 +1444,7 @@ const handlers = {
       interactive: true,
       switchAccount: switchAccount === true,
       wallet: wallet === true,
+      upgrade: upgrade === true,
     })
     if (window && !window.isDestroyed()) {
       window.show()
@@ -2293,6 +2297,10 @@ else {
           if (status.state === 'ready') broadcast({ method: 'keys/updated', params: {} })
         },
       })
+      powerMonitor.on('resume', () => {
+        accountSync.workspace.announce()
+        if (!accountSync.needsSignIn) handlers.refreshAccount().catch(() => {})
+      })
       agent.removeArtifact = async (id, item, signal) => {
         if (!(await confirmRemove(item))) throw Error('Action declined.')
         signal.throwIfAborted()
@@ -2384,6 +2392,23 @@ else {
           require('./phone.cjs').phoneUsage(chatgpt.status(), accountSync.status().profile),
         version: app.getVersion(),
         storage: require('./credentials.cjs').quietStorage(safeStorage),
+        workspace: accountSync.workspace,
+        // Never delegate trust to ask(), which supports unattended tasks.
+        approveAccount: async (code, signal) => {
+          const owner = window
+          if (screenLocked || signal.aborted || !owner || owner.isDestroyed()) return false
+          owner.show()
+          const { response } = await dialog.showMessageBox(owner, {
+            type: 'question',
+            message: 'Allow this iPhone to use Studio?',
+            detail: `Only allow if the code ${code} matches your iPhone.\n\nPhone access lets it read and edit Studio chats, run agents and computer tools, approve actions and use paid models. You can revoke access in Phone settings.`,
+            buttons: ['Cancel', 'Allow'],
+            defaultId: 0,
+            cancelId: 0,
+            signal,
+          })
+          return response === 1 && !screenLocked && !signal.aborted && !owner.isDestroyed()
+        },
         grantFullAccess: async (scope) => {
           const granted = await agent.enableFullAccess(scope, async () => true)
           if (!granted) return null
@@ -2408,9 +2433,8 @@ else {
       scheduleTimer = setInterval(() => {
         // Also pick up purchases made on another device while Studio stays open.
         if (
-          window?.isFocused() &&
-          accountSync.state === 'ready' &&
-          Date.now() - accountSync.lastSync >= 300000
+          (accountSync.state === 'error' && !accountSync.needsSignIn && accountSync.store.exists()) ||
+          (window?.isFocused() && accountSync.state === 'ready' && Date.now() - accountSync.lastSync >= 300000)
         )
           handlers.refreshAccount().catch(() => {})
         if (!accountSync.busy && !window?.isDestroyed()) {
@@ -2493,6 +2517,21 @@ else {
         )
           return { error: 'Unknown operation' }
         try {
+          if (key === 'accountChat') {
+            const [owner, body, request] = args
+            const web = source.webContents
+            const frame = event.senderFrame
+            // Progress belongs to this requester alone. Never broadcast
+            // private account text to other Studio windows or local tools.
+            const progress =
+              body?.op === 'send' && typeof request === 'string' && request.length === 36
+                ? (preview) => {
+                    if (web.isDestroyed() || web.mainFrame !== frame) return
+                    web.send('studio:account-progress', { owner, request, preview })
+                  }
+                : undefined
+            return { value: await handlers.accountChat(owner, body, progress) }
+          }
           if (key === 'preemptive') {
             const [action, options] = args
             if (action === 'discard') {
@@ -2777,6 +2816,8 @@ else {
     require('./narrator.cjs').stopReading()
     clearInterval(scheduleTimer)
     accountSync?.cancel()
+    phone?.dispose()
+    accountSync?.workspace.disconnect()
     agent?.engine.close()
     running.clear()
     applySleepPolicy()
@@ -2793,7 +2834,6 @@ else {
     models?.cli?.clear()
     watches.close()
     companion.stop()
-    phone?.dispose()
     guests.close()
     shares.close()
     bundleShares.close()

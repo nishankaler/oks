@@ -47,6 +47,8 @@ async function main() {
           },
         ],
         NSMicrophoneUsageDescription: 'Dictate a draft on this Mac or record a voice draft for your chosen transcription provider.',
+        NSLocalNetworkUsageDescription: 'Let your iPhone find and use Studio agents on this Mac over your local network after you approve access.',
+        NSBonjourServices: ['_openkey._tcp'],
       },
       asar: {
         unpack: '**/{StudioControl,StudioDictation,worker.cjs,pattern.cjs,file-scan.cjs,t3-reader.cjs,debug-bootstrap.mjs,keychain.node}',

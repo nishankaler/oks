@@ -1,123 +1,275 @@
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useState, useRef, useSyncExternalStore } from 'react'
+import { GitFork, MessageCircle, Palette } from 'lucide-react'
 import { Modal, call } from './ui'
+import { AccountAvatar, AppearanceEditor } from './account-avatar'
+import {
+  appearance,
+  branchRequest,
+  draftKey,
+  draftModel,
+  modelKey,
+  needsReview,
+  sendTurn,
+  visibleTurn,
+} from './account-records.mjs'
+import { watchRecords } from './account-poll.mjs'
 import './account-workspace.css'
 
-const key = (row) => row.source + '/' + row.model
-export function AccountWorkspace({ owner, close, localChat }) {
+// The sidebar yields polling to the open workspace. Only the selected thread's
+// messages are read, and neither surface sends messages to the local runner.
+function useRecords(owner, { paused = false, selected = '', pending = false, live = false }) {
   const [data, setData] = useState({ records: [], models: [], computers: [] })
   const [chat, setChat] = useState()
-  const [selected, select] = useState('')
-  const [project, setProject] = useState('')
-  const [model, setModel] = useState('')
-  const [kind, setKind] = useState('chat')
-  const [title, setTitle] = useState('')
-  const [draft, setDraft] = useState('')
-  const [pending, setPending] = useState(false)
-  const [error, fail] = useState('')
   const [offline, setOffline] = useState(false)
-  const [revision, refresh] = useState(0)
-  const list = useRef()
-  const action = (body) => call('accountChat', owner, body)
-  const current = chat?.id === selected ? chat : null
-  const projects = data.records.filter((row) => row.kind === 'project')
-  const choice = data.models.find(
-    (row) => key(row) === (current ? key(current) : model || key(data.models[0] || {}))
+  const [revision, bump] = useState(0)
+  const record = data.records.find((row) => row.id === selected)
+  const current =
+    record && chat?.id === selected && (chat.version >= record.version || live || offline) ? chat : null
+
+  useEffect(() => {
+    if (paused) return
+    return watchRecords(window, {
+      selected,
+      known: current,
+      pending,
+      live,
+      load: (body) => call('accountChat', owner, body),
+      publish: (result, detail) => {
+        setData({ ...result, loaded: true, refreshed: revision })
+        setChat(detail)
+      },
+      setOffline,
+    })
+  }, [owner, paused, selected, pending, live, revision])
+  function accept(row) {
+    if (!Array.isArray(row?.items) || !row.id || row.kind === 'project') return
+    const { items, instructions, ...summary } = row
+    setChat(row)
+    setData((latest) => ({
+      ...latest,
+      records: [summary, ...latest.records.filter((item) => item.id !== row.id)],
+    }))
+  }
+  return {
+    data,
+    record,
+    current,
+    offline,
+    ready: data.refreshed === revision,
+    accept,
+    refresh: () => bump((n) => n + 1),
+  }
+}
+
+function RecordList({ data, project, selected, pending, open, compact, editDefault }) {
+  return ['agent', 'chat'].map((type) => {
+    const rows = data.records.filter((row) => row.kind === type && (!project || row.project === project))
+    if (!rows.length && (compact || type === 'chat')) return null
+    return (
+      <section key={type}>
+        <div className="row accountSection">
+          <h3 className="grow">
+            {compact
+              ? type === 'chat'
+                ? 'Recent account chats'
+                : 'Account agents'
+              : type === 'chat'
+                ? 'Recent'
+                : 'Agents'}
+          </h3>
+          {type === 'agent' && editDefault && (
+            <button
+              disabled={pending}
+              className="icon"
+              title="Default agent appearance"
+              aria-label="Default agent appearance"
+              onClick={editDefault}
+            >
+              <Palette />
+            </button>
+          )}
+        </div>
+        {(compact ? rows.slice(0, 3) : rows).map((row) => (
+          <button
+            type="button"
+            key={row.id}
+            className="accountRow"
+            disabled={pending}
+            aria-current={selected === row.id}
+            onClick={() => open(row.id)}
+          >
+            {type === 'agent' ? (
+              <AccountAvatar value={appearance(data.styles, row.id)} busy={row.busy} />
+            ) : (
+              <MessageCircle />
+            )}
+            <span className="grow">{row.title}</span>
+            {row.busy && <span aria-label="Working" role="img" className="accountBusy" />}
+          </button>
+        ))}
+      </section>
+    )
+  })
+}
+
+export function AccountSidebar({ owner, paused, open }) {
+  const { data, offline } = useRecords(owner, { paused })
+  if (!offline && !data.records.some((row) => row.kind !== 'project')) return null
+  return (
+    <div className="accountRecents">
+      <RecordList compact data={data} open={open} />
+      {offline && <small role="status">Reconnecting…</small>}
+    </div>
   )
+}
+
+export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
+  const [selected, select] = useState(initial)
+  const [project, setProject] = useState('')
+  const [unfiled, setUnfiled] = useState(false)
+  const [restoring, restore] = useState('')
+  const [kind, setKind] = useState('chat')
+  const [saving, setSaving] = useState(false)
+  const [editing, edit] = useState('')
+  const [error, fail] = useState('')
+  const slot = restoring || draftKey(selected, kind, project)
+  const draft = useSyncExternalStore(drafts.subscribe, () => drafts.read(slot))
+  const { title, text } = draft
+  const pending = draft.pending || saving
+  const { data, current, record, offline, ready, accept, refresh } = useRecords(owner, {
+    selected: selected || draft.running,
+    pending,
+    live: draft.turn?.running,
+  })
+  const visible = visibleTurn(current, draft)
+  const list = useRef()
+  const following = useRef(true)
+  const action = (body) => call('accountChat', owner, body)
+  const projects = data.records.filter((row) => row.kind === 'project')
+  const removed = !!project && ready && !projects.some((row) => row.id === project)
+  const orphans = drafts.removedProjects(data)
+  const removedThreads = drafts.removedThreads(data)
+  const choice = draftModel(data.models, draft, current)
+  const review = needsReview(draft, current)
+  const recovered = draft.attempt && data.records.find((row) => row.id === draft.attempt)
+  const canSubmit =
+    ready &&
+    !pending &&
+    !editing &&
+    !offline &&
+    (!removed || !!selected || unfiled) &&
+    !review &&
+    !recovered &&
+    (!selected || current) &&
+    !current?.busy &&
+    (kind === 'project' || choice) &&
+    (kind !== 'chat' || !!text.trim())
+  const updateDraft = (fields) =>
+    drafts.edit(slot, fields, selected ? { version: current?.version, choice: current } : { choice })
 
   useEffect(() => {
-    let live = true
-    let timer
-    async function sync() {
-      let busy = pending
-      try {
-        const result = await action({ op: 'list' })
-        if (!live) return
-        setData(result)
-        const item = result.records.find((row) => row.id === selected)
-        if (item) {
-          busy ||= item.busy
-          if (item.version !== current?.version || item.busy !== current?.busy) {
-            const record = await action({ op: 'read', id: item.id })
-            if (live) setChat(record)
-          }
-        } else if (!pending && selected) {
-          select('')
-          setChat(null)
-          setDraft('')
-        }
-        if (live) setOffline(false)
-      } catch {
-        if (live) setOffline(true)
-      }
-      if (live) timer = setTimeout(sync, busy ? 1200 : 8000)
-    }
-    sync()
-    return () => {
-      live = false
-      clearTimeout(timer)
-    }
-  }, [owner, selected, pending, revision, current?.version, current?.busy])
+    if (list.current && following.current) list.current.scrollTop = list.current.scrollHeight
+  }, [current?.version, draft.turn, selected])
 
-  useEffect(() => {
-    if (list.current) list.current.scrollTop = list.current.scrollHeight
-  }, [current?.version, selected])
-
-  function open(id, type = 'chat') {
+  function open(id, type = 'chat', folder = removed ? '' : project) {
+    if (id !== selected) following.current = true
+    setProject(folder)
+    setUnfiled(false)
+    restore('')
     setKind(type)
-    setTitle('')
+    edit('')
     fail('')
-    setChat(null)
-    setDraft('')
     select(id)
   }
 
   async function copy() {
-    setPending(true)
+    setSaving(true)
     try {
       const result = await call('copyToAccount', owner, localChat.id, choice.model, choice.source, project)
-      if (result) {
-        open(result.id)
-        setChat(result)
-      }
+      if (result) open(result.id)
     } catch (error) {
       fail(error.message)
     } finally {
-      setPending(false)
+      setSaving(false)
+    }
+  }
+
+  async function saveStyle(body) {
+    setSaving(true)
+    fail('')
+    try {
+      await action(body)
+      edit('')
+    } catch (error) {
+      fail(error.message)
+    } finally {
+      setSaving(false)
+      refresh()
+    }
+  }
+
+  async function branch(through) {
+    if (!data.chatBranches || pending || editing || offline) return
+    const body = branchRequest(current, through)
+    if (!body) return
+    setSaving(true)
+    fail('')
+    try {
+      const result = await action(body)
+      if (result.id !== body.id || result.kind !== 'chat')
+        throw Error('Check the chat list before retrying.')
+      accept(result)
+      open(result.id)
+    } catch (error) {
+      fail(error.message)
+    } finally {
+      setSaving(false)
+      refresh()
+    }
+  }
+
+  async function stop() {
+    if (!visible?.running || saving) return
+    setSaving(true)
+    try {
+      await action({ op: 'stop', id: visible.id, running: visible.running })
+    } catch (error) {
+      fail(error.message)
+    } finally {
+      setSaving(false)
+      refresh()
     }
   }
 
   async function submit(event) {
     event.preventDefault()
-    if (pending || (selected && !current)) return
-    const id = selected || crypto.randomUUID()
+    if (!canSubmit || drafts.read(slot) !== draft) return
+    following.current = true
+    const id = selected || draft.attempt || crypto.randomUUID()
     const body = {
       id,
       version: current?.version || 0,
       op: kind === 'chat' ? 'send' : kind,
       title,
-      project: project || undefined,
+      project: removed ? undefined : project || undefined,
       model: choice?.model,
       source: choice?.source,
-      text: draft,
-      instructions: kind === 'agent' ? draft : undefined,
+      text,
+      instructions: kind === 'agent' ? text : undefined,
     }
-    if (kind === 'chat') select(id)
     fail('')
-    setPending(true)
     try {
-      const result = await action(body)
+      const result = await drafts.send(slot, (preview) => sendTurn(window.studio, owner, body, preview), id)
+      accept(result)
       if (kind === 'project') {
-        setProject(result.id)
-        open('')
+        open('', 'chat', result.id)
       } else {
         open(result.id)
-        setChat(result)
       }
     } catch (error) {
       fail(error.message)
     } finally {
-      setPending(false)
-      refresh((n) => n + 1)
+      refresh()
     }
   }
   return (
@@ -137,112 +289,276 @@ export function AccountWorkspace({ owner, close, localChat }) {
             aria-label="Project"
             value={project}
             disabled={pending}
-            onChange={(e) => {
-              setProject(e.target.value)
-              open('')
-            }}
+            onChange={(e) => open('', 'chat', e.target.value)}
           >
             <option value="">All projects</option>
+            {removed && (
+              <option value={project} disabled>
+                Removed project
+              </option>
+            )}
             {projects.map((row) => (
               <option key={row.id} value={row.id}>
                 {row.title}
               </option>
             ))}
           </select>
-          {['agent', 'chat'].map((type) => (
-            <section key={type}>
-              <h3>{type === 'chat' ? 'Recent' : 'Agents'}</h3>
-              {data.records
-                .filter((row) => row.kind === type && (!project || row.project === project))
-                .map((row) => (
-                  <button
-                    key={row.id}
-                    disabled={pending}
-                    aria-current={selected === row.id}
-                    onClick={() => open(row.id)}
-                  >
-                    {row.busy && '● '}
-                    {row.title}
-                  </button>
-                ))}
+          {orphans.length > 0 && (
+            <section>
+              <h3>Drafts from removed projects</h3>
+              {orphans.map((item, index) => (
+                <button
+                  type="button"
+                  key={item.slot}
+                  className="accountRow"
+                  aria-current={item.slot === slot}
+                  disabled={pending || item.pending || item.slot === slot}
+                  onClick={() => open('', item.kind, item.project)}
+                >
+                  {item.kind === 'agent' ? 'Agent' : item.kind === 'project' ? 'Project' : 'Chat'} draft{' '}
+                  {index + 1}
+                </button>
+              ))}
             </section>
-          ))}
-          <h3>Computers</h3>
-          {data.computers.map((pc) => (
-            <p key={pc.id}>
-              {pc.name} · {pc.online ? 'Online' : 'Offline'}
-            </p>
-          ))}
+          )}
+          {removedThreads.length > 0 && (
+            <section>
+              <h3>Drafts from removed conversations</h3>
+              {removedThreads.map((id, index) => (
+                <button
+                  type="button"
+                  key={id}
+                  className="accountRow"
+                  aria-current={id === slot}
+                  disabled={pending || id === slot}
+                  onClick={() => open(id, 'chat', '')}
+                >
+                  Message draft {index + 1}
+                </button>
+              ))}
+            </section>
+          )}
+          <RecordList
+            data={data}
+            project={removed ? '' : project}
+            selected={selected}
+            pending={pending}
+            open={open}
+            editDefault={data.styles && (() => edit('default'))}
+          />
+          {data.computers.length > 0 && (
+            <details>
+              <summary>Computers</summary>
+              {data.computers.map((pc) => (
+                <p key={pc.id}>
+                  {pc.name} · {offline ? 'Unknown' : pc.online ? 'Online' : 'Offline'}
+                </p>
+              ))}
+            </details>
+          )}
         </aside>
         <form onSubmit={submit}>
+          {record && (
+            <div className="row accountHeading">
+              {record.kind === 'agent' && (
+                <AccountAvatar value={appearance(data.styles, record.id)} busy={record.busy} />
+              )}
+              <strong className="grow">{record.title}</strong>
+              {record.kind === 'agent' && data.styles && (
+                <button type="button" disabled={pending} onClick={() => edit(record.id)}>
+                  Appearance
+                </button>
+              )}
+            </div>
+          )}
+          {editing && data.styles && (
+            <AppearanceEditor
+              key={editing}
+              target={editing}
+              styles={data.styles}
+              close={() => edit('')}
+              pending={pending}
+              offline={offline}
+              save={saveStyle}
+            />
+          )}
           {kind !== 'chat' && (
             <input
               aria-label="Name"
               required
               placeholder="Name"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              disabled={pending}
+              onChange={(e) => updateDraft({ title: e.target.value })}
             />
           )}
           {kind !== 'project' && (
             <select
               aria-label="Model"
               disabled={!!selected || pending}
-              value={choice ? key(choice) : ''}
-              onChange={(e) => setModel(e.target.value)}
+              value={choice ? modelKey(choice) : ''}
+              onChange={(e) => drafts.edit(slot, { model: e.target.value })}
             >
               {!choice && <option value="">Choose an active model</option>}
               {data.models.map((row) => (
-                <option key={key(row)} value={key(row)}>
+                <option key={modelKey(row)} value={modelKey(row)}>
                   {row.model} · {row.label}
                 </option>
               ))}
             </select>
           )}
-          {localChat && !selected && kind === 'chat' && choice && (
-            <button type="button" disabled={pending} onClick={copy}>
+          {localChat && !selected && !restoring && ready && !removed && kind === 'chat' && choice && (
+            <button type="button" disabled={pending || offline} onClick={copy}>
               Copy local chat “{localChat.title || 'New chat'}”
             </button>
           )}
-          <div className="accountMessages" ref={list}>
-            {current?.items.map((item) => (
+          <div
+            className="accountMessages"
+            ref={list}
+            onScroll={({ currentTarget: el }) => {
+              following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60
+            }}
+          >
+            {visible?.items.map((item, index) => (
               <div key={item.id} data-role={item.type}>
                 {item.text || item.title}
+                {item.type === 'assistant' &&
+                  item.status === 'partial' &&
+                  (!visible.busy || index < visible.items.length - 1) && (
+                    <small className="accountPartial">Partial reply</small>
+                  )}
+                {data.chatBranches &&
+                  item.type === 'assistant' &&
+                  item.status !== 'partial' &&
+                  !visible.busy &&
+                  index > 0 &&
+                  visible.items[index + 1]?.status !== 'failed' && (
+                    <button
+                      type="button"
+                      className="accountBranch"
+                      disabled={pending || offline || !!editing}
+                      onClick={() => branch(item.id)}
+                      title="Start a separate chat through this reply"
+                    >
+                      <GitFork aria-hidden="true" />
+                      Branch from this reply
+                    </button>
+                  )}
               </div>
             ))}
-            {!current?.items.length && (
-              <p>{current?.title || 'Account chats sync across your signed-in devices.'}</p>
+            {!visible?.items.length && (
+              <p>
+                {selected && !current
+                  ? data.loaded && !record
+                    ? 'This conversation is unavailable.'
+                    : 'Loading…'
+                  : current?.title || 'Account chats sync across your signed-in devices.'}
+              </p>
             )}
           </div>
           {offline && <p role="status">Sync paused. Reconnecting…</p>}
           {error && <p role="alert">{error}</p>}
+          {selected && removedThreads.includes(selected) && !recovered && (
+            <button
+              type="button"
+              disabled={offline || !ready || pending}
+              onClick={() => {
+                // Keep the original slot separate from an unfinished New chat.
+                // The next explicit send gets a fresh ID and no prior context.
+                open('', 'chat', '')
+                restore(selected)
+              }}
+            >
+              Use draft in a new chat
+            </button>
+          )}
+          {restoring && !recovered && !pending && (
+            <small role="status">
+              Only this draft will go into the new chat. Review the model before sending.
+            </small>
+          )}
+          {removed && !selected && !pending && !recovered && (
+            <div className="row">
+              <small role="status" className="grow">
+                {unfiled ? 'This draft will be saved outside a project.' : 'This project was removed.'}
+              </small>
+              {!unfiled && (
+                <button
+                  type="button"
+                  disabled={offline || !ready}
+                  onClick={() => {
+                    // Keep this slot until success. An existing unfiled draft
+                    // must stay independent even if this send is interrupted.
+                    if (title || text) setUnfiled(true)
+                    else open('', kind, '')
+                  }}
+                >
+                  Continue without project
+                </button>
+              )}
+            </div>
+          )}
+          {recovered && !pending && (
+            <div className="row">
+              <small role="status" className="grow">
+                Your previous attempt created{' '}
+                {recovered.kind === 'agent'
+                  ? 'an agent'
+                  : recovered.kind === 'project'
+                    ? 'a project'
+                    : 'a chat'}
+                .
+              </small>
+              <button
+                type="button"
+                onClick={() =>
+                  recovered.kind === 'project' ? open('', 'chat', recovered.id) : open(recovered.id)
+                }
+              >
+                {recovered.kind === 'project'
+                  ? 'Open project'
+                  : recovered.kind === 'agent'
+                    ? 'Review agent'
+                    : 'Review chat'}
+              </button>
+              <button type="button" onClick={() => drafts.edit(slot, { attempt: undefined })}>
+                Start separately
+              </button>
+            </div>
+          )}
+          {review && !offline && !current.busy && (
+            <div className="row">
+              <small role="status" className="grow">
+                This conversation changed. Review the latest messages and model before sending.
+              </small>
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => drafts.edit(slot, { version: current.version })}
+              >
+                Keep draft
+              </button>
+            </div>
+          )}
           {kind !== 'project' && (
             <textarea
               disabled={pending}
               rows={3}
-              value={draft}
-              required={kind === 'chat'}
-              placeholder={kind === 'agent' ? 'Agent instructions' : 'Ask OpenKey'}
-              onChange={(e) => setDraft(e.target.value)}
+              value={draft.turn ? '' : text}
+              aria-label={kind === 'agent' ? 'Agent instructions' : 'Message'}
+              required={kind === 'chat' && !draft.turn}
+              placeholder={
+                draft.turn ? 'Replying…' : kind === 'agent' ? 'Agent instructions' : 'Ask OpenKey'
+              }
+              onChange={(e) => updateDraft({ text: e.target.value })}
             />
           )}
-          {current?.busy ? (
-            <button
-              type="button"
-              onClick={() =>
-                action({ op: 'stop', id: selected, running: current.running })
-                  .then(() => refresh((n) => n + 1))
-                  .catch((e) => fail(e.message))
-              }
-            >
+          {visible?.busy ? (
+            <button type="button" className="button" disabled={saving || !visible.running} onClick={stop}>
               Stop
             </button>
           ) : (
-            <button
-              type="submit"
-              className="button primary"
-              disabled={pending || (selected && !current) || (kind !== 'project' && !choice)}
-            >
+            <button type="submit" className="button primary" disabled={!canSubmit}>
               {kind === 'chat' ? 'Send' : 'Create'}
             </button>
           )}

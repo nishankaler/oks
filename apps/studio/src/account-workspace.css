@@ -17,7 +17,7 @@
   font-size: 12px;
   opacity: 0.65;
 }
-.accountWorkspace aside button {
+.accountWorkspace aside > button {
   width: 100%;
   display: block;
   overflow: hidden;
@@ -63,4 +63,255 @@
   margin-left: auto;
   border-radius: 18px;
   padding: 10px 14px;
+}
+.accountRecents {
+  flex: 0 1 auto;
+  max-height: min(22vh, 246px);
+  overflow-y: auto;
+  padding: 0 10px;
+}
+.accountRecents .accountSection {
+  margin: 12px 10px 3px;
+}
+.accountRecents h3 {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--faint);
+}
+.accountSection h3::first-letter {
+  text-transform: uppercase;
+}
+.accountWorkspace .accountSection {
+  margin: 12px 0 3px;
+}
+.accountWorkspace .accountSection h3 {
+  margin: 0;
+}
+.accountWorkspace details {
+  margin-top: 18px;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.accountWorkspace summary {
+  cursor: pointer;
+}
+.accountRow {
+  width: 100%;
+  height: 32px;
+  padding: 0 9px;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 9px;
+}
+.accountRow > svg:not(.accountAvatar) {
+  color: var(--secondary);
+  width: 16px;
+  margin: 0 3px;
+}
+.accountBusy {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+}
+.accountAvatar {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+}
+.accountAvatar[data-ink='blue'] {
+  color: light-dark(#007aff, #6ba8ff);
+}
+.accountAvatar[data-ink='violet'] {
+  color: light-dark(#8541d9, #bf8cff);
+}
+.accountAvatar[data-ink='rose'] {
+  color: light-dark(#d62751, #ff7898);
+}
+.accountAvatar[data-ink='amber'] {
+  color: light-dark(#b8690d, #ff9212);
+}
+.accountAvatar[data-ink='teal'] {
+  color: light-dark(#108571, #1deec8);
+}
+.accountAvatar[data-ink='lagoon'] {
+  color: light-dark(#00abb5, #54f5f5);
+  --portrait-end: light-dark(#1445d6, #5994ff);
+}
+.accountAvatar[data-ink='aurora'] {
+  color: light-dark(#0fb88c, #7dffc7);
+  --portrait-end: light-dark(#7a40d6, #c78fff);
+}
+.accountAvatar[data-ink='sunset'] {
+  color: light-dark(#ff913b, #ffc978);
+  --portrait-end: light-dark(#db1766, #ff61a3);
+}
+.accountAvatar[data-ink='meadow'] {
+  color: light-dark(#94bf17, #d4fa70);
+  --portrait-end: light-dark(#037547, #30db96);
+}
+.accountAvatar[data-ink='iris'] {
+  color: light-dark(#f052b0, #fc9ef0);
+  --portrait-end: light-dark(#4a2bcc, #8c7dff);
+}
+.accountAvatar[data-ink='ember'] {
+  color: light-dark(#f7b00d, #ffd959);
+  --portrait-end: light-dark(#de2e1a, #ff6354);
+}
+.accountAvatar[data-ink='glacier'] {
+  color: light-dark(#07899b, #bcffff);
+  --portrait-end: light-dark(#364ca3, #47c2db);
+}
+.accountAvatar[data-ink='honey'] {
+  color: light-dark(#d48a09, #fff290);
+  --portrait-end: light-dark(#984315, #ffa544);
+}
+.accountAvatar[data-ink='dawn'] {
+  color: light-dark(#7052ca, #a5adff);
+  --portrait-end: light-dark(#e15674, #ff9c86);
+}
+.accountAvatar[data-ink='berry'] {
+  color: light-dark(#e13873, #ffa4bf);
+  --portrait-end: light-dark(#77165a, #ef55a3);
+}
+.accountAvatar[data-ink='ocean'] {
+  color: light-dark(#185bd3, #74baff);
+  --portrait-end: light-dark(#008b73, #42f2b0);
+}
+.accountAvatar[data-ink='lilac'] {
+  color: light-dark(#ac62d0, #f1bbff);
+  --portrait-end: light-dark(#5939bb, #ae99ff);
+}
+.accountHeading .accountAvatar {
+  width: 38px;
+  height: 38px;
+}
+.accountEditor {
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--soft);
+}
+.accountEditor .accountAvatar {
+  width: 48px;
+  height: 48px;
+}
+.accountEditor .row {
+  margin-top: 6px;
+}
+.accountEditor select {
+  min-width: 0;
+  text-transform: capitalize;
+}
+.accountEditor input[type='color'] {
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  padding: 3px;
+  cursor: pointer;
+  border-radius: 50%;
+}
+.accountEditor input[type='color']::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.accountEditor input[type='color']::-webkit-color-swatch {
+  border: 1px solid var(--line);
+  border-radius: 50%;
+}
+.accountEditor button,
+.accountHeading button {
+  padding: 5px 8px;
+  font-size: 13px;
+}
+.accountWorkspace textarea {
+  resize: vertical;
+}
+.accountWorkspace :is(input, textarea):focus-visible {
+  outline: 2px solid #4285df;
+}
+@property --account-eyes {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 1;
+}
+@property --account-outline {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Interpolate from the logo to Ring, then from that moving point to the
+     chosen outline. Ring and every destination share the same weights. */
+  .accountArrival {
+    --mark-weight: calc((1 - var(--account-eyes)) * (1 - var(--account-outline)));
+    --ring-weight: calc(var(--account-eyes) * (1 - var(--account-outline)));
+    animation: accountAssemble 650ms cubic-bezier(0.333333, 0, 0.666667, 1);
+  }
+  .accountArrival circle {
+    cx: calc(
+      var(--mark-x) * var(--mark-weight) + var(--ring-x) * var(--ring-weight) + var(--to-x) *
+        var(--account-outline)
+    );
+    cy: calc(
+      var(--mark-y) * var(--mark-weight) + var(--ring-y) * var(--ring-weight) + var(--to-y) *
+        var(--account-outline)
+    );
+    r: calc(var(--to-r) + (var(--mark-r) - var(--to-r)) * var(--mark-weight));
+    opacity: calc(var(--to-alpha) + (1 - var(--to-alpha)) * var(--mark-weight));
+  }
+  .accountAvatar[data-busy='true'] {
+    animation: accountBreath 1.6s ease-in-out infinite;
+  }
+  .accountAvatar[data-busy='true'] .accountContour {
+    animation: accountPulse 1.6s ease-in-out infinite;
+  }
+}
+@keyframes accountAssemble {
+  from {
+    --account-eyes: 0;
+  }
+  from,
+  22% {
+    --account-outline: 0;
+  }
+  66%,
+  to {
+    --account-eyes: 1;
+  }
+  to {
+    --account-outline: 1;
+  }
+}
+@keyframes accountBreath {
+  50% {
+    transform: translateY(-1px);
+  }
+}
+@keyframes accountPulse {
+  50% {
+    opacity: 0.76;
+  }
+}
+
+.accountWorkspace .accountPartial {
+  display: block;
+  margin-top: 4px;
+  color: var(--secondary);
+}
+.accountWorkspace .accountBranch {
+  display: flex;
+  align-items: center;
+  padding: 5px 8px;
+  border-radius: 8px;
+  gap: 6px;
+  margin: 5px 0 0 -8px;
+  font-size: 12px;
+  color: var(--faint);
+}
+.accountWorkspace .accountBranch svg {
+  width: 14px;
+  height: 14px;
+}
+.accountWorkspace .accountBranch:is(:focus-visible, :hover) {
+  background: var(--soft);
+  color: inherit;
 }
