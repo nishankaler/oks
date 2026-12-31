@@ -634,34 +634,31 @@ class Phone {
       if (route === 'GET /v1/approvals')
         return send(200, { requests: [...(this.agent.requestDetails || new Map())].map(([id, detail]) => this.approvalInfo(id, detail)) })
       if (route === 'GET /v1/usage') {
-        const project = url.searchParams.get('project') || ''
-        const days = Number(url.searchParams.get('days') || 30)
-        if (!Number.isInteger(days) || ![0, 1, 7, 30, 90].includes(days))
-          return send(422, { error: 'Choose a supported usage range.' })
-        const usage = this.usage ? await this.usage(project, days) : { chats: 0, rows: [], days: [], tools: [] }
-        const count = (value) => Number.isSafeInteger(value) && value >= 0 ? value : undefined
-        const safeRows = (rows) => rows.map((row) => ({
-          ...(row.label && { label: safeText(row.label, 150) }),
-          ...(row.provider && { provider: safeText(row.provider, 80) }),
-          ...(row.external && { external: safeText(row.external, 150) }),
-          ...(row.agent && { agent: safeText(row.agent, 80) }),
-          ...Object.fromEntries(['turns', 'tokens', 'input', 'output', 'cached', 'ms', 'failed'].flatMap((key) => {
-            const value = count(row[key])
-            return value === undefined ? [] : [[key, value]]
-          })),
-          ...(row.planUsage === true && { planUsage: true }),
-        }))
+        const usage = this.usage ? await this.usage() : {}
+        const models = (Array.isArray(usage.models) ? usage.models : []).flatMap((row) => {
+          if (
+            typeof row?.id !== 'string' ||
+            typeof row.remainingPercent !== 'number' ||
+            !Number.isFinite(row.remainingPercent) ||
+            row.remainingPercent < 0 ||
+            row.remainingPercent > 100
+          )
+            return []
+          const id = safeText(row.id, 160)
+          if (!id) return []
+          const resetsAt = Number.isSafeInteger(row.resetsAt) && row.resetsAt > 0 && row.resetsAt < 8640000000000
+            ? row.resetsAt
+            : undefined
+          return [{
+            id,
+            remainingPercent: row.remainingPercent,
+            ...(resetsAt && { resetsAt }),
+          }]
+        })
         return send(200, {
-          ...(Number.isSafeInteger(usage.chats) && { chats: usage.chats }),
-          ...(Number.isSafeInteger(usage.skipped) && usage.skipped > 0 && { skipped: usage.skipped }),
-          rows: safeRows(usage.rows || []),
-          days: (usage.days || []).map((day) => ({
-            date: safeText(day.date, 10),
-            turns: count(day.turns) || 0,
-            tokens: count(day.tokens) || 0,
-            ...(day.parts && { parts: safeRows(day.parts) }),
-          })),
-          tools: (usage.tools || []).map(([name, total]) => [safeText(name, 80), count(total) || 0]),
+          ...(typeof usage.plan === 'string' && safeText(usage.plan, 80) && { plan: safeText(usage.plan, 80) }),
+          ...(typeof usage.balanceUSD === 'number' && Number.isFinite(usage.balanceUSD) && usage.balanceUSD >= 0 && { balanceUSD: usage.balanceUSD }),
+          ...(models.length && { models }),
         })
       }
       if (agentRunsRoute) {
@@ -999,14 +996,18 @@ class Phone {
   catalog() {
     const models = this.models().map((row) => {
       const specs = modelSpecs(row)
+      const contextLimit = specs.context || specs.maxInput
+      const inputUSDPerMillion = row.inputUSDPerMillion ?? row.specs?.inputUSDPerMillion
+      const outputUSDPerMillion = row.outputUSDPerMillion ?? row.specs?.outputUSDPerMillion
       return {
         id: row.id, name: safeText(row.label || row.model, 150), provider: safeText(row.provider || row.id.split('-')[0], 80),
         efforts: row.efforts || [], defaultEffort: row.defaultEffort || 'default',
         images: specs.inputs.includes('image'),
+        supportsImages: specs.inputs.includes('image'),
         abliterated: isAbliteratedModel(row),
-        ...(specs.context && { context: specs.context }),
-        ...(specs.maxInput && { maxInput: specs.maxInput }),
-        ...(specs.maxOutput && { maxOutput: specs.maxOutput }),
+        ...(Number.isSafeInteger(contextLimit) && contextLimit > 0 && { contextLimit }),
+        ...(Number.isFinite(inputUSDPerMillion) && inputUSDPerMillion >= 0 && { inputUSDPerMillion }),
+        ...(Number.isFinite(outputUSDPerMillion) && outputUSDPerMillion >= 0 && { outputUSDPerMillion }),
       }
     })
     const agents = this.crew.list().map((row) => ({

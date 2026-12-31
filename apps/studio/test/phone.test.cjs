@@ -149,7 +149,16 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
         model: modelIdentity,
         label: modelName,
         efforts: [],
+        inputUSDPerMillion: 1.5,
+        outputUSDPerMillion: 5,
         specs: { context: 8192, inputs: imagesEnabled ? ['text', 'image'] : ['text'] },
+      },
+      {
+        id: 'model-2',
+        model: 'other-model',
+        label: 'Other',
+        efforts: [],
+        specs: { inputs: ['text'] },
       },
     ],
     crew: {
@@ -162,13 +171,12 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
       },
     },
     sequences: () => workflowApi,
-    usage: async (project, days) => {
-      usageCalls.push([project, days])
+    usage: async (...args) => {
+      usageCalls.push(args)
       return {
-        chats: 1,
-        rows: [{ label: 'Test model', provider: 'Test', turns: 2, tokens: 30, input: 20, output: 10, cached: 5, rateKey: 'private-key' }],
-        days: [{ date: '2026-01-01', turns: 2, tokens: 30, parts: [{ label: 'Test model', tokens: 30, rateKey: 'private-key' }] }],
-        tools: [['edit', 1]],
+        plan: 'Pro',
+        balanceUSD: 12.5,
+        models: [{ id: 'm1', remainingPercent: 75, resetsAt: 1800000000000, rateKey: 'private-key' }],
       }
     },
     plugins: () => pluginRows,
@@ -407,13 +415,47 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   assert.deepEqual(JSON.parse(catalog.body).chatModes.map(({ id }) => id), ['plan', 'explore', 'text-only'])
   assert.equal(JSON.parse(catalog.body).plugins[0].selectable, true)
   assert.deepEqual(JSON.parse(catalog.body).skills, skillRows)
-  assert.deepEqual(JSON.parse(catalog.body).models[0], { id: 'model-1', name: 'Test', provider: 'model', efforts: [], defaultEffort: 'default', images: true, abliterated: false, context: 8192 })
-  const usage = await request(`https://${host}/v1/usage?project=project-2&days=7`, 'GET', deviceToken)
+  assert.deepEqual(JSON.parse(catalog.body).models[0], {
+    id: 'model-1',
+    name: 'Test',
+    provider: 'model',
+    efforts: [],
+    defaultEffort: 'default',
+    images: true,
+    supportsImages: true,
+    abliterated: false,
+    contextLimit: 8192,
+    inputUSDPerMillion: 1.5,
+    outputUSDPerMillion: 5,
+  })
+  assert.deepEqual(JSON.parse(catalog.body).models[1], {
+    id: 'model-2',
+    name: 'Other',
+    provider: 'model',
+    efforts: [],
+    defaultEffort: 'default',
+    images: false,
+    supportsImages: false,
+    abliterated: false,
+  })
+  const usage = await request(`https://${host}/v1/usage`, 'GET', deviceToken)
   assert.equal(usage.status, 200)
-  assert.deepEqual(usageCalls, [['project-2', 7]])
-  assert.equal(JSON.parse(usage.body).rows[0].tokens, 30)
-  assert.equal(JSON.stringify(JSON.parse(usage.body)).includes('private-key'), false)
-  assert.equal((await request(`https://${host}/v1/usage?days=2`, 'GET', deviceToken)).status, 422)
+  assert.deepEqual(JSON.parse(usage.body), {
+    plan: 'Pro',
+    balanceUSD: 12.5,
+    models: [{ id: 'm1', remainingPercent: 75, resetsAt: 1800000000000 }],
+  })
+  assert.deepEqual(usageCalls, [[]])
+  phone.usage = async () => ({
+    balanceUSD: -1,
+    models: [
+      { id: 'bad-model', remainingPercent: 101 },
+      { id: 'available-model', remainingPercent: 25 },
+    ],
+  })
+  assert.deepEqual(JSON.parse((await request(`https://${host}/v1/usage`, 'GET', deviceToken)).body), {
+    models: [{ id: 'available-model', remainingPercent: 25 }],
+  })
   assert.ok(JSON.parse(catalog.body).permissions.includes('limitless'))
   modelName = 'Updated'
   phone.event({ method: 'models/updated', params: {} })
