@@ -226,6 +226,19 @@
   overflow-wrap: anywhere;
   word-break: break-all;
 }
+.phoneNotifications {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid color-mix(in srgb, var(--fg) 12%, transparent);
+}
+.phoneNotifications h4 {
+  margin: 0 0 8px;
+}
+.phoneNotifications input {
+  min-width: 180px;
+  width: min(260px, 100%);
+  font: inherit;
+}
 .settingsContent .entry small,
 .settingsContent .listing > .sub {
   color: var(--secondary);

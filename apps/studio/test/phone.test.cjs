@@ -4,8 +4,18 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const https = require('node:https')
-const { X509Certificate } = require('node:crypto')
+const { execFileSync } = require('node:child_process')
+const http2 = require('node:http2')
+const {
+  createCipheriv,
+  createDecipheriv,
+  generateKeyPairSync,
+  randomBytes,
+  verify,
+  X509Certificate,
+} = require('node:crypto')
 const { Phone } = require('../main/phone.cjs')
+const { APNs } = require('../main/apns.cjs')
 
 function request(url, method = 'GET', token, body, headers = {}) {
   return new Promise((resolve, reject) => {
@@ -43,6 +53,23 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   const sentOptions = []
   const fakeEngine = { turns: [] }
   const crewMessages = []
+  const storageKey = randomBytes(32)
+  const storage = {
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => 'keychain',
+    encryptString: (value) => {
+      const iv = randomBytes(12)
+      const cipher = createCipheriv('aes-256-gcm', storageKey, iv)
+      const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()])
+      return Buffer.concat([iv, cipher.getAuthTag(), encrypted])
+    },
+    decryptString: (value) => {
+      const iv = value.subarray(0, 12)
+      const decipher = createDecipheriv('aes-256-gcm', storageKey, iv)
+      decipher.setAuthTag(value.subarray(12, 28))
+      return Buffer.concat([decipher.update(value.subarray(28)), decipher.final()]).toString()
+    },
+  }
   const agent = {
     active: new Map(),
     grants: new Map(),
@@ -82,8 +109,8 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
     ],
     crew: {
       list: () => [],
-      of: () => (agentConversation ? { id: 'agent-1', model: 'model-1', full: false } : null),
-      conversation: () => null,
+      of: () => (agentConversation ? { id: 'agent-1', name: 'Test Agent', model: 'model-1', full: false } : null),
+      conversation: () => agentConversation ? library.data.chats.find((chat) => chat.id === 'chat-1') : null,
       phoneSend: (id, input) => {
         crewMessages.push({ id, input })
         return 'chat-1'
@@ -98,6 +125,7 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
     },
     leaveFullAccess: (id) => agent.grants.delete(id),
     now: () => now,
+    storage,
   })
   phone.addresses = () => ['127.0.0.1']
   await phone.start(0)
@@ -132,11 +160,176 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   assert.equal((await request(`https://${host}/v1/pair/status`, 'POST', secret, {})).status, 401)
   assert.equal((await request(`https://${host}/v1/hello`)).status, 401)
   assert.equal((await request(`https://${host}/v1/hello`, 'GET', deviceToken)).status, 200)
-  assert.ok(
-    JSON.parse((await request(`https://${host}/v1/hello`, 'GET', deviceToken)).body).capabilities.includes(
-      'photos'
-    )
+  const hello = JSON.parse((await request(`https://${host}/v1/hello`, 'GET', deviceToken)).body)
+  assert.ok(hello.capabilities.includes('photos'))
+  assert.equal(hello.capabilities.includes('push'), false)
+  assert.equal(
+    (
+      await request(`https://${host}/v1/push`, 'POST', deviceToken, {
+        apnsToken: 'a'.repeat(64),
+        environment: 'sandbox',
+        events: ['approval'],
+      })
+    ).status,
+    404
   )
+  const generated = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+  const privatePem = generated.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
+  const keyFile = path.join(dir, 'generated-test-key.p8')
+  fs.writeFileSync(keyFile, privatePem, { mode: 0o600 })
+  const invalidKeyFile = path.join(dir, 'generated-wrong-curve.p8')
+  fs.writeFileSync(
+    invalidKeyFile,
+    generateKeyPairSync('ec', { namedCurve: 'secp384r1' }).privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    { mode: 0o600 }
+  )
+  await assert.rejects(phone.importPushKey(invalidKeyFile, 'ABC123DE45'), /P-256/)
+  await phone.importPushKey(keyFile, 'ABC123DE45')
+  const phonePort = phone.status().port
+  await phone.configure('stop')
+  await phone.configure('start', { port: phonePort })
+  assert.deepEqual(phone.status().push, { configured: true, keyId: 'ABC123DE45' })
+  assert.equal(fs.existsSync(keyFile), true)
+  assert.equal(fs.readFileSync(phone.pushKeyFile).toString().includes(privatePem), false)
+  assert.equal(fs.statSync(phone.pushKeyFile).mode & 0o777, 0o600)
+  assert.equal(fs.readFileSync(phone.settingsFile, 'utf8').includes(privatePem), false)
+  assert.equal(JSON.stringify(phone.status()).includes(privatePem), false)
+  const apnsRequests = []
+  const apnsReplies = []
+  const apnsWaiters = []
+  let apnsNow = 1_700_000_000_000
+  const waitForApns = (count) => {
+    if (apnsRequests.length >= count) return Promise.resolve(apnsRequests.slice())
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(Error('Timed out waiting for a fake APNs request.')), 5000)
+      apnsWaiters.push({
+        count,
+        resolve: (rows) => {
+          clearTimeout(timer)
+          resolve(rows)
+        },
+      })
+    })
+  }
+  const apnsServerKey = path.join(dir, 'apns-server.key')
+  const apnsServerCert = path.join(dir, 'apns-server.crt')
+  execFileSync('openssl', [
+    'req',
+    '-x509',
+    '-newkey',
+    'ec',
+    '-pkeyopt',
+    'ec_paramgen_curve:prime256v1',
+    '-keyout',
+    apnsServerKey,
+    '-out',
+    apnsServerCert,
+    '-days',
+    '1',
+    '-nodes',
+    '-subj',
+    '/CN=localhost',
+  ], { stdio: 'ignore' })
+  const apnsServer = http2.createSecureServer({
+    key: fs.readFileSync(apnsServerKey),
+    cert: fs.readFileSync(apnsServerCert),
+  })
+  apnsServer.on('stream', (stream, headers) => {
+    const chunks = []
+    stream.on('data', (chunk) => chunks.push(chunk))
+    stream.on('end', () => {
+      apnsRequests.push({ headers, payload: Buffer.concat(chunks).toString() })
+      for (let i = apnsWaiters.length - 1; i >= 0; i--) {
+        if (apnsRequests.length >= apnsWaiters[i].count)
+          apnsWaiters.splice(i, 1)[0].resolve(apnsRequests.slice())
+      }
+      const reply = apnsReplies.shift() || { status: 200 }
+      if (reply.status === 403) apnsNow += 1000
+      stream.respond({ ':status': reply.status, 'content-type': 'application/json' })
+      stream.end(reply.reason ? JSON.stringify({ reason: reply.reason }) : '')
+    })
+  })
+  await new Promise((resolve, reject) => {
+    apnsServer.once('error', reject)
+    apnsServer.listen(0, 'localhost', resolve)
+  })
+  t.after(async () => {
+    phone.apns?.close()
+    await new Promise((resolve) => apnsServer.close(resolve))
+  })
+  const sender = new APNs({
+    privateKey: privatePem,
+    keyId: 'ABC123DE45',
+    endpoint: `https://localhost:${apnsServer.address().port}`,
+    ca: fs.readFileSync(apnsServerCert),
+    now: () => apnsNow,
+    idle: 30000,
+  })
+  phone.apns = sender
+  let sendCalls = 0
+  const sendApns = sender.send.bind(sender)
+  sender.send = (...args) => {
+    sendCalls++
+    return sendApns(...args)
+  }
+  const cachedJWT = sender.jwt()
+  assert.equal(sender.jwt() === cachedJWT, true)
+  apnsNow += 49 * 60 * 1000
+  assert.equal(sender.jwt() === cachedJWT, true)
+  apnsNow += 60 * 1000
+  assert.equal(sender.jwt() === cachedJWT, false)
+  const assertSigned = (row) => {
+    const token = row.headers.authorization.slice('bearer '.length)
+    const [header, claims, signature] = token.split('.')
+    assert.deepEqual(JSON.parse(Buffer.from(header, 'base64url')), { alg: 'ES256', kid: 'ABC123DE45' })
+    const values = JSON.parse(Buffer.from(claims, 'base64url'))
+    assert.equal(values.iss, 'Z32Z82XA66')
+    assert.equal(
+      verify(
+        'sha256',
+        Buffer.from(header + '.' + claims),
+        { key: generated.publicKey, dsaEncoding: 'ieee-p1363' },
+        Buffer.from(signature, 'base64url')
+      ),
+      true
+    )
+    return values
+  }
+  phone.rate.delete('phone-1')
+  const registered = await request(`https://${host}/v1/push`, 'POST', deviceToken, {
+    apnsToken: 'a'.repeat(64),
+    environment: 'sandbox',
+    events: ['approval', 'agent/completed'],
+  })
+  assert.equal(registered.status, 200)
+  assert.deepEqual(JSON.parse(registered.body), {})
+  assert.equal(phone.devices.find((row) => row.id === 'phone-1').push.token, 'a'.repeat(64))
+  assert.ok(JSON.parse((await request(`https://${host}/v1/hello`, 'GET', deviceToken)).body).capabilities.includes('push'))
+  apnsReplies.push({ status: 403, reason: 'ExpiredProviderToken' }, { status: 200 })
+  const firstPush = apnsRequests.length
+  phone.event({ method: 'approval', id: 'request-1', params: { threadId: 'chat-1' } })
+  const approvalRequests = (await waitForApns(firstPush + 2)).slice(firstPush)
+  assert.equal(approvalRequests.length, 2)
+  const sandboxSession = sender.sessions.get('sandbox')?.session
+  assert.equal(approvalRequests[0].headers[':method'], 'POST')
+  assert.equal(approvalRequests[0].headers[':path'], '/3/device/' + 'a'.repeat(64))
+  assert.equal(approvalRequests[0].headers['apns-topic'], 'com.nrth.openkey')
+  assert.equal(approvalRequests[0].headers['apns-push-type'], 'alert')
+  assert.equal(approvalRequests[0].headers['apns-priority'], '10')
+  const firstClaims = assertSigned(approvalRequests[0])
+  const retryClaims = assertSigned(approvalRequests[1])
+  assert.equal(approvalRequests[0].headers['apns-expiration'], String(firstClaims.iat + 3600))
+  assert.equal(firstClaims.iat + 1, retryClaims.iat)
+  assert.equal(
+    JSON.parse(approvalRequests[0].payload).event,
+    'approval'
+  )
+  assert.deepEqual(JSON.parse(approvalRequests[0].payload), {
+    aps: { alert: { title: 'OpenKey', body: 'Approval requested' }, sound: 'default' },
+    event: 'approval',
+    threadId: 'chat-1',
+    requestId: 'request-1',
+  })
   assert.equal((await request(`https://${host}/v1/hello`, 'GET', 'a'.repeat(43))).status, 401)
   const catalog = await request(`https://${host}/v1/catalog`, 'GET', deviceToken)
   assert.equal(catalog.status, 200)
@@ -153,6 +346,42 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   const chatDetail = await request(`https://${host}/v1/chats/chat-1`, 'GET', deviceToken)
   assert.equal(JSON.parse(chatDetail.body).chat.context.limit, 8192)
   assert.deepEqual(JSON.parse(chatDetail.body).items, [])
+  agentConversation = true
+  apnsReplies.push({ status: 403, reason: 'InvalidProviderToken' }, { status: 200 })
+  const completionStart = apnsRequests.length
+  const sentinel = 'PHONE_PUSH_CHAT_SENTINEL'
+  phone.event({
+    method: 'turn/completed',
+    params: { threadId: 'chat-1', turnId: 'turn-1', turn: { status: 'completed', text: sentinel } },
+  })
+  const completionRequests = (await waitForApns(completionStart + 2)).slice(completionStart)
+  assert.equal(completionRequests.length, 2)
+  assert.equal(sender.sessions.get('sandbox')?.session === sandboxSession, true)
+  assert.equal(assertSigned(completionRequests[0]).iat + 1, assertSigned(completionRequests[1]).iat)
+  const completionPayload = JSON.parse(completionRequests[0].payload)
+  assert.deepEqual(completionPayload, {
+    aps: { alert: { title: 'OpenKey', body: 'Test Agent finished' } },
+    event: 'agent/completed',
+    threadId: 'chat-1',
+  })
+  assert.equal(JSON.stringify(completionPayload).includes(sentinel), false)
+  agentConversation = false
+  const idleSender = new APNs({
+    privateKey: privatePem,
+    keyId: 'ABC123DE45',
+    endpoint: `https://localhost:${apnsServer.address().port}`,
+    ca: fs.readFileSync(apnsServerCert),
+    now: () => apnsNow,
+    idle: 20,
+  })
+  t.after(() => idleSender.close())
+  assert.equal(
+    (await idleSender.send({ environment: 'sandbox', token: 'f'.repeat(64) }, { event: 'test' })).status,
+    200
+  )
+  const idleSession = idleSender.sessions.get('sandbox').session
+  await new Promise((resolve) => idleSession.once('close', resolve))
+  assert.equal(idleSender.sessions.size, 0)
   const fullAccess = await request(`https://${host}/v1/chats/chat-1/messages`, 'POST', deviceToken, { text: 'Do it', permission: 'full-access' })
   assert.equal(fullAccess.status, 202)
   assert.equal(sentOptions.at(-1).accessToken, 'test-full-access-token')
@@ -364,6 +593,78 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
     429
   )
   phone.clearPhotos()
+  phone.rate.delete('phone-1')
+  phone.rate.delete('phone-2')
+  const waitForRegistrationRemoval = (deviceId) =>
+    new Promise((resolve) => {
+      const removeRegistration = phone.removePushRegistration.bind(phone)
+      phone.removePushRegistration = (id) => {
+        removeRegistration(id)
+        if (id !== deviceId) return
+        phone.removePushRegistration = removeRegistration
+        resolve()
+      }
+    })
+  apnsReplies.push({ status: 410, reason: 'Unregistered' })
+  const removal410 = waitForRegistrationRemoval('phone-1')
+  const removalStart = apnsRequests.length
+  phone.sendPush('approval', { event: 'approval', threadId: 'chat-1', requestId: 'request-410' })
+  await waitForApns(removalStart + 1)
+  await removal410
+  assert.equal(phone.devices.find((row) => row.id === 'phone-1').push, undefined)
+  phone.rate.delete('phone-1')
+  assert.equal(
+    (
+      await request(`https://${host}/v1/push`, 'POST', deviceToken, {
+        apnsToken: 'b'.repeat(64),
+        environment: 'sandbox',
+        events: ['approval'],
+      })
+    ).status,
+    200
+  )
+  apnsReplies.push({ status: 400, reason: 'BadDeviceToken' })
+  const badTokenRemoval = waitForRegistrationRemoval('phone-1')
+  const badTokenStart = apnsRequests.length
+  phone.sendPush('approval', { event: 'approval', threadId: 'chat-1', requestId: 'request-bad-token' })
+  await waitForApns(badTokenStart + 1)
+  await badTokenRemoval
+  assert.equal(phone.devices.find((row) => row.id === 'phone-1').push, undefined)
+  phone.rate.delete('phone-2')
+  const secondPushToken = 'c'.repeat(64)
+  assert.equal(
+    (
+      await request(`https://${host}/v1/push`, 'POST', secondToken, {
+        apnsToken: secondPushToken,
+        environment: 'production',
+        events: ['agent/completed'],
+      })
+    ).status,
+    200
+  )
+  assert.equal(
+    (
+      await request(`https://${host}/v1/push`, 'POST', secondToken, {
+        apnsToken: null,
+        environment: 'production',
+        events: [],
+      })
+    ).status,
+    200
+  )
+  assert.equal(phone.devices.find((row) => row.id === 'phone-2').push, undefined)
+  assert.equal(
+    (
+      await request(`https://${host}/v1/push`, 'POST', secondToken, {
+        apnsToken: secondPushToken,
+        environment: 'production',
+        events: ['agent/completed'],
+      })
+    ).status,
+    200
+  )
+  phone.remove('phone-2')
+  assert.equal(phone.devices.some((row) => row.id === 'phone-2'), false)
   const approvedRequest = await request(`https://${host}/v1/approvals/request-1`, 'POST', deviceToken, { decision: 'allow' })
   assert.equal(approvedRequest.status, 200)
   assert.deepEqual(phone.agent.lastApproval, ['request-1', true])
@@ -378,17 +679,31 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   const limited = await Promise.all(Array.from({ length: 21 }, () => request(`https://${host}/v1/hello`, 'GET', deviceToken)))
   assert.ok(limited.some((response) => response.status === 429))
   phone.rate.delete('phone-1')
+  assert.equal(
+    (
+      await request(`https://${host}/v1/push`, 'POST', deviceToken, {
+        apnsToken: 'd'.repeat(64),
+        environment: 'sandbox',
+        events: ['approval'],
+      })
+    ).status,
+    200
+  )
   phone.event({ method: 'crew/changed', params: { agents: [] } })
   phone.event({ method: 'crew/changed', params: { agents: [] } })
+  const resumeFrom = phone.events.at(-2).id
   const stream = await new Promise((resolve, reject) => {
     const req = https.get(`https://${host}/v1/events`, {
       rejectUnauthorized: false,
-      headers: { Authorization: 'Bearer ' + deviceToken, 'Last-Event-ID': '1' },
+      headers: { Authorization: 'Bearer ' + deviceToken, 'Last-Event-ID': String(resumeFrom) },
     }, resolve)
     req.on('error', reject)
   })
   const resumed = await new Promise((resolve) => stream.once('data', resolve))
-  assert.match(resumed.toString(), /id: 2/)
+  assert.match(resumed.toString(), new RegExp('id: ' + (resumeFrom + 1)))
+  const sendsBeforeForeground = sendCalls
+  phone.sendPush('approval', { event: 'approval', threadId: 'chat-1', requestId: 'foreground' })
+  assert.equal(sendCalls, sendsBeforeForeground)
   const delta = new Promise((resolve) => stream.once('data', resolve))
   phone.event({ method: 'item/agentMessage/delta', params: { threadId: 'chat-1', turnId: 'turn-1', itemId: 'item-1', delta: 'Hello' } })
   assert.match((await delta).toString(), /item\/agentMessage\/delta/)
@@ -397,5 +712,20 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   const closed = new Promise((resolve) => stream.once('end', resolve))
   phone.remove('phone-1')
   await closed
+  assert.equal(phone.devices.some((row) => row.id === 'phone-1'), false)
   assert.equal((await request(`https://${host}/v1/hello`, 'GET', deviceToken)).status, 401)
+  await phone.configure('remove-push-key')
+  assert.deepEqual(phone.status().push, { configured: false, keyId: '' })
+  assert.equal(fs.existsSync(phone.pushKeyFile), false)
+  assert.equal(fs.existsSync(keyFile), true)
+  assert.equal(
+    (
+      await request(`https://${host}/v1/push`, 'POST', secondToken, {
+        apnsToken: 'e'.repeat(64),
+        environment: 'sandbox',
+        events: ['approval'],
+      })
+    ).status,
+    404
+  )
 })

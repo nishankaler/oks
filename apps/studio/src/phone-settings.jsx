@@ -3,18 +3,29 @@ import qrcode from 'qrcode-generator'
 import { call } from './ui'
 
 export function PhoneSettings() {
-  const [status, setStatus] = useState({ enabled: false, port: 7443, devices: [], pending: [] })
+  const [status, setStatus] = useState({
+    enabled: false,
+    port: 7443,
+    devices: [],
+    pending: [],
+    push: { configured: false, keyId: '' },
+  })
   const [pairing, setPairing] = useState(null)
   const [port, setPort] = useState('7443')
+  const [pushKeyId, setPushKeyId] = useState('')
   const [error, setError] = useState('')
   const refresh = () => call('phone', 'status').then((value) => {
     setStatus(value)
     setPort(String(value.port || 7443))
+    setPushKeyId(value.push?.keyId || '')
   }).catch((e) => setError(e.message))
   useEffect(() => {
     refresh()
     return window.studio?.listen((event) => {
-      if (event.method === 'phone/status') setStatus(event.params)
+      if (event.method === 'phone/status') {
+        setStatus(event.params)
+        setPushKeyId(event.params.push?.keyId || '')
+      }
     })
   }, [])
   const run = async (action, value) => {
@@ -22,7 +33,11 @@ export function PhoneSettings() {
     try {
       const next = await call('phone', action, value)
       if (action === 'pair') setPairing(next)
-      else setStatus(next)
+      else {
+        setStatus(next)
+        if (action === 'choose-push-key' || action === 'remove-push-key')
+          setPushKeyId(next.push?.keyId || '')
+      }
       return next
     } catch (e) {
       setError(e.message)
@@ -53,6 +68,31 @@ export function PhoneSettings() {
         <p>Certificate fingerprint: <code>{status.fingerprint}</code></p>
         <button className="button" onClick={() => run('pair')}>Pair iPhone</button>
       </>}
+      <div className="phoneNotifications">
+        <h4>Notifications</h4>
+        <label className="row entry">
+          <span className="grow"><strong>Apple Key ID</strong><small>10-character Key ID</small></span>
+          <input
+            aria-label="Apple Key ID"
+            maxLength={10}
+            value={pushKeyId}
+            onChange={(e) => setPushKeyId(e.target.value.toUpperCase())}
+          />
+        </label>
+        <div className="row entry">
+          <button className="button" onClick={() => run('choose-push-key', { keyId: pushKeyId.trim() })}>
+            Choose key file…
+          </button>
+          <button
+            className="button"
+            disabled={!status.push?.configured && !status.push?.keyId}
+            onClick={() => run('remove-push-key')}
+          >
+            Remove key
+          </button>
+          <span>{status.push?.configured ? 'Set up' : 'Not set up'}</span>
+        </div>
+      </div>
       {qr && <div className="phonePair">
         <img src={qr} alt="OpenKey iPhone pairing QR code" />
         <p>Scan this code in OpenKey on your iPhone. It expires in five minutes.</p>

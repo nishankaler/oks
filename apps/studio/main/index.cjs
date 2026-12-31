@@ -202,6 +202,30 @@ let window,
   queue,
   phone,
   searchController
+let pendingPhonePushArgs
+let phonePushImport = Promise.resolve()
+function importPhonePushArgs(argv) {
+  const key = argv.find((arg) => arg.startsWith('--phone-push-key='))
+  const keyId = argv.find((arg) => arg.startsWith('--phone-push-key-id='))
+  if (!key && !keyId) return
+  if (!phone) {
+    pendingPhonePushArgs = argv
+    return
+  }
+  phonePushImport = phonePushImport.then(async () => {
+    const show = (type, message) => {
+      const owner = window && !window.isDestroyed() ? window : null
+      const options = { type, message }
+      return owner ? dialog.showMessageBox(owner, options) : dialog.showMessageBox(options)
+    }
+    try {
+      await phone.importPushKey(key?.slice('--phone-push-key='.length), keyId?.slice('--phone-push-key-id='.length))
+      await show('info', 'Phone notifications are set up')
+    } catch (error) {
+      await show('error', error.message || 'Could not set up Phone notifications.')
+    }
+  })
+}
 const busy = () =>
   extra?.busy() ||
   projectBusy() ||
@@ -630,7 +654,18 @@ const handlers = {
     return capture(JSON.parse(fs.readFileSync(filePaths[0], 'utf8')))
   },
   hostState: (action, on) => (action ? background.set(action, on) : background.status()),
-  phone: (action, data) => phone.configure(action, data),
+  phone: async (action, data) => {
+    if (action === 'choose-push-key') {
+      const { filePaths } = await dialog.showOpenDialog(window, {
+        title: 'Choose Apple Push Notification key',
+        properties: ['openFile'],
+        filters: [{ name: 'Apple Push Notification key', extensions: ['p8'] }],
+      })
+      if (!filePaths[0]) return phone.status()
+      return phone.importPushKey(filePaths[0], data?.keyId)
+    }
+    return phone.configure(action, data)
+  },
   async companion(action, data = {}) {
     if (action === 'status') return companion.status()
     if (action === 'stop') return companion.stop()
@@ -1883,6 +1918,7 @@ else {
     }
   })
   app.on('second-instance', (_e, argv) => {
+    importPhonePushArgs(argv)
     const serviceLaunch = argv.includes('--studio-service')
     if (cli && serviceLaunch) service().catch((e) => log('service', e.message))
     const project = argv.find((s) => s.startsWith('--project='))?.slice(10)
@@ -2200,6 +2236,7 @@ else {
         crew,
         plugins: () => integrations.plugins(),
         version: app.getVersion(),
+        storage: require('./credentials.cjs').quietStorage(safeStorage),
         grantFullAccess: async (scope) => {
           const granted = await agent.enableFullAccess(scope, async () => true)
           if (!granted) return null
@@ -2213,6 +2250,8 @@ else {
         },
         notify: (status) => broadcast({ method: 'phone/status', params: status }),
       })
+      importPhonePushArgs(pendingPhonePushArgs || process.argv)
+      pendingPhonePushArgs = null
       phone.restore().catch((error) => log('Phone listener unavailable', error.message))
       schedules = new Schedules(data, agent, ask)
       sequences = new (require('./sequences.cjs').Sequences)(agent, ask)

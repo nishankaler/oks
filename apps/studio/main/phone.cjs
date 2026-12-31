@@ -5,6 +5,7 @@ const https = require('node:https')
 const { execFileSync } = require('node:child_process')
 const {
   createHash,
+  createPrivateKey,
   randomBytes,
   randomInt,
   timingSafeEqual,
@@ -12,6 +13,7 @@ const {
 const { redact } = require('./stream.cjs')
 const { validateImages } = require('./context.cjs')
 const { modelSpecs } = require('./shared/model-specs.cjs')
+const { APNs } = require('./apns.cjs')
 
 const token = () => randomBytes(32).toString('base64url')
 const hash = (value) => createHash('sha256').update(value).digest('hex')
@@ -68,6 +70,8 @@ class Phone {
     leaveFullAccess,
     notify = () => {},
     now = () => Date.now(),
+    storage,
+    apns,
   }) {
     Object.assign(this, {
       library,
@@ -81,6 +85,7 @@ class Phone {
       leaveFullAccess,
       notify,
       now,
+      storage,
     })
     this.dir = path.join(dir, 'phone')
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 })
@@ -91,7 +96,7 @@ class Phone {
       fs.rmSync(path.join(this.uploadDir, name), { recursive: true, force: true })
     this.settingsFile = path.join(this.dir, 'settings.json')
     this.devicesFile = path.join(this.dir, 'devices.json')
-    this.settings = this.read(this.settingsFile, { enabled: false, port: 7443 })
+    this.settings = { enabled: false, port: 7443, pushKeyId: '', ...this.read(this.settingsFile, {}) }
     this.devices = this.read(this.devicesFile, [])
     this.streams = new Map()
     this.rate = new Map()
@@ -100,6 +105,10 @@ class Phone {
     this.pending = new Map()
     this.approvals = new Map()
     this.photos = new Map()
+    this.pushKeyFile = path.join(this.dir, 'apns-key.enc')
+    this.pushKey = ''
+    this.apns = apns || null
+    this.loadPushKey()
   }
   read(file, fallback) {
     try {
@@ -112,6 +121,129 @@ class Phone {
     const temp = file + '.tmp'
     fs.writeFileSync(temp, JSON.stringify(value), { mode: 0o600 })
     fs.renameSync(temp, file)
+  }
+  secureStorageAvailable() {
+    try {
+      return (
+        this.storage?.isEncryptionAvailable() &&
+        this.storage.getSelectedStorageBackend?.() !== 'basic_text'
+      )
+    } catch {
+      return false
+    }
+  }
+  loadPushKey() {
+    if (!this.settings.pushKeyId || !fs.existsSync(this.pushKeyFile) || !this.secureStorageAvailable())
+      return
+    try {
+      this.pushKey = this.storage.decryptString(fs.readFileSync(this.pushKeyFile))
+      this.apns = new APNs({ privateKey: this.pushKey, keyId: this.settings.pushKeyId })
+    } catch {
+      this.pushKey = ''
+      this.apns = null
+    }
+  }
+  async importPushKey(filePath, keyId) {
+    if (typeof filePath !== 'string' || !path.isAbsolute(filePath) || path.extname(filePath).toLowerCase() !== '.p8')
+      throw Error('Choose an absolute .p8 key file.')
+    if (typeof keyId !== 'string' || !/^[A-Z0-9]{10}$/.test(keyId))
+      throw Error('Enter the 10-character Apple Key ID.')
+    if (!this.secureStorageAvailable()) throw Error('Secure credential storage is unavailable.')
+    let key
+    try {
+      key = fs.readFileSync(filePath).toString()
+    } catch {
+      throw Error('Could not read the Apple key file.')
+    }
+    if (!key.trimStart().startsWith('-----BEGIN PRIVATE KEY-----'))
+      throw Error('Choose a valid P-256 PKCS#8 key file.')
+    let parsed
+    try {
+      parsed = createPrivateKey(key)
+    } catch {
+      throw Error('Choose a valid P-256 PKCS#8 key file.')
+    }
+    if (
+      parsed.asymmetricKeyType !== 'ec' ||
+      parsed.asymmetricKeyDetails?.namedCurve !== 'prime256v1'
+    )
+      throw Error('Choose a valid P-256 PKCS#8 key file.')
+    let encrypted
+    try {
+      encrypted = this.storage.encryptString(key)
+    } catch {
+      throw Error('Could not store the Apple key securely.')
+    }
+    fs.writeFileSync(this.pushKeyFile + '.tmp', encrypted, { mode: 0o600 })
+    fs.renameSync(this.pushKeyFile + '.tmp', this.pushKeyFile)
+    this.settings = { ...this.settings, pushKeyId: keyId }
+    this.save(this.settingsFile, this.settings)
+    this.pushKey = key
+    this.apns?.close()
+    this.apns = new APNs({ privateKey: key, keyId })
+    this.changed()
+    return this.status()
+  }
+  removePushKey() {
+    this.apns?.close()
+    this.apns = null
+    this.pushKey = ''
+    this.settings = { ...this.settings, pushKeyId: '' }
+    this.save(this.settingsFile, this.settings)
+    fs.rmSync(this.pushKeyFile, { force: true })
+    this.changed()
+  }
+  pushConfigured() {
+    return !!(this.pushKey && this.settings.pushKeyId && this.apns)
+  }
+  registerPush(device, body) {
+    if (body.environment !== 'sandbox' && body.environment !== 'production')
+      throw failure(400, 'Choose a valid push environment.')
+    if (
+      !Array.isArray(body.events) ||
+      body.events.some((event) => !['approval', 'agent/completed'].includes(event)) ||
+      new Set(body.events).size !== body.events.length
+    )
+      throw failure(400, 'Choose valid notification events.')
+    if (body.apnsToken === null && body.events.length === 0) {
+      delete device.push
+      this.save(this.devicesFile, this.devices)
+      return {}
+    }
+    if (
+      typeof body.apnsToken !== 'string' ||
+      body.apnsToken.length < 64 ||
+      body.apnsToken.length > 200 ||
+      body.apnsToken.length % 2 ||
+      !/^[\da-f]+$/i.test(body.apnsToken)
+    )
+      throw failure(400, 'Choose a valid Apple push token.')
+    device.push = {
+      token: body.apnsToken.toLowerCase(),
+      environment: body.environment,
+      events: body.events.slice(),
+    }
+    this.save(this.devicesFile, this.devices)
+    return {}
+  }
+  removePushRegistration(deviceId) {
+    const device = this.devices.find((row) => row.id === deviceId)
+    if (!device?.push) return
+    delete device.push
+    this.save(this.devicesFile, this.devices)
+  }
+  sendPush(event, payload) {
+    if (!this.pushConfigured()) return
+    for (const device of this.devices) {
+      if (!device.push?.events.includes(event) || this.streams.get(device.id)?.size) continue
+      this.apns
+        .send(device.push, payload)
+        .then((result) => {
+          if (result.status === 410 || (result.status === 400 && result.reason === 'BadDeviceToken'))
+            this.removePushRegistration(device.id)
+        })
+        .catch(() => {})
+    }
   }
   async certificate() {
     const keyFile = path.join(this.dir, 'server.key')
@@ -147,6 +279,7 @@ class Phone {
       port: this.settings.port,
       fingerprint: this.fingerprint || '',
       hosts: this.addresses().map((host) => host + ':' + this.settings.port),
+      push: { configured: this.pushConfigured(), keyId: this.settings.pushKeyId || '' },
       pending: [...this.pending.values()]
         .filter((row) => row.deviceId && row.expires > Date.now())
         .map(({ name, code, expires, deviceId }) => ({ name, code, expires, deviceId })),
@@ -167,6 +300,10 @@ class Phone {
       this.remove(value.id)
       return this.status()
     }
+    if (action === 'remove-push-key') {
+      this.removePushKey()
+      return this.status()
+    }
     if (action === 'stop') {
       await this.stop()
       this.settings = { ...this.settings, enabled: false }
@@ -177,7 +314,7 @@ class Phone {
       const port = Number(value?.port ?? this.settings.port)
       if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Use a port from 1024 to 65535.')
       await this.stop()
-      this.settings = { enabled: true, port }
+      this.settings = { ...this.settings, enabled: true, port }
       this.save(this.settingsFile, this.settings)
       try {
         await this.start(port)
@@ -399,6 +536,7 @@ class Phone {
     const url = new URL(req.url, 'https://phone.invalid')
     const pathName = url.pathname
     const route = `${req.method} ${pathName}`
+    const pushRoute = route === 'POST /v1/push' && this.pushConfigured()
     const known = [
       'GET /v1/hello', 'GET /v1/catalog', 'GET /v1/chats', 'GET /v1/events',
       'POST /v1/pair', 'POST /v1/pair/status', 'POST /v1/photos',
@@ -411,7 +549,8 @@ class Phone {
     const chatAction = req.method === 'POST' && /^\/v1\/chats\/[^/]+\/(?:messages|stop)$/.test(pathName)
     const approvalAction = req.method === 'POST' && /^\/v1\/approvals\/[^/]+$/.test(pathName)
     const photoChunk = req.method === 'POST' && /^\/v1\/photos\/[^/]+\/chunks$/.test(pathName)
-    if (!known.includes(route) && !detail && !chatAction && !approvalAction && !photoChunk) return send(404)
+    if (!known.includes(route) && !detail && !chatAction && !approvalAction && !photoChunk && !pushRoute)
+      return send(404)
     try {
       let pending
       let auth
@@ -462,7 +601,13 @@ class Phone {
         return send(200, { token: deviceToken, deviceId: device.id, studioName: safeText(this.library.data.name || 'OpenKey Studio', 150) })
       }
       const { row } = auth
-      if (route === 'GET /v1/hello') return send(200, { protocol: 1, studio: { name: safeText(this.library.data.name || 'OpenKey Studio', 150), version: this.version }, capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos'] })
+      if (pushRoute) return send(200, this.registerPush(row, body))
+      if (route === 'GET /v1/hello')
+        return send(200, {
+          protocol: 1,
+          studio: { name: safeText(this.library.data.name || 'OpenKey Studio', 150), version: this.version },
+          capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', ...(this.pushConfigured() ? ['push'] : [])],
+        })
       if (route === 'GET /v1/catalog') {
         const catalog = this.catalog()
         this.catalogEtag = catalog.etag
@@ -629,6 +774,28 @@ class Phone {
   }
   event(message) {
     if (!message) return
+    if (message.method === 'approval') {
+      const threadId = message.params?.threadId
+      const requestId = message.id || message.params?.requestId
+      if (threadId && requestId)
+        this.sendPush('approval', {
+          aps: { alert: { title: 'OpenKey', body: 'Approval requested' }, sound: 'default' },
+          event: 'approval',
+          threadId,
+          requestId,
+        })
+    }
+    if (message.method === 'turn/completed' && this.crew) {
+      const threadId = message.params?.threadId
+      const chat = threadId && this.library.chat(threadId)
+      const bot = chat && this.crew.of(chat.project)
+      if (bot && this.crew.conversation(bot)?.id === threadId)
+        this.sendPush('agent/completed', {
+          aps: { alert: { title: 'OpenKey', body: safeText(bot.name, 80) + ' finished' } },
+          event: 'agent/completed',
+          threadId,
+        })
+    }
     const methods = ['turn/started', 'turn/completed', 'item/started', 'item/completed', 'item/agentMessage/delta', 'item/commandExecution/outputDelta', 'approval', 'approval/resolved', 'chat/updated', 'crew/changed', 'catalog/changed']
     if (!methods.includes(message.method)) {
       if (['models/updated', 'model/updated', 'keys/updated', 'plugins/updated', 'plugin/updated', 'library/changed', 'project/updated', 'agents/updated', 'agent/updated'].includes(message.method)) {
