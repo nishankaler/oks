@@ -118,12 +118,12 @@ function setScreenLocked(locked) {
     predict.controller?.abort()
     predict.stop()
   }
-  if (locked) for (const win of windows) {
-    win.preload?.clear()
-    preemptive.cancel(win)
-  }
-  for (const win of windows)
-    if (!win.isDestroyed()) win.webContents.send('studio:screen-locked', locked)
+  if (locked)
+    for (const win of windows) {
+      win.preload?.clear()
+      preemptive.cancel(win)
+    }
+  for (const win of windows) if (!win.isDestroyed()) win.webContents.send('studio:screen-locked', locked)
 }
 function projectChanged(project, edits = true, built = false) {
   if (!project) return
@@ -2282,8 +2282,7 @@ else {
               return { value: true }
             }
             if (action === 'files' || action === 'prepare' || action === 'restore' || action === 'status') {
-              if (!source.aggressive || source.view.current !== options.project)
-                return { value: false }
+              if (!source.aggressive || source.view.current !== options.project) return { value: false }
               if (action !== 'restore' && screenLocked) return { value: false }
               if (action === 'files' && !source.isFocused()) return { value: false }
               if (action === 'status')
@@ -2304,8 +2303,10 @@ else {
               source.preload?.clear()
               source.preload = null
               const project = folderProject(options.project)
-              const key = require('node:crypto').createHash('sha256')
-                .update(JSON.stringify([project.id, project.root])).digest('hex')
+              const key = require('node:crypto')
+                .createHash('sha256')
+                .update(JSON.stringify([project.id, project.root]))
+                .digest('hex')
               const saved = path.join(studioData, 'preload-' + key)
               if (action === 'files' && !options.enable) {
                 fs.rmSync(saved, { force: true })
@@ -2320,18 +2321,23 @@ else {
               if (action === 'restore' && !fs.existsSync(saved)) return { value: false }
               const planner = predict.canBatch ? predict : null
               if (!planner && localCode.status() !== 'ready') throw Error('Install Local AI first.')
-              if (action === 'files' && !await askIn(source)(
-                'Preload files from ' + project.name + '?',
-                'This Mac will remember your choice for this project across restarts and model changes. ' +
-                (planner
-                  ? 'Studio uses local search for clear matches and Qwen3.5 for requested patch splits. ' +
-                    (planner.reranker ? 'Qwen3 Reranker can compare ambiguous files. ' : '')
-                  : 'While you type, Studio searches locally and uses Qwen for ambiguous matches. ') +
-                'Studio can also warm attached files and cached tool descriptions without calling tools or connecting to servers. Before Send, Aggressive can share one excerpt with your selected model, or up to six for files, symbols or matching tests you request. Each includes its path and up to seven lines. Filters can miss sensitive information. Enable only for code you can share.',
-                'Enable for this project'
-              )) return { value: false }
+              if (
+                action === 'files' &&
+                !(await askIn(source)(
+                  'Preload files from ' + project.name + '?',
+                  'This Mac will remember your choice for this project across restarts and model changes. ' +
+                    (planner
+                      ? 'Studio uses local search for clear matches and Qwen3.5 for requested patch splits. ' +
+                        (planner.reranker ? 'Qwen3 Reranker can compare ambiguous files. ' : '')
+                      : 'While you type, Studio searches locally and uses Qwen for ambiguous matches. ') +
+                    'Studio can also warm attached files and cached tool descriptions without calling tools or connecting to servers. Before Send, Aggressive can share one excerpt with your selected model, or up to six for files, symbols or matching tests you request. Each includes its path and up to seven lines. Filters can miss sensitive information. Enable only for code you can share.',
+                  'Enable for this project'
+                ))
+              )
+                return { value: false }
               if (action === 'files') {
-                if (screenLocked || source.view.current !== options.project || !source.aggressive) return { value: false }
+                if (screenLocked || source.view.current !== options.project || !source.aggressive)
+                  return { value: false }
                 fs.writeFileSync(saved, '', { mode: 0o600 })
               }
               const { FilePreload } = require('./file-preload.cjs')
@@ -2404,7 +2410,8 @@ else {
           if (key === 'predict') {
             const [action, channel, task, input] = args
             if (action === 'save') return { value: predict.save(channel, task) }
-            if (action === 'files') return { value: await predict.files(source, folderProject(channel), task) }
+            if (action === 'files')
+              return { value: await predict.files(source, folderProject(channel), task) }
             if (action === 'train' || action === 'install') {
               if (screenLocked) throw Error('Unlock this Mac to set up local AI.')
               return { value: predict.start(action, channel) }
