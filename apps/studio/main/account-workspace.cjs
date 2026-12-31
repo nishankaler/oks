@@ -1,7 +1,7 @@
 const { createHash, randomUUID } = require('node:crypto')
 const fs = require('node:fs')
 const os = require('node:os')
-const { consumeTurn } = require('./account-stream.cjs')
+const { consumeTurn, confirmedStop } = require('./account-stream.cjs')
 const path = require('node:path')
 const endpoint = 'https://openkey.site/api/openkey/workspace'
 
@@ -75,10 +75,13 @@ class AccountWorkspace {
     this.dir = dir
     this.recheck = recheck
     this.epoch = 0
+    this.streams = new Set()
   }
   async perform(owner, body, progress) {
     const { token, epoch, snapshot } = this
     if (!token || owner !== this.owner) throw Error('Sign in again to sync chats.')
+    const stream = body.op === 'send' && progress ? { controller: new AbortController() } : undefined
+    const session = this.session.signal
     try {
       const check = () => {
         if (this.epoch !== epoch || this.token !== token || this.owner !== owner)
@@ -87,12 +90,19 @@ class AccountWorkspace {
       const data = await request(
         token,
         body,
-        progress &&
+        stream &&
           ((preview) => {
             check()
+            if (stream.stopped) return
+            if (!stream.accepted) {
+              const { id, running, version, photo } = preview
+              stream.accepted = { id, running, version, photo }
+              this.streams.add(stream)
+            }
+            stream.accepted.answer = preview.answer
             progress(preview)
           }),
-        this.session.signal
+        stream ? AbortSignal.any([session, stream.controller.signal]) : session
       )
       check()
       if (body.op === 'read') {
@@ -105,12 +115,25 @@ class AccountWorkspace {
         )
           throw Error('Could not verify account conversation.')
       }
-      return data
+      if ((body.op === 'read' || body.op === 'stop') && data?.id === body.id) {
+        for (const active of this.streams) {
+          if (body.op === 'stop' && active.accepted.running !== body.running) continue
+          if (active.stopped || !confirmedStop(data, active.accepted)) continue
+          // Stop has already committed. Release only the matching request,
+          // returning the idle transcript to its originating window.
+          active.stopped = data
+          active.controller.abort()
+        }
+      }
+      return stream?.stopped ?? data
     } catch (error) {
       if (this.epoch !== epoch) throw Error('OpenKey account changed.')
+      if (stream?.stopped) return stream.stopped
       if (body.op === 'read' && this.snapshot === snapshot) this.snapshot = undefined
       if ([401, 403].includes(error.status)) this.recheck?.()
       throw error
+    } finally {
+      if (stream) this.streams.delete(stream)
     }
   }
   announce() {
@@ -148,6 +171,7 @@ class AccountWorkspace {
   disconnect() {
     clearInterval(this.timer)
     this.epoch++
+    this.streams.clear()
     this.session?.abort()
     this.session = undefined
     this.snapshot = undefined

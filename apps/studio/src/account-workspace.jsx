@@ -125,6 +125,7 @@ export function AccountSidebar({ owner, paused, open }) {
 export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
   const [selected, select] = useState(initial)
   const [project, setProject] = useState('')
+  const [unfiled, setUnfiled] = useState(false)
   const [kind, setKind] = useState('chat')
   const [saving, setSaving] = useState(false)
   const [editing, edit] = useState('')
@@ -143,6 +144,8 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
   const following = useRef(true)
   const action = (body) => call('accountChat', owner, body)
   const projects = data.records.filter((row) => row.kind === 'project')
+  const removed = !!project && ready && !projects.some((row) => row.id === project)
+  const orphans = drafts.removedProjects(data)
   const choice = draftModel(data.models, draft, current)
   const review = needsReview(draft, current)
   const recovered = draft.attempt && data.records.some((row) => row.id === draft.attempt)
@@ -151,6 +154,7 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
     !pending &&
     !editing &&
     !offline &&
+    (!removed || !!selected || unfiled) &&
     !review &&
     !recovered &&
     (!selected || current) &&
@@ -164,8 +168,10 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
     if (list.current && following.current) list.current.scrollTop = list.current.scrollHeight
   }, [current?.version, draft.turn, selected])
 
-  function open(id, type = 'chat') {
+  function open(id, type = 'chat', folder = removed ? '' : project) {
     if (id !== selected) following.current = true
+    setProject(folder)
+    setUnfiled(false)
     setKind(type)
     edit('')
     fail('')
@@ -241,7 +247,7 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
       version: current?.version || 0,
       op: kind === 'chat' ? 'send' : kind,
       title,
-      project: project || undefined,
+      project: removed ? undefined : project || undefined,
       model: choice?.model,
       source: choice?.source,
       text,
@@ -256,8 +262,7 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
       )
       accept(result)
       if (kind === 'project') {
-        setProject(result.id)
-        open('')
+        open('', 'chat', result.id)
       } else {
         open(result.id)
       }
@@ -284,21 +289,41 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
             aria-label="Project"
             value={project}
             disabled={pending}
-            onChange={(e) => {
-              setProject(e.target.value)
-              open('')
-            }}
+            onChange={(e) => open('', 'chat', e.target.value)}
           >
             <option value="">All projects</option>
+            {removed && (
+              <option value={project} disabled>
+                Removed project
+              </option>
+            )}
             {projects.map((row) => (
               <option key={row.id} value={row.id}>
                 {row.title}
               </option>
             ))}
           </select>
+          {orphans.length > 0 && (
+            <section>
+              <h3>Drafts from removed projects</h3>
+              {orphans.map((item, index) => (
+                <button
+                  type="button"
+                  key={item.slot}
+                  className="accountRow"
+                  aria-current={item.slot === slot}
+                  disabled={pending || item.pending || item.slot === slot}
+                  onClick={() => open('', item.kind, item.project)}
+                >
+                  {item.kind === 'agent' ? 'Agent' : item.kind === 'project' ? 'Project' : 'Chat'} draft{' '}
+                  {index + 1}
+                </button>
+              ))}
+            </section>
+          )}
           <RecordList
             data={data}
-            project={project}
+            project={removed ? '' : project}
             selected={selected}
             pending={pending}
             open={open}
@@ -365,7 +390,7 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
               ))}
             </select>
           )}
-          {localChat && !selected && kind === 'chat' && choice && (
+          {localChat && !selected && ready && !removed && kind === 'chat' && choice && (
             <button type="button" disabled={pending || offline} onClick={copy}>
               Copy local chat “{localChat.title || 'New chat'}”
             </button>
@@ -380,8 +405,14 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
             {visible?.items.map((item, index) => (
               <div key={item.id} data-role={item.type}>
                 {item.text || item.title}
+                {item.type === 'assistant' &&
+                  item.status === 'partial' &&
+                  (!visible.busy || index < visible.items.length - 1) && (
+                    <small className="accountPartial">Partial reply</small>
+                  )}
                 {data.chatBranches &&
                   item.type === 'assistant' &&
+                  item.status !== 'partial' &&
                   !visible.busy &&
                   index > 0 &&
                   visible.items[index + 1]?.status !== 'failed' && (
@@ -410,6 +441,27 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
           </div>
           {offline && <p role="status">Sync paused. Reconnecting…</p>}
           {error && <p role="alert">{error}</p>}
+          {removed && !selected && !pending && !recovered && (
+            <div className="row">
+              <small role="status" className="grow">
+                {unfiled ? 'This draft will be saved outside a project.' : 'This project was removed.'}
+              </small>
+              {!unfiled && (
+                <button
+                  type="button"
+                  disabled={offline || !ready}
+                  onClick={() => {
+                    // Keep this slot until success. An existing unfiled draft
+                    // must stay independent even if this send is interrupted.
+                    if (title || text) setUnfiled(true)
+                    else open('', kind, '')
+                  }}
+                >
+                  Continue without project
+                </button>
+              )}
+            </div>
+          )}
           {recovered && !pending && (
             <div className="row">
               <small role="status" className="grow">

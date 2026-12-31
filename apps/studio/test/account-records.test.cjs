@@ -109,3 +109,36 @@ test('an interrupted new chat retains its ID for reconciliation until explicitly
   await assert.rejects(drafts.send('thread', interrupt, 'thread'), /interrupted/)
   assert.equal(drafts.read('thread').attempt, undefined)
 })
+
+test('only a verified project list exposes orphaned drafts without merging them or their retry IDs', async () => {
+  const drafts = accountDrafts()
+  const id = draftKey('', 'chat', 'gone')
+  const unfiled = draftKey('', 'chat', '')
+  drafts.edit(id, { text: 'Saved draft', model: 'original/source' })
+  drafts.edit(unfiled, { text: 'Unrelated' })
+  drafts.edit(draftKey('', 'agent', 'gone'), { title: 'Writer' })
+  drafts.edit(draftKey('', 'chat', 'exists'), { text: 'Still filed' })
+  drafts.edit(draftKey('', 'chat', 'empty'), { model: 'test' })
+  drafts.edit('thread', { text: 'Existing thread' })
+  const data = { records: [{ id: 'exists', kind: 'project' }] }
+  assert.deepEqual(drafts.removedProjects(data), [])
+  const active = { ...data, loaded: true }
+  const request = Promise.withResolvers()
+  const sent = drafts.send(id, () => request.promise, 'new')
+  assert.deepEqual(drafts.removedProjects(active), [
+    { slot: id, kind: 'chat', project: 'gone', pending: true },
+    { slot: 'agent/gone', kind: 'agent', project: 'gone', pending: false },
+  ])
+  request.reject(Error('interrupted'))
+  await assert.rejects(sent, /interrupted/)
+  assert.equal(drafts.removedProjects(active)[0].pending, false)
+  assert.equal(drafts.read(id).attempt, 'new')
+  assert.equal(drafts.read(id).model, 'original/source')
+  assert.deepEqual(accountDrafts().removedProjects(active), [])
+  await drafts.send(id, () => 'saved', 'new')
+  assert.equal(drafts.read(unfiled).text, 'Unrelated')
+  assert.equal(drafts.read('agent/gone').title, 'Writer')
+  assert.equal(drafts.removedProjects(active).length, 1)
+  drafts.edit('agent/gone', { title: '' })
+  assert.deepEqual(drafts.removedProjects(active), [])
+})

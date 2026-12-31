@@ -76,6 +76,12 @@ test('missing, mixed, oversized and partial answers never count as a completed t
     [start, part, next, { ...done, record: { ...finished, version: 5 } }],
     [start, part, next, { ...done, record: { ...finished, items: [items[1]] } }],
     [start, part, next, { ...done, record: { ...finished, busy: true } }],
+    [
+      start,
+      part,
+      next,
+      { ...done, record: { ...finished, items: [user, { ...items[1], status: 'partial' }] } },
+    ],
     [start, part, next, { ...done, record: { ...finished, id: 'other' } }],
     [null],
     [{ event: 'future' }],

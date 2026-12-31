@@ -2,6 +2,44 @@
 // record can replace a conversation. A disconnected send is never replayed.
 const interrupted = () => Error('Reply interrupted. Check the conversation before sending again.')
 
+// Only the account's own detail/stop response may end a silent transport.
+// A completed answer can reach the list before its final stream event.
+function confirmedStop(row, accepted) {
+  if (
+    !accepted ||
+    row?.id !== accepted.id ||
+    row.busy !== false ||
+    row.running !== null ||
+    !Number.isSafeInteger(row.version) ||
+    row.version <= accepted.version ||
+    !Array.isArray(row.items)
+  )
+    return false
+  const index = row.items.findLastIndex((item) => item?.type === 'user')
+  if (index < 0 || row.items[index].id !== accepted.running) return false
+  let next = index + 1
+  if (accepted.photo) {
+    const marker = row.items[next++]
+    if (
+      marker?.type !== 'tool' ||
+      marker.id !== accepted.photo ||
+      marker.title !== 'Photos attached' ||
+      marker.status !== 'completed'
+    )
+      return false
+  }
+  if (next === row.items.length) return true
+  const last = row.items[next]
+  return (
+    next === row.items.length - 1 &&
+    last?.type === 'assistant' &&
+    last.status === 'partial' &&
+    last.usage == null &&
+    !!last.id &&
+    (!accepted.answer || accepted.answer === last.id)
+  )
+}
+
 async function consumeTurn(stream, command, progress, now = () => performance.now()) {
   const decoder = new TextDecoder('utf-8', { fatal: true })
   let buffer = ''
@@ -36,6 +74,7 @@ async function consumeTurn(stream, command, progress, now = () => performance.no
         )
           throw interrupted()
         start = { id: row.id, version: row.version, running: row.running }
+        if (row.items[1]) start.photo = row.items[1].id
         publish()
         return
       }
@@ -71,6 +110,7 @@ async function consumeTurn(stream, command, progress, now = () => performance.no
           !(row.version > start.version) ||
           final?.id !== answer ||
           final.type !== 'assistant' ||
+          final.status === 'partial' ||
           final.text !== text ||
           !row.items.some((item) => item?.type === 'user' && item.id === start.running)
         )
@@ -110,4 +150,4 @@ async function consumeTurn(stream, command, progress, now = () => performance.no
   throw interrupted()
 }
 
-module.exports = { consumeTurn }
+module.exports = { consumeTurn, confirmedStop }

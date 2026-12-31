@@ -174,6 +174,11 @@
   }
 }
 
+.accountWorkspace .accountPartial {
+  display: block;
+  margin-top: 4px;
+  color: var(--secondary);
+}
 .accountWorkspace .accountBranch {
   display: flex;
   align-items: center;

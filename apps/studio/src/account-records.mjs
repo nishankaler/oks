@@ -74,7 +74,12 @@ export function branchRequest(row, through) {
   )
     return
   const index = row.items.findIndex((item) => item.id === through)
-  if (index < 1 || row.items[index].type !== 'assistant' || row.items[index + 1]?.status === 'failed')
+  if (
+    index < 1 ||
+    row.items[index].type !== 'assistant' ||
+    row.items[index].status === 'partial' ||
+    row.items[index + 1]?.status === 'failed'
+  )
     return
   return { op: 'branch', id: crypto.randomUUID(), from: row.id, version: row.version, through }
 }
@@ -93,6 +98,17 @@ export function accountDrafts() {
   }
   return {
     read,
+    removedProjects(data) {
+      if (!data.loaded) return []
+      const existing = new Set(data.records.filter((row) => row.kind === 'project').map((row) => row.id))
+      const drafts = []
+      for (const [slot, draft] of entries) {
+        const [kind, project] = slot.split('/')
+        if (!project || existing.has(project) || (!draft.title && !draft.text)) continue
+        drafts.push({ slot, kind, project, pending: draft.pending })
+      }
+      return drafts
+    },
     subscribe(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
@@ -110,19 +126,22 @@ export function accountDrafts() {
     async send(id, submit, running) {
       const draft = read(id)
       if (draft.pending) throw Error('A request is pending.')
-      const pending = { ...draft, pending: true, running }
+      let pending = { ...draft, pending: true, running }
       change(id, pending)
       try {
         const result = await submit((turn) => {
-          if (!running || turn?.id !== running || read(id).running !== running) return
-          change(id, { ...pending, turn })
+          // The chat ID can be reused for the next turn in the same window.
+          if (!running || turn?.id !== running || read(id) !== pending) return
+          pending = { ...pending, turn }
+          change(id, pending)
         })
-        change(id)
+        if (read(id) === pending) change(id)
         return result
       } catch (error) {
         // A dropped response can follow a successful claim. Reuse the new
         // chat ID on manual retry so version zero cannot create a second chat.
-        change(id, running && running !== id ? { ...draft, attempt: running } : draft)
+        if (read(id) === pending)
+          change(id, running && running !== id ? { ...draft, attempt: running } : draft)
         throw error
       }
     },
