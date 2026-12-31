@@ -115,7 +115,7 @@ async function connectBrowser({ root, row, interactive, signal, start = launch, 
   const policy = rules(name)
   const expired = () => Error('Sign in to ' + name + ' in its Studio Chrome window and try again.')
   const read = async (page, action, query) => {
-    if (!page || URL.parse(page.url())?.origin !== policy.origin) return null
+    if (!page || page.isClosed() || URL.parse(page.url())?.origin !== policy.origin) return null
     return page
       .mainFrame()
       .isolatedRealm()
@@ -123,29 +123,44 @@ async function connectBrowser({ root, row, interactive, signal, start = launch, 
       .catch(() => null)
   }
   let page
+  const verify = async () => browser.connected && (await read(page, 'verify')) === true
+  async function waitForWorkspace(operation, prompt) {
+    const deadline = Date.now() + (prompt ? 240000 : 15000)
+    for (;;) {
+      operation.throwIfAborted()
+      if (!browser.connected) throw Error('Sign-in closed.')
+      for (const tab of await browser.pages()) {
+        if (await read(tab, 'verify')) {
+          operation.throwIfAborted()
+          page = tab
+          return
+        }
+      }
+      if (Date.now() > deadline) throw expired()
+      await delay(600, undefined, { signal: operation })
+    }
+  }
+  async function signIn(operation) {
+    operation.throwIfAborted()
+    if (!browser.connected) throw Error('Sign-in closed.')
+    if (await verify()) return
+    // Preserve a login already in progress. Leave unrelated tabs untouched.
+    const url = page.isClosed() ? null : URL.parse(page.url())
+    const login =
+      url?.origin === policy.origin && /^\/(login|auth|signin|oauth|authorize)(\/|$)/i.test(url.pathname)
+    const tab = login ? page : await browser.newPage()
+    operation.throwIfAborted()
+    await tab.bringToFront()
+    operation.throwIfAborted()
+    if (!login) void tab.goto(home, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {})
+    await waitForWorkspace(operation, true)
+  }
   try {
     signal.throwIfAborted()
     browser.once('disconnected', () => onClose?.())
     page = (await browser.pages())[0] || (await browser.newPage())
     await page.goto(home, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {})
-    const deadline = Date.now() + (interactive ? 240000 : 15000)
-    for (;;) {
-      signal.throwIfAborted()
-      if (!browser.connected) throw Error('Sign-in closed.')
-      let verified
-      for (const tab of await browser.pages()) {
-        if (await read(tab, 'verify')) {
-          verified = tab
-          break
-        }
-      }
-      if (verified) {
-        page = verified
-        break
-      }
-      if (Date.now() > deadline) throw expired()
-      await delay(600, undefined, { signal })
-    }
+    await waitForWorkspace(signal, interactive)
     signal.throwIfAborted()
     const tools = [
       tool('read_page', 'Read visible text on the current signed-in ' + name + ' page.'),
@@ -163,7 +178,7 @@ async function connectBrowser({ root, row, interactive, signal, start = launch, 
         (needsQuery && (typeof args.query !== 'string' || !args.query.trim() || args.query.length > 200))
       )
         throw Error('Invalid browser request.')
-      if (!(await read(page, 'verify'))) throw expired()
+      if (!(await verify())) throw expired()
       if (action === 'open_home' || action === 'search') {
         const target = action === 'open_home' ? home : searchTargets[name](encodeURIComponent(args.query))
         operation.throwIfAborted()
@@ -178,7 +193,7 @@ async function connectBrowser({ root, row, interactive, signal, start = launch, 
       if (result === null) throw expired()
       return JSON.stringify({ app: name, text: result })
     }
-    return { tools, client: { close, invoke } }
+    return { tools, client: { close, invoke, verify, signIn } }
   } catch (error) {
     await close()
     signal.throwIfAborted()

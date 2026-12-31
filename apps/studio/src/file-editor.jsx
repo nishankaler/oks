@@ -86,13 +86,25 @@ function Gutter({ area, count, active }) {
   )
 }
 
+const luauSnippets = [
+  { prefix: 'service', name: 'Get service', body: 'local Players = game:GetService("Players")' },
+  { prefix: 'player', name: 'Player joined', body: 'Players.PlayerAdded:Connect(function(player)\n\tprint(player.Name)\nend)' },
+  { prefix: 'function', name: 'Local function', body: 'local function run()\n\t\nend' },
+  { prefix: 'module', name: 'ModuleScript', body: 'local module = {}\n\nreturn module' },
+  { prefix: 'part', name: 'Anchored part', body: 'local part = Instance.new("Part")\npart.Anchored = true\npart.Parent = workspace' },
+  { prefix: 'each', name: 'Iterate children', body: 'for _, child in workspace:GetChildren() do\n\tprint(child.Name)\nend' },
+]
+
 function Picker({ mode, draft, path, starts, initial, commands, choose, close }) {
   const [query, filter] = useState(initial)
   const [index, highlight] = useState(0)
   const snippets = useLoad(() => (mode === 'insert' ? call('editorSnippets', path) : []), [mode, path])
   const rows = useMemo(() => {
     if (mode === 'outline') return outline(draft, starts, path, query)
-    if (mode === 'insert') return suggestions(draft, snippets.data || [], query)
+    if (mode === 'insert') {
+      const rows = snippets.data || []
+      return suggestions(draft, /\.luau$/i.test(path) ? [...luauSnippets, ...rows] : rows, query)
+    }
     return commands.filter((row) => row.name.toLowerCase().includes(query.trim().toLowerCase()))
   }, [mode, draft, starts, path, query, snippets.data, commands])
   const selected = useRef()
@@ -172,6 +184,8 @@ export function FileEditor({
   text,
   close,
   saved,
+  saveSource,
+  onSelection,
   initialLine = 1,
   initialColumn = 1,
   language,
@@ -247,7 +261,9 @@ export function FileEditor({
     fail('')
     wait(true)
     try {
-      if (await call('saveText', project, path, text, crlf ? draft.replaceAll('\n', '\r\n') : draft)) {
+      const value = crlf ? draft.replaceAll('\n', '\r\n') : draft
+      if (saveSource) return await saveSource(value)
+      if (await call('saveText', project, path, text, value)) {
         window.dispatchEvent(new Event('gitChanged'))
         saved()
       }
@@ -459,7 +475,8 @@ export function FileEditor({
   function ask(action) {
     try {
       const detail = selectionPrompt(action, draft, start, end, path, starts)
-      window.dispatchEvent(new CustomEvent('studio:insert', { detail }))
+      if (onSelection) onSelection(detail)
+      else window.dispatchEvent(new CustomEvent('studio:insert', { detail }))
       report('Added selection to chat draft')
       fail('')
     } catch (e) {

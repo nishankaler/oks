@@ -62,7 +62,8 @@ import { Palette } from './palette'
 import { AppIcon } from './app-icon'
 import { ConnectorIcon } from './connector-icon'
 import { AppLink } from './app-link'
-import { requestedApp } from '../main/shared/apps.cjs'
+import { requestedLink } from './services'
+import { connectionTerm, requestedApp } from '../main/shared/apps.cjs'
 import { chatPanels } from '../main/shared/cli-panels.cjs'
 import { ModelIcon } from './model-icon'
 import { trigger, builtins, commands, projectName } from './palette.mjs'
@@ -301,7 +302,11 @@ function Approval({ request, resolve }) {
         <div className="row">
           <AppIcon app={{ provider: p.connectApp }} tile />
           <div className="grow">
-            <strong>Use {p.connectApp} for this reply?</strong>
+            <strong>
+              {p.retrySignIn
+                ? 'Reconnect ' + p.connectApp + '?'
+                : 'Use ' + p.connectApp + ' for this reply?'}
+            </strong>
             <small>{p.reason}</small>
           </div>
         </div>
@@ -310,7 +315,7 @@ function Approval({ request, resolve }) {
             Decline
           </button>
           <button className="button primary appConnect" onClick={() => resolve(true)}>
-            Connect
+            {p.retrySignIn ? 'Try again' : 'Connect'}
           </button>
         </div>
       </div>
@@ -1011,11 +1016,13 @@ export function Chat({
   const terminalModel = terminalMatches.length === 1 ? terminalMatches[0] : null
   const [unlocking, setUnlocking] = useState(false)
   const [appLink, linkApp] = useState(null)
+  const [findingApp, findApp] = useState(false)
   const [goal, setGoal] = useState(!!choices?.goal)
   const plain = !shell && !goal && !images.length && !tags.length && !shareFile
   const canSteer = session.busy && plain && !refs.length && draft.length <= 10000
   const steerOnEnter = canSteer && prefs.followUp === 'steer' && !session.queue?.length
   const directApp = !shell && !running && requestedApp(draft)
+  const lookupApp = directApp || (!shell && !running && connectionTerm(draft) && !/\badd\b/i.test(draft))
   const message = {
     id: active?.id,
     project: project?.id,
@@ -1119,11 +1126,19 @@ export function Chat({
     }
   }
   async function submit(event, delivery = 'auto') {
-    if (appLink) return
-    if (directApp && !changing && !historyLoading) {
+    if (appLink || findingApp) return
+    if (lookupApp && !changing && !historyLoading) {
       popup(null)
-      linkApp({ name: directApp, request: draft })
-      return
+      findApp(true)
+      try {
+        const target = await requestedLink(draft)
+        if (textarea.current?.value !== draft) return
+        if (target) return linkApp({ ...target, request: draft })
+      } catch (error) {
+        return notice(error.message)
+      } finally {
+        findApp(false)
+      }
     }
     if (draft.trim() && !selected && !shell && !historyLoading && !changing)
       return notice(
@@ -1257,7 +1272,7 @@ export function Chat({
     }
     if (row.kind === 'github') return replace(row.name + ' ' + row.url + ' ')
     if (!match.global) replace()
-    if (row.kind === 'app') return linkApp({ name: row.provider })
+    if (row.kind === 'app') return linkApp({ name: row.name, account: row.account, saved: row.saved })
     if (row.kind === 'model') {
       model(row.id)
       chooseModel(row.id)
@@ -1439,7 +1454,7 @@ export function Chat({
     return () => obs.disconnect()
   }, [home])
   const request = session.requests[0]
-  const inline = running && !request && last?.status === 'inProgress'
+  const inline = running && !request && last?.status === 'inProgress' && last.operation !== 'connect'
   async function resolve(allow) {
     try {
       await call('respond', request.id, allow)
@@ -1706,6 +1721,8 @@ export function Chat({
             <AppLink
               key={appLink.name}
               name={appLink.name}
+              account={appLink.account}
+              saved={appLink.saved}
               close={() => linkApp(null)}
               done={(row) => {
                 if (draft === appLink.request) setDraft('')
@@ -2312,11 +2329,12 @@ export function Chat({
                 <button
                   className="send"
                   aria-label="Send message"
-                  title={shell || selected || directApp ? 'Send message' : 'Connect a model to send'}
+                  title={shell || selected || lookupApp ? 'Send message' : 'Connect a model to send'}
                   disabled={
                     !!appLink ||
+                    findingApp ||
                     !draft.trim() ||
-                    (!shell && !selected && !directApp) ||
+                    (!shell && !selected && !lookupApp) ||
                     historyLoading ||
                     changing
                   }

@@ -513,6 +513,7 @@ export function PluginPacks({
               <PackApp
                 key={pack.id + target.name}
                 {...{ target, pack, connections, usePlugin, notice }}
+                accounts={services.data?.accountApps}
                 refresh={refreshConnections}
                 connect={(server) => {
                   select(null)

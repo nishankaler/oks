@@ -1,4 +1,5 @@
 const { randomUUID } = require('node:crypto')
+const { setTimeout: delay } = require('node:timers/promises')
 
 // Use only the hosted connector registration on the dedicated, signed-in app server.
 // A directory listing, runtime installation and Studio selection are separate decisions.
@@ -71,7 +72,7 @@ async function pages(context, method, params = {}) {
   } while (cursor)
   return rows
 }
-async function installed(context) {
+async function installed(context, selected) {
   const result = await request(context, 'app/installed', { forceRefresh: true })
   if (!Array.isArray(result?.apps) || result.apps.length > 5000) throw Error(unavailable)
   const callable = new Set()
@@ -79,12 +80,14 @@ async function installed(context) {
   for (const app of result.apps) {
     if (typeof app?.id !== 'string' || seen.has(app.id)) throw Error(unavailable)
     seen.add(app.id)
+    // A disabled app or a malformed status isn't an invitation to sign in.
+    if (app.id === selected && (app.enabled !== true || typeof app.callable !== 'boolean'))
+      throw Error(unavailable)
     if (app.enabled === true && app.callable === true) callable.add(app.id)
   }
   return callable
 }
 async function toolsFor(context, connectorId) {
-  if (!(await installed(context)).has(connectorId)) throw Error(unavailable)
   const servers = await pages(context, 'mcpServerStatus/list', {
     serverName: hosted,
     connectorId,
@@ -130,9 +133,10 @@ async function toolsFor(context, connectorId) {
   return tools
 }
 class ChatGPTApps {
-  constructor({ server, openExternal }) {
+  constructor({ server, openExternal, changed }) {
     this.server = server
     this.openExternal = openExternal
+    this.changed = changed
     this.clear()
   }
   clear() {
@@ -217,6 +221,37 @@ class ChatGPTApps {
       throw Error('Could not open the ChatGPT app directory.')
     }
   }
+  async connect(id, signal) {
+    const existing = this.directory.get(id)?.connectionId
+    if (!existing) return this.link(id, signal, true)
+    await this.get(existing, true, signal, true)
+    return this.rows().find((row) => row.id === existing)
+  }
+  async ensureInstalled(context, id, interactive) {
+    const app = this.directory.get(id)
+    if (app?.available && (await installed(context, id)).has(id)) return false
+    if (!interactive || !app?.url) throw Error(unavailable)
+    const timeout = AbortSignal.timeout(180000)
+    const pending = AbortSignal.any([context.signal, timeout])
+    pending.throwIfAborted()
+    await this.open(id)
+    try {
+      const setup = { ...context, signal: pending }
+      for (;;) {
+        // Check only installation status while the user signs in. The full
+        // directory and the selected connector's tool scopes still need verification.
+        if ((await installed(setup, id)).has(id)) {
+          await this.refresh()
+          pending.throwIfAborted()
+          if (this.directory.get(id)?.available) return true
+        }
+        await delay(2500, undefined, { signal: pending })
+      }
+    } catch (error) {
+      if (timeout.aborted) throw Error('Sign-in timed out. Check your ChatGPT account and try again.')
+      throw error
+    }
+  }
   has(id) {
     return this.links.has(id)
   }
@@ -239,11 +274,15 @@ class ChatGPTApps {
     if (!app) throw Error(unavailable)
     return 'ChatGPT · ' + app.name + ' (' + app.id + ')'
   }
-  async link(connectorId) {
-    const app = this.directory.get(connectorId)
-    if (!app?.available) throw Error(unavailable)
-    if (!app.connectionId) {
-      const context = await this.context(this.session.signal)
+  async link(connectorId, signal = this.session.signal, interactive = false) {
+    signal.throwIfAborted()
+    const selected = this.directory.get(connectorId)
+    if (!selected || (!selected.available && !interactive)) throw Error(unavailable)
+    if (!selected.connectionId) {
+      const context = await this.context(AbortSignal.any([this.session.signal, signal]))
+      await this.ensureInstalled(context, connectorId, interactive)
+      const app = this.directory.get(connectorId)
+      if (!app?.available) throw Error(unavailable)
       const tools = await toolsFor(context, connectorId)
       context.signal.throwIfAborted()
       if (app !== this.directory.get(connectorId) || !app.available) throw Error(unavailable)
@@ -260,7 +299,7 @@ class ChatGPTApps {
         app.connectionId = id
       }
     }
-    return this.rows().find((row) => row.id === app.connectionId)
+    return this.rows().find((row) => row.connectorId === connectorId)
   }
   remove(id) {
     const link = this.links.get(id)
@@ -278,34 +317,37 @@ class ChatGPTApps {
     link.controller = new AbortController()
     link.disabled = !link.disabled
   }
-  async inspect(link, signal) {
+  async inspect(link, signal, interactive) {
     const combined = AbortSignal.any([this.session.signal, link.controller.signal, signal].filter(Boolean))
     const context = await this.context(combined)
     try {
+      const restored = await this.ensureInstalled(context, link.connectorId, interactive)
       const tools = await toolsFor(context, link.connectorId)
       combined.throwIfAborted()
       link.tools = tools
+      if (restored) this.changed?.()
       return context
     } catch (error) {
       combined.throwIfAborted()
       this.directory.get(link.connectorId).available = false
       this.remove(link.id)
+      this.changed?.()
       throw error
     }
   }
-  async get(id, refresh = false) {
+  async get(id, refresh = false, signal, interactive = false) {
     const link = this.links.get(id)
     if (!link || link.disabled) throw Error(unavailable)
-    if (refresh) await this.inspect(link)
+    if (refresh) await this.inspect(link, signal, interactive)
     return { tools: link.tools }
   }
-  async call(id, tool, args, signal) {
+  async call(id, tool, args, signal, interactive = false) {
     const link = this.links.get(id)
     if (!link || link.disabled || !link.tools.some((t) => t.name === tool))
       throw Error('Choose a listed ChatGPT app tool.')
     if (args != null && (typeof args !== 'object' || Array.isArray(args)))
       throw Error('Invalid tool input.')
-    const context = await this.inspect(link, signal)
+    const context = await this.inspect(link, signal, interactive)
     if (!link.tools.some((t) => t.name === tool)) throw Error(unavailable)
     const result = await request(context, 'mcpServer/tool/call', {
       server: hosted,

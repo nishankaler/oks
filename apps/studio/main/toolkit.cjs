@@ -156,6 +156,13 @@ class Toolkit extends WorkspaceTools {
           cached.length === row.tools.length &&
           cached.names.every((name, i) => row.tools[i] === name)
         notes.push(current ? cached[native ? 'native' : 'text'] : connectionNote(row, native))
+        const studio = tags.find(tag => tag.kind === 'connection' && tag.id === id)?.robloxStudio
+        if (studio && /^[a-f0-9-]{36}$/i.test(studio) && row.tools.includes('list_roblox_studios')) {
+          notes.push(
+            'GameDev targets Roblox Studio studio_id ' + studio +
+              '. First list_roblox_studios and verify this window. Stop if unavailable. Discover the live tool schemas. Inspect the hierarchy before editing. Use Edit for persistent changes and Client or Server for playtests. Check output after tests and stop only tests you started. Preserve unrelated work. Ask before publishing, purchasing, granting permissions or discarding changes.'
+          )
+        }
       } else if (kind === 'skill') {
         notes.push(await this.skill(root, id))
       } else if (kind === 'plugin') {
@@ -196,7 +203,8 @@ class Toolkit extends WorkspaceTools {
       // Recheck live clients on each iteration. Another connection can close
       // while a previous one is waiting for review.
       // ChatGPT sessions keep only selected tool metadata here. Calls still go through direct().
-      if (!row.chatgpt && !this.connections.active.has(row.id)) {
+      const reconnect = !row.chatgpt && !this.connections.active.has(row.id)
+      if (reconnect) {
         if (mode !== 'edit' && mode !== 'full') continue
         if (
           !options.server &&
@@ -211,7 +219,7 @@ class Toolkit extends WorkspaceTools {
         )
         signal.throwIfAborted()
       }
-      const entry = await this.connections.get(row.id, false, signal)
+      const entry = await this.connections.get(row.id, false, signal, reconnect)
       signal.throwIfAborted()
       for (const t of entry.tools) {
         if (!all) {
@@ -254,7 +262,7 @@ class Toolkit extends WorkspaceTools {
       const query = redact(op.query)
       await review({ connection: row.name, target: this.connections.target(server), tool, query }, row)
       signal.throwIfAborted()
-      const { tools } = await this.connections.get(server, false, signal)
+      const { tools } = await this.connections.get(server, false, signal, true)
       const schema = tools.find((t) => t.name === tool)?.inputSchema
       const field = ['query', 'q', 'search_query', 'searchQuery', 'term', 'text'].find((k) =>
         Object.hasOwn(schema?.properties || {}, k)
@@ -268,7 +276,7 @@ class Toolkit extends WorkspaceTools {
         args.objective = query
       if (schema.required?.some((k) => !Object.hasOwn(args, k)))
         throw Error('This tool requires custom arguments. Select its connection with @ instead.')
-      return this.connections.call(server, tool, args, signal, progress)
+      return this.connections.call(server, tool, args, signal, progress, true)
     }
     if (key === 'mcp' || key === 'app') {
       const row = this.connections.list().find((r) => r.id === op.server)
@@ -279,6 +287,10 @@ class Toolkit extends WorkspaceTools {
       if (row.disabled) throw Error('Enable this server in Settings first.')
       if (key === 'app' && !row.app) throw Error('Use mcp for this selected server.')
       if (typeof op.tool !== 'string' || !op.tool) throw Error('Choose a listed tool.')
+      const studio = tags.find(tag => tag.kind === 'connection' && tag.id === op.server)?.robloxStudio
+      if (studio && row.tools.includes('list_roblox_studios') && op.tool !== 'list_roblox_studios' &&
+          op.arguments?.studio_id !== studio)
+        throw Error('Use the Studio window selected in GameDev.')
       await review(
         {
           connection: row.name,
@@ -289,7 +301,7 @@ class Toolkit extends WorkspaceTools {
         row
       )
       signal.throwIfAborted()
-      return this.connections.call(row.id, op.tool, op.arguments, signal, progress)
+      return this.connections.call(row.id, op.tool, op.arguments, signal, progress, true)
     }
     if (!Object.hasOwn(descriptions, key) || !selectedControl(tags, key))
       throw Error('Select this tool in the composer first.')

@@ -1,5 +1,11 @@
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js')
 const {
+  auth,
+  discoverOAuthServerInfo,
+  extractWWWAuthenticateParams,
+  UnauthorizedError,
+} = require('@modelcontextprotocol/sdk/client/auth.js')
+const {
   StreamableHTTPClientTransport,
   StreamableHTTPError,
 } = require('@modelcontextprotocol/sdk/client/streamableHttp.js')
@@ -12,6 +18,10 @@ const {
   PromptListChangedNotificationSchema,
 } = require('@modelcontextprotocol/sdk/types.js')
 module.exports = {
+  auth,
+  discoverOAuthServerInfo,
+  extractWWWAuthenticateParams,
+  UnauthorizedError,
   Server: require('@modelcontextprotocol/sdk/server/index.js').Server,
   StreamableHTTPServerTransport: require('@modelcontextprotocol/sdk/server/streamableHttp.js')
     .StreamableHTTPServerTransport,

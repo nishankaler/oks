@@ -3,6 +3,8 @@ import { CrewActivity, CrewEditor, CrewList, useCrew } from './crew'
 import { useWorkspaceStyle } from './studio-settings'
 import { useEditorPalette } from './plugin-packs'
 import { ProjectHub, isProjectTool } from './project-hub'
+import { GameDev } from './game-dev'
+import { Gamepad2, PanelsTopLeft } from 'lucide-react'
 import { Recap } from './recap'
 import { T3Import } from './t3-import'
 import { Transfer } from './transfer'
@@ -1066,7 +1068,7 @@ function App() {
     setDraft('')
     addImages([])
     // Leave selected controls visible for follow-ups, scoped to this conversation.
-    const pinned = (options.tags || []).filter((t) => t.kind === 'builtin')
+    const pinned = (options.tags || []).filter(t => t.kind === 'builtin' || t.robloxStudio)
     setMention(advance ? [] : pinned)
     addRefs([])
     try {
@@ -1124,6 +1126,10 @@ function App() {
   }
   async function runCommand(name, messageId, target = active) {
     try {
+      if (name === 'gamedev' || name === 'roblox') {
+        modal('')
+        return go('GameDev')
+      }
       if (name === 'agents') return await call('openBot')
       if (name === 'chat') {
         if (project?.noFolder) return id ? fresh() : go('Chat')
@@ -1442,6 +1448,57 @@ function App() {
     go('Chat')
     modal(id)
   }
+  const renderChat = (tags = mentions[current] || [], setTags = setMention, suspended = false) => (
+    <Chat
+      key={current}
+      suspended={inOpenBot || !!dialog || suspended}
+      composerChoices={composerChoices}
+      greetingKey={ready ? greetingKey : null}
+      prefs={prefs}
+      stashed={savedDrafts[current] || []}
+      stash={(next) => setSavedDrafts((rows) => ({ ...rows, [current]: next }))}
+      project={project}
+      agentProject={agentProject}
+      bot={crew.find((a) => a.project === project?.id)}
+      projects={library.projects}
+      chats={library.chats}
+      switchTo={switchTo}
+      open={open}
+      go={go}
+      active={active}
+      session={session}
+      historyLoading={loading}
+      send={send}
+      pending={pending[current]}
+      dispatch={dispatch}
+      models={models}
+      notice={notice}
+      draft={drafts[current] || ''}
+      setDraft={setDraft}
+      tags={tags}
+      setTags={setTags}
+      command={runCommand}
+      images={pictures[current] || []}
+      addImages={addImages}
+      shareFile={!!folder && shareFile}
+      inspected={panelOpen ? inspected : ''}
+      share={(value) => {
+        share(value)
+        if (value) toggle(true)
+      }}
+      refs={refs[current] || []}
+      addRefs={addRefs}
+      focus={focus}
+      addKey={addKey}
+      account={account}
+      connectModels={openAccount}
+      browse={browse}
+      defaults={org.data.projects?.[project?.id]}
+      preferred={preferred}
+      chooseModel={chooseModel}
+      branch={branch.data}
+    />
+  )
   const workspace = (
     <div
       className={'shell' + (prefs.motion ? '' : ' still')}
@@ -1553,10 +1610,19 @@ function App() {
                 Guest Links<kbd>{rooms.reduce((sum, r) => sum + r.pending, 0) || rooms.length}</kbd>
               </button>
             )}
-            <button
-              className={!inOpenBot && page === 'Plugins' ? 'chosen' : ''}
-              onClick={() => go('Plugins')}
-            >
+            {folder && (
+              <button onClick={() => runCommand('project-tools')}>
+                <PanelsTopLeft />
+                Project tools
+              </button>
+            )}
+            <button className={!inOpenBot && page === 'GameDev' ? 'chosen' : ''}
+              aria-current={!inOpenBot && page === 'GameDev' ? 'page' : undefined}
+              onClick={() => go('GameDev')}>
+              <Gamepad2 />
+              GameDev
+            </button>
+            <button className={!inOpenBot && page === 'Plugins' ? 'chosen' : ''} onClick={() => go('Plugins')}>
               <Puzzle />
               Plugins
             </button>
@@ -1811,57 +1877,7 @@ function App() {
           </div>
         )}
         <div className="mainRow" ref={live.row}>
-          {isChat && (
-            <Chat
-              key={current}
-              suspended={inOpenBot || !!dialog}
-              composerChoices={composerChoices}
-              greetingKey={ready ? greetingKey : null}
-              prefs={prefs}
-              stashed={savedDrafts[current] || []}
-              stash={(next) => setSavedDrafts((rows) => ({ ...rows, [current]: next }))}
-              project={project}
-              agentProject={agentProject}
-              bot={crew.find((a) => a.project === project?.id)}
-              projects={library.projects}
-              chats={library.chats}
-              switchTo={switchTo}
-              open={open}
-              go={go}
-              active={active}
-              session={session}
-              historyLoading={loading}
-              send={send}
-              pending={pending[current]}
-              dispatch={dispatch}
-              models={models}
-              notice={notice}
-              draft={drafts[current] || ''}
-              setDraft={setDraft}
-              tags={mentions[current] || []}
-              setTags={setMention}
-              command={runCommand}
-              images={pictures[current] || []}
-              addImages={addImages}
-              shareFile={!!folder && shareFile}
-              inspected={panelOpen ? inspected : ''}
-              share={(value) => {
-                share(value)
-                if (value) toggle(true)
-              }}
-              refs={refs[current] || []}
-              addRefs={addRefs}
-              focus={focus}
-              addKey={addKey}
-              account={account}
-              connectModels={openAccount}
-              browse={browse}
-              defaults={org.data.projects?.[project?.id]}
-              preferred={preferred}
-              chooseModel={chooseModel}
-              branch={branch.data}
-            />
-          )}
+          {isChat && renderChat()}
           {live.page && (
             <PreviewPane
               key={live.page.key}
@@ -1925,6 +1941,27 @@ function App() {
               attach={(f) => {
                 addRefs([...new Set([...(refs[current] || []), f])])
                 bump((n) => n + 1)
+              }}
+            />
+          )}
+          {page === 'GameDev' && (
+            <GameDev
+              project={project?.id}
+              notice={notice}
+              suspended={inOpenBot || !!dialog || !!covered}
+              current={current}
+              messages={session.items.length}
+              tags={mentions[current] || []}
+              setTags={setMention}
+              renderChat={renderChat}
+              chat={(text, stay) => {
+                if (!project) return notice('Choose a chat first.')
+                if (text) {
+                  const value = [drafts[current], text].filter(Boolean).join('\n\n')
+                  if (value.length > 100000) return notice('Shorten your draft first.')
+                  setDraft(value)
+                }
+                if (!stay) bump(n => n + 1)
               }}
             />
           )}

@@ -26,7 +26,7 @@ function modelCallLimit(text, { limitless = false, unattendedEdits = false, chil
 const { searchHistory, batch, symbols } = require('./project.cjs')
 
 const { projectDiff, rules, validateImages } = require('./context.cjs')
-const { publicTools, appName, appDetail } = require('./shared/apps.cjs')
+const { publicTools, appName, appDetail, appNames } = require('./shared/apps.cjs')
 // No implicit file context or local project operations in a conversation without a folder.
 // This allowlist also applies to model replies following tool results and queued prompts.
 const chatTools = new Set([
@@ -163,6 +163,59 @@ function shouldCompact(agent, options, chat, history) {
   const size =
     usage.size || modelSpecs(agent.vault.list().find((model) => model.id === options.model)).context
   return !!size && usage.used / size >= compactAt / 100
+}
+
+// Resolve only trusted catalog entries and exact saved names. The model never
+// supplies a command, server address, connector ID or sign-in URL.
+async function appRequest(connections, value, signal, silent) {
+  const name = appName(value)
+  if (silent && !Object.hasOwn(publicTools, name))
+    throw Error('Connect this app in Plugins before running an unattended task.')
+  if (name)
+    return {
+      name,
+      reason:
+        appDetail(name) +
+        ' Studio saves this connection on your Mac. Tool results go to the selected model.',
+      connect: () => connections.link(name, signal),
+    }
+  if (typeof value !== 'string' || !value.trim()) throw Error('Choose an app listed in Plugins.')
+  const key = value.trim().toLowerCase()
+  const preset = appNames.find((item) => item.toLowerCase() === key)
+  const saved = connections
+    .list()
+    .filter((row) => (preset ? row.app === preset : row.name.toLowerCase() === key))
+  if (saved.length === 1) {
+    const row = saved[0]
+    if (row.disabled) throw Error('Enable this connection in Plugins first.')
+    if (row.command) throw Error('Select the local server with @ and review its command before use.')
+    return {
+      name: row.name,
+      reason: 'Reconnect to ' + connections.target(row.id) + '. Tool results go to the selected model.',
+      connect: async () => {
+        await connections.get(row.id, true, signal)
+        return row
+      },
+    }
+  }
+  if (preset || saved.length) throw Error('Finish setup in Plugins and select the connection with @.')
+  const matches = (await connections.accountApps()).filter(
+    (app) => (app.available || app.canInstall) && app.name.toLowerCase() === key
+  )
+  if (matches.length !== 1) throw Error('Choose an app listed in Plugins.')
+  const app = matches[0]
+  const session = connections.chatgptApps.session.signal
+  return {
+    name: app.name + ' (ChatGPT)',
+    reason:
+      'Use this app through ChatGPT for this session. Review each call before sharing results with your model.',
+    connect: async () => {
+      session.throwIfAborted()
+      const row = await connections.chatgptApps.connect(app.id, signal)
+      connections.changed()
+      return row
+    },
+  }
 }
 
 class Agent {
@@ -1528,17 +1581,16 @@ class Agent {
               break
             }
             case 'connect': {
-              const name = appName(op.app)
-              if (!name) throw Error('Choose an app listed in Plugins.')
+              const request = await appRequest(this.tools.connections, op.app, signal, silent)
+              const name = request.name
+              signal.throwIfAborted()
               const approved =
                 silent ||
                 (await this.interact(
                   threadId,
                   {
                     connectApp: name,
-                    reason:
-                      appDetail(name) +
-                      ' Studio saves this connection on your Mac. Tool results go to the selected model.',
+                    reason: request.reason,
                   },
                   signal
                 ))
@@ -1548,9 +1600,20 @@ class Agent {
                 message:
                   'Connecting ' +
                   name +
-                  (Object.hasOwn(publicTools, name) ? '' : ' · Finish sign-in in your browser'),
+                  (Object.hasOwn(publicTools, name) ? '' : ' · Finish sign-in in your browser if prompted'),
               })
-              const row = await this.tools.connections.link(name, signal)
+              const row = await request.connect().catch(async (error) => {
+                signal.throwIfAborted()
+                if (!error.retrySignIn || silent) throw error
+                const retry = await this.interact(
+                  threadId,
+                  { connectApp: name, retrySignIn: true, reason: error.message },
+                  signal
+                )
+                signal.throwIfAborted()
+                if (retry !== true) throw Error('Action declined.')
+                return request.connect()
+              })
               signal.throwIfAborted()
               const tag = { kind: 'connection', id: row.id, name: row.name, provider: name }
               if (!tags.some((t) => t.kind === tag.kind && t.id === tag.id)) tags = [...tags, tag]

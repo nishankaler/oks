@@ -383,10 +383,14 @@ async function test() {
   await selectTheme('Light')
   await childBackground('rgb(255, 255, 255)')
   await selectTheme('Dark')
-  await childBackground('rgb(33, 31, 29)')
-  await settings.webContents.executeJavaScript("document.querySelectorAll('[role=switch]')[4].click()")
+  await childBackground('rgb(0, 0, 0)')
+  const toggleMonitor = () =>
+    settings.webContents.executeJavaScript(
+      `document.querySelector('[role=switch][aria-label="Performance monitor"]').click()`
+    )
+  await toggleMonitor()
   await wait(el('.perfStats'))
-  await settings.webContents.executeJavaScript("document.querySelectorAll('[role=switch]')[4].click()")
+  await toggleMonitor()
   await wait('!' + el('.perfStats'))
   settings.close()
   await command('play')
@@ -490,7 +494,7 @@ async function test() {
   await wait(has('Conversation saved.'))
   assert.equal(
     await run('getComputedStyle(' + el('.toast[role="alert"]') + ').backgroundColor'),
-    'rgb(52, 46, 41)'
+    'rgb(22, 22, 22)'
   )
   assert.match(fs.readFileSync(path.join(dir, 'chat.md'), 'utf8'), /Updated the answer/)
   console.log('Passed line references, project commands, edits, queued questions, undo, redo and export.')
@@ -527,7 +531,7 @@ async function test() {
   await selectTheme('Light')
   await wait(terminalBackground + '==="rgb(255, 255, 255)"')
   await selectTheme('Dark')
-  await wait(terminalBackground + '==="rgb(33, 31, 29)"')
+  await wait(terminalBackground + '==="rgb(0, 0, 0)"')
   assert.ok(await run(has('studio-789')))
   console.log('Passed theme changes across preferences and a live terminal without losing its contents.')
   await screenshot('terminal')
@@ -565,11 +569,11 @@ async function test() {
   await set(original + '// via editor', '.fileEdit textarea')
   assert.equal(
     await run('getComputedStyle(' + el('.fileEdit .editSurface') + ').backgroundColor'),
-    'rgb(33, 31, 29)'
+    'rgb(0, 0, 0)'
   )
   assert.equal(
     await run('getComputedStyle(' + el('.modal:has(.fileEdit)') + ').backgroundColor'),
-    'rgb(33, 31, 29)'
+    'rgb(11, 11, 11)'
   )
   await screenshot('edit-file')
   await click('.fileEdit button.primary')
@@ -592,11 +596,16 @@ async function test() {
   assert.doesNotMatch(await run(el('.palette') + '.innerText'), /\b(Pico|Atlas|Scout|Iris|Quill)\b/)
   await command('plan')
   await wait(has('Plan only'))
-  await set('high', 'select[aria-label="Effort"]')
+  await click('.modelControl')
+  await set('3', 'input[aria-label="Effort"]')
+  await wait(el('input[aria-label="Effort"]') + '.getAttribute("aria-valuetext")==="High"')
+  await click('.modelControl')
   await command('provider')
   await set('http://127.0.0.1:' + provider.address().port + '/v1', 'input[name=base]')
   await set('native-test', 'input[name=model]')
   await click('.modal .primary')
+  await click('.modelControl')
+  if (!(await run('!!document.querySelector(".modelRow[data-model]")'))) await click('.currentModel')
   await wait('document.querySelectorAll(".modelRow").length>=4')
   await wait(el('.modelLabel') + '.dataset.value.startsWith("provider-")')
   await wait(has('Native Test'))

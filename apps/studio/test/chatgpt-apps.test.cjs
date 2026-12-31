@@ -128,6 +128,82 @@ test('rejects unsafe install targets and malformed directory pagination', async 
   assert.ok(!apps.list().some((row) => row.id === connectorId))
 })
 
+test('browser setup waits for the selected ChatGPT app and verifies its tools before linking', async (t) => {
+  const { apps, installed, opened, requests, handlers, app } = fixture(t)
+  installed.callable = false
+  app.isAccessible = false
+  await apps.refresh()
+  handlers['app/installed'] = () => {
+    assert.deepEqual(opened, [installUrl])
+    app.isAccessible = true
+    return { apps: [{ ...installed, callable: true }] }
+  }
+  const row = await apps.connect(connectorId, t.signal)
+  assert.deepEqual(row.tools, ['search'])
+  assert.equal(row.connectorId, connectorId)
+  assert.equal(apps.list()[0].connectionId, row.id)
+  assert.equal(apps.list()[1].connected, false)
+  assert.ok(!requests.some((r) => r.method === call))
+})
+
+test('Connect opens setup when an available ChatGPT app has lost authorization', async (t) => {
+  const { apps, handlers, opened, installed, requests } = fixture(t)
+  await apps.refresh()
+  handlers['app/installed'] = () => ({ apps: opened.length ? [installed] : [] })
+  const row = await apps.connect(connectorId, t.signal)
+  assert.deepEqual(opened, [installUrl])
+  assert.deepEqual(row.tools, ['search'])
+  assert.ok(!requests.some((r) => r.method === call))
+})
+
+test('a reviewed ChatGPT tool can reconnect before dispatch and runs only once', async (t) => {
+  const { apps, handlers, opened, installed, requests } = fixture(t)
+  await apps.refresh()
+  const row = await apps.link(connectorId)
+  handlers['app/installed'] = () => ({ apps: [{ ...installed, callable: !!opened.length }] })
+  const result = await apps.call(row.id, 'search', {}, t.signal, true)
+  assert.deepEqual(opened, [installUrl])
+  assert.equal(apps.list()[0].connectionId, row.id)
+  assert.deepEqual(JSON.parse(result), { matches: 2 })
+  assert.equal(requests.filter((r) => r.method === call).length, 1)
+})
+
+test('reconnecting a ChatGPT app cannot override disabled access, scope checks or disconnect', async (t) => {
+  for (const reason of ['disabled', 'scope', 'disconnect']) {
+    const { apps, handlers, opened, installed, requests, status } = fixture(t)
+    await apps.refresh()
+    const row = await apps.link(connectorId)
+    handlers['app/installed'] = () => {
+      if (reason === 'disabled') return { apps: [{ ...installed, enabled: false }] }
+      if (!opened.length) return { apps: [] }
+      if (reason === 'disconnect') apps.remove(row.id)
+      status.tools.search._meta = { connectorId: 'other' }
+      return { apps: [installed] }
+    }
+    await assert.rejects(apps.get(row.id, true, t.signal, true), /unavailable|aborted/i)
+    assert.deepEqual(opened, reason === 'disabled' ? [] : [installUrl])
+    assert.deepEqual(apps.rows(), [])
+    assert.ok(!requests.some((r) => r.method === call))
+  }
+})
+
+test('cancelling browser setup or changing accounts cannot link a late ChatGPT sign-in', async (t) => {
+  for (const clear of [false, true]) {
+    const { apps, installed, handlers, opened } = fixture(t)
+    installed.callable = false
+    await apps.refresh()
+    const cancel = new AbortController()
+    handlers['app/installed'] = () => {
+      if (clear) apps.clear()
+      else cancel.abort()
+      return { apps: [{ ...installed, callable: true }] }
+    }
+    await assert.rejects(apps.connect(connectorId, cancel.signal), /aborted/i)
+    assert.deepEqual(opened, [installUrl])
+    assert.deepEqual(apps.rows(), [])
+  }
+})
+
 test('selection, review and fresh connector scope precede each app invocation', async (t) => {
   const { apps, connections, toolkit, requests, status } = fixture(t)
   await apps.refresh()

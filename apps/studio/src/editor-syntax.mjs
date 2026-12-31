@@ -14,6 +14,7 @@ const languages = {
   'C family': 'c h cpp cc hpp m mm cs',
   CSS: 'css scss less',
   SQL: 'sql',
+  Luau: 'lua luau',
   HTML: 'html htm xml svg',
   YAML: 'yaml yml toml',
 }
@@ -35,6 +36,7 @@ const extra = {
   Java: words('package synchronized transient volatile boolean char double int long float short'),
   'C family': words('bool char double float int long short signed typedef union unsigned using virtual'),
   Shell: words('cd done echo esac fi local read source then until'),
+  Luau: words('and break continue do else elseif end export false for function if in local nil not or repeat return then true type until while'),
   SQL: words(
     'all alter and asc as by create delete desc distinct drop false from group having in inner insert into is join left like limit not null on or order outer right select set table true union update values where'
   ),
@@ -87,7 +89,8 @@ export function lexCode(path, text) {
   const css = language === 'CSS'
   const script = language === 'JavaScript' || language === 'TypeScript'
   const json = language === 'JSON'
-  const lineComment = hash ? '#' : sql ? '--' : css ? null : '//'
+  const luau = language === 'Luau'
+  const lineComment = hash ? '#' : sql || luau ? '--' : css ? null : '//'
   const identifier = /[A-Za-z_$][\w$]*/y
   const numeric = /(?:0[xX][\da-fA-F_]+|0[bB][01_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][-+]?\d+)?)/y
   const tokens = []
@@ -115,11 +118,24 @@ export function lexCode(path, text) {
         i++
         continue
       }
+    } else if (luau && (c === '[' || text.startsWith('--[', i))) {
+      const open = /^(--)?\[(=*)\[/.exec(text.slice(i))
+      if (open) {
+        const close = ']' + open[2] + ']'
+        const end = text.indexOf(close, i + open[0].length)
+        emit(open[1] ? 'comment' : 'string', end < 0 ? text.length : end + close.length)
+        continue
+      }
+      if (c === '-') {
+        const end = text.indexOf('\n', i)
+        emit('comment', end < 0 ? text.length : end)
+        continue
+      }
     } else if (lineComment && text.startsWith(lineComment, i)) {
       const end = text.indexOf('\n', i)
       emit('comment', end < 0 ? text.length : end)
       continue
-    } else if (!hash && text.startsWith('/*', i)) {
+    } else if (!hash && !luau && text.startsWith('/*', i)) {
       const end = text.indexOf('*/', i + 2)
       emit('comment', end < 0 ? text.length : end + 2)
       continue
@@ -146,7 +162,7 @@ export function lexCode(path, text) {
       const end = identifier.lastIndex
       let next = end
       while (text[next] === ' ' || text[next] === '\t') next++
-      const reserved = sql
+      const reserved = luau ? extra.Luau.has(name) : sql
         ? extra.SQL.has(name.toLowerCase())
         : !css && (keyword.has(name) || extra[language]?.has(name))
       if (markup) emit(text[i - 1] === '<' || text[i - 1] === '/' ? 'keyword' : 'name', end)

@@ -85,21 +85,33 @@ function appName(value) {
 }
 
 // Only standalone user requests are handled locally. Leave larger tasks to the agent.
-function requestedApp(text) {
+function connectionTerm(text) {
   if (text.length > 160 || /[\r\n]/.test(text)) return
   const request = text
     .trim()
     .replace(/\s+/g, ' ')
     .match(
-      /^(?:(?:can|could|would) you )?(?:please )?(?:connect|link|add|reconnect|(?:sign|log)(?: me )? ?in(?:to)?)(?: me)? (?:to |into )?(?:my |the )?@?(.+)$/i
+      /^(?:(?:can|could|would) you )?(?:please )?(?:connect|link|add|reconnect|(?:sign|log)(?: me )? ?in(?:to)?)(?: me)? (?:to |into )?@?(.+)$/i
     )
   if (!request) return
-  const term = request[1]
+  return request[1]
     .toLowerCase()
     .replace(/[.!?]*$/, '')
     .replace(/ please$/, '')
     .replace(/ (?:in|to|on|with) (?:oks|openkey studio|studio|this chat)$/, '')
-  return names.get(term) || names.get(term.replace(/ (?:app|account|plugin)$/, ''))
+}
+function requestedApp(text, options = []) {
+  const term = connectionTerm(text)
+  if (!term) return
+  const plain = term.replace(/^(?:my |the )@?/, '')
+  const matches = [term, plain, plain.replace(/ (?:app|account|plugin)$/, '')]
+  for (const value of matches) {
+    if (names.has(value)) return names.get(value)
+  }
+  for (const value of matches) {
+    const found = options.filter((name) => name.toLowerCase() === value)
+    if (found.length) return found.length === 1 ? found[0] : undefined
+  }
 }
 function appDetail(name) {
   const preset = presets[name]
@@ -116,9 +128,13 @@ function appDetail(name) {
       name +
       ' in a separate Chrome window. Studio can read and search the signed-in page when you use this app.'
     )
+  if (name === 'Supabase')
+    return 'Sign in to Supabase in your browser and choose the organization to authorize. Studio will connect automatically.'
   return name === 'Vercel'
-    ? 'Sign in with Vercel CLI in Safari. Studio can read your teams, projects and deployments.'
-    : 'Sign in through ' + new URL(links[name]).hostname + ' in Safari to use its tools.'
+    ? 'Sign in with Vercel CLI in your browser. Studio can read your teams, projects and deployments.'
+    : 'Sign in through ' +
+        new URL(links[name]).hostname +
+        ' in your browser. Studio will connect automatically.'
 }
 // A manual server never takes the place of an approved browser connection.
 function linkedApp(row, name) {
@@ -135,6 +151,7 @@ module.exports = {
   connectionStatus,
   browserApps,
   appName,
+  connectionTerm,
   requestedApp,
   appDetail,
 }

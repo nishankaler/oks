@@ -53,7 +53,6 @@ export function PluginCard({
   connect,
   link,
   manage,
-  accountAction,
   usePlugin,
   projectTools,
   run,
@@ -93,12 +92,15 @@ export function PluginCard({
     return () => observer.disconnect()
   }, [listing?.id, listing?.local, localIcon, loadArtwork])
   const name = pack?.name || card.name
+  const reconnect = connection && !connection.disabled && !connection.connected && !publicApp(connection)
   const primary = pack
     ? 'pack'
     : accountConnection && !accountConnection.disabled
       ? 'accountUse'
       : connection && !connection.disabled
-        ? 'use'
+        ? reconnect
+          ? 'reconnect'
+          : 'use'
         : account?.available && !accountConnection
           ? 'accountLink'
           : tool
@@ -226,9 +228,9 @@ export function PluginCard({
               <button
                 className={'button accountLink' + quick('accountLink')}
                 disabled={busy}
-                onClick={() => accountAction(account)}
+                onClick={() => link({ name: account.name, account })}
               >
-                {account.available ? 'Use account' : 'Set up'}
+                {account.available ? 'Use account' : 'Connect'}
               </button>
             ) : (
               <small>Unavailable</small>
@@ -238,6 +240,15 @@ export function PluginCard({
         {connection && (
           <div className="row marketRowButtons">
             <small className="grow">{status(connection)}</small>
+            {reconnect && (
+              <button
+                className={'button primary appConnect' + quick('reconnect')}
+                disabled={busy}
+                onClick={() => link({ name: connection.name, saved: connection })}
+              >
+                Reconnect
+              </button>
+            )}
             <ConnectionActions item={connection} {...{ manage, usePlugin, quick }} />
           </div>
         )}
@@ -308,7 +319,7 @@ export function PluginCard({
                   className={'button primary appConnect' + quick('connect')}
                   onClick={() =>
                     links[provider.name]
-                      ? link(provider.name)
+                      ? link({ name: provider.name })
                       : connect({ name: provider.name, preset: provider.name })
                   }
                 >

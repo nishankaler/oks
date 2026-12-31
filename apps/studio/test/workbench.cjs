@@ -446,7 +446,10 @@ async function test() {
   await press('Select First 1')
   await click('.modal .footer .primary')
   await wait(has('Restored fixture question'))
-  await wait(has('Read Only'))
+  await click('.modelControl')
+  await wait(
+    "document.querySelector('.permissionSegments button[aria-pressed=true]')?.innerText.trim()==='Read Only'"
+  )
   assert.equal(requests, 2)
   assert.deepEqual(errors, [])
   console.log(

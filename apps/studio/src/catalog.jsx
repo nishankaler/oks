@@ -1,5 +1,5 @@
 import { PluginIcon, pluginWebsite } from './plugin-icon'
-import { linkedApp } from '../main/shared/apps.cjs'
+import { connectionStatus, linkedApp } from '../main/shared/apps.cjs'
 import { ToolSets } from './tool-sets'
 import { PluginPacks } from './plugin-packs'
 import { AppLink } from './app-link'
@@ -175,13 +175,14 @@ function PluginDetail({ p, close, refresh, usePlugin, notice, services, connect 
         </p>
       )}
       {url &&
-        (linked ? (
+        (linked && (linked.connected || linked.disabled) ? (
           <p>
-            {linked.name} · {linked.disabled ? 'Disabled' : 'Connected'}
+            {linked.name} · {connectionStatus(linked)}
           </p>
         ) : linking ? (
           <AppLink
             name={account}
+            saved={linked}
             autoStart
             close={() => link(false)}
             done={(row) => {
@@ -203,7 +204,7 @@ function PluginDetail({ p, close, refresh, usePlugin, notice, services, connect 
               MCP
             </button>
             <button className="button primary appConnect" onClick={() => link(true)}>
-              Connect
+              {linked ? 'Reconnect' : 'Connect'}
             </button>
           </div>
         ))}
