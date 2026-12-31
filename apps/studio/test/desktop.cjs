@@ -307,17 +307,81 @@ async function test() {
     assert.ok(Math.abs(state.actual - state.expected) < 2, JSON.stringify(state))
     console.log(`Effort slider ${expectedEffort}: ${JSON.stringify(state)}`)
   }
+  const readComposerGeometry = () =>
+    evaluate(`(() => {
+      const bounds = element => {
+        const { x, y, width, height } = element.getBoundingClientRect()
+        return { x, y, width, height }
+      }
+      return {
+        composer: bounds(document.querySelector('.composer')),
+        textarea: bounds(document.querySelector('textarea[aria-label="Message"]')),
+        slider: bounds(document.querySelector('.effortInline')),
+        track: bounds(document.querySelector('.effortTrack')),
+        marker: bounds(document.querySelector('.effortSpeedMarker')),
+      }
+    })()`)
+  const readSliderPresentation = () =>
+    evaluate(`(() => {
+      const slider = document.querySelector('.effortInline')
+      return {
+        valueText: slider.getAttribute('aria-valuetext'),
+        title: slider.getAttribute('title'),
+        hint: !!slider.querySelector('.effortHint'),
+      }
+    })()`)
+  const assertNoSliderTag = async () => {
+    const presentation = await readSliderPresentation()
+    assert.equal(presentation.title, null, JSON.stringify(presentation))
+    assert.equal(presentation.hint, false, JSON.stringify(presentation))
+    assert.ok(presentation.valueText, JSON.stringify(presentation))
+  }
+  const assertSliderPresentation = async (valueText) => {
+    const presentation = await readSliderPresentation()
+    assert.deepEqual(presentation, { valueText, title: null, hint: false }, JSON.stringify(presentation))
+  }
+  let stableComposerGeometry
+  const assertStableComposerGeometry = async (state) => {
+    const current = await readComposerGeometry()
+    assert.deepEqual(current, stableComposerGeometry, `${state}: ${JSON.stringify(current)}`)
+  }
   for (let i = 0; i < 4; i++) key('Right')
   await wait(level + ' === "Medium"')
   await assertSliderPosition(4, 'medium')
-  await wait('document.querySelector(".effortSpeedMarker").querySelectorAll("svg").length === 0')
+  await wait('document.querySelector(".effortSpeedMarker").querySelectorAll("svg").length === 1')
+  assert.equal(await evaluate('document.querySelector(".effortSpeedButton").getAttribute("aria-label")'), 'Speed: Normal')
+  assert.ok(Math.abs((await evaluate('document.querySelector(".effortTrack").getBoundingClientRect().width')) / 136 - 1.4) < 0.1)
+  stableComposerGeometry = await readComposerGeometry()
+  assert.equal(stableComposerGeometry.marker.width, 32, JSON.stringify(stableComposerGeometry))
+  const composerCrop = {
+    width: Math.ceil(stableComposerGeometry.composer.width + 32),
+    height: Math.ceil(stableComposerGeometry.composer.height + 32),
+  }
+  await assertStableComposerGeometry('Medium')
+  await assertSliderPresentation('Medium')
+  await click('.effortSpeedButton')
+  await wait(level + ' === "Medium · Fast"')
+  await assertSliderPosition(4, 'medium')
+  await click('.effortSpeedButton')
+  await wait(level + ' === "Medium · Ultrafast"')
+  await assertSliderPosition(4, 'medium')
+  if (process.env.STUDIO_TEST_PREVIEWS)
+    await screenshot('sk-slider-medium-ultrafast', '.composer', composerCrop.width, composerCrop.height, 250)
+  await click('.effortSpeedButton')
+  await wait(level + ' === "Medium"')
+  await assertStableComposerGeometry('Medium after speed button cycle')
   key('Up')
   await wait(level + ' === "Medium · Fast"')
+  await assertStableComposerGeometry('Medium + Fast keyboard')
+  await assertSliderPresentation('Medium · Fast')
   key('Down')
   await wait(level + ' === "Medium"')
   await assertSliderPosition(4, 'medium')
+  await assertStableComposerGeometry('Medium after Fast keyboard')
+  await modelMouse('mouseMoved', sliderStart)
+  await assertSliderPresentation('Medium')
   if (process.env.STUDIO_TEST_PREVIEWS)
-    await screenshot('sk-slider-medium', '.effortInline', 240, 100, 250)
+    await screenshot('sk-slider-medium', '.composer', composerCrop.width, composerCrop.height, 250)
   await modelMouse('mouseMoved', sliderStart)
   await modelMouse('mousePressed', sliderStart, 1)
   await modelMouse('mouseMoved', { x: sliderStart.x + 12, y: sliderStart.y + 24 }, 1)
@@ -325,8 +389,10 @@ async function test() {
   await wait('document.querySelector(".effortSpeedMarker").querySelectorAll("svg").length === 1')
   assert.equal(await evaluate('document.querySelector(".modelLabel").dataset.effort'), 'medium')
   await assertSliderPosition(4, 'medium')
+  await assertStableComposerGeometry('Medium + Fast mid-drag')
+  await assertSliderPresentation('Medium · Fast')
   if (process.env.STUDIO_TEST_PREVIEWS)
-    await screenshot('sk-slider-medium-fast', '.effortInline', 240, 100, 250)
+    await screenshot('sk-slider-medium-fast', '.composer', composerCrop.width, composerCrop.height, 250)
   await modelMouse('mouseMoved', { x: sliderStart.x + 12, y: sliderStart.y }, 1)
   await wait(level + ' === "Medium"')
   await modelMouse('mouseReleased', { x: sliderStart.x + 12, y: sliderStart.y })
@@ -348,14 +414,18 @@ async function test() {
   await wait('document.querySelector(".effortTrack").hasAttribute("data-fast")')
   await wait('document.querySelector(".effortSpeedMarker").querySelectorAll("svg").length === 1')
   await assertSliderPosition(5, 'high')
+  await assertStableComposerGeometry('High + Fast')
+  await assertSliderPresentation('High · Fast')
   if (process.env.STUDIO_TEST_PREVIEWS)
-    await screenshot('sk-slider-high-fast', '.effortInline', 240, 100, 250)
+    await screenshot('sk-slider-high-fast', '.composer', composerCrop.width, composerCrop.height, 250)
   await modelMouse('mouseMoved', sliderStart)
   await modelMouse('mousePressed', sliderStart, 1)
   await modelMouse('mouseMoved', { x: sliderStart.x, y: sliderStart.y + 40 }, 1)
   await wait(level + ' === "High · Ultrafast"')
   await wait('document.querySelector(".effortSpeedMarker").querySelectorAll("svg").length === 3')
   await assertSliderPosition(5, 'high')
+  await assertStableComposerGeometry('High + Ultrafast mid-drag')
+  await assertSliderPresentation('High · Ultrafast')
   const speedMarkerBounds = await evaluate(`(() => {
     const marker = document.querySelector('.effortSpeedMarker').getBoundingClientRect()
     const icons = Array.from(document.querySelectorAll('.effortSpeedMarker svg'), icon => icon.getBoundingClientRect())
@@ -366,7 +436,7 @@ async function test() {
   assert.ok(speedMarkerBounds.icons[0].right <= speedMarkerBounds.icons[1].left, JSON.stringify(speedMarkerBounds))
   assert.ok(speedMarkerBounds.icons[1].right <= speedMarkerBounds.icons[2].left, JSON.stringify(speedMarkerBounds))
   if (process.env.STUDIO_TEST_PREVIEWS)
-    await screenshot('sk-slider-ultrafast', '.effortInline', 240, 100, 250)
+    await screenshot('sk-slider-ultrafast', '.composer', composerCrop.width, composerCrop.height, 250)
   await modelMouse('mouseReleased', { x: sliderStart.x, y: sliderStart.y + 40 })
   key('Up')
   await wait(level + ' === "High · Fast"')
@@ -455,18 +525,7 @@ async function test() {
   for (const on of [true, false]) {
     await evaluate(plugin + '.click()')
     await wait(plugin + '?.ariaPressed === "' + on + '"')
-    await wait('document.querySelectorAll(".selectedTags button").length === ' + (on ? 1 : 0))
-    if (on)
-      await wait(
-        `(() => {
-          const chip = document.querySelector(".selectedTags button")
-          const icon = chip?.firstElementChild
-          const remove = chip?.lastElementChild
-          return chip?.children.length === 3 &&
-            (icon.matches("svg") || !!icon.querySelector("img, svg") || icon.matches(".connectorIcon.fallback")) &&
-            remove.matches("svg")
-        })()`
-      )
+    assert.equal(await evaluate('!!document.querySelector(".selectedTags")'), on)
   }
   assert.equal(
     await evaluate('document.querySelector(".pluginBrowse")?.textContent.trim()'),
@@ -505,6 +564,14 @@ async function test() {
   const heading = 'document.querySelector(".welcome h1").innerText'
   const initial = await evaluate(heading)
   assert.match(initial, /\?$/)
+  assert.equal(
+    await evaluate('[...document.querySelectorAll(".side nav button")].some(b => b.innerText.trim() === "Project tools")'),
+    false
+  )
+  assert.equal(
+    await evaluate('[...document.querySelectorAll(".side nav button")].some(b => b.innerText.trim() === "GameDev")'),
+    true
+  )
   await click('aside nav button:first-child')
   await wait(heading + ' !== ' + JSON.stringify(initial))
   reveal?.()
@@ -528,14 +595,29 @@ async function test() {
     .find(row => row.querySelector('strong').textContent === 'Code review')`
   await wait('!!(' + palettePlugin + '?.querySelector("img, svg"))')
   await evaluate(palettePlugin + '.click()')
-  await wait('document.querySelector(".selectedTags")?.innerText.includes("Code review")')
+  await wait('!document.querySelector(".selectedTags")')
   assert.equal(
     await evaluate('document.querySelector("textarea[aria-label=Message]").value'),
-    'Review this '
+    'Review this @Code review'
   )
-  await click('.selectedTags button')
-  await wait('!document.querySelector(".selectedTags")')
-  console.log('Passed attaching and removing a plugin using @ without losing the draft.')
+  const mentionComposerGeometry = await readComposerGeometry()
+  assert.deepEqual(
+    {
+      width: mentionComposerGeometry.composer.width,
+      height: mentionComposerGeometry.composer.height,
+    },
+    {
+      width: stableComposerGeometry.composer.width,
+      height: stableComposerGeometry.composer.height,
+    }
+  )
+  await click('[title="Add context"]')
+  await wait('!!(' + pluginsButton + ')')
+  await evaluate(pluginsButton + '.click()')
+  await wait('!!(' + plugin + ')')
+  await evaluate(plugin + '.click()')
+  await wait(plugin + '?.ariaPressed === "false"')
+  console.log('Passed keeping a plugin @-mention as draft text without a composer chip row.')
   await draft('x')
   assert.equal(await evaluate(heading), next)
   await wait(`Array.from(${mark}.children).every((d,i) =>
@@ -576,13 +658,12 @@ async function test() {
   await wait(has('Finish signing in to Vercel in your browser'))
   await draft('List the newest deployment')
   authorization.resolve()
-  await wait('!!document.querySelector(".selectedTags .connectorIcon img")')
+  await wait('!document.querySelector(".selectedTags")')
   assert.equal(attempts, 1)
   assert.equal(
     await evaluate('document.querySelector("textarea[aria-label=Message]").value'),
     'List the newest deployment'
   )
-  await click('.selectedTags button')
   await draft('')
   Connections.prototype.link = originalLink
   console.log('Passed direct app request, cancel, @ sign-in, draft preservation and chat attachment.')
@@ -610,6 +691,46 @@ async function test() {
       await click('.modelLabel')
     await wait('!!document.querySelector(".contextRingButton")')
   }
+  const assertPermissionIconCentered = async (state) => {
+    const measurement = await evaluate(`(() => {
+      const ring = document.querySelector('.contextRingButton')
+      const icon = ring?.querySelector('.contextPermissionIcon svg')
+      if (!ring || !icon) return null
+      const ringBounds = ring.getBoundingClientRect()
+      const box = icon.getBBox()
+      const matrix = icon.getScreenCTM()
+      const points = [
+        [box.x, box.y],
+        [box.x + box.width, box.y],
+        [box.x, box.y + box.height],
+        [box.x + box.width, box.y + box.height],
+      ].map(([x, y]) => ({
+        x: matrix.a * x + matrix.c * y + matrix.e,
+        y: matrix.b * x + matrix.d * y + matrix.f,
+      }))
+      const minX = Math.min(...points.map((point) => point.x))
+      const maxX = Math.max(...points.map((point) => point.x))
+      const minY = Math.min(...points.map((point) => point.y))
+      const maxY = Math.max(...points.map((point) => point.y))
+      return {
+        label: ring.getAttribute('aria-label'),
+        dpr: window.devicePixelRatio,
+        x: (minX + maxX) / 2 - (ringBounds.left + ringBounds.width / 2),
+        y: (minY + maxY) / 2 - (ringBounds.top + ringBounds.height / 2),
+      }
+    })()`)
+    assert.ok(measurement, `${state}: permission icon is missing`)
+    const expectedDpr = Number(process.env.STUDIO_EXPECT_DPR || 1)
+    assert.ok(Math.abs(measurement.dpr - expectedDpr) < 0.01, `${state}: ${JSON.stringify(measurement)}`)
+    const offset = { x: measurement.x * measurement.dpr, y: measurement.y * measurement.dpr }
+    assert.ok(
+      Math.abs(offset.x) <= 0.5 && Math.abs(offset.y) <= 0.5,
+      `${state} at ${measurement.dpr}×: ${JSON.stringify({ ...measurement, deviceOffset: offset })}`
+    )
+    console.log(
+      `${state} permission icon center at ${measurement.dpr}×: ${offset.x.toFixed(2)}, ${offset.y.toFixed(2)} px`
+    )
+  }
   const input = permission
   const holding = input + '.hasAttribute("data-holding")'
   const warnings = []
@@ -619,6 +740,13 @@ async function test() {
   }
   assert.equal(await evaluate(mode), 'edit')
   await openPermissions()
+  await assertPermissionIconCentered('Default')
+  await click('.contextRingButton')
+  await wait(mode + ' === "read"')
+  await assertPermissionIconCentered('Read Only')
+  await click('.contextRingButton')
+  await wait(mode + ' === "edit"')
+  await assertPermissionIconCentered('Default')
   const cdp = main.webContents.debugger
   if (!cdp.isAttached()) cdp.attach('1.3')
   const mouse = (type, point) =>
@@ -701,11 +829,26 @@ async function test() {
   }
   await openPermissions()
   const current = await buttonPosition()
+  await mouse('mouseMoved', current)
+  await mouse('mousePressed', current)
+  await wait(holding)
+  await delay(350)
+  await mouse('mouseReleased', { x: current.x + 60, y: current.y })
+  await wait('Number(document.querySelector(".contextHoldProgress").style.strokeDashoffset) >= 99.9')
+  assert.equal(await evaluate(mode), 'edit')
   const start = Date.now()
   await mouse('mouseMoved', current)
   await mouse('mousePressed', current)
   await wait(holding)
-  await delay(800)
+  let previousFill = 0
+  for (const percent of [25, 50, 75]) {
+    await wait('1 - Number(document.querySelector(".contextHoldProgress").style.strokeDashoffset) / 100 >= ' + percent / 100)
+    const fill = await evaluate('1 - Number(document.querySelector(".contextHoldProgress").style.strokeDashoffset) / 100')
+    assert.ok(fill > previousFill, JSON.stringify({ previousFill, fill }))
+    previousFill = fill
+    if (process.env.STUDIO_TEST_PREVIEWS)
+      await screenshot('sk-ring-full-' + percent, '.contextRingButton', 68, 68, 0)
+  }
   assert.equal(warnings.length, 0)
   if (process.env.STUDIO_TEST_PREVIEWS) {
     const shot = await main.webContents.capturePage()
@@ -716,19 +859,34 @@ async function test() {
     await screenshot('q-full-hold')
   }
   await wait(mode + ' === "full"')
+  await assertPermissionIconCentered('Full Access')
+  if (process.env.STUDIO_TEST_PREVIEWS)
+    await screenshot('sk-ring-full-100', '.contextRingButton', 68, 68, 0)
   await mouse('mouseReleased', current)
+  await wait('Number(document.querySelector(".contextHoldProgress").style.strokeDashoffset) >= 99.9')
+  if (process.env.STUDIO_TEST_PREVIEWS)
+    await screenshot('sk-ring-full-settled', '.contextRingButton', 68, 68, 0)
   assert.ok(Date.now() - start >= 1500)
   assert.equal(await evaluate('window.studio.call("enableFullAccess", {})'), false)
   await mouse('mouseMoved', await buttonPosition())
   const limitlessPoint = await buttonPosition()
   await mouse('mousePressed', limitlessPoint)
   await wait(input + '.hasAttribute("data-limitless-holding")')
-  if (process.env.STUDIO_TEST_PREVIEWS) {
-    await delay(900)
-    await screenshot('sk-ring-hold', '.contextRingButton', 160, 160, 0)
+  previousFill = 0
+  for (const percent of [25, 50, 75]) {
+    await wait('1 - Number(document.querySelector(".contextHoldProgress").style.strokeDashoffset) / 100 >= ' + percent / 100)
+    const fill = await evaluate('1 - Number(document.querySelector(".contextHoldProgress").style.strokeDashoffset) / 100')
+    assert.ok(fill > previousFill, JSON.stringify({ previousFill, fill }))
+    previousFill = fill
+    if (process.env.STUDIO_TEST_PREVIEWS)
+      await screenshot('sk-ring-limitless-' + percent, '.contextRingButton', 68, 68, 0)
   }
   await wait(input + '.getAttribute("aria-label") === "Permissions: Limitless"')
+  if (process.env.STUDIO_TEST_PREVIEWS)
+    await screenshot('sk-ring-limitless-100', '.contextRingButton', 68, 68, 0)
+  stableComposerGeometry = await readComposerGeometry()
   await mouse('mouseReleased', limitlessPoint)
+  await assertStableComposerGeometry('Limitless activation start')
   if (process.env.STUDIO_TEST_PREVIEWS) {
     await evaluate('window.__skSavedRandom = Math.random; Math.random = () => 0; true')
     await evaluate(`window.__skullFrames = []; window.__skullLast = performance.now();
@@ -741,8 +899,9 @@ async function test() {
       };
       requestAnimationFrame(sampleSkullFrame); true`)
     const entranceStart = Date.now()
-    for (const elapsed of [0, 200, 400, 600, 850, 1000, 1250, 1490]) {
+    for (const elapsed of [0, 300, 600, 890, 1000, 1450, 2700, 2900, 3067]) {
       await delay(Math.max(0, elapsed - (Date.now() - entranceStart)))
+      await assertStableComposerGeometry('Limitless activation ' + elapsed + 'ms')
       await screenshot(
         'sk-welcome-entrance-' + elapsed + 'ms',
         '.welcome .brandMark',
@@ -750,9 +909,8 @@ async function test() {
         190,
         0
       )
-      await screenshot('sk-welcome-ring-' + elapsed + 'ms', '.contextRingButton', 160, 160, 0)
-      if (elapsed === 1000) await screenshot('sk-ring-flash', '.contextRingButton', 160, 160, 0)
-      if (elapsed === 1250) await screenshot('sk-ring-shockwave', '.contextRingButton', 160, 160, 0)
+      await screenshot('sk-welcome-ring-' + elapsed + 'ms', '.contextRingButton', 68, 68, 0)
+      if (elapsed === 1000) await screenshot('sk-ring-shockwave', '.contextRingButton', 68, 68, 0)
     }
     const frameStats = JSON.parse(
       await evaluate(`window.__skullSampling = false;
@@ -768,28 +926,19 @@ async function test() {
     console.log(
       `Welcome skull rAF: ${frameStats.count} frames, p95 ${frameStats.p95.toFixed(2)}ms, ${frameStats.dropped} over 16.67ms`
     )
-    await delay(Math.max(0, 1700 - (Date.now() - entranceStart)))
-    await screenshot('sk-ring-idle', '.contextRingButton', 160, 160, 0)
-    await delay(200)
+    await screenshot('sk-ring-settled', '.contextRingButton', 68, 68, 0)
     await evaluate('Math.random = window.__skSavedRandom; delete window.__skSavedRandom; true')
-    await delay(4550)
-    const idleStart = Date.now()
-    for (const elapsed of [0, 80, 160, 320, 400, 560, 620, 680]) {
-      await delay(Math.max(0, elapsed - (Date.now() - idleStart)))
-      await screenshot(
-        'sk-welcome-idle-' + elapsed + 'ms',
-        '.welcome .brandMark',
-        undefined,
-        190,
-        0
-      )
-    }
   }
   await screenshot('s13-limitless')
   await wait('document.querySelector(".welcome .brandMark")?.dataset.limitless === "true"')
+  await assertStableComposerGeometry('Limitless on')
+  await assertNoSliderTag()
   await wait(
-    'Array.from(document.querySelectorAll(".welcome .brandMark circle")).every(dot => dot.style.fill === "var(--limitless-red)")'
+    'document.querySelector(".chat")?.dataset.limitlessPhase === "settle" && ' +
+      'Array.from(document.querySelectorAll(".welcome .brandMark circle")).every((dot, i) => ' +
+      'dot.style.fill === "" && dot.r.baseVal.value === (i < 16 ? 24 : i < 40 ? 13 : 8))'
   )
+  await assertPermissionIconCentered('Limitless settled')
   await screenshot('q-limitless')
   await screenshot('q-welcome')
   await evaluate(
@@ -894,24 +1043,23 @@ async function test() {
   await wait('document.activeElement === ' + input)
   if (!reduced) {
     await wait(mark + '.dataset.limitless === "true"')
-    await wait('Array.from(' + mark + '.children).every(d => d.style.fill === "var(--limitless-red)")')
+    await wait('document.querySelector(".chat")?.dataset.limitlessPhase === "settle"')
+    await wait('Array.from(' + mark + '.children).every(dot => !dot.style.fill.includes("limitless-red"))')
   }
   if (process.env.STUDIO_TEST_PREVIEWS) {
     await screenshot('q-limitless')
     await screenshot('q-welcome')
   }
+  stableComposerGeometry = await readComposerGeometry()
   await click('.contextRingButton')
   await wait(mode + ' === "edit"')
   if (!reduced) {
     await wait(
-      'document.querySelector(".chat")?.dataset.limitlessDirection === "exit" && document.querySelector(".chat")?.dataset.limitlessPhase === "ignite"'
+      'document.querySelector(".chat")?.dataset.limitlessDirection === "exit" && !document.querySelector(".chat")?.dataset.limitlessPhase'
     )
-    assert.equal(await evaluate('document.querySelector(".contextRingButton")?.dataset.limitless'), 'true')
-    await wait('document.querySelector(".chat")?.dataset.limitlessPhase === "arrange"')
-    assert.equal(await evaluate('document.querySelector(".welcome .brandMark")?.dataset.limitless'), 'true')
-    await wait('!document.querySelector(".chat")?.dataset.limitlessPhase')
     assert.equal(await evaluate('document.querySelector(".contextRingButton")?.hasAttribute("data-limitless")'), false)
   }
+  await assertStableComposerGeometry('Limitless off')
   const fullAccessPoint = await buttonPosition()
   await mouse('mouseMoved', fullAccessPoint)
   await mouse('mousePressed', fullAccessPoint)
@@ -1040,7 +1188,10 @@ async function test() {
     windowsVirtualKeyCode: 13,
     nativeVirtualKeyCode: 13,
   })
-  if (!reduced) await wait('!!document.querySelector(".accessAnimation")')
+  if (!reduced) {
+    await wait('!!document.querySelector(".accessAnimation")')
+    await wait('!document.querySelector(".accessAnimation")')
+  }
   await command('plan')
   await wait(permissionDisabled + ' && ' + input + '.getAttribute("aria-disabled") === "true"')
   await command('build')
@@ -1058,18 +1209,38 @@ async function test() {
     "[...document.querySelectorAll('.menu button')].find(b=>b.innerText.includes('Computer use')).click()"
   )
   await wait(has('Computer use'))
+  await wait('!!document.querySelector(".selectedTags")')
   await draft('Test the approval flow')
   await click('button[title="Send message"]')
   await wait(has('Allow once'))
+  await wait(
+    'document.querySelector(".userMsg .messageMentions .messageMention")?.textContent.includes("Computer use")'
+  )
   await click('.approval .button')
   await wait(has('Action declined'))
+  await click('.selectedTags button[aria-label="Remove Computer use"]')
+  await wait('!document.querySelector(".selectedTags")')
   await draft('@Team')
   await wait('!!document.querySelector(".paletteRows .appIcon img")?.naturalWidth')
   await click('.paletteRows .appIcon')
-  await wait('!!document.querySelector(".selectedTags .connectorIcon img")')
-  const teamLogo = await evaluate('document.querySelector(".selectedTags .connectorIcon img").src')
-  assert.ok(teamLogo)
-  await click('.selectedTags button')
+  await wait('!document.querySelector(".selectedTags")')
+  answers.push('Mention context received.')
+  await draft('Please review this @Team request')
+  await click('button[title="Send message"]')
+  await wait(
+    `(() => {
+      const message = Array.from(document.querySelectorAll(".userMsg")).at(-1)
+      const chip = message?.querySelector(".messageMention")
+      return chip?.parentElement === message &&
+        chip.previousSibling?.textContent === "Please review this " &&
+        chip.nextSibling?.textContent === " request" &&
+        chip.textContent.includes("Team") &&
+        !message.querySelector(".messageMentions") &&
+        !message.textContent.includes("@Team")
+    })()`
+  )
+  await screenshot('mention-chat')
+  await wait(has('Mention context received.'))
   await evaluate(
     '[...document.querySelectorAll(".side nav button")].find(b => b.innerText.trim() === "Plugins").click()'
   )
@@ -1090,14 +1261,17 @@ async function test() {
   const teamIcon =
     'document.querySelector(\'.marketRow[data-connection="studio-team"] .connectorIcon img\')'
   await wait(teamIcon + '?.naturalWidth > 0')
-  assert.equal(await evaluate(teamIcon + '.src'), teamLogo)
+  const teamLogo = await evaluate(teamIcon + '.src')
+  assert.ok(teamLogo)
   const sources = [teamLogo]
   for (const name of Object.keys(providers)) {
     await searchPlugins(name)
     const card =
       'document.querySelector(' + JSON.stringify('.marketRow[data-provider="' + name + '"]') + ')'
     await wait(card + '?.querySelector(".connectorIcon img")?.naturalWidth > 0')
-    sources.push(await evaluate(card + '.querySelector(".connectorIcon img").src'))
+    const source = await evaluate(card + '.querySelector(".connectorIcon img").src')
+    if (name === 'Slack') assert.equal(source, teamLogo)
+    sources.push(source)
     if (Object.hasOwn(publicTools, name)) {
       assert.equal(await evaluate(card + '.querySelector(".quickAction").innerText'), 'Use in chat')
       assert.equal(

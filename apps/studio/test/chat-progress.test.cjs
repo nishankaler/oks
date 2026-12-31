@@ -127,6 +127,27 @@ test('order a delayed bridge preamble before its own tools without moving the fi
   assert.deepEqual([...progressMessages(state.chat.items, 0)], ['b'])
 })
 
+test('retain mention tags on transcript user messages', () => {
+  let state = {}
+  const apply = (method, params) => {
+    state = timeline(state, { method, params: { threadId: 'chat', ...params } })
+  }
+  const tags = [{ kind: 'connection', id: 'figma', name: 'Figma' }]
+  const mentions = [{ kind: 'connection', id: 'figma' }]
+  apply('turn/started', { turn: { id: 'turn', items: [] } })
+  apply('item/completed', {
+    item: {
+      id: 'message',
+      type: 'userMessage',
+      content: [{ type: 'text', text: 'Review @Figma' }],
+      tags,
+      mentions,
+    },
+  })
+  assert.deepEqual(state.chat.items[0].tags, tags)
+  assert.deepEqual(state.chat.items[0].mentions, mentions)
+})
+
 test('one group per finished reply, including steering, with live and restored results in place', () => {
   const prompt = (id, steer) => ({ id, type: 'userMessage', steer, content: [{ type: 'text', text: id }] })
   const tool = { type: 'commandExecution', operation: 'read', status: 'completed' }

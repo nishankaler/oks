@@ -152,8 +152,17 @@ test('the timeline names both selected and requested skills without saving their
   fs.mkdirSync(path.join(base, 'check-tests'), { recursive: true })
   fs.writeFileSync(path.join(base, 'check-tests/SKILL.md'), 'Private skill instructions')
   fs.writeFileSync(path.join(base, 'style.md'), 'Private style guide')
-  const { turn } = await ctx.send({ tags: [{ kind: 'skill', id: 'Project/.agents/skills/style.md' }] })
+  const tags = [{ kind: 'skill', id: 'Project/.agents/skills/style.md' }]
+  const mentions = [{ kind: 'skill', id: 'Project/.agents/skills/style.md' }]
+  const { turn } = await ctx.send({
+    text: 'Review @style',
+    tags,
+    mentionTags: mentions,
+  })
   assert.equal(turn.status, 'completed', turn.error?.message)
+  const userMessage = turn.items.find((item) => item.type === 'userMessage')
+  assert.deepEqual(userMessage.tags, tags)
+  assert.deepEqual(userMessage.mentions, mentions)
   const skills = turn.items.filter((i) => i.operation === 'skill')
   assert.deepEqual(
     skills.map((i) => i.command),

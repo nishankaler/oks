@@ -42,7 +42,7 @@ function LimitlessIcon() {
   const maskId = 'limitless-' + useId().replaceAll(':', '')
   const jawMaskId = maskId + '-jaw'
   return (
-    <svg className="limitlessIcon" viewBox="0 0 24 24" aria-hidden="true">
+    <svg className="limitlessIcon" viewBox="0 0.933333 24 24" aria-hidden="true">
       <defs>
         <mask id={maskId}>
           <rect width="24" height="24" fill="#fff" />
@@ -100,9 +100,75 @@ export function ContextMeter({
   limitlessVisible,
 }) {
   const permissionButton = useRef(null)
+  const holdCircle = useRef(null)
   const holdStarted = useRef(null)
+  const holdDuration = useRef(1500)
+  const holdFill = useRef(0)
+  const holdDrain = useRef(null)
+  const holdFrame = useRef(0)
   const limitless = permission?.value === 'limitless'
   const showingLimitless = limitlessVisible ?? limitless
+  const holdGradient = 'hold-' + useId().replaceAll(':', '')
+  function paintHold(value) {
+    holdFill.current = value
+    if (!holdCircle.current) return
+    holdCircle.current.style.strokeDashoffset = String(100 * (1 - value))
+    holdCircle.current.style.opacity = value > 0 ? '1' : '0'
+  }
+  function animateHold(now) {
+    if (holdDrain.current) {
+      const { start, from } = holdDrain.current
+      const progress = Math.max(0, 1 - (now - start) / 200)
+      paintHold(from * progress)
+      if (progress === 0) {
+        holdDrain.current = null
+        return
+      }
+    } else if (holdStarted.current !== null) {
+      const progress = Math.min(1, (now - holdStarted.current) / holdDuration.current)
+      const eased = progress < 0.5 ? 4 * progress ** 3 : 1 - (-2 * progress + 2) ** 3 / 2
+      paintHold(eased)
+      if (progress === 1) return
+    } else return
+    holdFrame.current = requestAnimationFrame(animateHold)
+  }
+  function startHold() {
+    holdStarted.current = performance.now()
+    holdDuration.current = permission?.canLimitless && !showingLimitless ? 2000 : 1500
+    holdDrain.current = null
+    cancelAnimationFrame(holdFrame.current)
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      paintHold(1)
+      return
+    }
+    paintHold(0)
+    holdFrame.current = requestAnimationFrame(animateHold)
+  }
+  function drainHold() {
+    if (holdStarted.current === null) return
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      holdDrain.current = null
+      paintHold(0)
+      return
+    }
+    holdDrain.current = { start: performance.now(), from: holdFill.current }
+    holdFrame.current = requestAnimationFrame(animateHold)
+  }
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(holdFrame.current)
+    },
+    []
+  )
+  useEffect(() => {
+    const release = () => drainHold()
+    window.addEventListener('pointerup', release, true)
+    window.addEventListener('pointercancel', release, true)
+    return () => {
+      window.removeEventListener('pointerup', release, true)
+      window.removeEventListener('pointercancel', release, true)
+    }
+  }, [])
   useEffect(() => {
     const target = permissionButton.current
     if (!target || !permission) return
@@ -166,26 +232,33 @@ export function ContextMeter({
         aria-busy={!!session.compacting}
         disabled={permission?.disabled}
         onPointerDown={() => {
-          holdStarted.current = performance.now()
+          startHold()
           window.dispatchEvent(new Event('closeModelMenu'))
           document.getElementById('context-window')?.hidePopover()
         }}
+        onPointerUp={drainHold}
         onPointerCancel={() => {
+          drainHold()
           holdStarted.current = null
         }}
         onKeyDown={(event) => {
-          if (['Enter', ' '].includes(event.key)) {
-            holdStarted.current = performance.now()
+          if (['Enter', ' '].includes(event.key) && !event.repeat) {
+            startHold()
             window.dispatchEvent(new Event('closeModelMenu'))
             document.getElementById('context-window')?.hidePopover()
           }
-          if (event.key === 'Escape') holdStarted.current = null
+          if (event.key === 'Escape') {
+            drainHold()
+            holdStarted.current = null
+          }
           if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
             event.preventDefault()
             document.getElementById('context-window')?.showPopover()
           }
         }}
+        onKeyUp={drainHold}
         onBlur={() => {
+          drainHold()
           holdStarted.current = null
         }}
         onContextMenu={(event) => {
@@ -197,9 +270,12 @@ export function ContextMeter({
             document.getElementById('context-window')?.showPopover()
             return
           }
-          const held = holdStarted.current !== null && performance.now() - holdStarted.current >= 1500
+          const elapsed =
+            holdStarted.current === null ? 0 : performance.now() - holdStarted.current
+          const held = elapsed >= holdDuration.current
+          const earlyRelease = elapsed > 200 && !held
           holdStarted.current = null
-          if (held) return
+          if (held || earlyRelease) return
           permission.choose(fullAccess ? 'edit' : permission.value === 'read' ? 'edit' : 'read')
         }}
       >
@@ -217,6 +293,26 @@ export function ContextMeter({
             r="21"
             pathLength="100"
             strokeDasharray={(session.compacting ? 28 : share * 100) + ' 100'}
+            transform="rotate(-90 24 24)"
+          />
+          <defs>
+            <linearGradient id={holdGradient}>
+              <stop stopColor="#3a0000" />
+              <stop offset="0.7" stopColor="#ff1a1a" />
+              <stop offset="1" stopColor="#fff1f1" />
+            </linearGradient>
+          </defs>
+          <circle
+            ref={holdCircle}
+            className="contextHoldProgress"
+            cx="24"
+            cy="24"
+            r="21"
+            pathLength="100"
+            strokeDasharray="100 100"
+            strokeDashoffset="100"
+            strokeLinecap="round"
+            stroke={showingLimitless ? 'url(#' + holdGradient + ')' : 'var(--red)'}
             transform="rotate(-90 24 24)"
           />
         </svg>

@@ -28,7 +28,6 @@ function EffortSlider({
   const slider = useRef(null)
   const track = useRef(null)
   const knob = useRef(null)
-  const hint = useRef(null)
   const pointer = useRef(null)
   const frame = useRef(0)
   const snap = useRef(null)
@@ -112,8 +111,6 @@ function EffortSlider({
     const nextLabel = labelFor(next) + (nextSpeed ? ' · ' + (nextSpeed === 'ultrafast' ? 'Ultrafast' : 'Fast') : '')
     slider.current?.setAttribute('aria-valuenow', String(next))
     slider.current?.setAttribute('aria-valuetext', nextLabel)
-    slider.current?.setAttribute('title', nextLabel)
-    if (hint.current) hint.current.textContent = nextLabel
     if (crossedFast) {
       active.speed = nextSpeed
       active.fast = nextFast
@@ -181,7 +178,6 @@ function EffortSlider({
       (targetSpeed ? ' · ' + (targetSpeed === 'ultrafast' ? 'Ultrafast' : 'Fast') : '')
     slider.current?.setAttribute('aria-valuenow', String(targetIndex))
     slider.current?.setAttribute('aria-valuetext', targetLabel)
-    slider.current?.setAttribute('title', targetLabel)
     snap.current = null
   }, [activeFast, activeSpeed, canFast, canUltrafast, dragging, index, last, levels])
 
@@ -301,87 +297,114 @@ function EffortSlider({
   }
 
   return (
-    <div
-      ref={slider}
-      className="effortInline modelLabel"
-      role="slider"
-      tabIndex={0}
-      aria-label="Effort"
-      aria-valuemin={0}
-      aria-valuemax={last}
-      aria-valuenow={index}
-      aria-valuetext={label}
-      aria-haspopup="dialog"
-      aria-controls={ariaControls}
-      aria-expanded={open}
-      title={label}
-      data-value={model?.id || ''}
-      data-effort={value}
-      data-dragging={dragging || undefined}
-      onPointerDown={pointerDown}
-      onPointerMove={pointerMove}
-      onPointerUp={pointerUp}
-      onPointerCancel={(event) => pointerUp(event, true)}
-      onLostPointerCapture={resetPointer}
-      onBlur={resetPointer}
-      onClick={(event) => {
-        if (event.detail) return
-        toggle()
-      }}
-      onKeyDown={(event) => {
-        if (!Object.hasOwn(steps, event.key)) {
-          if (['Enter', ' '].includes(event.key)) {
-            event.preventDefault()
-            if (!event.repeat) toggle()
-          }
-          return
-        }
-        event.preventDefault()
-        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-          if (canFast || canUltrafast) {
-            setFast(event.key === 'ArrowUp' && canFast)
-            setUltrafast(false)
-          }
-        } else if (event.key === 'Home' || event.key === 'End') {
-          pick(event.key === 'Home' ? 0 : last)
-        } else pick(index + steps[event.key])
-      }}
-    >
-      <span className="effortSpeedMarker" aria-hidden="true">
-        {activeUltrafast ? (
-          <span className="effortSpeedMarkerTriple">
-            {[0, 1, 2].map((key) => (
-              <Zap key={key} size={9} strokeWidth={1.5} />
-            ))}
-          </span>
-        ) : (
-          activeFast && <Zap size={12} strokeWidth={1.5} />
+    <div className="effortControlRow">
+      <span className="effortSpeedMarker">
+        {canFast && (
+          <button
+            type="button"
+            className="effortSpeedButton"
+            aria-label={'Speed: ' + (activeUltrafast ? 'Ultrafast' : activeFast ? 'Fast' : 'Normal')}
+            aria-pressed={activeFast}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation()
+              if (activeUltrafast) {
+                setFast(false)
+                setUltrafast(false)
+              } else if (activeFast && canUltrafast) {
+                setFast(true)
+                setUltrafast(true)
+              } else if (activeFast) {
+                setFast(false)
+                setUltrafast(false)
+              } else {
+                setFast(true)
+                setUltrafast(false)
+              }
+            }}
+          >
+            {activeUltrafast ? (
+              <span className="effortSpeedMarkerTriple" aria-hidden="true">
+                {[0, 1, 2].map((key) => (
+                  <Zap key={key} size={9} strokeWidth={1.5} fill="currentColor" />
+                ))}
+              </span>
+            ) : (
+              <Zap
+                size={12}
+                strokeWidth={1.5}
+                fill={activeFast ? 'currentColor' : 'none'}
+                aria-hidden="true"
+              />
+            )}
+          </button>
         )}
       </span>
       <div
-        ref={track}
-        className="effortTrack"
-        data-tier={levels[index]}
-        data-fast={activeFast || undefined}
-        style={{ '--at': positionFor(index) }}
-        aria-hidden="true"
+        ref={slider}
+        className="effortInline modelLabel"
+        role="slider"
+        tabIndex={0}
+        aria-label="Effort"
+        aria-valuemin={0}
+        aria-valuemax={last}
+        aria-valuenow={index}
+        aria-valuetext={label}
+        aria-haspopup="dialog"
+        aria-controls={ariaControls}
+        aria-expanded={open}
+        data-value={model?.id || ''}
+        data-effort={value}
+        data-dragging={dragging || undefined}
+        onPointerDown={pointerDown}
+        onPointerMove={pointerMove}
+        onPointerUp={pointerUp}
+        onPointerCancel={(event) => pointerUp(event, true)}
+        onLostPointerCapture={resetPointer}
+        onBlur={resetPointer}
+        onClick={(event) => {
+          if (event.detail) return
+          toggle()
+        }}
+        onKeyDown={(event) => {
+          if (!Object.hasOwn(steps, event.key)) {
+            if (['Enter', ' '].includes(event.key)) {
+              event.preventDefault()
+              if (!event.repeat) toggle()
+            }
+            return
+          }
+          event.preventDefault()
+          if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+            if (canFast || canUltrafast) {
+              setFast(event.key === 'ArrowUp' && canFast)
+              setUltrafast(false)
+            }
+          } else if (event.key === 'Home' || event.key === 'End') {
+            pick(event.key === 'Home' ? 0 : last)
+          } else pick(index + steps[event.key])
+        }}
       >
-        <div className="effortFill" />
-        {levels.map((level, i) => (
-          <i
-            key={level}
-            style={{ '--stop': positionFor(i) }}
-            data-on={i <= index ? '' : undefined}
-          />
-        ))}
-        <div ref={knob} className="effortKnob">
-          {icon}
+        <div
+          ref={track}
+          className="effortTrack"
+          data-tier={levels[index]}
+          data-fast={activeFast || undefined}
+          style={{ '--at': positionFor(index) }}
+          aria-hidden="true"
+        >
+          <div className="effortFill" />
+          {levels.map((level, i) => (
+            <i
+              key={level}
+              style={{ '--stop': positionFor(i) }}
+              data-on={i <= index ? '' : undefined}
+            />
+          ))}
+          <div ref={knob} className="effortKnob">
+            {icon}
+          </div>
         </div>
-        {dragging && canFast && (
-          <span ref={hint} className="effortHint">
-            {label}
-          </span>
-        )}
       </div>
     </div>
   )

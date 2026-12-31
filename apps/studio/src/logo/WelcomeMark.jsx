@@ -149,11 +149,20 @@ function animate(svg, transient) {
       )
       return
     }
-    paint(skull)
+    if (elapsed < 2700) {
+      paint(skull)
+      return
+    }
+    if (elapsed < 2700 + (22 * 1000) / fps) {
+      const returning = settle(skull, 22)
+      const frame = Math.floor(((elapsed - 2700) / ((22 * 1000) / fps)) * 22)
+      paint(returning[frame])
+      return
+    }
     skullMotion = null
-    idleTime = Math.max(0, motion.elapsed - 1500)
-    nextChatterAt = idleTime + 5000 + Math.random() * 2000
-    chatterStart = null
+    limitlessMode = false
+    paint(resting)
+    update()
   }
 
   function exitFrame(motion) {
@@ -228,11 +237,8 @@ function animate(svg, transient) {
       skullMotion.elapsed = Math.max(0, now - skullMotion.start)
       if (skullMotion.kind === 'enter') entranceFrame(skullMotion)
       else exitFrame(skullMotion)
-    } else if (limitlessMode) {
-      idleTime = Math.max(0, now - idleStart)
-      idleFrame()
     }
-    if (limitlessMode || skullMotion) skullFrame = requestAnimationFrame(tickSkull)
+    if (skullMotion) skullFrame = requestAnimationFrame(tickSkull)
   }
 
   // Build only one effect ahead, using spare time between paints. If the
@@ -428,12 +434,10 @@ function animate(svg, transient) {
       warningDone = null
       limitlessMode = value
       svg.style.opacity = transient ? '0' : ''
-      idleStart = value ? start + 1500 : 0
-      idleTime = 0
-      chatterStart = null
       if (reduced.matches) {
         skullMotion = null
-        paint(value ? skull : resting)
+        limitlessMode = false
+        paint(resting)
         if (!value) update()
         return
       }

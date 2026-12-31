@@ -533,6 +533,7 @@ export function Chat({
       : 'edit'
   )
   const [limitless, setLimitless] = useState(choices?.limitless ?? !!active?.limitless)
+  const [mentionTags, setMentionTags] = useState(() => new Set())
   const [limitlessPhase, setLimitlessPhase] = useState()
   const [limitlessDirection, setLimitlessDirection] = useState()
   const [limitlessStart, setLimitlessStart] = useState(0)
@@ -549,19 +550,17 @@ export function Chat({
     setLimitlessStart(start)
     setLimitlessDirection(entering ? 'enter' : 'exit')
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      setLimitlessPhase(entering ? 'idle' : undefined)
+      setLimitlessPhase(entering ? 'settle' : undefined)
       return
     }
-    setLimitlessPhase(entering ? 'arrange' : 'ignite')
+    setLimitlessPhase(entering ? 'arrange' : undefined)
     const timers = entering
       ? [
           setTimeout(() => setLimitlessPhase('ignite'), 900),
-          setTimeout(() => setLimitlessPhase('idle'), 1500),
+          setTimeout(() => setLimitlessPhase('hold'), 1500),
+          setTimeout(() => setLimitlessPhase('settle'), 2700),
         ]
-      : [
-          setTimeout(() => setLimitlessPhase('arrange'), 600),
-          setTimeout(() => setLimitlessPhase(undefined), 1500),
-        ]
+      : []
     return () => timers.forEach(clearTimeout)
   }, [limitless])
   const showLimitless = limitless || (limitlessDirection === 'exit' && !!limitlessPhase)
@@ -1233,6 +1232,9 @@ export function Chat({
         shell,
         ...(bot && fullAccess && { mode: 'edit' }),
         tags,
+        mentionTags: tags
+          .filter((tag) => mentionTags.has(tagKey(tag)))
+          .map(({ kind, id }) => ({ kind, id })),
         goal,
       },
       setLocked,
@@ -1266,7 +1268,7 @@ export function Chat({
   const available = commands({ active, plan, noFolder: project?.noFolder, canRename: !agentProject })
   function restore(options) {
     setDraft(options.text)
-    setTags(options.tags || [])
+    setTagSelection(options.tags || [])
     addImages(options.images || [])
     addRefs(project?.noFolder ? [] : options.refs || [])
     if (options.profile || options.plan !== undefined) {
@@ -1286,9 +1288,24 @@ export function Chat({
       return notice('Clear your draft before reusing a prompt.')
     restore(item)
   }
-  function addTag(tag) {
+  const tagKey = (tag) => tag.kind + tag.id
+  function setTagSelection(next) {
+    const selected = typeof next === 'function' ? next(tags) : next
+    setTags(selected)
+    const keys = new Set(selected.map(tagKey))
+    setMentionTags((current) => new Set([...current].filter((key) => keys.has(key))))
+  }
+  function addTag(tag, mentioned = false) {
+    const key = tagKey(tag)
+    setMentionTags((current) => {
+      const next = new Set(current)
+      if (mentioned) next.add(key)
+      else next.delete(key)
+      return next
+    })
     if (!tags.some((t) => t.id === tag.id && t.kind === tag.kind)) setTags([...tags, tag])
   }
+  const composerTags = tags.filter((tag) => !mentionTags.has(tagKey(tag)))
   function attach() {
     call('attach', project.id)
       .then((paths) => addRefs([...new Set([...refs, ...paths])]))
@@ -1323,6 +1340,10 @@ export function Chat({
         .catch((e) => notice(e.message, true))
     }
     if (row.kind === 'github') return replace(row.name + ' ' + row.url + ' ')
+    if (!['app', 'model', 'template', 'file', 'folder', 'prompt', 'command'].includes(row.kind)) {
+      replace('@' + (row.name || row.id))
+      return addTag(row, true)
+    }
     if (!match.global) replace()
     if (row.kind === 'app') return linkApp({ name: row.name, account: row.account, saved: row.saved })
     if (row.kind === 'model') {
@@ -1336,7 +1357,7 @@ export function Chat({
       return call('prompt', row.id)
         .then(replace)
         .catch((e) => notice(e.message, true))
-    if (row.kind !== 'command') return addTag(row)
+    if (row.kind !== 'command') return addTag(row, true)
     switch (row.id) {
       case 'screenshot':
         return screenClip()
@@ -1433,7 +1454,7 @@ export function Chat({
         setDraft('')
         addRefs([])
         addImages([])
-        setTags([])
+        setTagSelection([])
         return notice('Draft set aside for this chat.')
       }
       case 'pop': {
@@ -1562,6 +1583,7 @@ export function Chat({
       <Prompt
         key={item.id}
         item={item}
+        renderTagIcon={(tag) => <TagIcon tag={tag} />}
         command={messageCommand}
         reuse={reuseMessage}
         allowFork={!running}
@@ -1882,22 +1904,11 @@ export function Chat({
                 onClose={() => popup(null)}
               />
             )}
-            {(autoEdit || fast || shareFile || shell || plan || goal || refs.length > 0) && (
+            {(autoEdit || shareFile || shell || plan || goal || refs.length > 0) && (
               <div className="row chips">
                 {autoEdit && (
                   <button className="modeChip" onClick={() => allow(false)}>
                     Edits allowed · Next reply <X />
-                  </button>
-                )}
-                {(fast || ultrafast) && (
-                  <button
-                    className="modeChip"
-                    onClick={() => {
-                      setFast(false)
-                      setUltrafast(false)
-                    }}
-                  >
-                    {ultrafast ? 'Ultrafast' : 'Priority speed'} <X />
                   </button>
                 )}
                 {shareFile && (
@@ -1932,14 +1943,14 @@ export function Chat({
                 ))}
               </div>
             )}
-            {tags.length > 0 && (
+            {composerTags.length > 0 && (
               <div className="row selectedTags" aria-label="Selected plugins and tools">
-                {tags.map((tag) => (
+                {composerTags.map((tag) => (
                   <button
                     type="button"
                     key={tag.kind + tag.id}
                     aria-label={'Remove ' + tag.name}
-                    onClick={() => setTags(tags.filter((item) => item !== tag))}
+                    onClick={() => setTagSelection(tags.filter((item) => item !== tag))}
                   >
                     <TagIcon tag={tag} />
                     <span>{tag.name}</span>
@@ -2162,7 +2173,7 @@ export function Chat({
                 <PluginMenu
                   ref={pluginMenu}
                   tags={tags}
-                  setTags={setTags}
+                  setTags={setTagSelection}
                   manage={() => go('Plugins')}
                   showButton={false}
                 />
@@ -2512,7 +2523,7 @@ export function Chat({
         <WebSearch
           close={() => modal('')}
           go={go}
-          choose={(row) => setTags([...tags.filter((t) => t.kind !== 'web'), row])}
+          choose={(row) => setTagSelection([...tags.filter((t) => t.kind !== 'web'), row])}
         />
       )}
       {dialog === 'jump' && (

@@ -641,6 +641,7 @@ class Agent {
       limitless: requestedLimitless = false,
     } = options
     let { tags = [] } = options
+    const mentionTags = options.mentionTags ?? []
     if (
       reasoningSummary !== undefined &&
       !['auto', 'concise', 'detailed', 'off'].includes(reasoningSummary)
@@ -670,6 +671,14 @@ class Agent {
       )
     if (
       !Array.isArray(tags) ||
+      !Array.isArray(mentionTags) ||
+      mentionTags.some(
+        (mention) =>
+          !mention ||
+          typeof mention.kind !== 'string' ||
+          typeof mention.id !== 'string' ||
+          !tags.some((tag) => tag?.kind === mention.kind && tag?.id === mention.id)
+      ) ||
       !['read', 'edit'].includes(mode) ||
       typeof text !== 'string' ||
       !text.trim() ||
@@ -807,6 +816,7 @@ class Agent {
       turns,
       text: redacted(text),
       tags,
+      mentionTags,
       images,
       refs: refs.map(redacted),
       profile,
@@ -835,6 +845,7 @@ class Agent {
     turns,
     text,
     tags,
+    mentionTags = [],
     images,
     refs,
     profile,
@@ -938,7 +949,15 @@ class Agent {
       }
     if (!shell && !speculation) this.steering.set(threadId, steering)
     emit('turn/started', { turn })
-    append({ id: randomUUID(), type: 'userMessage', content: [{ type: 'text', text }], images, refs })
+    append({
+      id: randomUUID(),
+      type: 'userMessage',
+      content: [{ type: 'text', text }],
+      images,
+      refs,
+      tags,
+      mentions: mentionTags.map(({ kind, id }) => ({ kind, id })),
+    })
     try {
       if (shell) {
         const item = {

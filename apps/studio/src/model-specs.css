@@ -1,50 +1,5 @@
-.contextRingButton {
-  --hold-angle: 0deg;
-}
 :root {
   --limitless-red: light-dark(#b00000, #ff1a1a);
-}
-@property --hold-angle {
-  syntax: '<angle>';
-  inherits: false;
-  initial-value: 0deg;
-}
-@keyframes fullHold {
-  to {
-    --hold-angle: 360deg;
-  }
-}
-@keyframes limitlessHold {
-  to {
-    --hold-angle: 360deg;
-  }
-}
-@keyframes limitlessGlow {
-  0%,
-  100% {
-    box-shadow: 0 0 2px 1px #b0000030;
-  }
-  9% {
-    box-shadow: 0 0 16px 5px #ff1a1a77;
-  }
-  19% {
-    box-shadow: 0 0 3px 1px #b0000040;
-  }
-  31% {
-    box-shadow: 0 0 6px 2px #ff1a1a48;
-  }
-  42% {
-    box-shadow: 0 0 2px 1px #b0000030;
-  }
-}
-@keyframes limitlessFlash {
-  0%,
-  100% {
-    filter: brightness(1);
-  }
-  18% {
-    filter: brightness(1.75);
-  }
 }
 @keyframes limitlessShockwave {
   from {
@@ -66,46 +21,6 @@
     opacity: 1;
     filter: blur(0);
     transform: scale(1);
-  }
-}
-@keyframes limitlessJawChatter {
-  0% {
-    transform: translateY(0);
-  }
-  16% {
-    transform: translateY(1.2px);
-  }
-  32% {
-    transform: translateY(0);
-  }
-  48% {
-    transform: translateY(1.2px);
-  }
-  64% {
-    transform: translateY(0);
-  }
-  80% {
-    transform: translateY(1.2px);
-  }
-  100% {
-    transform: translateY(0);
-  }
-}
-@keyframes limitlessJawIdle {
-  0%,
-  91%,
-  100% {
-    transform: translateY(0);
-  }
-  92%,
-  94%,
-  96% {
-    transform: translateY(1.2px);
-  }
-  93%,
-  95%,
-  98% {
-    transform: translateY(0);
   }
 }
 @keyframes limitlessVignette {
@@ -208,6 +123,12 @@
   height: 34px;
   stroke-width: 6;
 }
+.contextHoldProgress {
+  fill: none;
+  stroke-width: 3px;
+  opacity: 0;
+  pointer-events: none;
+}
 .toolbar .contextRingButton {
   position: relative;
   display: grid;
@@ -253,20 +174,8 @@
   transform-box: fill-box;
   transform-origin: center;
 }
-.chat[data-limitless-phase='idle'] .contextRingButton[data-limitless] .limitlessJaw {
-  animation: limitlessJawIdle 3s steps(1, end) infinite;
-}
-.chat[data-limitless-phase='idle'] .contextRingButton[data-limitless] {
-  animation: limitlessGlow 900ms cubic-bezier(0.65, 0, 0.35, 1) infinite;
-}
 .chat[data-limitless-phase='arrange'] .contextRingButton[data-limitless] .limitlessIcon {
   animation: limitlessReveal 500ms cubic-bezier(0.65, 0, 0.35, 1) both;
-}
-.chat[data-limitless-phase='arrange'] .contextRingButton[data-limitless] .limitlessJaw {
-  animation: limitlessJawChatter 420ms steps(1, end) both;
-}
-.chat[data-limitless-phase='ignite'] .contextRingButton[data-limitless] {
-  animation: limitlessFlash 280ms ease-out 1;
 }
 .chat[data-limitless-phase='ignite'] .contextRingButton[data-limitless]::before {
   content: '';
@@ -281,56 +190,8 @@
 .chat[data-limitless-phase='ignite']:has(.contextRingButton[data-limitless]) .composer {
   animation: limitlessVignette 600ms cubic-bezier(0.65, 0, 0.35, 1) both;
 }
-.chat[data-limitless-phase='idle']:has(.contextRingButton[data-limitless]) .composer {
+.chat[data-limitless-phase='settle']:has(.contextRingButton[data-limitless]) .composer {
   box-shadow: inset 0 0 34px 12px #ff1a1a2b;
-}
-.chat[data-limitless-direction='exit'][data-limitless-phase='arrange']
-  .contextRingButton[data-limitless]
-  .limitlessIcon,
-.chat[data-limitless-direction='exit'][data-limitless-phase='arrange']
-  .contextRingButton[data-limitless]
-  .limitlessJaw {
-  animation-direction: reverse;
-}
-.chat[data-limitless-direction='exit'][data-limitless-phase='ignite']
-  .contextRingButton[data-limitless] {
-  animation: none;
-}
-.chat[data-limitless-direction='exit'][data-limitless-phase='ignite']
-  .contextRingButton[data-limitless]::before {
-  animation-direction: reverse;
-}
-.chat[data-limitless-direction='exit'][data-limitless-phase='ignite']:has(.contextRingButton[data-limitless]) .composer {
-  animation-direction: reverse;
-}
-.contextRingButton[data-holding]::after {
-  content: '';
-  position: absolute;
-  z-index: 1;
-  inset: 2px;
-  border-radius: 50%;
-  background: conic-gradient(var(--red) var(--hold-angle), transparent var(--hold-angle));
-  animation: fullHold 1.5s linear forwards;
-  mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
-  pointer-events: none;
-}
-.contextRingButton[data-limitless-holding]::after {
-  content: '';
-  position: absolute;
-  z-index: 1;
-  inset: 2px;
-  border-radius: 50%;
-  background:
-    conic-gradient(
-      from -90deg,
-      #3a0000 0deg,
-      #ff1a1a calc(var(--hold-angle) - 6deg),
-      #fff1f1 var(--hold-angle),
-      transparent var(--hold-angle)
-    );
-  animation: limitlessHold 2s linear forwards;
-  mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
-  pointer-events: none;
 }
 .usageButton[data-level='quiet'] {
   --meter: var(--faint);
@@ -356,20 +217,10 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .contextRingButton[data-holding]::after,
-  .contextRingButton[data-limitless-holding]::after {
-    background: conic-gradient(var(--red) 1turn, transparent 1turn);
-    animation: none;
-  }
   .chat[data-limitless-phase='arrange'] .contextRingButton[data-limitless] .limitlessIcon,
-  .chat[data-limitless-phase='arrange'] .contextRingButton[data-limitless] .limitlessJaw,
   .chat[data-limitless-phase='ignite'] .contextRingButton[data-limitless],
   .chat[data-limitless-phase='ignite'] .contextRingButton[data-limitless]::before,
   .chat[data-limitless-phase='ignite']:has(.contextRingButton[data-limitless]) .composer {
-    animation: none;
-  }
-  .chat[data-limitless-phase='idle'] .contextRingButton[data-limitless],
-  .chat[data-limitless-phase='idle'] .contextRingButton[data-limitless] .limitlessJaw {
     animation: none;
   }
   .contextRingButton[data-limitless] {

@@ -19,6 +19,46 @@ import {
 } from 'lucide-react'
 import { call, Icon, Modal } from './ui'
 
+const messageTagKey = (tag) => tag.kind + '\0' + tag.id
+
+function messageText(text, tags, mentions, renderTagIcon) {
+  const mentioned = new Set(mentions.map(messageTagKey))
+  const word = /[\p{L}\p{N}_]/u
+  const matches = []
+  for (const tag of tags) {
+    if (!mentioned.has(messageTagKey(tag))) continue
+    const token = '@' + (tag.name || tag.id)
+    for (
+      let start = text.indexOf(token);
+      start !== -1;
+      start = text.indexOf(token, start + token.length)
+    ) {
+      const before = text[start - 1]
+      const after = text[start + token.length]
+      if ((before && word.test(before)) || (after && word.test(after))) continue
+      matches.push({ start, end: start + token.length, tag })
+    }
+  }
+  matches.sort((a, b) => a.start - b.start || b.end - a.end)
+  const parts = []
+  const inlineTags = new Set()
+  let end = 0
+  for (const match of matches) {
+    if (match.start < end) continue
+    if (match.start > end) parts.push(text.slice(end, match.start))
+    parts.push(
+      <span className="messageMention" key={messageTagKey(match.tag) + ':' + match.start}>
+        {renderTagIcon?.(match.tag)}
+        {match.tag.name || match.tag.id}
+      </span>
+    )
+    end = match.end
+    inlineTags.add(messageTagKey(match.tag))
+  }
+  if (end < text.length) parts.push(text.slice(end))
+  return { parts: parts.length ? parts : text, inlineTags }
+}
+
 export function Tasks({ entries }) {
   const done = entries.filter((t) => t.status === 'completed').length
   return (
@@ -204,7 +244,12 @@ export function Question({ request, resolve }) {
     </form>
   )
 }
-export function UserMessage({ item, command, reuse, allowFork, allowUndo = allowFork }) {
+export function UserMessage({ item, renderTagIcon, command, reuse, allowFork, allowUndo = allowFork }) {
+  const tags = item.tags || []
+  const mentions = item.mentions || []
+  const text = item.text || ''
+  const rendered = messageText(text, tags, mentions, renderTagIcon)
+  const trailingTags = tags.filter((tag) => !rendered.inlineTags.has(messageTagKey(tag)))
   return (
     <div className="userBlock" data-message={item.id}>
       <div className="userMsg" dir={markdownProseDirection(item.text)}>
@@ -216,7 +261,17 @@ export function UserMessage({ item, command, reuse, allowFork, allowUndo = allow
           </div>
         )}
         {item.steer && <small>Steering</small>}
-        {item.text}
+        {rendered.parts}
+        {!!trailingTags.length && (
+          <span className="messageMentions">
+            {trailingTags.map((tag) => (
+              <span className="messageMention" key={tag.kind + tag.id}>
+                {renderTagIcon?.(tag)}
+                {tag.name || tag.id}
+              </span>
+            ))}
+          </span>
+        )}
         {!!item.refs?.length && <small>{item.refs.join(' · ')}</small>}
       </div>
       <div className="row messageControls">

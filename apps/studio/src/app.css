@@ -714,6 +714,30 @@ input::placeholder {
   padding: 9px 16px;
   white-space: pre-wrap;
 }
+.messageMentions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-inline-start: 5px;
+  vertical-align: middle;
+}
+.messageMention {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: var(--soft);
+  font-size: 12px;
+  line-height: 1.4;
+  vertical-align: middle;
+}
+.messageMention > :first-child {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
 .agentMsg {
   margin: 18px 0 24px;
 }

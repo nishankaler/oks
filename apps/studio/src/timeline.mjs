@@ -9,6 +9,8 @@ function clean(item) {
         images: item.images,
         steer: item.steer,
         refs: item.refs,
+        tags: item.tags,
+        mentions: item.mentions,
         text: item.content
           .filter((i) => i.type === 'text')
           .map((i) => i.text)
