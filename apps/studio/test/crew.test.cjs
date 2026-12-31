@@ -8,13 +8,14 @@ const { Crew } = require('../main/crew.cjs')
 const { Library } = require('../main/library.cjs')
 const { unattended } = require('../main/agent.cjs')
 
-function fixture(t) {
+function fixture(t, models = []) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'studio-crew-')))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   const stopped = []
   const agent = {
     library: new Library(dir),
     active: new Map(),
+    vault: { list: () => models },
     emit() {},
     stop: (id) => stopped.push(id),
   }
@@ -50,6 +51,56 @@ test('agents remember notes, reject keys and leave no project behind', (t) => {
   assert.equal(crew.remove(row.id), root)
   assert.throws(() => agent.library.project(row.project))
   assert.equal(unattended.getStore(), undefined)
+})
+
+test('bots validate and preserve appearance and reusable rules', (t) => {
+  const { crew } = fixture(t)
+  const row = crew.create({
+    name: 'Reviewer',
+    appearance: 'fox/#0a1b2c',
+    rules: ['no-push-main', 'small-changes'],
+    customRules: 'Mention uncertain findings.',
+  })
+  assert.equal(row.appearance, 'fox/#0a1b2c')
+  assert.deepEqual(row.rules, ['no-push-main', 'small-changes'])
+  assert.match(crew.guidance(crew.get(row.id)), /Rules from the user:\nNever push directly to main; use a branch\.\nKeep changes small and focused\.\nMention uncertain findings\./)
+  assert.throws(() => crew.create({ name: 'Bad', appearance: 'unknown/blue' }), /appearance/)
+  assert.throws(() => crew.update(row.id, { appearance: 'ring/#ABCDEF' }), /appearance/)
+  assert.throws(() => crew.update(row.id, { rules: ['not-a-rule'] }), /rules/)
+  assert.throws(() => crew.update(row.id, { customRules: 'ok_live_p1.' + 'a'.repeat(80) }), /keys/)
+  assert.throws(() => crew.update(row.id, { customRules: 'x'.repeat(4001) }), /4,000/)
+})
+
+test('bots without a saved appearance use a stable id-derived appearance', (t) => {
+  const { dir, agent, crew } = fixture(t)
+  const row = crew.create({ name: 'Plain' })
+  const saved = JSON.parse(fs.readFileSync(crew.file, 'utf8')).map((item) => {
+    if (item.id !== row.id) return item
+    const { appearance, ...rest } = item
+    return rest
+  })
+  fs.writeFileSync(crew.file, JSON.stringify(saved))
+  const first = new Crew(dir, agent).list().find((item) => item.id === row.id).appearance
+  const reopened = new Crew(dir, agent)
+  assert.equal(reopened.list().find((item) => item.id === row.id).appearance, first)
+})
+
+test('Auto is seeded once with defaults and does not return after deletion', (t) => {
+  const { dir, agent, crew } = fixture(t, [{ id: 'default-model' }])
+  const [auto] = crew.list()
+  assert.equal(auto.name, 'Auto')
+  assert.equal(auto.model, 'default-model')
+  assert.equal(auto.appearance, 'ring/graphite')
+  assert.equal(auto.daily, 0)
+  assert.deepEqual(auto.rules, ['ask-before-spending', 'explain-changes', 'tests-before-done'])
+  assert.equal(
+    auto.instructions,
+    "You are Auto, the user's general bot. When given a request, work out what kind of job it is, pick the right tools, and do it end to end. When starting on your own, check your notes and unfinished work and do the single most useful next step for the open project. Keep the user informed with short updates, and ask only when a decision is genuinely theirs."
+  )
+  assert.equal(fs.readFileSync(path.join(dir, 'crew-auto-seeded'), 'utf8'), '1')
+  assert.equal(fs.statSync(path.join(dir, 'crew-auto-seeded')).mode & 0o777, 0o600)
+  crew.remove(auto.id)
+  assert.equal(new Crew(dir, agent).list().length, 0)
 })
 test('agents keep one top-level conversation and route mail to the latest one', async (t) => {
   const { dir, agent, crew } = fixture(t)

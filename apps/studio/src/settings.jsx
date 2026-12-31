@@ -117,7 +117,7 @@ const groups = [
           'Follow-up messages',
           'Send messages with',
           'Keep Mac awake',
-          'While agents work',
+          'While bots work',
           'Always while Studio is open',
           'Keep running with the lid closed',
           'Enter',
@@ -550,7 +550,7 @@ function BackgroundSettings({ notice }) {
       <h3>Background</h3>
       <SwitchRow
         label="Keep running in the background"
-        description="Agents and scheduled checks continue after you close the last window. Quitting Studio stops them. Your Mac must stay awake."
+        description="Bots and scheduled checks continue after you close the last window. Quitting Studio stops them. Your Mac must stay awake."
         checked={!!host.data?.enabled}
         disabled={!host.data}
         change={change('keep')}
@@ -836,7 +836,7 @@ function SettingsContent({
               onChange={(event) => setPrefs({ ...prefs, keepAwake: event.target.value })}
             >
               <option value="off">Off</option>
-              <option value="agents">While agents work</option>
+              <option value="agents">While bots work</option>
               <option value="always">Always while Studio is open</option>
             </select>
           </label>

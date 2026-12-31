@@ -1,7 +1,8 @@
 import { useEffect, useState, useRef, useSyncExternalStore } from 'react'
 import { GitFork, MessageCircle, Palette } from 'lucide-react'
 import { Modal, call } from './ui'
-import { AccountAvatar, AppearanceEditor } from './account-avatar'
+import { AppearanceEditor } from './account-avatar'
+import { BotAvatar } from './bot-avatar'
 import {
   appearance,
   branchRequest,
@@ -72,17 +73,17 @@ function RecordList({ data, project, selected, pending, open, compact, editDefau
             {compact
               ? type === 'chat'
                 ? 'Recent account chats'
-                : 'Account agents'
+                : 'Account bots'
               : type === 'chat'
                 ? 'Recent'
-                : 'Agents'}
+                : 'Bots'}
           </h3>
           {type === 'agent' && editDefault && (
             <button
               disabled={pending}
               className="icon"
-              title="Default agent appearance"
-              aria-label="Default agent appearance"
+              title="Default bot appearance"
+              aria-label="Default bot appearance"
               onClick={editDefault}
             >
               <Palette />
@@ -99,7 +100,7 @@ function RecordList({ data, project, selected, pending, open, compact, editDefau
             onClick={() => open(row.id)}
           >
             {type === 'agent' ? (
-              <AccountAvatar value={appearance(data.styles, row.id)} busy={row.busy} />
+              <BotAvatar value={appearance(data.styles, row.id)} working={row.busy} size={30} />
             ) : (
               <MessageCircle />
             )}
@@ -280,7 +281,7 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
             New chat
           </button>
           <button disabled={pending} onClick={() => open('', 'agent')}>
-            New agent
+            New bot
           </button>
           <button disabled={pending} onClick={() => open('', 'project')}>
             New project
@@ -315,7 +316,7 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
                   disabled={pending || item.pending || item.slot === slot}
                   onClick={() => open('', item.kind, item.project)}
                 >
-                  {item.kind === 'agent' ? 'Agent' : item.kind === 'project' ? 'Project' : 'Chat'} draft{' '}
+                  {item.kind === 'agent' ? 'Bot' : item.kind === 'project' ? 'Project' : 'Chat'} draft{' '}
                   {index + 1}
                 </button>
               ))}
@@ -361,7 +362,7 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
           {record && (
             <div className="row accountHeading">
               {record.kind === 'agent' && (
-                <AccountAvatar value={appearance(data.styles, record.id)} busy={record.busy} />
+                <BotAvatar value={appearance(data.styles, record.id)} working={record.busy} size={30} />
               )}
               <strong className="grow">{record.title}</strong>
               {record.kind === 'agent' && data.styles && (
@@ -503,7 +504,7 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
               <small role="status" className="grow">
                 Your previous attempt created{' '}
                 {recovered.kind === 'agent'
-                  ? 'an agent'
+                  ? 'a bot'
                   : recovered.kind === 'project'
                     ? 'a project'
                     : 'a chat'}
@@ -518,7 +519,7 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
                 {recovered.kind === 'project'
                   ? 'Open project'
                   : recovered.kind === 'agent'
-                    ? 'Review agent'
+                    ? 'Review bot'
                     : 'Review chat'}
               </button>
               <button type="button" onClick={() => drafts.edit(slot, { attempt: undefined })}>
@@ -545,10 +546,10 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
               disabled={pending}
               rows={3}
               value={draft.turn ? '' : text}
-              aria-label={kind === 'agent' ? 'Agent instructions' : 'Message'}
+              aria-label={kind === 'agent' ? 'Bot instructions' : 'Message'}
               required={kind === 'chat' && !draft.turn}
               placeholder={
-                draft.turn ? 'Replying…' : kind === 'agent' ? 'Agent instructions' : 'Ask OpenKey'
+                draft.turn ? 'Replying…' : kind === 'agent' ? 'Bot instructions' : 'Ask OpenKey'
               }
               onChange={(e) => updateDraft({ text: e.target.value })}
             />

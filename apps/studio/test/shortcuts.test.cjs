@@ -26,7 +26,7 @@ test('every built-in shortcut invokes its registered action', async () => {
     'Lower effort',
     'Cycle permission',
     'Stop current turn',
-    'Agents',
+    'Bots',
     'Search chats',
     'New chat',
   ])

@@ -33,7 +33,7 @@ export const shortcutLabels = {
   lowerEffort: 'Lower effort',
   cyclePermission: 'Cycle permission',
   stop: 'Stop current turn',
-  agents: 'Agents',
+  agents: 'Bots',
   search: 'Search chats',
   chat: 'New chat',
 }

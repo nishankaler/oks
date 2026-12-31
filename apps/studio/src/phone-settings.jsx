@@ -67,7 +67,7 @@ export function PhoneSettings() {
       {status.enabled && <>
         {status.account && (
           <SwitchRow
-            label="Studio agents on iPhone"
+            label="Studio bots on iPhone"
             description={status.account.enabled && !status.account.ready
               ? 'Waiting for account sync…'
               : 'Let nearby iPhones on your account request Phone access. Approve each one on this Mac.'}

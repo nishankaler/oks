@@ -141,11 +141,11 @@ function Profile({ account, syncing, notice, updateKeys }) {
               {upgrading
                 ? 'Approve sync in your browser.'
                 : profile.historySync
-                  ? 'Account chats and agents sync automatically across your devices.'
+                  ? 'Account chats and bots sync automatically across your devices.'
                   : profile.workspace
-                    ? 'Account chats and agents sync automatically. Approve sync for earlier account history.'
+                    ? 'Account chats and bots sync automatically. Approve sync for earlier account history.'
                     : identified
-                      ? 'Sync account chats and agents across your devices. Local files and tools stay private.'
+                      ? 'Sync account chats and bots across your devices. Local files and tools stay private.'
                       : 'Sync models to verify your current account before enabling chat sync.'}
             </small>
           </div>

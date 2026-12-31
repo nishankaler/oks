@@ -388,7 +388,7 @@ export function TaskBoard({ project, models, preferred, open, close, insert }) {
           <ClipboardList />
           <h3>Plan your work</h3>
           <p>
-            Add a task or paste a checklist. Track it here or ask two agents to investigate in parallel.
+            Add a task or paste a checklist. Track it here or ask two bots to investigate in parallel.
           </p>
         </div>
       )
@@ -397,7 +397,7 @@ export function TaskBoard({ project, models, preferred, open, close, insert }) {
         <div className="row taskBar">
           <Filter value={query} set={search} placeholder="Find tasks" />
           <small role="status">
-            {done} of {rows.length} done · {2 - slots} of 2 agents active
+            {done} of {rows.length} done · {2 - slots} of 2 bots active
           </small>
           {!!ready.length && (
             <button className="button" onClick={() => pick([])}>

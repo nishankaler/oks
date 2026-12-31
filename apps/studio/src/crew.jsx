@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react'
-import { Activity, Bot, Cloud, Pencil, Plus } from 'lucide-react'
+import { Activity, Cloud, Pencil, Plus } from 'lucide-react'
 import { ModelIcon } from './model-icon'
 import { elapsed } from './chat-activity'
 import { call, Icon, Modal, useLoad } from './ui'
 import { PluginMenu } from './plugin-menu'
+import { BotAvatar } from './bot-avatar'
+import { AppearanceEditor } from './account-avatar'
+import { blank, rules, templates } from './bot-templates.mjs'
+import { botWorkState } from './bot-work-state.mjs'
 import './crew.css'
 
 export function useCrew() {
@@ -23,6 +27,21 @@ function agentState(chats, sessions) {
   const waiting = chats.some((c) => sessions[c.id]?.requests?.length)
   const live = chats.map((c) => sessions[c.id]).find((s) => s?.busy)
   return { waiting, working: !!live, live, text: waiting ? 'Needs your answer' : live ? 'Working' : '' }
+}
+
+function avatarState(agent, chats, sessions) {
+  const { waiting, working, live } = agentState(chats, sessions)
+  const latest = [...(live?.items || [])].reverse()
+  const current = latest.find((item) => item.status === 'inProgress' && item.operation)
+  return {
+    working,
+    attention: waiting,
+    expression: agent.error
+      ? 'concerned'
+      : current
+        ? botWorkState({ busy: true, operation: current.operation })
+        : undefined,
+  }
 }
 
 function CrewFiles({ agent, working }) {
@@ -85,13 +104,13 @@ export function CrewActivity({ agents, chats, sessions, open, edit, close }) {
   })
   const message = messages.sort((a, b) => (a.updated || 0) - (b.updated || 0)).at(-1)
   return (
-    <Modal title="Agent activity" close={close}>
+    <Modal title="Bot activity" close={close}>
       <div className="crewActivity">
         {!agents.length ? (
           <div className="crewEmpty">
-            <p>No agents yet.</p>
+            <p>No bots yet.</p>
             <button className="button primary" onClick={() => edit({})}>
-              Create an agent
+              Create a bot
             </button>
           </div>
         ) : agents.map((agent) => {
@@ -145,7 +164,9 @@ export function CrewActivity({ agents, chats, sessions, open, edit, close }) {
           return (
             <section className="crewCard" key={agent.id} aria-label={agent.name}>
               <div className="row crewCardHeader">
-                <span className="crewAvatar"><Bot /></span>
+                <span className="crewAvatar">
+                  <BotAvatar value={agent.appearance} {...avatarState(agent, own, sessions)} size={36} />
+                </span>
                 <b className="grow">{agent.name}</b>
                 {agent.model && <ModelIcon model={agent.model} />}
                 <span className={'crewState ' + status.toLowerCase().replaceAll(' ', '-')}>{status}</span>
@@ -204,22 +225,22 @@ export function CrewActivity({ agents, chats, sessions, open, edit, close }) {
 
 export function CrewList({ agents, chats, sessions, unread, active, open, edit, watch }) {
   return (
-    <section className="crewList" aria-label="Agents">
+    <section className="crewList" aria-label="Bots">
       <div className="row sideTitle">
-        <span className="grow">Agents</span>
+        <span className="grow">Bots</span>
         {!!agents.length && (
-          <Icon title="Agent activity" onClick={watch}>
+          <Icon title="Bot activity" onClick={watch}>
             <Activity />
           </Icon>
         )}
-        <Icon title="New agent" onClick={() => edit({})}>
+        <Icon title="New bot" onClick={() => edit({})}>
           <Plus />
         </Icon>
       </div>
       {!agents.length && (
         <button className="row addProject" onClick={() => edit({})}>
           <Plus />
-          Create an agent
+          Create a bot
         </button>
       )}
       {agents.map((agent) => {
@@ -233,7 +254,7 @@ export function CrewList({ agents, chats, sessions, unread, active, open, edit, 
               aria-current={active === agent.project ? 'page' : undefined}
               onClick={() => open(agent, own[0])}
             >
-              <Bot />
+              <BotAvatar value={agent.appearance} {...avatarState(agent, own, sessions)} size={24} />
               <span className="grow">{agent.name}</span>
               {status && (
                 <span
@@ -256,13 +277,11 @@ export function CrewList({ agents, chats, sessions, unread, active, open, edit, 
 
 export function CrewEditor({ agent, models, close, created }) {
   const [form, set] = useState({
-    name: '',
-    instructions: '',
-    tags: [],
-    daily: 0,
+    ...blank,
     model: models[0]?.id,
     ...agent,
   })
+  const [choosingTemplate, chooseTemplate] = useState(!agent.id)
   const [error, fail] = useState('')
   const [busy, wait] = useState(false)
   const change = (patch) => set((old) => ({ ...old, ...patch }))
@@ -279,15 +298,62 @@ export function CrewEditor({ agent, models, close, created }) {
   }
   function save(event) {
     event.preventDefault()
-    const { name, instructions, tags, model, daily } = form
-    const input = { name, instructions, tags, model, daily }
+    const { name, instructions, tags, model, daily, appearance, rules: selectedRules, customRules } = form
+    const input = {
+      name,
+      instructions,
+      tags,
+      model,
+      daily,
+      rules: selectedRules,
+      customRules,
+      ...(appearance ? { appearance } : {}),
+    }
     run(async () => {
       if (agent.id) return call('crewUpdate', agent.id, input)
       await created(await call('crewCreate', input))
     })
   }
+  if (choosingTemplate)
+    return (
+      <Modal title="New bot" close={close}>
+        <div className="botTemplates">
+          {templates.map((template) => (
+            <button
+              type="button"
+              className="row botTemplate"
+              key={template.id}
+              onClick={() => {
+                set({ ...blank, model: models[0]?.id, ...template })
+                chooseTemplate(false)
+              }}
+            >
+              <BotAvatar value={template.appearance} size={36} />
+              <span className="grow">
+                <b>{template.name}</b>
+                <small>{template.instructions}</small>
+              </span>
+            </button>
+          ))}
+          <button
+            type="button"
+            className="row botTemplate"
+            onClick={() => {
+              set({ ...blank, model: models[0]?.id, appearance: 'ring/graphite' })
+              chooseTemplate(false)
+            }}
+          >
+            <Plus />
+            <span className="grow">
+              <b>Blank</b>
+              <small>Start with a blank bot.</small>
+            </span>
+          </button>
+        </div>
+      </Modal>
+    )
   return (
-    <Modal title={agent.id ? 'Edit agent' : 'New agent'} close={close}>
+    <Modal title={agent.id ? 'Edit bot' : 'New bot'} close={close}>
       <form className="crewEditor" onSubmit={save}>
         <label>
           Name
@@ -336,8 +402,44 @@ export function CrewEditor({ agent, models, close, created }) {
           <span className="grow">Plugins it can use</span>
           <PluginMenu tags={form.tags} setTags={(tags) => change({ tags })} />
         </div>
+        <AppearanceEditor
+          target="bot"
+          label="Bot appearance"
+          value={form.appearance || 'ring/graphite'}
+          onChange={(appearance) => change({ appearance })}
+          pending={busy}
+          inline
+        />
+        <fieldset className="botRuleChoices">
+          <legend>Rules</legend>
+          {Object.entries(rules).map(([id, text]) => (
+            <label className="row" key={id}>
+              <input
+                type="checkbox"
+                checked={form.rules.includes(id)}
+                onChange={(event) =>
+                  change({
+                    rules: event.target.checked
+                      ? [...form.rules, id]
+                      : form.rules.filter((rule) => rule !== id),
+                  })
+                }
+              />
+              <span>{text}</span>
+            </label>
+          ))}
+          <label>
+            Custom rules
+            <textarea
+              rows={3}
+              maxLength={4000}
+              value={form.customRules}
+              onChange={(event) => change({ customRules: event.target.value })}
+            />
+          </label>
+        </fieldset>
         <small>
-          Full Access is set in the agent’s chat, with the permissions button. It applies to this agent
+          Full Access is set in the bot’s chat, with the permissions button. It applies to this bot
           only.
         </small>
         {error && <p role="alert">{error}</p>}
@@ -354,7 +456,7 @@ export function CrewEditor({ agent, models, close, created }) {
           )}
           <span className="grow" />
           <button className="button primary" disabled={busy || !form.name.trim()}>
-            {agent.id ? 'Save' : 'Create agent'}
+            {agent.id ? 'Save' : 'Create bot'}
           </button>
         </div>
       </form>

@@ -58,6 +58,10 @@ require(path.join(source, 'main/library.cjs')).gh = async () => 'fixture'
 const answers = [{ studio: 'computer', action: 'apps' }]
 let holdCrewMessage = false
 let releaseCrewMessage
+let signalCrewMessageHeld
+const crewMessageHeld = new Promise((resolve) => {
+  signalCrewMessageHeld = resolve
+})
 require(path.join(source, 'main/engine/runtime.cjs'))
 global.fetch = async (url, options) => {
   assert.equal(url, 'https://openkey.site/v1/chat/completions')
@@ -66,6 +70,7 @@ global.fetch = async (url, options) => {
   if (holdCrewMessage && JSON.stringify(body).includes('Message from Scout, another agent')) {
     await new Promise((resolve) => {
       releaseCrewMessage = resolve
+      signalCrewMessageHeld()
     })
   }
   return Response.json({
@@ -1421,6 +1426,18 @@ async function test() {
   assert.equal(browsers.windows.size, 0)
   assert.equal(BrowserWindow.getAllWindows().length, 1)
   if (process.env.STUDIO_TEST_PREVIEWS) {
+    await evaluate('document.querySelector(".modal [title=\\"Close\\"]")?.click()')
+    await wait('!document.querySelector(".modal")')
+    await wait('Array.from(document.querySelectorAll(".crewList .agentRow")).some(row => row.textContent.includes("Auto"))')
+    await screenshot('s21-bots-list', '.crewList', 420, 220)
+    await click('.crewList [title="New bot"]')
+    await wait('!!document.querySelector(".botTemplates")')
+    await screenshot('s21-bot-templates', '.botTemplates', 560, 620)
+    await click('.botTemplate:nth-child(2)')
+    await wait('!!document.querySelector(".botRuleChoices")')
+    await evaluate('document.querySelector(".botRuleChoices").scrollIntoView({ block: "center" })')
+    await screenshot('s21-bot-form', '.botRuleChoices', 560, 620)
+    await click('.modal [title="Close"]')
     const scout = await evaluate(
       "window.studio.call('crewCreate', { name: 'Scout', model: 'key-test' })"
     )
@@ -1447,12 +1464,17 @@ async function test() {
     holdCrewMessage = true
     await draft('Ask Builder to review the latest activity and send a short update.')
     await click('button[title="Send message"]')
-    await wait('!!document.querySelector(".crewList [title=\\"Agent activity\\"]")')
-    await click('.crewList [title="Agent activity"]')
+    await crewMessageHeld
+    await wait('!!document.querySelector(".crewList [title=\\"Bot activity\\"]")')
+    await click('.crewList [title="Bot activity"]')
     await wait(
       'document.querySelector(".crewMessage")?.textContent.includes("Scout") && document.querySelector(".crewMessage")?.textContent.includes("Builder")'
     )
     await wait('!!document.querySelector(\'.crewCard[aria-label="Builder"] .crewState.working\')')
+    const workingExpression = await evaluate(
+      'document.querySelector(\'.crewCard[aria-label="Builder"] canvas.botAvatar\')?.dataset.expression'
+    )
+    await screenshot('s21-bot-crew-working', '.crewCard[aria-label="Builder"]', 520, 210, 0)
     await wait('document.querySelector(\'.crewCard[aria-label="Scout"] .crewState\')?.textContent === "Done"')
     const scoutActivity = await evaluate(`({
       step: document.querySelector('.crewCard[aria-label="Scout"] .crewCurrent')?.textContent.trim(),
@@ -1460,6 +1482,16 @@ async function test() {
     })`)
     assert.equal(scoutActivity.step, 'Sent a message')
     assert.notEqual(scoutActivity.elapsed, '0s')
+    releaseCrewMessage?.()
+    await wait('document.querySelector(\'.crewCard[aria-label="Builder"] .crewState\')?.textContent === "Done"')
+    await wait(
+      'document.querySelector(\'.crewCard[aria-label="Builder"] canvas.botAvatar\')?.dataset.expression === "done"'
+    )
+    const doneExpression = await evaluate(
+      'document.querySelector(\'.crewCard[aria-label="Builder"] canvas.botAvatar\')?.dataset.expression'
+    )
+    assert.notEqual(workingExpression, doneExpression)
+    await screenshot('s21-bot-crew-done', '.crewCard[aria-label="Builder"]', 520, 210, 0)
     await evaluate("window.studio.call('codexCloudPreview')")
     await wait('!!document.querySelector(".codexCloudCard")')
     await wait('Array.from(document.querySelectorAll(".side nav button")).some(button => button.innerText.trim() === "Cloud computer")')
@@ -1472,8 +1504,6 @@ async function test() {
     )
     await evaluate('document.querySelector(".codexCloudCard").scrollIntoView({ block: "center", inline: "center" })')
     await screenshot('cc-card', '.codexCloudCard', 440, 240)
-    releaseCrewMessage?.()
-    await wait('document.querySelector(\'.crewCard[aria-label="Builder"] .crewState\')?.textContent === "Done"')
     holdCrewMessage = false
     await click('.modal [title="Close"]')
     await evaluate('Array.from(document.querySelectorAll(".side nav button")).find(button => button.innerText.trim() === "Cloud computer").click()')
@@ -1513,6 +1543,7 @@ async function test() {
     )
     await wait('!!document.querySelector(".accountWorkspace")')
     await wait('document.querySelector(".accountWorkspace")?.textContent.includes("Project kickoff")')
+    await screenshot('s21-bot-account-avatars', '.accountWorkspace', 880, 620)
     await evaluate(`(() => {
       const project = document.querySelector('.accountWorkspace aside select[aria-label="Project"]')
       project.value = 'shared-project'

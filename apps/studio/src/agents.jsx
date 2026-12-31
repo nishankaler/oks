@@ -23,7 +23,7 @@ export function AgentBar({ workspace, go, back, sidebar, small, appearance, conn
     <header className={'row openBotBar' + (sidebar || nav.ownSidebar ? ' noSide' : '')}>
       {sidebar}
       <Icon
-        title={previous ? 'Back to agents' : 'Back to chat (⌥⌘O)'}
+        title={previous ? 'Back to bots' : 'Back to chat (⌥⌘O)'}
         onClick={() => (previous ? go(previous) : back())}
       >
         <ChevronLeft />
@@ -36,7 +36,7 @@ export function AgentBar({ workspace, go, back, sidebar, small, appearance, conn
           <b>{current.name}</b>
         </button>
       ) : (
-        <b>{nav.page || current?.name || 'Agents'}</b>
+        <b>{nav.page || current?.name || 'Bots'}</b>
       )}
       <span className="grow" />
       {ready && !workspace.count && (
@@ -46,7 +46,7 @@ export function AgentBar({ workspace, go, back, sidebar, small, appearance, conn
       )}
       {!small && <ThemeSwitch compact appearance={appearance} />}
       {(sidebar || nav.ownSidebar) && (
-        <Icon title="Search agents" disabled={!ready} onClick={() => go('search')}>
+        <Icon title="Search bots" disabled={!ready} onClick={() => go('search')}>
           <Search />
         </Icon>
       )}
@@ -62,7 +62,7 @@ export function AgentBar({ workspace, go, back, sidebar, small, appearance, conn
       <Icon title="Studio plugins and connections" onClick={plugins}>
         <Puzzle />
       </Icon>
-      <Icon title="Agent tools" disabled={!ready} onClick={(event) => menu(event)}>
+      <Icon title="Bot tools" disabled={!ready} onClick={(event) => menu(event)}>
         <Ellipsis />
       </Icon>
     </header>

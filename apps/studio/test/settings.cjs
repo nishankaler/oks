@@ -524,7 +524,7 @@ async function run() {
     await evaluate(
       'Array.from(document.querySelector(".settingsDetail select[aria-label=\\"Keep Mac awake\\"]").options, option => option.textContent)'
     ),
-    ['Off', 'While agents work', 'Always while Studio is open']
+    ['Off', 'While bots work', 'Always while Studio is open']
   )
   await evaluate(`(() => {
     const prefs = JSON.parse(localStorage.getItem('studio.prefs') || '{}')

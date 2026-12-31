@@ -697,7 +697,7 @@ export function Help({ close }) {
     <Modal title="Studio shortcuts" close={close}>
       {[
         ['Commands', '⇧⌘P'],
-        ['Open Agents', '/agents'],
+        ['Open Bots', '/agents'],
         ['Toggle plan mode', '/plan'],
         ['Cycle effort', '⌃T'],
         ['Favorite models', '/model · F2'],

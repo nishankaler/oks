@@ -82,7 +82,7 @@ export function commands({ active, plan, noFolder = false, canRename = true }) {
     cmd('repositories', 'Link Git repositories or open a multi-repository worktree group'),
     cmd('companion', 'Pair a phone or browser and manage background activity'),
     cmd('gamedev', 'Open Roblox Studio, scripts, assets and playtests'),
-    cmd('agents', 'Open Agents to manage teams, channels and tasks'),
+    cmd('agents', 'Open Bots to manage teams, channels and tasks'),
     cmd('triage', 'Troubleshoot Studio and draft an issue with optional diagnostics'),
     cmd('help', 'View shortcuts and commands'),
     cmd('login', 'Sync models with your saved OpenKey account or sign in'),

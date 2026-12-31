@@ -45,7 +45,37 @@ export const inks = [
   'lilac',
 ]
 
+export const colors = {
+  graphite: { light: '#242424', dark: '#f5f5f5' },
+  blue: { light: '#007aff', dark: '#6ba8ff' },
+  violet: { light: '#8541d9', dark: '#bf8cff' },
+  rose: { light: '#d62751', dark: '#ff7898' },
+  amber: { light: '#b8690d', dark: '#ff9212' },
+  teal: { light: '#108571', dark: '#1deec8' },
+  lagoon: { light: '#00abb5', dark: '#54f5f5', accentLight: '#1445d6', accentDark: '#5994ff' },
+  aurora: { light: '#0fb88c', dark: '#7dffc7', accentLight: '#7a40d6', accentDark: '#c78fff' },
+  sunset: { light: '#ff913b', dark: '#ffc978', accentLight: '#db1766', accentDark: '#ff61a3' },
+  meadow: { light: '#94bf17', dark: '#d4fa70', accentLight: '#037547', accentDark: '#30db96' },
+  iris: { light: '#f052b0', dark: '#fc9ef0', accentLight: '#4a2bcc', accentDark: '#8c7dff' },
+  ember: { light: '#f7b00d', dark: '#ffd959', accentLight: '#de2e1a', accentDark: '#ff6354' },
+  glacier: { light: '#07899b', dark: '#bcffff', accentLight: '#364ca3', accentDark: '#47c2db' },
+  honey: { light: '#d48a09', dark: '#fff290', accentLight: '#984315', accentDark: '#ffa544' },
+  dawn: { light: '#7052ca', dark: '#a5adff', accentLight: '#e15674', accentDark: '#ff9c86' },
+  berry: { light: '#e13873', dark: '#ffa4bf', accentLight: '#77165a', accentDark: '#ef55a3' },
+  ocean: { light: '#185bd3', dark: '#74baff', accentLight: '#008b73', accentDark: '#42f2b0' },
+  lilac: { light: '#ac62d0', dark: '#f1bbff', accentLight: '#5939bb', accentDark: '#ae99ff' },
+}
+
 export const customInk = (value) => typeof value === 'string' && /^#[0-9a-f]{6}$/.test(value)
+
+export function inkColors(ink, dark) {
+  if (customInk(ink)) return { base: outlineTint(ink, dark) || ink }
+  const row = colors[ink] || colors.graphite
+  return {
+    base: dark ? row.dark : row.light,
+    accent: dark ? row.accentDark : row.accentLight,
+  }
+}
 
 // Keep the original sRGB swatch in the account. Match the iOS dots and
 // Classic eyes by adjusting only the outline, in linear light.

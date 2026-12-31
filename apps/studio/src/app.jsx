@@ -29,6 +29,7 @@ import { PreviewPane, usePreview } from './preview-pane'
 import { quoteMessage } from './writing.mjs'
 import { ExternalAgent } from './external-agent'
 import { LocalAgents } from './local-agents'
+import { BotAvatar } from './bot-avatar'
 import { Pairs } from './pairs'
 import {
   stored,
@@ -51,7 +52,6 @@ import { createRoot } from 'react-dom/client'
 import { useRef, useEffect, useMemo, useReducer, useState } from 'react'
 import {
   ArrowRight,
-  Bot,
   Cloud,
   ChevronDown,
   ChevronLeft,
@@ -1565,14 +1565,14 @@ function App() {
             {openBot ? (
               <div className="row agentControl">
                 <Icon
-                  title="Organize agents"
+                  title="Organize bots"
                   disabled={!openBot.nav.agents}
                   onClick={() => agentAction('organize')}
                 >
                   <ListFilter />
                 </Icon>
                 <Icon
-                  title="Search agents"
+                  title="Search bots"
                   disabled={!openBot.nav.agents}
                   onClick={() => agentAction('search')}
                 >
@@ -1751,7 +1751,7 @@ function App() {
         />
       )}
       {openBot && (
-        <section className="openBotWorkspace" aria-label="Agents">
+        <section className="openBotWorkspace" aria-label="Bots">
           <AgentBar
             workspace={openBot}
             plugins={async () => {
@@ -1771,12 +1771,12 @@ function App() {
           <div className="openBotSurface" ref={openBotSurface}>
             {openBot.state !== 'open' && (
               <div className="openBotProgress" role="status">
-                <Bot size={30} />
+                <BotAvatar value="ring/graphite" size={30} />
                 {openBot.state === 'failed'
                   ? window.studio.platform === 'darwin'
-                    ? 'Agents could not start. Restart Studio to try again.'
-                    : 'Agents need a Mac.'
-                  : 'Opening Agents…'}
+                    ? 'Bots could not start. Restart Studio to try again.'
+                    : 'Bots need a Mac.'
+                  : 'Opening Bots…'}
               </div>
             )}
           </div>
