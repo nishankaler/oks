@@ -1,24 +1,31 @@
 import { useState } from 'react'
 import { Modal } from './ui'
+import { Transfer } from './transfer'
 import { AccountConnections } from './account-connections'
 import { OpenKeyAction, OpenKeyMark } from './keys'
 import { ControlStatus } from './services'
 import './setup.css'
 
-export function StudioSetup({ finish, choose, notice, account, keys, updateKeys }) {
-  const [step, setStep] = useState(0)
+export function StudioSetup({ finish, choose, notice, account, keys, updateKeys, setPrefs }) {
+  const [step, setStep] = useState(() => {
+    const saved = Number(sessionStorage.getItem('studio.setupStep')) || 0
+    sessionStorage.removeItem('studio.setupStep')
+    return saved
+  })
   const [chosen, setChosen] = useState('')
   return (
     <Modal title="Set up OpenKey Studio" close={() => finish('skip')}>
       <div className="studioSetup">
         <nav aria-label="Setup steps">
-          {['Account', 'Browser & Mac'].map((label, i) => (
+          {['Transfer', 'Account', 'Browser & Mac'].map((label, i) => (
             <button key={label} aria-current={i === step ? 'step' : undefined} onClick={() => setStep(i)}>
               {i + 1} · {label}
             </button>
           ))}
         </nav>
         {step === 0 ? (
+          <Transfer setPrefs={setPrefs} onEmpty={() => setStep(1)} onDone={() => setStep(1)} />
+        ) : step === 1 ? (
           <>
             {account.connected ? (
               <p className="row setupConnected">
@@ -27,7 +34,7 @@ export function StudioSetup({ finish, choose, notice, account, keys, updateKeys 
             ) : (
               <div className="setupSignIn">
                 <p>Sign in to sync your OpenKey models, wallet and membership.</p>
-                <OpenKeyAction account={account} onClick={() => finish('key')} />
+                <OpenKeyAction account={account} onClick={() => finish('key', step)} />
                 <small>You can use existing CLI accounts without signing in to OpenKey.</small>
               </div>
             )}
@@ -39,7 +46,7 @@ export function StudioSetup({ finish, choose, notice, account, keys, updateKeys 
               onChoose={(id) => {
                 choose(id)
                 setChosen(id.startsWith('chatgpt-') ? 'ChatGPT' : 'Claude')
-                setStep(1)
+                setStep(2)
               }}
             />
           </>
@@ -57,17 +64,19 @@ export function StudioSetup({ finish, choose, notice, account, keys, updateKeys 
             </small>
           </>
         )}
-        <footer>
-          <button className="button" onClick={() => finish('skip')}>
-            Skip setup
-          </button>
-          <button
-            className={step || account.connected ? 'button primary' : 'button'}
-            onClick={() => (step ? finish('done') : setStep(1))}
-          >
-            {step ? 'Finish setup' : 'Continue'}
-          </button>
-        </footer>
+        {step > 0 && (
+          <footer>
+            <button className="button" onClick={() => finish('skip')}>
+              Skip setup
+            </button>
+            <button
+              className={step || account.connected ? 'button primary' : 'button'}
+              onClick={() => (step === 2 ? finish('done') : setStep(step + 1))}
+            >
+              {step === 2 ? 'Finish setup' : 'Continue'}
+            </button>
+          </footer>
+        )}
       </div>
     </Modal>
   )

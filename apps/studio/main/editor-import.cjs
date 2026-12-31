@@ -20,6 +20,29 @@ const editors = [
   { id: 'vscodium', name: 'VSCodium', folder: 'VSCodium' },
 ]
 
+const sensitive =
+  /\$\{|openkey_p1|ok_live_p1|\b(?:sk|ghp|gho|github_pat|xox[abp])[-_]|key|token|secret|password|bearer/i
+
+function safeArgs(values) {
+  const result = []
+  for (let index = 0; index < values.length; index++) {
+    const value = values[index]
+    if (typeof value !== 'string') continue
+    const flag = value.split('=', 1)[0]
+    if (
+      /^--?(?:[a-z0-9]+[-_])*(?:api[-_]?key|key|token|secret|password|bearer|credential)(?:[-_][a-z0-9]+)*(?:=.*)?$/i.test(
+        flag
+      )
+    ) {
+      if (!value.includes('=')) index++
+      continue
+    }
+    if (sensitive.test(value)) continue
+    result.push(value)
+  }
+  return result
+}
+
 function recent(file) {
   if (!fs.existsSync(file)) return []
   const { DatabaseSync } = require('node:sqlite')
@@ -55,24 +78,33 @@ function servers(file) {
   return Object.entries(data.servers || data.mcpServers || {}).map(([name, row]) => {
     const url = row?.url || row?.serverUrl
     const has = (value) => value && Object.keys(value).length > 0
+    let manual = !!(has(row.env) || has(row.headers) || row.envFile)
+    let safeUrl = url
+    if (url) {
+      try {
+        const parsed = new URL(url)
+        if (parsed.username || parsed.password || parsed.search || parsed.hash) manual = true
+        parsed.username = ''
+        parsed.password = ''
+        parsed.search = ''
+        parsed.hash = ''
+        safeUrl = parsed.href
+      } catch {
+        return { name, manual: true }
+      }
+    }
+    const args = (row.args || []).filter((value) => typeof value === 'string')
     try {
-      // Credentials stay in the editor. These connections need a fresh sign-in in Studio.
-      if (has(row.env) || has(row.headers) || row.envFile) throw Error()
       const config = validateServer({
         name: name.replace(/[^\w-]+/g, '-').slice(0, 64),
         type: url ? 'http' : 'stdio',
-        url,
+        url: safeUrl,
         command: row.command,
-        args: JSON.stringify(row.args || []),
+        args: JSON.stringify(safeArgs(args)),
       })
-      const detail = config.url || [config.command, ...config.args].join(' ')
-      if (
-        /\$\{|openkey_p1|ok_live_p1|\b(?:sk|ghp|gho|github_pat|xox[abp])[-_]|key|token|secret|password|bearer/i.test(
-          detail
-        )
-      )
-        throw Error()
-      return { name, config, detail }
+      const detail = url || [row.command || '', ...args].join(' ')
+      if (sensitive.test(detail)) manual = true
+      return { name, config, ...(!manual && { detail }), ...(manual && { manual: true }) }
     } catch {
       return { name, manual: true }
     }
@@ -149,4 +181,4 @@ class EditorImports {
     return { projects: projects.length, servers: this.connections.importDisabled(configs) }
   }
 }
-module.exports = { EditorImports }
+module.exports = { EditorImports, safeArgs }

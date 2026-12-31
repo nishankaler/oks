@@ -10,6 +10,15 @@ const data = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-settings-'))
 process.env.STUDIO_DATA_DIR = data
 process.env.STUDIO_TEST_SETUP = 'fixture-install'
 process.env.HOME = data
+const migrationHome = path.join(data, 'transfer-home')
+const migrationSupport = path.join(data, 'transfer-support')
+process.env.STUDIO_TEST_MIGRATE_HOME = migrationHome
+process.env.STUDIO_TEST_MIGRATE_SUPPORT = migrationSupport
+fs.mkdirSync(path.join(migrationSupport, 'Code/User'), { recursive: true })
+fs.writeFileSync(
+  path.join(migrationSupport, 'Code/User/mcp.json'),
+  JSON.stringify({ mcpServers: { fixture: { command: 'node', args: ['fixture-mcp'] } } })
+)
 const project = path.join(data, 'Design')
 fs.mkdirSync(project)
 process.argv.push('--project=' + project)
@@ -143,13 +152,13 @@ async function run() {
     win.webContents.reload()
     await ready
     await wait('!!' + find('.modelRow[data-action=add]'))
-    if (setup) return wait('!!' + find('.studioSetup .openKeySignIn'))
+    if (setup) return wait('!!' + find('.studioSetup .transferSource'))
     assert.equal(await evaluate('!!' + find('.studioSetup')), false)
   }
   nativeTheme.themeSource = 'dark'
   win.setSize(1120, 850)
   await wait('!!' + find(draft))
-  await wait('!!' + find('.studioSetup .openKeySignIn .openKeyMark'))
+  await wait('!!' + find('.studioSetup .transferSource'))
   assert.equal(await evaluate('!!' + find('.studioSetup .accountConnections')), false)
   await shot('OpenKey-setup')
   // Leaving the app mid-setup and replacing an older bundle must not prompt again.
@@ -159,6 +168,11 @@ async function run() {
   assert.equal(signIns, 0)
   await evaluate('localStorage.removeItem("studio.setup")')
   await reload(true)
+  await click('.studioSetup .transferFooter .primary')
+  await wait('document.querySelector(".studioSetup .transferSummary")?.innerText.includes("Moved")')
+  await shot('s7-transfer')
+  await click('.studioSetup .transferSummary .primary')
+  await wait('!!' + find('.studioSetup .openKeySignIn'))
   await click('.studioSetup .openKeySignIn')
   await wait('!!' + find('.studioSetup .claudeConnect'))
   await wait('!!' + find('.studioSetup .gptSignIn'))
@@ -301,6 +315,7 @@ async function run() {
   await evaluate(
     '[...document.querySelectorAll(".settingsDetail button")].find(b=>b.innerText==="Run setup again").click()'
   )
+  await click('.studioSetup .transferFooter button:first-child')
   await click('.studioSetup footer button:first-child')
   await wait('!' + find('.studioSetup'))
   const testBrowser =

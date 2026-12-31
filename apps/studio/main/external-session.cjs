@@ -262,7 +262,7 @@ async function runExternal(agent, queue, input, ask, studio) {
     (!previous || native || include || previous.root !== root || previous.project !== project)
   )
     throw Error('This external session cannot be resumed in the current chat.')
-  const config = native ? cli.configDirectory(input.config) : undefined
+  const config = native ? cli.configDirectory(input.config || studio?.claudeConfig?.()) : undefined
   const spec = previous
     ? executable(previous.spec)
     : native

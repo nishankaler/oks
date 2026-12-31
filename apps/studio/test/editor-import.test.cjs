@@ -49,7 +49,10 @@ test('editor import adds chosen projects and secret-free connections without sta
       data: { projects: [{ root: roots[1] }] },
       open: (root, options) => opened.push([root, options]),
     },
-    connections: { list: () => [], importDisabled: (rows) => added.push(...rows) },
+    connections: {
+      list: () => [],
+      importDisabled: (rows) => added.push(...rows.map((row) => ({ ...row, disabled: true }))),
+    },
   })
   const scan = imports.scan()
   assert.equal(scan.editors.length, 1)
@@ -76,8 +79,10 @@ test('editor import adds chosen projects and secret-free connections without sta
   assert.deepEqual(opened, [[roots[0], { select: false }]])
   assert.deepEqual(
     added.map((row) => row.name),
-    ['docs', 'local']
+    ['docs', 'local', 'private', 'argument']
   )
+  assert.ok(added.slice(2).every((row) => row.disabled))
+  assert.doesNotMatch(JSON.stringify(added), /hidden-value/)
 })
 
 test('editor import reports unreadable settings and skips missing editors', (t) => {

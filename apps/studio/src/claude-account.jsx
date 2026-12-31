@@ -44,7 +44,9 @@ export function ClaudePanel({ ready, onChoose, compact = false, expanded = false
     const status = !account
       ? 'Checking Claude Code…'
       : account.connected
-        ? 'Signed in · ' + (account.plan || 'Claude plan')
+        ? account.usingSharedSignIn
+          ? 'Using your Claude Code sign-in'
+          : 'Signed in · ' + (account.plan || 'Claude plan')
         : busy
           ? 'Updating…'
           : available
@@ -106,6 +108,17 @@ export function ClaudePanel({ ready, onChoose, compact = false, expanded = false
               <small className="accountDetailStatus">
                 Sign in to use your Claude plan through Claude Code.
               </small>
+            )}
+            {account && (
+              <button
+                className="link"
+                disabled={busy}
+                onClick={() => run('setProviderSignIn', 'claude', !account.usingSharedSignIn)}
+              >
+                {account.usingSharedSignIn
+                  ? 'Use a separate Studio sign-in'
+                  : 'Use your Claude Code sign-in'}
+              </button>
             )}
           </div>
         )}
@@ -177,12 +190,24 @@ export function ClaudePanel({ ready, onChoose, compact = false, expanded = false
             {ready
               ? 'Claude Code can read files in your open project.'
               : 'Open a project to ask Claude Code.'}{' '}
-            This sign-in is shared with your terminal.
+            {account.usingSharedSignIn
+              ? 'This sign-in is shared with your terminal.'
+              : 'This sign-in is separate from Claude Code in your terminal.'}
           </small>
-          <button className="button" disabled={busy} onClick={() => run('disconnectClaude')}>
-            <LogOut />
-            Sign out
-          </button>
+          {account.usingSharedSignIn ? (
+            <button
+              className="button"
+              disabled={busy}
+              onClick={() => run('setProviderSignIn', 'claude', false)}
+            >
+              Use a separate Studio sign-in
+            </button>
+          ) : (
+            <button className="button" disabled={busy} onClick={() => run('disconnectClaude')}>
+              <LogOut />
+              Sign out
+            </button>
+          )}
         </div>
       )}
     </section>

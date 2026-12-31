@@ -77,7 +77,7 @@ export function commands({ active, plan, noFolder = false, canRename = true }) {
     ),
     cmd('web', 'Choose a search provider or MCP tool for this message'),
     cmd('details', 'Toggle completed tool activity'),
-    cmd('import-editor', 'Import projects and connections from VS Code, Cursor, Windsurf or Antigravity'),
+    cmd('import-editor', 'Transfer projects, connections and other data from your AI apps'),
     cmd('import-t3', 'Select and import conversations from a local T3 database'),
     cmd('repositories', 'Link Git repositories or open a multi-repository worktree group'),
     cmd('companion', 'Pair a phone or browser and manage background activity'),

@@ -68,6 +68,17 @@ test('Claude status handles a missing or incompatible CLI', async (t) => {
   assert.match((await new ClaudeAccount({ find: () => file }).status()).message, /Update Claude Code/)
 })
 
+test('Claude can switch between its isolated profile and the existing CLI sign-in', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-claude-home-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const account = new ClaudeAccount({ dir, find: () => undefined })
+  assert.equal(account.configHome(), path.join(dir, 'claude-home'))
+  await account.setSharedHome(true)
+  assert.equal(account.configHome(), path.join(os.homedir(), '.claude'))
+  assert.equal(account.environment().CLAUDE_CONFIG_DIR, path.join(os.homedir(), '.claude'))
+  assert.equal((await account.status()).usingSharedSignIn, true)
+})
+
 test('Claude sign-in downloads a missing CLI first and can be cancelled while downloading', async (t) => {
   const file = fixture(t, `fs.writeFileSync(saved, process.argv[4])`)
   const events = []

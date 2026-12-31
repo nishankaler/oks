@@ -15,9 +15,18 @@ const readKinds = new Set(['read', 'search', 'fetch', 'list', 'think'])
 const text = (value, length = 200) => (typeof value === 'string' ? redact(value).slice(0, length) : '')
 
 class GeminiAccount {
-  constructor({ dir, runtimes, notify = () => {}, createAcp = (options) => new GeminiAcp(options) }) {
+  constructor({
+    dir,
+    runtimes,
+    sharedHome = false,
+    userHome = os.homedir(),
+    notify = () => {},
+    createAcp = (options) => new GeminiAcp(options),
+  }) {
     this.dir = dir
     this.home = path.join(dir, 'gemini-home')
+    this.externalHome = path.join(userHome, '.gemini')
+    this.sharedHome = sharedHome
     this.marker = path.join(dir, 'gemini-connected')
     this.modelFile = path.join(dir, 'gemini-models.json')
     this.runtimes = runtimes
@@ -26,13 +35,17 @@ class GeminiAccount {
     this.clients = new Set()
   }
   connected() {
-    return fs.existsSync(this.marker)
+    return (
+      fs.existsSync(this.marker) ||
+      (this.sharedHome && fs.existsSync(path.join(this.externalHome, 'oauth_creds.json')))
+    )
   }
   status() {
     return {
       installed: !!this.runtimes?.find('gemini'),
       connected: this.connected(),
       state: this.state || 'idle',
+      usingSharedSignIn: this.sharedHome,
       progress: this.progress,
       downloadSize: this.runtimes?.size('gemini') || 0,
       message: this.message || '',
@@ -43,12 +56,20 @@ class GeminiAccount {
     return status
   }
   environment() {
-    fs.mkdirSync(this.home, { recursive: true, mode: 0o700 })
+    const home = this.configHome()
+    fs.mkdirSync(home, { recursive: true, mode: 0o700 })
     return {
       ...agentEnvironment(),
-      GEMINI_CLI_HOME: this.home,
+      GEMINI_CLI_HOME: home,
       ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
     }
+  }
+  configHome() {
+    return this.sharedHome ? this.externalHome : this.home
+  }
+  setSharedHome(sharedHome) {
+    this.sharedHome = !!sharedHome
+    return this.emit()
   }
   program() {
     return this.runtimes?.find('gemini')
@@ -101,12 +122,12 @@ class GeminiAccount {
     this.emit()
     const controller = new AbortController()
     this.login = controller
-    const client = this.client(program, this.home, controller.signal)
+    const client = this.client(program, this.configHome(), controller.signal)
     try {
       await client.authenticate()
       let available = []
       try {
-        const session = await client.request('session/new', { cwd: this.home, mcpServers: [] })
+        const session = await client.request('session/new', { cwd: this.configHome(), mcpServers: [] })
         available = this.normalizeModels(session?.models?.availableModels)
       } catch {}
       if (available.length) fs.writeFileSync(this.modelFile, JSON.stringify(available), { mode: 0o600 })

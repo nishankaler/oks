@@ -130,11 +130,11 @@ function GeminiPanel({
       stop()
     }
   }, [])
-  async function run(method, id) {
+  async function run(method, ...args) {
     fail('')
     request(method)
     try {
-      const result = await call(method, id)
+      const result = await call(method, ...args)
       if (result && typeof result === 'object' && 'connected' in result) setAccount(result)
       if (method === 'disconnectModel') updateKeys(result)
     } catch (e) {
@@ -147,7 +147,9 @@ function GeminiPanel({
   const status = !account
     ? 'Checking Gemini…'
     : account.connected
-      ? 'Signed in with Google'
+      ? account.usingSharedSignIn
+        ? 'Using your Gemini CLI sign-in'
+        : 'Signed in with Google'
       : keyed.length
         ? 'API key · ' + keyed.length + (keyed.length === 1 ? ' model' : ' models')
         : busy
@@ -192,7 +194,7 @@ function GeminiPanel({
             )}
             {(account?.connected || busy) && (
               <div className="row">
-                {account?.connected && (
+                {account?.connected && !account.usingSharedSignIn && (
                   <button className="button" disabled={busy} onClick={() => run('disconnectGemini')}>
                     Sign out
                   </button>
@@ -216,6 +218,17 @@ function GeminiPanel({
                     : 'Gemini models are unavailable.'}
                 </span>
               </div>
+            )}
+            {account && (
+              <button
+                className="link"
+                disabled={busy}
+                onClick={() => run('setProviderSignIn', 'gemini', !account.usingSharedSignIn)}
+              >
+                {account.usingSharedSignIn
+                  ? 'Use a separate Studio sign-in'
+                  : 'Use your Gemini CLI sign-in'}
+              </button>
             )}
             <GeminiKeyPanel models={keyed} updateKeys={updateKeys} onChoose={onChoose} />
           </div>

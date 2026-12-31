@@ -792,6 +792,11 @@ function SettingsContent({
     case 'general':
       return (
         <>
+          <Action
+            title="Transfer from other apps"
+            hint="Bring projects, connections, chats, instructions and plugins into Studio."
+            onClick={() => modal('transfer')}
+          />
           <h3>Workspace</h3>
           {toggle('restore')}
           {toggle('collapsePaste')}
@@ -989,11 +994,6 @@ function SettingsContent({
           )}
           {action('worktrees', 'Git worktrees', 'Create or open an isolated working directory.', 'folder')}
           {action('automations', 'Automations', 'Manage scheduled project checks.', 'folder')}
-          {action(
-            'import-editor',
-            'Import from another editor',
-            'Add projects and connections from VS Code, Cursor, Windsurf or Antigravity.'
-          )}
           <div className="row settingsHeading">
             <h3 className="grow">Local projects</h3>
             <button className="button" onClick={open}>

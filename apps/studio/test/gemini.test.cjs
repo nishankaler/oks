@@ -62,6 +62,34 @@ test('Gemini Google sign-in caches ACP models in Studio’s isolated home', asyn
   assert.ok(restarted.list().some((model) => model.model === 'gemini-2.5-pro'))
 })
 
+test('Gemini can use the existing CLI sign-in home without opening its credential file', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-gemini-shared-'))
+  const userHome = path.join(dir, 'user')
+  const oauthFile = path.join(userHome, '.gemini/oauth_creds.json')
+  fs.mkdirSync(path.dirname(oauthFile), { recursive: true })
+  fs.writeFileSync(oauthFile, '')
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const originalRead = fs.readFileSync
+  fs.readFileSync = function (file, ...args) {
+    assert.notEqual(String(file), oauthFile)
+    return originalRead.call(this, file, ...args)
+  }
+  t.after(() => {
+    fs.readFileSync = originalRead
+  })
+  const gemini = new GeminiAccount({
+    dir,
+    userHome,
+    runtimes: { find: () => fake, size: () => 0 },
+  })
+  const status = gemini.setSharedHome(true)
+  assert.equal(status.connected, true)
+  assert.equal(status.usingSharedSignIn, true)
+  assert.equal(gemini.environment().GEMINI_CLI_HOME, path.join(userHome, '.gemini'))
+  await gemini.disconnect()
+  assert.equal(fs.existsSync(oauthFile), true)
+})
+
 test('Gemini ACP streams text and maps read, default and Full Access permissions', async (t) => {
   const { dir, gemini } = fixture(t)
   const scenarios = [

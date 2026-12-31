@@ -372,7 +372,7 @@ const companion = new (require('./companion.cjs').Companion)({
   },
   notify: (state) => broadcast({ method: 'companion/state', params: state }),
 })
-let editorImports
+let editorImports, migration
 const t3Imports = new (require('./t3-import.cjs').Imports)()
 let linkedDraft
 const { closeProjectTools, projectToolsBusy, projectTools } = require('./project-tools.cjs')
@@ -430,7 +430,8 @@ const handlers = {
     return require('./cli-provider.cjs').localAgents()
   },
   devinModels: () => (process.env.STUDIO_DATA_DIR ? [] : require('./cli-provider.cjs').devinModels()),
-  externalSession: (options) => require('./external-session.cjs').runExternal(agent, queue, options, ask, openBot),
+  externalSession: (options) =>
+    require('./external-session.cjs').runExternal(agent, queue, options, ask, openBot),
   async chooseAgent() {
     const { filePaths } = await dialog.showOpenDialog(window, {
       title: 'Choose an ACP executable',
@@ -863,6 +864,46 @@ const handlers = {
     if (action === 'apply') return { ...editorImports.apply(token, ids), library: library.data }
     throw Error('Unknown import action.')
   },
+  async migrate(action, token, ids) {
+    migration ||= new (require('./migrate.cjs').Migrate)({
+      home: process.env.STUDIO_TEST_MIGRATE_HOME || app.getPath('home'),
+      support: process.env.STUDIO_TEST_MIGRATE_SUPPORT || app.getPath('appData'),
+      dir: app.getPath('userData'),
+      library,
+      connections,
+      agent,
+      packs: integrations.packs,
+    })
+    if (action === 'scan') return migration.scan()
+    if (action === 'apply') {
+      const result = await migration.apply(token, ids)
+      for (const provider of result.signInProviders || []) await handlers.setProviderSignIn(provider, true)
+      return { ...result, library: library.data }
+    }
+    throw Error('Unknown transfer action.')
+  },
+  async setProviderSignIn(provider, shared) {
+    migration ||= new (require('./migrate.cjs').Migrate)({
+      home: process.env.STUDIO_TEST_MIGRATE_HOME || app.getPath('home'),
+      support: process.env.STUDIO_TEST_MIGRATE_SUPPORT || app.getPath('appData'),
+      dir: app.getPath('userData'),
+      library,
+      connections,
+      agent,
+      packs: integrations.packs,
+    })
+    if (!['codex', 'claude', 'gemini'].includes(provider)) throw Error('Unknown sign-in provider.')
+    migration.setSignIn(provider, shared)
+    if (provider === 'codex') {
+      if (shared) {
+        fs.rmSync(chatgpt.optOut, { force: true })
+        chatgpt.discover(true)?.catch(() => {})
+      } else if (chatgpt.local) await chatgpt.disconnect()
+      return chatgpt.status()
+    }
+    if (provider === 'claude') return claude.setSharedHome(shared)
+    return gemini.setSharedHome(shared)
+  },
   async t3Import(project, action, token, ids) {
     library.project(project)
     if (action === 'open') {
@@ -1186,8 +1227,10 @@ const handlers = {
     if (agent.active.size) throw Error('Finish active chats before signing out.')
     if (
       await ask(
-        'Sign out of Claude Code?',
-        'Studio shares this sign-in with Claude Code in your terminal. Signing out here signs you out there too.',
+        claude.sharedHome ? 'Sign out of Claude Code?' : 'Sign out of Studio Claude?',
+        claude.sharedHome
+          ? 'Studio shares this sign-in with Claude Code in your terminal. Signing out here signs you out there too.'
+          : 'Disconnect Studio’s Claude sign-in. Claude Code in your terminal stays signed in.',
         'Sign out'
       )
     )
@@ -1978,10 +2021,18 @@ else {
         console.warn('Could not install bundled plugins.', error.code || error.name)
       }
       integrations.packs = new (require('./plugin-packs.cjs').PluginPacks)(data)
+      let migratedSignIns = []
+      try {
+        migratedSignIns = JSON.parse(
+          fs.readFileSync(path.join(app.getPath('userData'), 'migrate-state.json'), 'utf8')
+        ).signIns
+      } catch {}
+      if (!Array.isArray(migratedSignIns)) migratedSignIns = []
       tools = new Toolkit(data, connections, integrations)
       openBot.tools = tools
       openBot.approve = async (detail) => {
-        if (!(await ask('Allow this Agents request?', detail, 'Allow once'))) throw Error('Request declined.')
+        if (!(await ask('Allow this Agents request?', detail, 'Allow once')))
+          throw Error('Request declined.')
       }
       tools.browsers.embed = (tab, thread, url) =>
         panes.browser(tab, thread, library.chat(thread).project, url)
@@ -1994,11 +2045,15 @@ else {
         })
       runtimes = new (require('./runtimes.cjs').Runtimes)(data)
       claude = new (require('./claude-account.cjs').ClaudeAccount)({
+        dir: data,
+        sharedHome: migratedSignIns.includes('claude'),
         runtimes,
         emit: (params) => broadcast({ method: 'claude/status', params }),
       })
+      openBot.claudeConfig = () => claude.configHome()
       gemini = new (require('./gemini-account.cjs').GeminiAccount)({
         dir: data,
+        sharedHome: migratedSignIns.includes('gemini'),
         runtimes,
         notify: (status, changed) => {
           broadcast({ method: 'gemini/status', params: status })
@@ -2207,7 +2262,16 @@ else {
         if (
           (!isPrefs && (!source || event.senderFrame !== source.webContents.mainFrame)) ||
           (!Object.hasOwn(handlers, key) &&
-            !['openBot', 'previewPane', 'editorAssist', 'projectDebug', 'languageTools', 'preemptive', 'localCode', 'predict'].includes(key))
+            ![
+              'openBot',
+              'previewPane',
+              'editorAssist',
+              'projectDebug',
+              'languageTools',
+              'preemptive',
+              'localCode',
+              'predict',
+            ].includes(key))
         )
           return { error: 'Unknown operation' }
         try {
@@ -2360,11 +2424,14 @@ else {
             const [action, input] = args
             if (action === 'status') return { value: localCode.status() }
             if (action === 'download') {
-              if (await askIn(source)(
-                'Download Qwen2.5-Coder for local suggestions?',
-                'Downloads the 531 MB base model from the Ollama registry. Nearby code stays on this Mac. No account or API key is needed.',
-                'Download'
-              )) return { value: await localCode.download() }
+              if (
+                await askIn(source)(
+                  'Download Qwen2.5-Coder for local suggestions?',
+                  'Downloads the 531 MB base model from the Ollama registry. Nearby code stays on this Mac. No account or API key is needed.',
+                  'Download'
+                )
+              )
+                return { value: await localCode.download() }
               return { value: localCode.status() }
             }
             if (action === 'cancelDownload') localCode.install?.abort()

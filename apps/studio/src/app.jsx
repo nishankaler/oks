@@ -6,7 +6,7 @@ import { ProjectHub, isProjectTool } from './project-hub'
 import { PanelsTopLeft } from 'lucide-react'
 import { Recap } from './recap'
 import { T3Import } from './t3-import'
-import { EditorImport } from './editor-import'
+import { Transfer } from './transfer'
 import { Repositories } from './repo-group'
 import { Pairing } from './pairing'
 import { Smartphone } from 'lucide-react'
@@ -1247,7 +1247,7 @@ function App() {
         return notice('Prompt link copied. Anyone with the link can read the text.')
       }
       if (name === 'prompt-preview') return previewLink(messageId)
-      if (name === 'import-editor') return modal(name)
+      if (name === 'import-editor' || name === 'transfer') return modal('transfer')
       if (name === 'import-t3') return project ? modal(name) : notice('Open a destination project first.')
       if (name === 'repositories') return project ? modal(name) : notice('Open a project first.')
       if (name === 'companion') return modal(name)
@@ -2209,15 +2209,10 @@ function App() {
           </div>
         </Modal>
       )}
-      {dialog === 'import-editor' && (
-        <EditorImport
-          close={() => modal('')}
-          done={({ library, projects, servers }) => {
-            setLibrary(library)
-            modal('')
-            notice('Import finished. Projects: ' + projects + '. Connections: ' + servers + '.')
-          }}
-        />
+      {dialog === 'transfer' && (
+        <Modal title="Transfer from other apps" close={() => modal('')}>
+          <Transfer modal close={() => modal('')} setPrefs={setPrefs} />
+        </Modal>
       )}
       {dialog === 'import-t3' && project && (
         <T3Import
@@ -2473,12 +2468,17 @@ function App() {
           account={account}
           keys={keys}
           updateKeys={saveKeys}
+          setPrefs={setPrefs}
           choose={(key) => {
             chooseModel(key)
             setMarketChoice(key)
           }}
-          finish={(action) => {
-            if (action === 'key') return modal('setup-key')
+          finish={(action, setupStep) => {
+            if (action === 'key') {
+              sessionStorage.setItem('studio.setupStep', String(setupStep))
+              return modal('setup-key')
+            }
+            sessionStorage.removeItem('studio.setupStep')
             modal('')
             if (action === 'done') go('Chat')
           }}
@@ -2506,7 +2506,11 @@ function App() {
           }
           switchAccount={dialog === 'switch-account'}
           browse={page === 'Marketplace' ? undefined : browse}
-          close={(signedIn) => modal(dialog === 'setup-key' && signedIn ? 'studio-setup' : '')}
+          close={(signedIn) => {
+            if (dialog === 'setup-key' && signedIn) return modal('studio-setup')
+            sessionStorage.removeItem('studio.setupStep')
+            modal('')
+          }}
           done={(next) => {
             saveKeys(next)
             const key = next.some((k) => !k.base && k.id === preferred)

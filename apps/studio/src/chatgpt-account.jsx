@@ -187,7 +187,9 @@ export function ChatGPTPanel({
   const choice = models.find((m) => m.id === selected) || models[0]
   if (compact) {
     const status = connected
-      ? ['Signed in', plan || (local ? 'Codex' : '')].filter(Boolean).join(' · ')
+      ? local
+        ? 'Using your Codex sign-in'
+        : ['Signed in', plan].filter(Boolean).join(' · ')
       : busy
         ? progress[state] || 'Updating…'
         : error || message || (installed ? 'Codex available · Not connected' : 'Not connected')
@@ -249,6 +251,11 @@ export function ChatGPTPanel({
               </button>
             )}
             <ChatGPTPanel onChoose={onChoose} />
+            {local && (
+              <button className="link" onClick={() => run('setProviderSignIn', 'codex', false)}>
+                Use a separate Studio sign-in
+              </button>
+            )}
             {!connected && !busy && (
               <small className="accountDetailStatus">
                 Sign in with ChatGPT to see available models and plan usage.
@@ -342,8 +349,8 @@ export function ChatGPTPanel({
       )}
       {!usageOnly && !connected && !installed && !!downloadSize && (
         <small className="gptNote">
-          Studio downloads OpenAI’s official Codex component first ({Math.round(downloadSize / 1e6)} MB), then
-          opens your browser. You don’t need to install Codex.
+          Studio downloads OpenAI’s official Codex component first ({Math.round(downloadSize / 1e6)} MB),
+          then opens your browser. You don’t need to install Codex.
         </small>
       )}
       {!connected && !installed && !downloadSize && showInstall && (

@@ -1,4 +1,7 @@
 const { spawn, execFile } = require('node:child_process')
+const fs = require('node:fs')
+const path = require('node:path')
+const os = require('node:os')
 const { env } = require('./environment.cjs')
 const { installed } = require('./cli-provider.cjs')
 
@@ -20,11 +23,15 @@ const text = (value) => (typeof value === 'string' ? value.slice(0, 200) : '')
 class ClaudeAccount {
   constructor({
     runtimes,
+    dir = path.join(os.homedir(), '.openkey-studio'),
+    sharedHome = false,
     find = () => installed().claude || runtimes?.find('claude'),
     emit = () => {},
     loginTimeout = 5 * 60000,
   } = {}) {
     this.runtimes = runtimes
+    this.home = path.join(dir, 'claude-home')
+    this.sharedHome = sharedHome
     this.find = find
     this.emit = emit
     this.loginTimeout = loginTimeout
@@ -32,8 +39,20 @@ class ClaudeAccount {
   environment() {
     return {
       ...Object.fromEntries(kept.filter((key) => env[key]).map((key) => [key, env[key]])),
+      CLAUDE_CONFIG_DIR: this.configHome(),
       DISABLE_AUTOUPDATER: '1',
     }
+  }
+  configHome() {
+    if (this.sharedHome) return path.join(os.homedir(), '.claude')
+    fs.mkdirSync(this.home, { recursive: true, mode: 0o700 })
+    return this.home
+  }
+  async setSharedHome(sharedHome) {
+    this.sharedHome = !!sharedHome
+    const status = await this.status()
+    this.emit(status)
+    return status
   }
   async status() {
     const downloadSize = this.runtimes?.size('claude') || 0
@@ -41,12 +60,20 @@ class ClaudeAccount {
       return {
         installed: false,
         connected: false,
+        ...(this.sharedHome && { usingSharedSignIn: true }),
         state: 'downloading',
         progress: this.progress,
         downloadSize,
       }
     const program = this.find()
-    if (!program) return { installed: false, connected: false, state: 'idle', downloadSize }
+    if (!program)
+      return {
+        installed: false,
+        connected: false,
+        ...(this.sharedHome && { usingSharedSignIn: true }),
+        state: 'idle',
+        downloadSize,
+      }
     const state = this.login ? 'browser' : 'idle'
     const output = await new Promise((resolve) =>
       // Signed out exits with status 1 and still prints JSON.
@@ -63,6 +90,7 @@ class ClaudeAccount {
       return {
         installed: true,
         connected: row.loggedIn,
+        ...(this.sharedHome && { usingSharedSignIn: true }),
         state,
         email: text(row.email),
         plan: text(row.subscriptionType),
@@ -72,6 +100,7 @@ class ClaudeAccount {
       return {
         installed: true,
         connected: false,
+        ...(this.sharedHome && { usingSharedSignIn: true }),
         state,
         message: 'Couldn’t read the Claude Code sign-in. Update Claude Code and retry.',
       }

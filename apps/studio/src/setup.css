@@ -29,6 +29,87 @@
 .studioSetup > h3 {
   margin: 0;
 }
+.transfer {
+  display: grid;
+  gap: 10px;
+}
+.transferWaiting,
+.transferEmpty,
+.transferSummary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.transferIntro {
+  margin: 0 0 4px;
+  color: var(--muted);
+}
+.transferSource {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.transferSourceHead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+}
+.transferSourceHead .connectorIcon {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+}
+.transferSourceHead span.grow {
+  display: grid;
+  gap: 2px;
+}
+.transferSourceHead small,
+.transferItem small {
+  color: var(--muted);
+}
+.transferItems {
+  display: grid;
+  gap: 10px;
+  padding: 0 12px 12px 52px;
+}
+.transferGroup {
+  display: grid;
+  gap: 5px;
+}
+.transferGroup > strong {
+  color: var(--muted);
+  font-size: 11px;
+}
+.transferItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 25px;
+}
+.transferItem small {
+  margin-left: auto;
+}
+.transferItem.existing {
+  opacity: 0.5;
+}
+.transferFooter {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+.transferSummary {
+  justify-content: space-between;
+}
+.transferError {
+  color: var(--red);
+}
 .studioSetup > h3 {
   font-size: 14px;
 }
