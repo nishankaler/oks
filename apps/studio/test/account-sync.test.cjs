@@ -499,3 +499,141 @@ test('wallet rejection refreshes the available funds and a confirmed debit survi
   assert.equal(posts.length, 2)
   assert.equal(app.busy, false)
 })
+
+test('chat sync upgrades require consent, keep the current account on failure and only announce authorized Macs', async (t) => {
+  const fx = fixture(t)
+  const app = fx.reopen()
+  const owner = 'fa543c67-8741-4c15-8c63-3d866f4c2832'
+  const other = 'b7996cb6-05f1-489c-8d79-5fd9371eb618'
+  const legacy = 'oks1.legacy-grant'
+  const upgraded = 'oks1.upgraded-grant'
+  const next = 'oks1.replacement-grant'
+  let incoming = upgraded
+  let authorized = owner
+  let offline = false
+  const ops = []
+  const attempts = []
+  app.store.save(legacy)
+  app.login = async (_open, signal, args) => {
+    attempts.push(args)
+    if (!incoming) app.cancel()
+    signal.throwIfAborted()
+    return { access_token: incoming, refresh_token: incoming }
+  }
+  t.mock.method(global, 'fetch', async (url, options) => {
+    if (url.endsWith('/hello')) {
+      assert.equal(options.headers, undefined)
+      return Response.json({ capabilities: ['accountSync', 'historySync'] })
+    }
+    const token = options.headers.Authorization.slice(7)
+    if (url.endsWith('/studio/models')) {
+      if (offline) throw Error('Offline')
+      const profile = token === legacy ? { accountId: owner } :
+        { accountId: authorized, workspace: authorized, historySync: true }
+      return Response.json({ ...profile, proxyKeys: [], payments: [] })
+    }
+    assert.ok(url.endsWith('/workspace'))
+    const body = JSON.parse(options.body)
+    ops.push([token, body.op])
+    return Response.json({})
+  })
+  await app.sync()
+  assert.equal(app.status().profile.accountId, owner)
+  assert.equal(app.status().profile.workspace, undefined)
+  assert.equal(attempts.length, 0)
+  assert.deepEqual(ops, [])
+  authorized = other
+  await assert.rejects(app.sync({ interactive: true, upgrade: true }))
+  assert.equal(app.store.read(), legacy)
+  assert.equal(app.status().profile.accountId, owner)
+  assert.ok(!ops.some(([, op]) => op === 'presence'))
+  authorized = owner
+  await app.sync({ interactive: true, upgrade: true })
+  assert.equal(attempts.at(-1).workspace, true)
+  assert.equal(app.store.read(), upgraded)
+  assert.equal(app.status().profile.workspace, owner)
+  assert.equal(app.status().profile.historySync, true)
+  assert.deepEqual(ops.at(-1), [upgraded, 'presence'])
+  incoming = undefined
+  await assert.rejects(app.sync({ interactive: true, switchAccount: true }), /cancelled/)
+  assert.equal(app.status().profile.workspace, owner)
+  assert.equal(app.workspace.owner, owner)
+  incoming = next
+  offline = true
+  await assert.rejects(app.sync({ interactive: true, switchAccount: true }))
+  await assert.rejects(app.sync())
+  assert.equal(app.workspace.owner, owner)
+  assert.equal(app.store.read(), upgraded)
+  offline = false
+  fx.locked = true
+  await assert.rejects(app.sync({ interactive: true, switchAccount: true }))
+  fx.locked = false
+  assert.equal(app.store.read(), upgraded)
+  assert.equal(app.workspace.owner, owner)
+  assert.ok(!ops.some(([token, op]) => token === upgraded && op === 'logout'))
+  authorized = other
+  await app.sync({ interactive: true, switchAccount: true })
+  assert.equal(app.workspace.owner, other)
+  assert.deepEqual(ops.slice(-2), [[upgraded, 'logout'], [next, 'presence']])
+  app.forget()
+  assert.deepEqual(ops.at(-1), [next, 'logout'])
+  assert.equal(app.status().profile, undefined)
+  assert.doesNotMatch(JSON.stringify(fx.events), /oks1\./)
+})
+
+test('earlier workspace grants announce without history, require approval and stop on expiry', async (t) => {
+  const fx = fixture(t)
+  const app = fx.reopen()
+  const owner = 'af4b904e-abcd-4581-b7be-25357ee81dae'
+  let expired = false
+  const ops = []
+  app.store.save('oks1.earlier-workspace')
+  t.mock.method(global, 'fetch', async (url, options) => {
+    if (url.endsWith('/hello')) return Response.json({ capabilities: ['accountSync'] })
+    if (url.endsWith('/studio/models'))
+      return expired ? Response.json({}, { status: 401 }) :
+        Response.json({ payments: [], proxyKeys: [], workspace: owner })
+    const body = JSON.parse(options.body)
+    ops.push(body.op)
+    if (expired) return Response.json({ error: { message: 'Session expired' } }, { status: 401 })
+    return Response.json({})
+  })
+  await app.sync()
+  assert.equal(app.status().profile.workspace, owner)
+  assert.equal(app.status().profile.historySync, undefined)
+  await assert.rejects(app.sync({ interactive: true, upgrade: true }), /unavailable/)
+  assert.deepEqual(ops, ['presence'])
+  assert.equal(fx.opens, 0)
+  assert.equal(app.store.read(), 'oks1.earlier-workspace')
+  expired = true
+  await app.workspace.announce()
+  if (app.pending) await assert.rejects(app.pending, /expired/)
+  assert.equal(app.status().needsSignIn, true)
+  assert.equal(app.status().profile, undefined)
+  assert.equal(app.workspace.owner, undefined)
+  assert.equal(fx.opens, 0)
+})
+
+test('a blocked Keychain read pauses workspace access and leaves the saved grant usable on recovery', async (t) => {
+  const fx = fixture(t)
+  const app = fx.reopen()
+  const owner = 'af4b904e-abcd-4581-b7be-25357ee81dae'
+  const ops = []
+  app.store.save('oks1.saved-workspace')
+  t.mock.method(global, 'fetch', async (url, options) => {
+    if (url.endsWith('/studio/models')) return Response.json({ payments: [], proxyKeys: [], workspace: owner })
+    ops.push(JSON.parse(options.body).op)
+    return Response.json({})
+  })
+  await app.sync()
+  fx.locked = true
+  await assert.rejects(app.sync(), /Reconnect OpenKey/)
+  assert.equal(app.status().profile, undefined)
+  assert.equal(app.workspace.owner, undefined)
+  await assert.rejects(app.workspace.action(owner, { op:'read' }), /Sign in/)
+  fx.locked = false
+  await app.sync()
+  assert.equal(app.workspace.owner, owner)
+  assert.deepEqual(ops, ['presence','presence'])
+  app.forget()
+})

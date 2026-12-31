@@ -83,7 +83,8 @@ import {
 } from 'lucide-react'
 import { call, Filter, GitHubIcon, Icon, Modal, Spinner, Wordmark, matches, useLoad } from './ui'
 import { GitHub, Plugins, Servers } from './catalog'
-import { AccountWorkspace } from './account-workspace'
+import { AccountSidebar, AccountWorkspace } from './account-workspace'
+import { accountDrafts } from './account-records.mjs'
 import { KeyDialog, useAccount } from './keys'
 import { AccountConnections } from './account-connections'
 import { Chat } from './chat'
@@ -520,6 +521,14 @@ function App() {
       return /^(key|provider|chatgpt|cli)-/.test(id) ? id : ''
     })
   const account = useAccount(keys)
+  const owner = account.connected && account.profile?.workspace
+  const accountSession = useMemo(() => owner && { scope: Symbol(), drafts: accountDrafts() }, [owner])
+  const [accountTarget, setAccountTarget] = useState()
+  function openAccountChat(id = '') {
+    setAccountTarget({ scope: accountSession.scope, id })
+    modal('account-chats')
+  }
+  const accountOpen = accountSession && dialog === 'account-chats' && accountTarget?.scope === accountSession.scope
   useEffect(() => {
     if (!account.state) return
     // Older builds stored an installation ID here. Any value means setup was already offered.
@@ -1592,8 +1601,8 @@ function App() {
                 {detectedPhone} connected · Pair
               </button>
             ) : null}
-            {account.connected && (
-              <button disabled={account.syncing} onClick={() => modal(account.profile?.workspace ? 'account-chats' : 'switch-account')}>
+            {accountSession && (
+              <button disabled={account.syncing} onClick={() => openAccountChat()}>
                 <Cloud />
                 Account chats
               </button>
@@ -1629,6 +1638,9 @@ function App() {
               Marketplace
             </button>
           </nav>
+          {accountSession && (
+            <AccountSidebar key={owner} owner={owner} paused={accountOpen} open={openAccountChat} />
+          )}
           {!openBot && (
             <CrewList
               {...{ sessions, unread }}
@@ -2490,8 +2502,8 @@ function App() {
           open={(key) => runCommand('child', key)}
         />
       )}
-      {dialog === 'account-chats' && account.profile?.workspace && (
-        <AccountWorkspace key={account.profile.workspace} owner={account.profile.workspace}
+      {accountOpen && (
+        <AccountWorkspace key={owner} owner={owner} initial={accountTarget.id} drafts={accountSession.drafts}
           localChat={library.chats.find((chat) => chat.id === id)} close={() => modal('')} />
       )}
       {dialog === 'studio-setup' && (

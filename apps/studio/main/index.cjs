@@ -1408,7 +1408,9 @@ const handlers = {
     const chat = library.chat(id)
     const detail = phone.chatDetail(chat)
     if (detail.chat.busy) throw Error('Wait for the local reply to finish.')
-    const items = detail.items.filter((item) => ['user', 'assistant'].includes(item.type) && item.text?.trim())
+    const items = detail.items
+      .filter((item) => ['user', 'assistant'].includes(item.type) && item.text?.trim())
+      .map(({ type, text }) => ({ type, text }))
     if (!items.length) throw Error('This chat has no text to copy.')
     if (!await ask('Copy this chat to OpenKey?',
       'The text of ' + items.length + ' messages in “' + detail.chat.title +
@@ -1432,7 +1434,7 @@ const handlers = {
     if (accountSync.busy || agent.active.size || agent.consults.size) return
     await accountSync.sync()
   },
-  async signIn(switchAccount = false, wallet = false) {
+  async signIn(switchAccount = false, wallet = false, upgrade = false) {
     if (accountSync.busy) throw Error('Already syncing models.')
     if (agent.active.size || agent.consults.size) throw Error('Finish active OpenKey chats first.')
     if (app.isPackaged && !process.env.STUDIO_DATA_DIR && !app.isDefaultProtocolClient('openkey-studio'))
@@ -1441,6 +1443,7 @@ const handlers = {
       interactive: true,
       switchAccount: switchAccount === true,
       wallet: wallet === true,
+      upgrade: upgrade === true,
     })
     if (window && !window.isDestroyed()) {
       window.show()
@@ -2293,6 +2296,10 @@ else {
           if (status.state === 'ready') broadcast({ method: 'keys/updated', params: {} })
         },
       })
+      powerMonitor.on('resume', () => {
+        accountSync.workspace.announce()
+        if (!accountSync.needsSignIn) handlers.refreshAccount().catch(() => {})
+      })
       agent.removeArtifact = async (id, item, signal) => {
         if (!(await confirmRemove(item))) throw Error('Action declined.')
         signal.throwIfAborted()
@@ -2408,9 +2415,8 @@ else {
       scheduleTimer = setInterval(() => {
         // Also pick up purchases made on another device while Studio stays open.
         if (
-          window?.isFocused() &&
-          accountSync.state === 'ready' &&
-          Date.now() - accountSync.lastSync >= 300000
+          (accountSync.state === 'error' && !accountSync.needsSignIn && accountSync.store.exists()) ||
+          (window?.isFocused() && accountSync.state === 'ready' && Date.now() - accountSync.lastSync >= 300000)
         )
           handlers.refreshAccount().catch(() => {})
         if (!accountSync.busy && !window?.isDestroyed()) {
@@ -2777,6 +2783,7 @@ else {
     require('./narrator.cjs').stopReading()
     clearInterval(scheduleTimer)
     accountSync?.cancel()
+    accountSync?.workspace.disconnect()
     agent?.engine.close()
     running.clear()
     applySleepPolicy()

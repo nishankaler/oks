@@ -24,13 +24,14 @@ async function openkey(route, token, checkoutId, signal) {
   }
   const res = await fetch(api + destination, options)
   if (res.status === 401 && route === 'account') throw new ExpiredSession()
+  if (res.status === 403 && route === 'account') throw new ExpiredSession('Check your account status on OpenKey.')
   if (!res.ok) throw Error('OpenKey could not load your account. Try syncing again.')
   return res.json()
 }
 
 class ExpiredSession extends Error {
-  constructor() {
-    super('Your OpenKey session expired. Sign in again to sync.')
+  constructor(message = 'Your OpenKey session expired. Sign in again to sync.') {
+    super(message)
   }
 }
 function validRefresh(value) {
@@ -133,7 +134,9 @@ function purchaseTag(prefix, row) {
 }
 
 // Legacy web sessions receive the full account. Only these fields can cross IPC.
-function profileOf({ workspace, walletCents, autoReload, hasMaxAccess, canPurchase, policyVersion }) {
+function profileOf({ accountId, workspace, historySync, walletCents, autoReload, hasMaxAccess, canPurchase, policyVersion }, studio) {
+  const uuid = (value) => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
+  const authorized = studio && uuid(workspace) && (accountId === undefined || workspace === accountId)
   const cents = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : null)
   // Older account responses expose a verified Ultra grant separately.
   // A null activePlan explicitly means there is no active membership.
@@ -160,7 +163,9 @@ function profileOf({ workspace, walletCents, autoReload, hasMaxAccess, canPurcha
       }
   }
   return {
-    ...(typeof workspace === 'string' && { workspace }),
+    ...(uuid(accountId) && { accountId }),
+    ...(authorized && { workspace }),
+    ...(authorized && workspace === accountId && historySync === true && { historySync: true }),
     walletCents: cents(walletCents),
     canPurchase: canPurchase === true,
     policyVersion:
@@ -227,12 +232,14 @@ async function marketplace(model, token, signal) {
   return data
 }
 
-async function syncPurchases(vault, token, signal, canApply = () => true) {
+async function syncPurchases(vault, token, signal, canApply = () => true, { validate, commit } = {}) {
   const original = vault.keys
   const account = await openkey('account', token, null, signal)
-  if (account.suspended) throw Error('Check your billing status on OpenKey.')
+  if (account.suspended) throw new ExpiredSession('Check your billing status on OpenKey.')
   if (!Array.isArray(account.proxyKeys) || !Array.isArray(account.payments))
     throw Error('OpenKey could not list your models.')
+  const profile = profileOf(account, token.startsWith('oks1.'))
+  validate?.(profile)
   const paid = new Map()
   for (const p of account.payments) {
     if (
@@ -404,13 +411,17 @@ async function syncPurchases(vault, token, signal, canApply = () => true) {
   // An unchanged sync must not discard a model that was unlocked for this launch.
   const changed = JSON.stringify(next) !== JSON.stringify(original)
   if (changed && !canApply()) throw Error('Finish active chats before updating models.')
-  if (changed) vault.save(next)
+  const save = () => {
+    if (changed) vault.save(next)
+  }
+  if (commit) commit(save)
+  else save()
   // Bind to the committed rows only. No credential crosses IPC or goes into
   // the profile, and cancelled or stale syncs cannot populate the cache.
   for (const row of vault.keys) {
     if (temporary.has(row.id)) vault.credentials.rememberPurchase(row, temporary.get(row.id))
   }
-  return { keys: vault.list(), unavailable, synced: rows.length, profile: profileOf(account) }
+  return { keys: vault.list(), unavailable, synced: rows.length, profile }
 }
 module.exports = {
   browserLogin,

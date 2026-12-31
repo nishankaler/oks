@@ -17,7 +17,7 @@
   font-size: 12px;
   opacity: 0.65;
 }
-.accountWorkspace aside button {
+.accountWorkspace aside > button {
   width: 100%;
   display: block;
   overflow: hidden;
@@ -63,4 +63,113 @@
   margin-left: auto;
   border-radius: 18px;
   padding: 10px 14px;
+}
+.accountRecents {
+  flex: 0 1 auto;
+  max-height: min(22vh, 246px);
+  overflow-y: auto;
+  padding: 0 10px;
+}
+.accountRecents .accountSection {
+  margin: 12px 10px 3px;
+}
+.accountRecents h3 {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--faint);
+}
+.accountSection h3::first-letter {
+  text-transform: uppercase;
+}
+.accountWorkspace .accountSection {
+  margin: 12px 0 3px;
+}
+.accountWorkspace .accountSection h3 {
+  margin: 0;
+}
+.accountWorkspace details {
+  margin-top: 18px;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.accountWorkspace summary {
+  cursor: pointer;
+}
+.accountRow {
+  width: 100%;
+  height: 32px;
+  padding: 0 9px;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 9px;
+}
+.accountRow > svg:not(.accountAvatar) {
+  color: var(--secondary);
+  width: 16px;
+  margin: 0 3px;
+}
+.accountBusy {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+}
+.accountAvatar {
+  width: 22px;
+  height: 22px;
+}
+.accountAvatar[data-ink='blue'] {
+  color: light-dark(#007aff, #6ba8ff);
+}
+.accountAvatar[data-ink='violet'] {
+  color: light-dark(#8541d9, #bf8cff);
+}
+.accountAvatar[data-ink='rose'] {
+  color: light-dark(#d62751, #ff7898);
+}
+.accountAvatar[data-ink='amber'] {
+  color: light-dark(#b8690d, #ff9212);
+}
+.accountAvatar[data-ink='teal'] {
+  color: light-dark(#108571, #1deec8);
+}
+.accountHeading .accountAvatar {
+  width: 38px;
+  height: 38px;
+}
+.accountEditor {
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--soft);
+}
+.accountEditor .accountAvatar {
+  width: 48px;
+  height: 48px;
+}
+.accountEditor .row {
+  margin-top: 6px;
+}
+.accountEditor select {
+  text-transform: capitalize;
+}
+.accountEditor button,
+.accountHeading button {
+  padding: 5px 8px;
+  font-size: 13px;
+}
+.accountWorkspace textarea {
+  resize: vertical;
+}
+.accountWorkspace :is(input, textarea):focus-visible {
+  outline: 2px solid #4285df;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .accountAvatar[data-busy='true'] {
+    animation: accountBreath 1.6s ease-in-out infinite;
+  }
+}
+@keyframes accountBreath {
+  50% {
+    transform: translateY(-1px) scale(0.94, 1.04);
+  }
 }

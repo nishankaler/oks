@@ -23,6 +23,7 @@ function sessionItem(...args) {
 // independent from model credentials, exports and the user's browser profile.
 class SessionStore {
   constructor(dir, item = sessionItem, stable = item === sessionItem ? loginItem : item) {
+    this.dir = dir
     this.file = path.join(dir, 'studio-account.json')
     this.item = item
     this.stable = stable
@@ -54,7 +55,7 @@ class SessionStore {
       bytes.fill(0)
     }
   }
-  save(refresh, replace = false) {
+  save(refresh, replace = false, beforeReplace) {
     if (!validRefresh(refresh)) throw Error('Missing OpenKey session.')
     let previous
     try {
@@ -74,6 +75,7 @@ class SessionStore {
     const tmp = this.file + '.' + id
     try {
       fs.writeFileSync(tmp, JSON.stringify({ id, store: 'login' }), { mode: 0o600, flag: 'wx' })
+      beforeReplace?.()
       fs.renameSync(tmp, this.file)
     } catch (error) {
       this.removeItem({ id, item: this.stable })
@@ -105,9 +107,11 @@ const unsaved =
 const { AccountWorkspace, available } = require('./account-workspace.cjs')
 
 class AccountSync {
-  workspace = new AccountWorkspace()
   constructor({ store, vault, open, canApply, notify, login = browserLogin }) {
     Object.assign(this, { store, vault, open, canApply, notify, login })
+    this.workspace = new AccountWorkspace(store.dir, () => {
+      if (!this.busy && !this.needsSignIn) this.sync().catch(() => {})
+    })
     this.state = 'idle'
     this.needsSignIn = false
     this.catalog = new AbortController()
@@ -231,7 +235,7 @@ class AccountSync {
   }
   // Only an explicit sign-in can open a browser. Concurrent refreshes would
   // consume the same rotating token, so all windows share this operation.
-  sync({ interactive = false, switchAccount = false, wallet = false } = {}) {
+  sync({ interactive = false, switchAccount = false, wallet = false, upgrade = false } = {}) {
     if (this.pending) return this.pending
     if (!interactive && !this.store.exists()) return Promise.resolve(null)
     this.controller = new AbortController()
@@ -239,26 +243,34 @@ class AccountSync {
       this.controller.signal,
       AbortSignal.timeout(interactive ? 300000 : 60000),
     ])
-    this.pending = this.run(interactive, switchAccount, signal, wallet).finally(() => {
+    this.pending = this.run(interactive, switchAccount, signal, wallet, upgrade).finally(() => {
       this.controller = null
       this.pending = null
     })
     return this.pending
   }
-  async run(interactive, switchAccount, signal, wallet = false) {
+  async run(interactive, switchAccount, signal, wallet = false, upgrade = false) {
     // A locally signed update can lose access to an earlier build's Keychain
     // item. Only a user action may start recovery. Confirm the browser account
     // before replacing a session, even when the browser is already signed in.
     if (interactive && this.needsSignIn && !wallet) switchAccount = true
-    const browser = interactive && (wallet || switchAccount || !this.store.exists())
-    if (browser) this.setProfile()
+    const browser = interactive && (upgrade || wallet || switchAccount || !this.store.exists())
+    const owner = this.profile?.accountId ?? this.profile?.workspace
+    const replacing = browser && this.store.exists()
     this.update(browser ? 'signin' : 'syncing')
     let problem
     try {
       let session
       if (browser) {
-        const workspace = this.login === browserLogin && await available(signal).catch(() => false)
+        const workspace = (this.login === browserLogin || upgrade || this.profile?.workspace) &&
+          await available(signal, upgrade).catch(() => false)
         signal.throwIfAborted()
+        if (!workspace && (upgrade || this.profile?.workspace)) {
+          problem = 'Chat sync is unavailable. Your current sign-in is unchanged.'
+          throw Error(problem)
+        }
+        // Renew an existing wallet permission only through the same consent page.
+        if (upgrade) wallet = this.profile?.canPurchase === true
         session = await this.login(this.open, signal, { switchAccount, wallet, ...(workspace && { workspace }) })
         signal.throwIfAborted()
         this.update('syncing')
@@ -292,8 +304,31 @@ class AccountSync {
           throw error
         }
       }
-      const result = await syncPurchases(this.vault, session.access_token, signal, this.canApply)
-      if (browser) {
+      const result = await syncPurchases(this.vault, session.access_token, signal, this.canApply, {
+        validate: (profile) => {
+          if (upgrade && (!profile.historySync || (owner && owner !== profile.workspace))) {
+            problem = 'Approve sync for your current OpenKey account. Your sign-in is unchanged.'
+            throw Error(problem)
+          }
+          if (browser && this.profile?.workspace && !profile.workspace) {
+            problem = 'Chat sync was not approved. Your current sign-in is unchanged.'
+            throw Error(problem)
+          }
+        },
+        commit: (save) => {
+          if (!replacing) return save()
+          // Stage the replacement in Keychain before touching the active models.
+          // Do not retire the old grant until both stores have accepted the new login.
+          const previous = this.vault.keys
+          try {
+            this.store.save(session.refresh_token, true, save)
+          } catch (error) {
+            if (this.vault.keys !== previous) this.vault.save(previous)
+            throw error
+          }
+        },
+      })
+      if (browser && !replacing) {
         try {
           this.store.save(session.refresh_token, true)
         } catch {
@@ -312,11 +347,17 @@ class AccountSync {
       return result
     } catch (error) {
       if (this.controller.signal.aborted) {
-        if (this.state !== 'idle') this.update('idle', this.needsSignIn ? unavailable : undefined)
+        if (this.state !== 'idle') this.update(this.profile ? 'ready' : 'idle', this.needsSignIn ? unavailable : undefined)
         throw Error('Sync cancelled.')
       }
-      this.setProfile()
+      if (!browser && this.needsSignIn && !(error instanceof ExpiredSession)) {
+        // A blocked Keychain read requires reconnection. Pause access without
+        // revoking the saved session in case storage becomes available again.
+        this.workspace.disconnect()
+        this.setProfile()
+      }
       if (error instanceof ExpiredSession && !browser) {
+        this.setProfile()
         this.store.clear()
         this.needsSignIn = true
         problem = error.message

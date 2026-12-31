@@ -93,8 +93,21 @@ export function PlanLabel({ plan }) {
   )
 }
 
-function Profile({ account, syncing, notice }) {
+function Profile({ account, syncing, notice, updateKeys }) {
   const { profile } = account
+  const [upgrading, setUpgrading] = useState(false)
+  async function enableSync() {
+    setUpgrading(true)
+    try {
+      const result = await call('signIn', false, false, true)
+      updateKeys(result.keys)
+      notice('Account sync is on.')
+    } catch (error) {
+      if (!error.message.includes('cancelled')) notice(error.message, true)
+    } finally {
+      setUpgrading(false)
+    }
+  }
   const plan = profile?.membership
   const pending = syncing && !profile
   const status = pending
@@ -119,6 +132,31 @@ function Profile({ account, syncing, notice }) {
   ]
   return (
     <section className="listing accountProfile" aria-label="OpenKey profile">
+      {profile && (
+        <div className="entry row">
+          <div className="grow">
+            <strong>Account sync</strong>
+            <small>
+              {upgrading
+                ? 'Approve sync in your browser.'
+                : profile.historySync
+                  ? 'Account chats and agents sync automatically across your devices.'
+                  : profile.workspace
+                    ? 'Account chats and agents sync automatically. Approve sync for earlier account history.'
+                    : 'Sync account chats and agents across your devices. Local files and tools stay private.'}
+            </small>
+          </div>
+          {upgrading ? (
+            <button className="button" onClick={() => call('cancelSignIn').catch(() => {})}>
+              Cancel
+            </button>
+          ) : !profile.historySync && (
+            <button className="button" disabled={syncing} onClick={enableSync}>
+              {profile.workspace ? 'Update sync' : 'Enable sync'}
+            </button>
+          )}
+        </div>
+      )}
       <div className="entry row">
         <div className="grow">
           <strong>Membership</strong>
@@ -340,7 +378,7 @@ export function Keys({
         </div>
         <OpenKeyAction account={account} onClick={addKey} />
       </div>
-      {account.connected && <Profile account={account} syncing={syncing} notice={notice} />}
+      {account.connected && <Profile account={account} syncing={syncing} notice={notice} updateKeys={updateKeys} />}
       <AccountConnections
         openKey={account.connected}
         claudeReady={!!project && !project.noFolder}
