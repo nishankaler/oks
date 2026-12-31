@@ -107,8 +107,15 @@ function GeminiPanel({
   onExpand = () => {},
 }) {
   const [account, setAccount] = useState(null)
-  const [error, fail] = useState('')
+  const [error, fail] = useState(null)
   const [pending, request] = useState('')
+  const [projectId, setProjectId] = useState('')
+  const [keyAddRequest, setKeyAddRequest] = useState(0)
+  const personalUnsupported = error?.code === 'gemini-personal-unsupported'
+  const updateAccount = (status) => {
+    setAccount(status)
+    setProjectId(status?.project || '')
+  }
   const signedIn = models.filter((model) => model.protocol === 'gemini-acp')
   const keyed = models.filter((model) => model.base === google.base && model.protocol === 'gemini')
   useEffect(() => {
@@ -116,14 +123,14 @@ function GeminiPanel({
     const stop = window.studio.listen(({ method, params }) => {
       if (method !== 'gemini/status') return
       initial = false
-      setAccount(params)
+      updateAccount(params)
     })
     call('geminiStatus')
       .then((status) => {
-        if (initial) setAccount(status)
+        if (initial) updateAccount(status)
       })
       .catch((e) => {
-        if (initial) setAccount({ message: e.message })
+        if (initial) updateAccount({ message: e.message })
       })
     return () => {
       initial = false
@@ -135,13 +142,27 @@ function GeminiPanel({
     request(method)
     try {
       const result = await call(method, ...args)
-      if (result && typeof result === 'object' && 'connected' in result) setAccount(result)
+      if (result && typeof result === 'object' && 'connected' in result) updateAccount(result)
       if (method === 'disconnectModel') updateKeys(result)
     } catch (e) {
-      fail(e.message)
+      if (method === 'connectGemini') onExpand()
+      fail({ message: e.message, code: e.code })
     } finally {
       request('')
     }
+  }
+  async function connectWithProject() {
+    try {
+      updateAccount(await call('setGeminiProject', projectId))
+      await run('connectGemini')
+    } catch (e) {
+      onExpand()
+      fail({ message: e.message, code: e.code })
+    }
+  }
+  function useApiKey() {
+    onExpand()
+    setKeyAddRequest((value) => value + 1)
   }
   const busy = !!pending || ['browser', 'downloading'].includes(account?.state)
   const status = !account
@@ -189,8 +210,31 @@ function GeminiPanel({
           <div className="accountProviderDetails">
             {error && (
               <p className="gptAlert" role="alert">
-                {error}
+                {error.message}
               </p>
+            )}
+            {personalUnsupported && (
+              <div className="geminiRecovery">
+                <div className="row">
+                  <button className="button" onClick={useApiKey}>
+                    Use an API key
+                  </button>
+                  <Link url="https://aistudio.google.com/apikey">Get an API key ↗</Link>
+                </div>
+                <label>
+                  Use a Google Cloud project
+                  <input
+                    aria-label="Google Cloud project ID"
+                    value={projectId}
+                    onChange={(event) => setProjectId(event.target.value)}
+                    placeholder="project-id"
+                    disabled={busy}
+                  />
+                </label>
+                <button className="button" disabled={busy || !projectId} onClick={connectWithProject}>
+                  {busy ? <Spinner /> : 'Sign in with Google'}
+                </button>
+              </div>
             )}
             {(account?.connected || busy) && (
               <div className="row">
@@ -230,7 +274,12 @@ function GeminiPanel({
                   : 'Use your Gemini CLI sign-in'}
               </button>
             )}
-            <GeminiKeyPanel models={keyed} updateKeys={updateKeys} onChoose={onChoose} />
+            <GeminiKeyPanel
+              models={keyed}
+              updateKeys={updateKeys}
+              onChoose={onChoose}
+              addRequest={keyAddRequest}
+            />
           </div>
         )}
       </section>
@@ -247,18 +296,57 @@ function GeminiPanel({
           {busy ? <Spinner /> : account?.connected ? 'Manage' : 'Sign in with Google'}
         </button>
       </div>
-      <GeminiKeyPanel models={keyed} updateKeys={updateKeys} onChoose={onChoose} />
+      {error && (
+        <p className="gptAlert" role="alert">
+          {error.message}
+        </p>
+      )}
+      {personalUnsupported && (
+        <div className="geminiRecovery">
+          <div className="row">
+            <button className="button" onClick={useApiKey}>
+              Use an API key
+            </button>
+            <Link url="https://aistudio.google.com/apikey">Get an API key ↗</Link>
+          </div>
+          <label>
+            Use a Google Cloud project
+            <input
+              aria-label="Google Cloud project ID"
+              value={projectId}
+              onChange={(event) => setProjectId(event.target.value)}
+              placeholder="project-id"
+              disabled={busy}
+            />
+          </label>
+          <button className="button" disabled={busy || !projectId} onClick={connectWithProject}>
+            {busy ? <Spinner /> : 'Sign in with Google'}
+          </button>
+        </div>
+      )}
+      <GeminiKeyPanel
+        models={keyed}
+        updateKeys={updateKeys}
+        onChoose={onChoose}
+        addRequest={keyAddRequest}
+      />
     </section>
   )
 }
 
-function GeminiKeyPanel({ models, updateKeys, onChoose }) {
+function GeminiKeyPanel({ models, updateKeys, onChoose, addRequest = 0 }) {
   const [adding, setAdding] = useState(false)
   const [choices, setChoices] = useState([])
   const [selected, select] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, fail] = useState('')
   const current = models.find((model) => model.id === selected) || models[0]
+  useEffect(() => {
+    if (!addRequest) return
+    setAdding(true)
+    setChoices([])
+    fail('')
+  }, [addRequest])
   function edit(open) {
     setAdding(open)
     setChoices([])
@@ -342,7 +430,7 @@ function GeminiKeyPanel({ models, updateKeys, onChoose }) {
             <button type="button" className="button" disabled={busy} onClick={() => edit(false)}>
               Cancel
             </button>
-            <Link url="https://aistudio.google.com/app/apikey">Get an API key ↗</Link>
+            <Link url="https://aistudio.google.com/apikey">Get an API key ↗</Link>
           </div>
         </form>
       ) : current ? (

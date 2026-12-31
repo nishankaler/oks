@@ -32,12 +32,18 @@ const fakeModel = {
   label: 'Fixture',
   upstreamModel: 'abliterated-fixture',
   protocol: 'chatgpt',
+  priority: true,
   efforts: ['default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
 }
 const modelIds = ['claude-sonnet-4', 'google/gemini-2.5-pro', 'deepseek-r1', 'ollama/llama3.2', 'custom']
 Vault.prototype.list = () => [
   fakeModel,
-  ...modelIds.map((model, i) => ({ id: 'model-' + i, model, label: 'Fixture' })),
+  ...modelIds.map((model, i) => ({
+    id: 'model-' + i,
+    model,
+    label: 'Fixture',
+    protocol: i === 4 ? 'custom' : undefined,
+  })),
 ]
 Vault.prototype.read = () => ({
   model: fakeModel.model,
@@ -87,7 +93,7 @@ app.on('browser-window-created', (_event, win) => {
 const timeout = setTimeout(() => {
   console.error('Desktop check timed out')
   app.exit(1)
-}, 50000)
+}, 75000)
 app.on('quit', () => {
   clearTimeout(timeout)
   fs.rmSync(data, { recursive: true, force: true, maxRetries: 3 })
@@ -129,13 +135,38 @@ async function test() {
   const click = async (selector) => {
     const el = 'document.querySelector(' + JSON.stringify(selector) + ')'
     await wait(el + ' && !' + el + '.disabled')
-    await evaluate(el + '.click()')
+    const errorsBefore = errors.length
+    try {
+      await evaluate(el + '.click()')
+    } catch (error) {
+      throw new Error(`${error.message}\n${errors.slice(errorsBefore).join('\n')}`, { cause: error })
+    }
   }
-  const screenshot = async (name) => {
+  const screenshot = async (name, selector, cropWidth, cropHeight, settle = 300) => {
     if (!process.env.STUDIO_TEST_PREVIEWS) return
     main.webContents.invalidate()
-    await delay(300)
-    const shot = await main.webContents.capturePage()
+    if (settle) await delay(settle)
+    let shot
+    if (selector) {
+      const bounds = await evaluate(`(() => {
+        const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect()
+        return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+      })()`)
+      const width = cropWidth || Math.ceil(bounds.width + 32)
+      const height = cropHeight || Math.ceil(bounds.height + 32)
+      shot = await main.webContents.capturePage({
+        x: Math.max(0, Math.round(bounds.x + bounds.width / 2 - width / 2)),
+        y: Math.max(0, Math.round(bounds.y + bounds.height / 2 - height / 2)),
+        width,
+        height,
+      })
+      fs.writeFileSync(
+        path.join(process.env.STUDIO_TEST_PREVIEWS, name + '.png'),
+        shot.resize({ width: width * 2 }).toPNG()
+      )
+      return
+    }
+    shot = await main.webContents.capturePage()
     fs.writeFileSync(
       path.join(process.env.STUDIO_TEST_PREVIEWS, name + '.png'),
       shot.resize({ width: 1120 }).toPNG()
@@ -190,6 +221,12 @@ async function test() {
   await wait(level + ' === "Persistent"')
   key('Home')
   await wait(level + ' === "Default"')
+  key('Left')
+  await wait(level + ' === "Fast"')
+  assert.equal(await evaluate('document.querySelector(".effortTrack").hasAttribute("data-fast")'), true)
+  key('Right')
+  await wait(level + ' === "Default"')
+  assert.equal(await evaluate('document.querySelector(".effortTrack").hasAttribute("data-fast")'), false)
   await wait(level + ' === "Default"')
   key('Enter')
   await wait('!!document.querySelector(".modelPanel[data-open]")')
@@ -232,6 +269,30 @@ async function test() {
   await wait('!document.querySelector(".modelPanel[data-open]")')
   key('Home')
   await wait(level + ' === "Default"')
+  const sliderStart = modelPoint
+  const sliderFast = await evaluate(`(() => {
+    const rect = document.querySelector('.effortTrack').getBoundingClientRect()
+    return { x: Math.round(rect.left + 11), y: Math.round(rect.top + rect.height / 2) }
+  })()`)
+  await modelMouse('mouseMoved', sliderStart)
+  await modelMouse('mousePressed', sliderStart, 1)
+  for (let frame = 1; frame <= 5; frame++) {
+    const point = {
+      x: Math.round(sliderStart.x + ((sliderFast.x - sliderStart.x) * frame) / 5),
+      y: sliderStart.y,
+    }
+    await modelMouse('mouseMoved', point, 1)
+    if (process.env.STUDIO_TEST_PREVIEWS)
+      await screenshot('sk-slider-' + frame, '.effortInline', 200, 90, 0)
+  }
+  await modelMouse('mouseReleased', sliderFast)
+  await wait(level + ' === "Fast"')
+  await wait('document.querySelector(".effortTrack").hasAttribute("data-fast")')
+  if (process.env.STUDIO_TEST_PREVIEWS)
+    await screenshot('sk-slider-6', '.effortInline', 200, 90, 0)
+  key('Right')
+  await wait(level + ' === "Default"')
+  assert.equal(await evaluate('document.querySelector(".effortTrack").hasAttribute("data-fast")'), false)
   if (process.env.STUDIO_TEST_PREVIEWS) {
     await screenshot('s12-default')
     await screenshot('q-slider-closed')
@@ -264,6 +325,15 @@ async function test() {
       modelLogos[index]
     )
   }
+  await openModels()
+  await evaluate('document.querySelector(".modelRow[data-model=\\\"model-4\\\"]").click()')
+  await wait(control + '.dataset.value === "model-4"')
+  await evaluate(effort + '.focus()')
+  key('Home')
+  await wait(level + ' === "Default"')
+  key('Left')
+  await wait(level + ' === "Default"')
+  assert.equal(await evaluate('document.querySelector(".effortTrack").hasAttribute("data-fast")'), false)
   await wait('!document.querySelector(".modelPanel[data-open]")')
   console.log('Passed the model menu, logo slider, click/drag behavior and tiered efforts.')
   const shellAction =
@@ -357,6 +427,7 @@ async function test() {
   const draft = (text) =>
     evaluate(`{
       const el = document.querySelector('textarea[aria-label="Message"]')
+      el.focus()
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, ${JSON.stringify(text)})
       el.dispatchEvent(new Event('input', {bubbles: true}))
     }`)
@@ -560,8 +631,42 @@ async function test() {
   const limitlessPoint = await buttonPosition()
   await mouse('mousePressed', limitlessPoint)
   await wait(input + '.hasAttribute("data-limitless-holding")')
+  if (process.env.STUDIO_TEST_PREVIEWS) {
+    await delay(900)
+    await screenshot('sk-ring-hold', '.contextRingButton', 160, 160, 0)
+  }
   await wait(input + '.getAttribute("aria-label") === "Permissions: Limitless"')
   await mouse('mouseReleased', limitlessPoint)
+  if (process.env.STUDIO_TEST_PREVIEWS) {
+    await evaluate('window.__skSavedRandom = Math.random; Math.random = () => 0; true')
+    const entranceStart = Date.now()
+    for (const [index, elapsed] of [0, 140, 280, 420, 560, 700, 840, 1050].entries()) {
+      await delay(Math.max(0, elapsed - (Date.now() - entranceStart)))
+      await screenshot(
+        'sk-welcome-entrance-' + (index + 1),
+        '.welcome .brandMark',
+        undefined,
+        190,
+        0
+      )
+      if (index === 0) await screenshot('sk-ring-flash', '.contextRingButton', 160, 160, 0)
+      if (index === 2) await screenshot('sk-ring-shockwave', '.contextRingButton', 160, 160, 0)
+      if (index === 5) await screenshot('sk-ring-idle', '.contextRingButton', 160, 160, 0)
+    }
+    await delay(200)
+    await evaluate('Math.random = window.__skSavedRandom; delete window.__skSavedRandom; true')
+    await delay(4550)
+    for (let index = 0; index < 6; index++) {
+      if (index) await delay(100)
+      await screenshot(
+        'sk-welcome-idle-' + (index + 1),
+        '.welcome .brandMark',
+        undefined,
+        190,
+        0
+      )
+    }
+  }
   await screenshot('s13-limitless')
   await wait('document.querySelector(".welcome .brandMark")?.dataset.limitless === "true"')
   await wait(
@@ -662,6 +767,8 @@ async function test() {
     )
   })`)
   console.log('Before second keyboard Limitless hold:', keyboardPermissionState)
+  await wait('document.activeElement === ' + input)
+  assert.equal(await evaluate('document.activeElement === ' + input), true)
   await keyEvent('keyDown')
   await wait(input + '.hasAttribute("data-limitless-holding")')
   await wait(input + '.getAttribute("aria-label") === "Permissions: Limitless"')

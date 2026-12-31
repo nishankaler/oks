@@ -159,6 +159,19 @@
   color: var(--text);
   font-weight: 500;
 }
+.geminiRecovery {
+  display: grid;
+  gap: 8px;
+}
+.geminiRecovery label {
+  display: grid;
+  gap: 4px;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.geminiRecovery input {
+  min-width: 0;
+}
 .accountDetailStatus {
   display: block;
   color: var(--secondary);

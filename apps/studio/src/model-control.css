@@ -3,6 +3,16 @@
   inherits: true;
   initial-value: 0;
 }
+@property --tier-start {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #3284f7;
+}
+@property --tier-end {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #3284f7;
+}
 @property --ring-angle {
   syntax: '<angle>';
   inherits: false;
@@ -180,15 +190,22 @@
 }
 .effortTrack {
   --size: 22px;
+  --tier-start: var(--studio-accent, #3284f7);
+  --tier-end: var(--studio-accent, #3284f7);
   position: relative;
   width: 100%;
   height: var(--size);
   border-radius: 99px;
   background: light-dark(#0000000f, #ffffff1c);
-  transition: --at 0.32s cubic-bezier(0.22, 1.2, 0.36, 1);
+  transition:
+    --at 200ms cubic-bezier(0.2, 1.2, 0.35, 1),
+    --tier-start 200ms ease-out,
+    --tier-end 200ms ease-out;
 }
 .effortInline[data-dragging] .effortTrack {
-  transition: none;
+  transition:
+    --tier-start 200ms ease-out,
+    --tier-end 200ms ease-out;
 }
 .effortTrack > * {
   position: absolute;
@@ -198,7 +215,7 @@
   width: calc(var(--size) + var(--at) * (100% - var(--size)));
   overflow: hidden;
   border-radius: 99px;
-  background: var(--studio-accent, #3284f7);
+  background: linear-gradient(110deg, var(--tier-start), var(--tier-end));
 }
 .effortTrack i {
   top: 50%;
@@ -215,7 +232,7 @@
 .effortKnob {
   isolation: isolate;
   top: 0;
-  left: calc(var(--at) * (100% - var(--size)));
+  left: 0;
   display: grid;
   place-items: center;
   width: var(--size);
@@ -223,6 +240,14 @@
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 1px 4px #0005;
+  transform: translateX(0);
+  transition:
+    transform 180ms cubic-bezier(0.2, 1.2, 0.35, 1),
+    box-shadow 200ms ease-out;
+}
+.effortInline[data-dragging] .effortKnob {
+  will-change: transform;
+  transition: none;
 }
 .effortKnob > .appIcon {
   position: relative;
@@ -236,14 +261,17 @@
   height: 100%;
   object-fit: contain;
 }
-.effortTrack[data-tier='xhigh'] .effortFill {
-  background: var(--effort-xhigh);
+.effortTrack[data-tier='xhigh'] {
+  --tier-start: var(--effort-xhigh);
+  --tier-end: var(--effort-xhigh);
 }
-.effortTrack[data-tier='max'] .effortFill {
-  background: linear-gradient(110deg, var(--effort-max-start), var(--effort-max-end));
+.effortTrack[data-tier='max'] {
+  --tier-start: var(--effort-max-start);
+  --tier-end: var(--effort-max-end);
 }
-.effortTrack[data-tier='ultra'] .effortFill {
-  background: linear-gradient(110deg, var(--effort-ultra-start), var(--effort-ultra-end));
+.effortTrack[data-tier='ultra'] {
+  --tier-start: var(--effort-ultra-start);
+  --tier-end: var(--effort-ultra-end);
 }
 .effortTrack[data-tier='max'] .effortFill::after,
 .effortTrack[data-tier='ultra'] .effortFill::after {
@@ -258,8 +286,36 @@
 .effortTrack[data-tier='ultra'] .effortKnob {
   box-shadow: 0 0 10px color-mix(in srgb, var(--effort-ultra-end) 65%, transparent), 0 1px 4px #0005;
 }
-.effortTrack[data-tier='persistent'] .effortFill {
-  background: linear-gradient(110deg, var(--effort-persistent-start), var(--effort-persistent-end));
+.effortTrack[data-tier='persistent'] {
+  --tier-start: var(--effort-persistent-start);
+  --tier-end: var(--effort-persistent-end);
+}
+.effortTrack[data-fast] {
+  --tier-start: #39dbff;
+  --tier-end: #ffffff;
+  background: linear-gradient(110deg, #39dbff, #ffffff);
+}
+.effortTrack[data-fast] .effortFill {
+  width: 100%;
+}
+.effortTrack[data-fast] .effortFill::after {
+  position: absolute;
+  inset: 0;
+  width: 48%;
+  content: '';
+  background: linear-gradient(90deg, transparent, #ffffff, #8ceeff, transparent);
+  transform: translateX(-120%);
+  animation: effortFastShimmer 650ms linear infinite;
+}
+.effortTrack[data-fast] .effortKnob {
+  color: #087b9b;
+  box-shadow: 0 0 12px #39dbff99, 0 1px 4px #0005;
+}
+.effortFastIcon {
+  position: relative;
+  z-index: 1;
+  fill: #39dbff;
+  stroke-width: 2.5;
 }
 .effortTrack[data-tier='persistent'] .effortKnob::before {
   position: absolute;
@@ -301,11 +357,18 @@
     --ring-angle: 360deg;
   }
 }
+@keyframes effortFastShimmer {
+  to {
+    transform: translateX(220%);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .effortTrack,
+  .effortKnob,
   .effortTrack[data-tier='max'] .effortFill::after,
   .effortTrack[data-tier='ultra'] .effortFill::after,
-  .effortTrack[data-tier='persistent'] .effortKnob::before {
+  .effortTrack[data-tier='persistent'] .effortKnob::before,
+  .effortTrack[data-fast] .effortFill::after {
     transition: none;
     animation: none;
   }

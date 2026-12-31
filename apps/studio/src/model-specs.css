@@ -24,42 +24,88 @@
   100% {
     box-shadow: 0 0 2px 1px #b0000030;
   }
-  48% {
+  9% {
     box-shadow: 0 0 8px 3px #ff1a1a55;
   }
-  62% {
+  19% {
     box-shadow: 0 0 3px 1px #b0000040;
   }
+  31% {
+    box-shadow: 0 0 6px 2px #ff1a1a48;
+  }
+  42% {
+    box-shadow: 0 0 2px 1px #b0000030;
+  }
 }
-@keyframes limitlessFlicker {
-  25%,
-  75% {
-    opacity: 0.2;
+@keyframes limitlessFlash {
+  0%,
+  100% {
+    filter: brightness(1);
+  }
+  18% {
+    filter: brightness(1.75);
+  }
+}
+@keyframes limitlessShockwave {
+  from {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(2.2);
   }
 }
 @keyframes limitlessReveal {
   from {
     opacity: 0;
-    transform: scale(0.55);
+    filter: blur(2px);
+    transform: scale(1.6);
   }
   to {
     opacity: 1;
+    filter: blur(0);
     transform: scale(1);
   }
 }
 @keyframes limitlessJawChatter {
-  0%,
+  0% {
+    transform: translateY(0);
+  }
+  16% {
+    transform: translateY(1.2px);
+  }
+  32% {
+    transform: translateY(0);
+  }
+  48% {
+    transform: translateY(1.2px);
+  }
+  64% {
+    transform: translateY(0);
+  }
+  80% {
+    transform: translateY(1.2px);
+  }
   100% {
     transform: translateY(0);
   }
-  28% {
-    transform: translateY(0.8px);
+}
+@keyframes limitlessJawIdle {
+  0%,
+  91%,
+  100% {
+    transform: translateY(0);
   }
-  56% {
-    transform: translateY(-0.5px);
+  92%,
+  94%,
+  96% {
+    transform: translateY(1.2px);
   }
-  78% {
-    transform: translateY(0.4px);
+  93%,
+  95%,
+  98% {
+    transform: translateY(0);
   }
 }
 @keyframes limitlessVignette {
@@ -202,20 +248,37 @@
   stroke-width: 1;
   overflow: visible;
 }
-.contextRingButton[data-limitless] .limitlessChatter {
+.contextRingButton[data-limitless] .limitlessIcon,
+.contextRingButton[data-limitless] .limitlessJaw {
   transform-box: fill-box;
   transform-origin: center;
 }
+.contextRingButton[data-limitless] .limitlessJaw {
+  animation: limitlessJawIdle 6s steps(1, end) infinite;
+}
 .contextRingButton[data-limitless] {
-  animation: limitlessGlow 2.4s ease-in-out infinite;
+  animation: limitlessGlow 1.6s ease-in-out infinite;
+}
+.contextRingButton[data-limitless-activated] {
+  animation:
+    limitlessGlow 1.6s ease-in-out infinite,
+    limitlessFlash 280ms ease-out 1;
+}
+.contextRingButton[data-limitless-activated]::before {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  border: 1.5px solid #ff1a1a99;
+  border-radius: inherit;
+  animation: limitlessShockwave 500ms ease-out forwards;
+  pointer-events: none;
 }
 .contextRingButton[data-limitless-activated] .limitlessIcon {
-  animation:
-    limitlessReveal 700ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    limitlessFlicker 700ms steps(2, end);
+  animation: limitlessReveal 500ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-.contextRingButton[data-limitless-activated] .limitlessChatter {
-  animation: limitlessJawChatter 460ms steps(1, end);
+.contextRingButton[data-limitless-activated] .limitlessJaw {
+  animation: limitlessJawChatter 420ms steps(1, end);
 }
 .composer[data-limitless-activated] {
   animation: limitlessVignette 850ms ease-out both;
@@ -237,7 +300,14 @@
   z-index: 1;
   inset: 2px;
   border-radius: 50%;
-  background: conic-gradient(from -90deg, #b00000 0deg, #ff1a1a var(--hold-angle), transparent var(--hold-angle));
+  background:
+    conic-gradient(
+      from -90deg,
+      #3a0000 0deg,
+      #ff1a1a calc(var(--hold-angle) - 6deg),
+      #fff1f1 var(--hold-angle),
+      transparent var(--hold-angle)
+    );
   animation: limitlessHold 2s linear forwards;
   mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
   pointer-events: none;
@@ -276,9 +346,15 @@
     animation: none;
   }
   .contextRingButton[data-limitless],
-  .contextRingButton[data-limitless-activated] .limitlessChatter,
+  .contextRingButton[data-limitless] .limitlessJaw,
+  .contextRingButton[data-limitless-activated],
+  .contextRingButton[data-limitless-activated]::before,
+  .contextRingButton[data-limitless-activated] .limitlessJaw,
   .composer[data-limitless-activated] {
     animation: none;
+  }
+  .contextRingButton[data-limitless-activated]::before {
+    opacity: 0;
   }
 }
 #context-window {

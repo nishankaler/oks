@@ -40,6 +40,7 @@ function current(model, context) {
 }
 function LimitlessIcon() {
   const maskId = 'limitless-' + useId().replaceAll(':', '')
+  const jawMaskId = maskId + '-jaw'
   return (
     <svg className="limitlessIcon" viewBox="0 0 24 24" aria-hidden="true">
       <defs>
@@ -48,6 +49,9 @@ function LimitlessIcon() {
           <ellipse cx="9.3" cy="8.6" rx="2" ry="2.2" fill="#000" />
           <ellipse cx="14.7" cy="8.6" rx="2" ry="2.2" fill="#000" />
           <path d="M12 10.7l-1.1 1.9h2.2z" fill="#000" />
+        </mask>
+        <mask id={jawMaskId}>
+          <rect width="24" height="24" fill="#fff" />
           <path d="M10.6 14v1.6M12 14v1.6M13.4 14v1.6" stroke="#000" strokeWidth=".7" />
         </mask>
       </defs>
@@ -64,6 +68,8 @@ function LimitlessIcon() {
           <circle cx="20.4" cy="23" r="1.3" />
           <g mask={'url(#' + maskId + ')'}>
             <circle cx="12" cy="8.4" r="6.6" />
+          </g>
+          <g className="limitlessJaw" mask={'url(#' + jawMaskId + ')'}>
             <rect x="8.6" y="11" width="6.8" height="5.4" rx="1.6" />
           </g>
         </g>
