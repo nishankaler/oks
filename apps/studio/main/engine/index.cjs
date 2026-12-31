@@ -243,12 +243,20 @@ class Engine {
     const run = {
       cacheID: reuse ? previous.id : sessionID,
       metrics: turn.performance,
+      turn,
+      fileOnly: options.fileOnly,
       speculation,
       candidate: options.candidate,
       compactTools: !!options.multiEdit,
       patchPaths:
-        options.multiEdit && preload?.multiEdit && preload.singlePatch && !preload.related && !preload.rows.some((r) => r.batch)
-          ? preload.files
+        options.multiEdit &&
+        preload &&
+        (options.fileOnly || (preload.multiEdit && preload.files.length > 1)) &&
+        (preload.singlePatch || (options.fileOnly && preload.targets)) &&
+        !preload.related &&
+        !preload.styles?.length &&
+        !preload.rows.some((r) => r.batch)
+          ? preload.targets || preload.files
           : undefined,
       pair,
       chat,
@@ -276,8 +284,14 @@ class Engine {
             ? []
             : [
                 ...(!noFolder ? ['read', 'glob', 'grep'] : []),
-                ...(!noFolder && mode !== 'read' ? ['edit', 'write', 'patch'] : []),
-                ...(!noFolder && mode !== 'read' && !options.child && !options.cloudOnly ? ['shell'] : []),
+                ...(!options.lookupOnly && !noFolder && mode !== 'read' ? ['edit', 'write', 'patch'] : []),
+                ...(!options.fileOnly &&
+                !noFolder &&
+                mode !== 'read' &&
+                !options.child &&
+                !options.cloudOnly
+                  ? ['shell']
+                  : []),
                 ...available().map((t) => 'studio_' + t.name),
               ],
       }),
@@ -344,6 +358,7 @@ class Engine {
         !signal.aborted &&
         !steering.generation &&
         run.step === 1 &&
+        !run.repairs &&
         options.callLimit > 1 &&
         run.invalidAction
       ) {

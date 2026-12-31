@@ -20,6 +20,7 @@ const outcomes = {
   hit: 'Hit',
   'on-send': 'Recovered at Send',
   timeout: 'Miss · Search timed out',
+  filtered: 'Skipped by privacy filter',
   changed: 'Miss · Files changed',
   'no-match': 'No matching files',
   error: 'Miss · Search failed',
@@ -57,7 +58,9 @@ function DraftFiles({ message, draft, early }) {
       const result = await call('preemptive', 'status', { project, model, id, text }).catch(() => null)
       if (closed) return
       setStatus(result || { state: 'idle' })
-      if (result?.state === 'scanning') timer = setTimeout(read, 250)
+      // Refresh only while this popover is mounted. A background file
+      // change can invalidate a formerly ready selection.
+      timer = setTimeout(read, result?.state === 'scanning' ? 250 : 3000)
     }
     read()
     window.addEventListener('focus', read)
@@ -76,7 +79,11 @@ function DraftFiles({ message, draft, early }) {
       {text && (
         <div className="row">
           <strong className="grow">Draft generation</strong>
-          {early ? <DraftAge since={early} /> : <span>Waiting for Send</span>}
+          {early ? (
+            <DraftAge since={early} />
+          ) : (
+            <span>{state === 'ready' ? 'Prepared locally' : 'Waiting for Send'}</span>
+          )}
         </div>
       )}
       <div className="row">
@@ -85,6 +92,15 @@ function DraftFiles({ message, draft, early }) {
           {files?.length && state === 'scanning' ? 'Refreshing…' : states[state]}
         </span>
       </div>
+      {status?.snippets > 0 && text && (
+        <div className="row">
+          <span className="grow">{status.partial ? 'Partial context' : 'Local context'}</span>
+          <span>
+            {status.snippets} {status.snippets === 1 ? 'excerpt' : 'excerpts'} ·{' '}
+            {status.characters.toLocaleString()} chars
+          </span>
+        </div>
+      )}
       {files &&
         files.map((file) => (
           <div key={file} className="row preloadFile">
@@ -188,6 +204,30 @@ function Requests({ session }) {
             <dd>
               {stats.calls} / {stats.batches}
             </dd>
+            {stats.staggered > 0 && (
+              <>
+                <dt>Checks run in sequence</dt>
+                <dd>{stats.staggered}</dd>
+              </>
+            )}
+            {stats.repairs > 0 && (
+              <>
+                <dt>Response retries</dt>
+                <dd>{stats.repairs}</dd>
+              </>
+            )}
+            {stats.reusedChars > 0 && (
+              <>
+                <dt>Repeated history reused</dt>
+                <dd>{stats.reusedChars.toLocaleString()} chars</dd>
+              </>
+            )}
+            {stats.omittedChars > 0 && (
+              <>
+                <dt>Preview text omitted</dt>
+                <dd>{stats.omittedChars.toLocaleString()} chars</dd>
+              </>
+            )}
           </dl>
           {stats.earlyLeadMs > 0 && <p>{savingsNote(stats)}</p>}
         </>

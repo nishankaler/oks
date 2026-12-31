@@ -299,6 +299,54 @@ class Computer {
 function loopback(url) {
   return ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
 }
+// Only narrow a routine local preview when one requested control is
+// unambiguous. Retain every layout check, console entry, error and current ref
+// in the surrounding controls. Explicit inspect always gets the full snapshot.
+function focusPreview(raw, request) {
+  if (
+    raw.length < 1000 ||
+    !/\b(?:button|link|menu|navbar|navigation|header)\b/i.test(request) ||
+    /\b(?:audit|all|every|entire|full|accessibility|content|page text)\b/i.test(request)
+  )
+    return raw
+  let page
+  try {
+    page = JSON.parse(raw)
+    if (!loopback(new URL(page.url)) || !Array.isArray(page.controls) || page.error) return raw
+  } catch {
+    return raw
+  }
+  const normalize = (s) =>
+    s
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim()
+  const prompt = ' ' + normalize(request) + ' '
+  const names = page.controls.map((row) => normalize(row.name || ''))
+  const matches = names.flatMap((name, i) =>
+    name.length >= 3 &&
+    prompt.includes(' ' + name + ' ') &&
+    (name.includes(' ') ||
+      prompt.includes(' says ' + name + ' ') ||
+      prompt.includes(' called ' + name + ' '))
+      ? [i]
+      : []
+  )
+  if (matches.length !== 1) return raw
+  const controls = page.controls.filter(
+    (c, i) => Math.abs(i - matches[0]) <= 3 || /(?:header|nav)\b/i.test(c.selector || '')
+  )
+  const result = JSON.stringify({
+    ...page,
+    controls,
+    text: undefined,
+    moreText: true,
+    moreControls: page.moreControls || controls.length !== page.controls.length,
+    note: page.note || 'Showing nearby controls. Inspect for full text and controls.',
+  })
+  return result.length < raw.length ? result : raw
+}
+
 function browserURL(value, internet = false) {
   const url = new URL(value)
   if (
@@ -603,12 +651,14 @@ class Browsers {
         const height = sizes[pane.size][1]
         const view = win.getBounds()
         try {
+          const initial = await tab.input.call((await tab.input.frames())[0], { action: 'layout' })
+          const labels = initial.controls.map(([name]) => name)
           for (const w of new Set(op.widths)) {
             signal.throwIfAborted()
             fitDevice(wc, [w, height], view.width, view.height)
             await wait(60, undefined, { signal })
             const frame = (await tab.input.frames())[0]
-            layouts.push(await tab.input.call(frame, { action: 'layout' }))
+            layouts.push(await tab.input.call(frame, { action: 'layout', labels }))
           }
         } finally {
           if (!wc.isDestroyed()) pane.restoreViewport()
@@ -704,6 +754,7 @@ module.exports = {
   sizes,
   browserURL,
   loopback,
+  focusPreview,
   localURL: (value) => browserURL(value),
   descriptions,
 }

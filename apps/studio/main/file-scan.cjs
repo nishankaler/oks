@@ -35,7 +35,7 @@ parentPort.on('message', async (request) => {
       return
     }
     const result = await codeContext({ root, project: { root }, declarations }, request.text, signal)
-    parentPort.postMessage(result.rows)
+    parentPort.postMessage(result.filtered ? { filtered: true } : result.rows)
   } catch {
     if (!signal.aborted) parentPort.postMessage([])
   }

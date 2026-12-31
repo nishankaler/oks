@@ -846,7 +846,17 @@ test('diagnostics permit only scoped metrics and events, usage aggregates saved 
   assert.deepEqual(result.tools, [['tasks', 1]])
 })
 test('automatic compaction needs opt in and a full eight turns of enabled memory', async (t) => {
-  const { agent, project, chat } = fixture(t)
+  const { agent, project, chat, root, dir } = fixture(t)
+  const { Preemptive } = require('../main/preemptive.cjs')
+  const { FilePreload } = require('../main/file-preload.cjs')
+  const { LocalCompletion } = require('../main/local-completion.cjs')
+  fs.writeFileSync(path.join(root, 'config.ts'), 'export const RETRY_COUNT = 13')
+  const local = new LocalCompletion(dir)
+  const preload = new FilePreload({ root, id: project }, 'key', local)
+  t.after(() => {
+    preload.clear()
+    local.stop()
+  })
   const requests = []
   agent.saveHistory(
     chat.id,
@@ -857,18 +867,25 @@ test('automatic compaction needs opt in and a full eight turns of enabled memory
     return chatCompletion(requests.length === 1 ? 'Earlier tasks' : 'ok')
   })
   const queue = new Queue(agent, () => {})
-  await queue.send({
+  const options = {
     project,
     id: chat.id,
-    text: 'Continue',
+    text: 'What is RETRY_COUNT in config.ts?',
     mode: 'read',
     model: 'key',
     autoCompact: true,
-  })
+    preload: true,
+  }
+  await preload.prepare(options)
+  const candidate = new Preemptive().submit({ preload }, options)
+  assert.ok(candidate.preload)
+  await queue.send(options, candidate)
   await finish(agent, chat.id)
   assert.equal(requests.length, 2)
   assert.match(requests[1], /Earlier tasks/)
   assert.doesNotMatch(requests[1], /line 0/)
+  assert.doesNotMatch(requests[0], /RETRY_COUNT/)
+  assert.match(requests[1], /RETRY_COUNT = 13/)
 })
 
 test('scheduled edits stay in a separate worktree, refuse commands and keep unreviewed work', async (t) => {

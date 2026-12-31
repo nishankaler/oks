@@ -9,7 +9,7 @@ const modes = {
 
 // Only edits in the live composer can trigger a request. Loading a saved draft,
 // recalling history or switching models must never submit the existing text.
-export function usePreemptive(setting, draft, options) {
+export function usePreemptive(setting, draft, options, earlyCloud) {
   const mode = modes[setting]
   const [early, setEarly] = useState(false)
   const worker = useRef()
@@ -18,9 +18,9 @@ export function usePreemptive(setting, draft, options) {
   useLayoutEffect(() => {
     if (!mode) return
     let disposed = false
-    call('preemptive', 'configure', setting)
+    call('preemptive', 'configure', setting, earlyCloud)
       .then((enabled) => {
-        if (disposed || !enabled) return
+        if (disposed || !enabled || !earlyCloud) return
         const reader = new Worker('prompter.js')
         worker.current = reader
         reader.onerror = () => {
@@ -35,7 +35,7 @@ export function usePreemptive(setting, draft, options) {
       worker.current = null
       call('preemptive', 'configure', 'off').catch(() => {})
     }
-  }, [mode])
+  }, [mode, earlyCloud])
 
   // Local, project-scoped search follows the current text, independent of the
   // speculative request. Focus never starts a provider call.
@@ -136,7 +136,7 @@ export function usePreemptive(setting, draft, options) {
     }
     // A pause in a project edit can cost an entire discarded call.
     // Keep searching while typing and let Send commit the final wording.
-    const longEdit = options.preload && options.mode === 'edit' && draft.length > shortEditLimit
+    const longEdit = draft.length > shortEditLimit || /[\r\n]/.test(draft)
     if (options.localOnly || longEdit) reader.postMessage({ reset: true })
     else reader.postMessage({ ...input, id, pause: mode.pause })
     window.addEventListener('blur', cancel)
@@ -150,6 +150,7 @@ export function usePreemptive(setting, draft, options) {
     }
   }, [
     mode,
+    earlyCloud,
     draft,
     options?.localOnly,
     options?.localOnly && JSON.stringify([options.refs, options.tags]),

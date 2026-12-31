@@ -198,7 +198,7 @@ const connections = [
 const web = tool('websearch', 'Search the web. Cite sources.', query, ['query'])
 const browser = tool(
   'browser',
-  'Open public websites and local previews beside chat with action open. Use the selected browser. To check responsive layouts in the same call, include widths (up to 5 CSS widths, 320–2560) on open or inspect. Returns overflow and visible control heights at each width, then restores the device. Use action resize with device to switch, click with a current ref or selector, inspect for full text and fresh refs.',
+  'Open websites and local previews beside chat with action open. On local open or inspect, widths (up to 5 CSS widths, 320–2560) returns overflow, visible controls with heights, wrapped and clipped labels, then restores the device. closedMenus lists matching labels inside collapsed navigation, without opening it or verifying visibility. Use resize with device to switch, click with current ref or selector, inspect for full text and fresh refs.',
   {
     action: choice(...require('./browser-input.cjs').browserActions),
     tab: num,
@@ -244,6 +244,33 @@ const computer = tool(
   ['action']
 )
 
+// Only narrow the catalog when the user has explicitly restricted the work.
+// A missing search hit must never prevent a fresh read of another file.
+function projectScope(text) {
+  if (
+    /\b(?:preview(?! area\b)|browse|browser|web ?search|search (?:the )?web|online|computer use|screenshot|generate (?:an? )?image|open (?:it|the|a) |plugin tools|connected apps|send (?:it|an?|the)|publish|other chats?|use (?:my |the )?(?:app|plugin|skill))\b|https?:\/\//i.test(
+      text
+    )
+  )
+    return
+  const noCommands =
+    /\b(?:no|skip|without(?: running)?|do not run|don['’]?t run) (?:any )?(?:shell|commands?)\b/i.test(text)
+  if (
+    /\b(?:files?\b|project\b|repo\b|codebase\b|source\b|src\/)/i.test(text) &&
+    (/\bno (?:commands? (?:or |and )?edits?|edits? (?:or |and )?commands?)\s*(?:[.?!]|$)/im.test(text) ||
+      (noCommands && /\b(?:read[ -]only|no edits?)\s*(?:[.?!]|$)/im.test(text)))
+  )
+    return 'read'
+  if (
+    /\bdirect (?:file )?(?:edits?|access) only\b/i.test(text) ||
+    (noCommands &&
+      /\b(?:direct(?:ly)?|(?:change|edit|replace) only|no external|(?:commands?|shell)[, ]+(?:tests?|external))\b/i.test(
+        text
+      ))
+  )
+    return 'edit'
+}
+
 // Filter the wire catalog as well as checking permissions at execution time.
 // Rebuild the selection after connect, which can add tools during this reply.
 function agentTools(mode, child, tags) {
@@ -268,4 +295,4 @@ function validateCall(tools, { name, input }) {
   if (!validate(input) || Object.hasOwn(input, 'studio'))
     throw Error('Check the arguments for ' + name + '. ' + ajv.errorsText(validate.errors))
 }
-module.exports = { agentTools, validateCall }
+module.exports = { agentTools, validateCall, projectScope }

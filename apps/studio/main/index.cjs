@@ -2407,7 +2407,7 @@ else {
               return { value: true }
             }
             if (action === 'files' || action === 'prepare' || action === 'restore' || action === 'status') {
-              if (!source.aggressive || source.view.current !== options.project) return { value: false }
+              if (!source.preemptive || source.view.current !== options.project) return { value: false }
               if (action !== 'restore' && screenLocked) return { value: false }
               if (action === 'files' && !source.isFocused()) return { value: false }
               if (action === 'status')
@@ -2455,13 +2455,13 @@ else {
                       ? 'Studio uses local search for clear matches and Qwen3.5 for requested patch splits. ' +
                         (planner.reranker ? 'Qwen3 Reranker can compare ambiguous files. ' : '')
                       : 'While you type, Studio searches locally and uses Qwen for ambiguous matches. ') +
-                    'Studio can also warm attached files and cached tool descriptions without calling tools or connecting to servers. Before Send, Aggressive can share one excerpt with your selected model, or up to six for files, symbols or matching tests you request. Each includes its path and up to seven lines. Filters can miss sensitive information. Enable only for code you can share.',
+                    'Studio prepares up to six project excerpts, including related tests and styles. Each includes its path and up to seven lines. It can warm attached files and cached tool descriptions without executing tools. The selected model receives excerpts at Send. If you turn on early cloud replies, short drafts and excerpts can go to the model before Send. Filters can miss sensitive information. Enable only for code you can share.',
                   'Enable for this project'
                 ))
               )
                 return { value: false }
               if (action === 'files') {
-                if (screenLocked || source.view.current !== options.project || !source.aggressive)
+                if (screenLocked || source.view.current !== options.project || !source.preemptive)
                   return { value: false }
                 fs.writeFileSync(saved, '', { mode: 0o600 })
               }
@@ -2484,7 +2484,7 @@ else {
               source.preload?.clear()
               source.preload = null
               source.preemptive = prompterInstalled && ['balanced', 'aggressive'].includes(options)
-              source.aggressive = source.preemptive && options === 'aggressive'
+              source.allowEarly = source.preemptive && args[2] === true
             }
             return { value: action === 'configure' && source.preemptive }
           }

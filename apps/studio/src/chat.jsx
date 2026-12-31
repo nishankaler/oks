@@ -1059,7 +1059,7 @@ export function Chat({
     !bot && project && selected && composing && !predict.open && (!dialog || dialog === 'compose')
   const [filesOn, setFilesOn] = useState(false)
   const fileProject =
-    !bot && !project?.noFolder && !active?.cwd && prefs.preemptive === 'aggressive'
+    !bot && !project?.noFolder && !active?.cwd && ['balanced', 'aggressive'].includes(prefs.preemptive)
       ? project?.id
       : undefined
   const canStart = canPrepare && writing
@@ -1087,7 +1087,8 @@ export function Chat({
         }
       : preload
         ? { ...message, preload, refs, tags: tags.map(({ kind, id }) => ({ kind, id })), localOnly: true }
-        : null
+        : null,
+    prefs.earlyCloud === true
   )
   useLayoutEffect(() => {
     setFilesOn(false)
@@ -1101,7 +1102,7 @@ export function Chat({
     return () => {
       current = false
     }
-  }, [fileProject, selected?.id])
+  }, [fileProject, selected?.id, prefs.preemptive, prefs.earlyCloud])
   useEffect(() => linkApp(null), [greetingKey])
   async function unlockModel() {
     if (!locked || unlocking) return

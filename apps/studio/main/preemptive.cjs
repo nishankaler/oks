@@ -122,7 +122,15 @@ class Preemptive {
   }
   async start(owner, agent, options) {
     this.cancel(owner)
-    if (!eligible(options)) return
+    // Local preparation runs independently. A cloud request cannot be
+    // unbilled once dispatched, even if the draft changes immediately.
+    if (
+      !owner.allowEarly ||
+      !eligible(options) ||
+      options.text.length > shortEditLimit ||
+      /[\r\n]/.test(options.text)
+    )
+      return
     const draft = new Draft(options)
     this.drafts.set(owner, draft)
     draft.controller.signal.addEventListener(
@@ -146,7 +154,14 @@ class Preemptive {
         status = preload.status(options)
       }
       draft.preload = preload.pick(options)
-      if (draft.preload?.related || (draft.preload && draft.preload.text !== options.text))
+      // A reply generated from a smaller selection could never be reused
+      // once Send adds supporting files or expanded method bodies.
+      if (
+        draft.preload &&
+        (draft.preload.text !== options.text ||
+          draft.preload.prepared.rows.length !== draft.preload.rows.length ||
+          draft.preload.prepared.rows.some((row, i) => row !== draft.preload.rows[i]))
+      )
         return draft.cancel()
       if (
         !draft.preload &&

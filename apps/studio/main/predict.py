@@ -1,5 +1,7 @@
 """Studio's single, offline MLX worker. Only structured replies go to stdout."""
 import ctypes
+import gc
+from pathlib import Path
 import json
 import os
 import signal
@@ -8,7 +10,10 @@ import time
 
 import mlx.core as mx
 from mlx_lm import load, stream_generate
+from mlx_lm.models.base import create_attention_mask
 from mlx_lm.models.cache import ConcatenateKVCache
+from mlx_lm.utils import load_model
+from tokenizers import Tokenizer
 from mlx_lm.tuner.utils import load_adapters, remove_lora_layers
 
 model = tokenizer = None
@@ -51,29 +56,52 @@ def cancel(*_):
 ranker = None
 
 
+def hidden_states(net, ids, cache):
+    # Evaluate the pinned Qwen3 blocks in small groups. MLX otherwise keeps
+    # intermediate allocations for the whole graph alive on unified memory.
+    h = net.embed_tokens(ids)
+    mask = create_attention_mask(h, cache[0])
+    stride = 4 if ids.size <= 192 else 2
+    for i, (layer, state) in enumerate(zip(net.layers, cache)):
+        h = layer(h, mask, state)
+        if (i + 1) % stride == 0:
+            mx.eval(h)
+    return net.norm(h)
+
+
 def rank(request):
-    global ranker
+    global ranker, model, tokenizer, personal
+    if model is not None:
+        model = tokenizer = None
+        personal = False
+        gc.collect()
+        mx.clear_cache()
     mx.reset_peak_memory()
     if ranker is None:
-        ranker = load(os.path.join(os.path.dirname(sys.argv[1]), "reranker"))
+        root = Path(sys.argv[1]).parent / "reranker"
+        # No chat template, automatic special tokens or detokenizer for ranking.
+        ranker = load_model(root)[0], Tokenizer.from_file(str(root / "tokenizer.json"))
     net, codec = ranker
+
+    def encode(text):
+        return codec.encode(text, add_special_tokens=False).ids
     # Qwen3-Reranker classifies by the last yes/no logits. The pinned
     # checkpoint ties its output weights to the input embeddings.
-    labels = net.model.embed_tokens(mx.array([codec.encode(word)[0] for word in ("no", "yes")]))
-    query = codec.encode(request["query"])
+    labels = net.model.embed_tokens(mx.array([encode(word)[0] for word in ("no", "yes")]))
+    query = encode(request["query"])
     if len(query) > 256:
         query = query[:160] + query[-96:]
-    prefix = codec.encode(
+    prefix = encode(
         '<|im_start|>system\nJudge whether the Document meets the requirements based on the Query and the '
         'Instruct provided. Note that the answer can only be "yes" or "no".<|im_end|>\n'
         '<|im_start|>user\n<Instruct>: Retrieve project code relevant to the developer request\n<Query>: '
-    ) + query + codec.encode("\n<Document>: ")
-    suffix = codec.encode("<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n")
-    docs = [codec.encode(doc)[:72] + suffix for doc in request["documents"]]
+    ) + query + encode("\n<Document>: ")
+    suffix = encode("<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n")
+    docs = [encode(doc)[:72] + suffix for doc in request["documents"]]
     # Evaluate the identical question once. Right padding comes after the
     # scored token, so causal attention never includes it in the score.
     cache = [ConcatenateKVCache() for _ in net.layers]
-    mx.eval(net.model(mx.array([prefix]), cache=cache))
+    mx.eval(hidden_states(net.model, mx.array([prefix]), cache))
     if cancelled:
         return dict(scores=[])
     count = len(docs)
@@ -81,7 +109,7 @@ def rank(request):
         layer.state = tuple(mx.broadcast_to(x, (count, *x.shape[1:])) for x in layer.state)
     width = max(map(len, docs))
     ids = mx.array([doc + [0] * (width - len(doc)) for doc in docs])
-    hidden = net.model(ids, cache=cache)[mx.arange(count), mx.array([len(doc)-1 for doc in docs])]
+    hidden = hidden_states(net.model, ids, cache)[mx.arange(count), mx.array([len(doc)-1 for doc in docs])]
     logits = hidden.astype(mx.float32) @ labels.astype(mx.float32).T
     scores = (logits[:, 1] - logits[:, 0]).tolist()
     return dict(scores=scores, input=len(prefix) * count + sum(map(len, docs)),
@@ -101,7 +129,11 @@ for line in sys.stdin:
             mx.clear_cache()
             print(json.dumps({**result, **memory()}), flush=True)
             continue
-        # File ranking needs only the reranker. Load the text model on its own first use.
+        # Jobs are serialized. Drop the previous model before loading the next.
+        if ranker is not None:
+            ranker = None
+            gc.collect()
+            mx.clear_cache()
         if model is None:
             model, tokenizer = load(sys.argv[1])
         select_adapter(request["personal"])
@@ -120,7 +152,10 @@ for line in sys.stdin:
         output = ""
         first = None
         mx.reset_peak_memory()
-        for step in stream_generate(model, tokenizer, tokens, max_tokens=request["limit"]):
+        # Long summaries otherwise allocate a large prompt activation buffer
+        # while the editor and project engine are still resident.
+        prefill = {"prefill_step_size": 512} if request.get("compact") else {}
+        for step in stream_generate(model, tokenizer, tokens, max_tokens=request["limit"], **prefill):
             if cancelled:
                 break
             if first is None:

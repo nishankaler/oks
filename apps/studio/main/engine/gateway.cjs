@@ -16,13 +16,15 @@ const { redact } = require('../stream.cjs')
 async function forward(run, body, res) {
   const { pair, chat, signal } = run
   if (run.failure) throw Error(run.failure)
-  if ((run.step || 0) >= run.callLimit) throw Error('Model call limit reached for this turn.')
+  // The account transport can finish a verified edit without dispatching another request.
+  const protocol = run.textControls ? 'chat' : pair.protocol || 'chat'
+  if (protocol !== 'chatgpt' && (run.step || 0) >= run.callLimit)
+    throw Error('Model call limit reached for this turn.')
   run.usage = undefined
   // The provider can spend seconds on a step before OpenCode receives its
   // first token. Start the indicator at dispatch, even on a silent stream.
   run.step = (run.step || 0) + 1
   run.emit('studio/progress', { message: 'Thinking', step: run.step })
-  const protocol = run.textControls ? 'chat' : pair.protocol || 'chat'
   if (run.metrics && protocol !== 'chatgpt') run.metrics.calls++
   const generation = run.steering.generation
   // Screenshots go to just the next request. They never enter either session history.
