@@ -46,7 +46,7 @@ class AccountWorkspace {
   async action(owner, body, vault) {
     const token = this.token
     if (!token || owner !== this.owner) throw Error('Sign in again to sync chats.')
-    if (!['list', 'read', 'send', 'agent', 'project', 'stop', 'edit', 'delete'].includes(body?.op))
+    if (!['list', 'read', 'send', 'agent', 'project', 'stop', 'edit', 'delete', 'import'].includes(body?.op))
       throw Error('Unknown account chat action.')
     const data = await request(token, body)
     if (this.token !== token) throw Error('OpenKey account changed.')

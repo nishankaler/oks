@@ -3,7 +3,7 @@ import { Modal, call } from './ui'
 import './account-workspace.css'
 
 const key = (row) => row.source + '/' + row.model
-export function AccountWorkspace({ owner, close }) {
+export function AccountWorkspace({ owner, close, localChat }) {
   const [data, setData] = useState({ records: [], models: [], computers: [] })
   const [chat, setChat] = useState()
   const [selected, select] = useState('')
@@ -69,6 +69,21 @@ export function AccountWorkspace({ owner, close }) {
     setChat(null)
     setDraft('')
     select(id)
+  }
+
+  async function copy() {
+    setPending(true)
+    try {
+      const result = await call('copyToAccount', owner, localChat.id, choice.model, choice.source, project)
+      if (result) {
+        open(result.id)
+        setChat(result)
+      }
+    } catch (error) {
+      fail(error.message)
+    } finally {
+      setPending(false)
+    }
   }
 
   async function submit(event) {
@@ -183,6 +198,11 @@ export function AccountWorkspace({ owner, close }) {
                 </option>
               ))}
             </select>
+          )}
+          {localChat && !selected && kind === 'chat' && choice && (
+            <button type="button" disabled={pending} onClick={copy}>
+              Copy local chat “{localChat.title || 'New chat'}”
+            </button>
           )}
           <div className="accountMessages" ref={list}>
             {current?.items.map((item) => (

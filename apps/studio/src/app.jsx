@@ -1502,8 +1502,8 @@ function App() {
               <SquarePen />
               New chat<kbd>⌘N</kbd>
             </button>
-            {account.profile?.workspace && (
-              <button onClick={() => modal('account-chats')}>
+            {account.connected && (
+              <button disabled={account.syncing} onClick={() => modal(account.profile?.workspace ? 'account-chats' : 'switch-account')}>
                 <Cloud />
                 Account chats
               </button>
@@ -2464,7 +2464,8 @@ function App() {
         />
       )}
       {dialog === 'account-chats' && account.profile?.workspace && (
-        <AccountWorkspace key={account.profile.workspace} owner={account.profile.workspace} close={() => modal('')} />
+        <AccountWorkspace key={account.profile.workspace} owner={account.profile.workspace}
+          localChat={library.chats.find((chat) => chat.id === id)} close={() => modal('')} />
       )}
       {dialog === 'studio-setup' && (
         <StudioSetup
