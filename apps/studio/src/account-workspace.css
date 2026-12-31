@@ -1,0 +1,66 @@
+.modal:has(.accountWorkspace) {
+  width: min(960px, 94vw);
+}
+.accountWorkspace {
+  display: grid;
+  grid-template-columns: 28% 1fr;
+  gap: 20px;
+  height: 66vh;
+}
+.accountWorkspace aside {
+  overflow: auto;
+  border-right: 1px solid var(--line);
+  padding-right: 12px;
+}
+.accountWorkspace h3 {
+  margin: 18px 0 6px;
+  font-size: 12px;
+  opacity: 0.65;
+}
+.accountWorkspace aside button {
+  width: 100%;
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: left;
+  border-radius: 10px;
+  padding: 9px;
+}
+.accountWorkspace aside button:is(:hover, [aria-current='true']),
+.accountMessages [data-role='user'] {
+  background: var(--line);
+}
+.accountWorkspace form {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  gap: 12px;
+}
+.accountWorkspace :is(select, textarea, input) {
+  width: 100%;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px;
+}
+.accountMessages {
+  flex: 1;
+  overflow: auto;
+  user-select: text;
+}
+.accountMessages div {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-bottom: 16px;
+  line-height: 1.55;
+}
+.accountMessages [data-role='user'] {
+  width: fit-content;
+  max-width: 82%;
+  margin-left: auto;
+  border-radius: 18px;
+  padding: 10px 14px;
+}

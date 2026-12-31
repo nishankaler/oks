@@ -49,6 +49,7 @@ import { useRef, useEffect, useMemo, useReducer, useState } from 'react'
 import {
   ArrowRight,
   Bot,
+  Cloud,
   Inbox,
   ChevronDown,
   ChevronLeft,
@@ -82,6 +83,7 @@ import {
 } from 'lucide-react'
 import { call, Filter, GitHubIcon, Icon, Modal, Spinner, Wordmark, matches, useLoad } from './ui'
 import { GitHub, Plugins, Servers } from './catalog'
+import { AccountWorkspace } from './account-workspace'
 import { KeyDialog, useAccount } from './keys'
 import { AccountConnections } from './account-connections'
 import { Chat } from './chat'
@@ -1500,6 +1502,12 @@ function App() {
               <SquarePen />
               New chat<kbd>⌘N</kbd>
             </button>
+            {account.profile?.workspace && (
+              <button onClick={() => modal('account-chats')}>
+                <Cloud />
+                Account chats
+              </button>
+            )}
             <button onClick={() => modal('inbox')}>
               <Inbox />
               Inbox{inbox.length ? <kbd>{inbox.length}</kbd> : null}
@@ -2454,6 +2462,9 @@ function App() {
           close={() => modal('')}
           open={(key) => runCommand('child', key)}
         />
+      )}
+      {dialog === 'account-chats' && account.profile?.workspace && (
+        <AccountWorkspace key={account.profile.workspace} owner={account.profile.workspace} close={() => modal('')} />
       )}
       {dialog === 'studio-setup' && (
         <StudioSetup
