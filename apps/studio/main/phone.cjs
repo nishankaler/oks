@@ -63,6 +63,20 @@ const safeText = (value, limit = 20000) => {
   return text
 }
 const failure = (status, message) => Object.assign(Error(message), { status })
+function turnOutcome(turn) {
+  if (['interrupted', 'stopped', 'cancelled'].includes(turn?.status)) return 'interrupted'
+  if (turn?.error || turn?.status === 'failed') return 'failed'
+  if (turn?.status === 'completed') return 'completed'
+}
+
+// An edit starts as commandExecution and finishes as fileChange. Match its
+// original ID without ever sending diffs, checkpoints, paths or tool output.
+function editReceipt(item) {
+  if (typeof item.id !== 'string' || !/^[\w-]{1,128}$/.test(item.id)) return null
+  const title = ['edit', 'write', 'patch', 'format'].includes(item.operation) ? item.operation : 'edit'
+  return { id: item.id, type: 'tool', title, status: turnOutcome(item) || 'inProgress' }
+}
+
 function chunkBytes(value) {
   if (
     typeof value !== 'string' ||
@@ -156,6 +170,7 @@ class Phone {
     this.rate = new Map()
     this.events = []
     this.eventId = 0
+    this.turns = new WeakMap()
     this.pending = new Map()
     this.approvals = new Map()
     this.photos = new Map()
@@ -1122,6 +1137,11 @@ class Phone {
   }
   chatDetail(chat) {
     const turns = this.agent.history(chat.id)
+    // The current turn only enters history on completion. Tie its ID to the
+    // actual execution controller so a later reply cannot inherit that ID.
+    const active = this.agent.active.get(chat.id)
+    const id = active ? this.turns.get(active) : turns.at(-1)?.id
+    const status = active ? 'inProgress' : turnOutcome(turns.at(-1))
     const model = this.models().find((row) => row.id === chat.model)
     const reported = turns.findLast((turn) => turn.context)?.context
     const context = {
@@ -1134,6 +1154,7 @@ class Phone {
       return turn.items.map((item) => {
       if (item.type === 'userMessage') return { id: item.id, type: 'user', text: safeText(item.content?.filter((v) => v.type === 'text').map((v) => v.text).join('\n')) }
       if (item.type === 'agentMessage') return { id: item.id, type: 'assistant', text: safeText(item.text), ...(item.id === lastAssistant && Object.keys(usage).length && { usage }) }
+      if (item.type === 'fileChange') return editReceipt(item)
       if (['commandExecution', 'toolCall'].includes(item.type)) return { id: item.id, type: 'tool', title: safeText(item.command || item.operation || 'Tool', 200), status: safeText(item.status || 'completed', 40), detail: safeText(item.aggregatedOutput || item.detail || '', 4096) }
       return null
       })
@@ -1141,7 +1162,11 @@ class Phone {
     const queued = (this.queue.rows.get(chat.id)?.items || []).map(({ key, options }) => ({
       id: key, text: safeText(options.text, 200), delivery: 'queue',
     }))
-    return { chat: { id: chat.id, title: safeText(chat.title || 'New chat', 150), updated: chat.updated || 0, model: chat.model, effort: chat.effort || 'default', permission: this.chatPermission(chat), busy: this.agent.active.has(chat.id), context, agent: this.crew.of(chat.project)?.id || null }, items, queued }
+    return {
+      chat: { id: chat.id, title: safeText(chat.title || 'New chat', 150), updated: chat.updated || 0, model: chat.model, effort: chat.effort || 'default', permission: this.chatPermission(chat), busy: this.agent.active.has(chat.id), context, agent: this.crew.of(chat.project)?.id || null },
+      items, queued,
+      ...(status && typeof id === 'string' && /^[\w-]{1,128}$/.test(id) && { turn: { id, status } }),
+    }
   }
   turnUsage(turn) {
     const values = {
@@ -1320,16 +1345,28 @@ class Phone {
           requestId,
         })
     }
-    if (message.method === 'turn/completed' && this.crew) {
+    const outcome = message.method === 'turn/completed' && turnOutcome(message.params?.turn)
+    if (message.method === 'turn/started' || message.method === 'turn/completed') {
+      const active = this.agent.active.get(message.params?.threadId)
+      const id = message.params?.turnId || message.params?.turn?.id
+      if (active && typeof active === 'object' && id) {
+        if (message.method === 'turn/started') this.turns.set(active, id)
+        else if (this.turns.has(active) && this.turns.get(active) !== id) return
+      }
+    }
+    if (outcome && this.crew) {
       const threadId = message.params?.threadId
       const chat = threadId && this.library.chat(threadId)
       const bot = chat && this.crew.of(chat.project)
-      if (bot && this.crew.conversation(bot)?.id === threadId)
+      if (bot && this.crew.conversation(bot)?.id === threadId) {
+        const result = { completed: 'finished', interrupted: 'stopped', failed: 'failed' }[outcome]
         this.sendPush('agent/completed', {
-          aps: { alert: { title: 'OpenKey', body: safeText(bot.name, 80) + ' finished' } },
+          aps: { alert: { title: 'OpenKey', body: safeText(bot.name, 80) + ' ' + result } },
           event: 'agent/completed',
           threadId,
+          status: outcome,
         })
+      }
     }
     const methods = ['turn/started', 'turn/completed', 'item/started', 'item/completed', 'item/agentMessage/delta', 'item/commandExecution/outputDelta', 'approval', 'approval/resolved', 'chat/updated', 'crew/changed', 'catalog/changed']
     if (!methods.includes(message.method)) {
@@ -1344,12 +1381,27 @@ class Phone {
     }
     if (message.method === 'approval') this.approvals.set(message.id, message.params?.threadId)
     if (message.method === 'approval/resolved') this.approvals.delete(message.params?.requestId)
-    let params = this.redactObject(message.params || {})
-    if (params.item) {
-      const item = this.summarizeItem(params.item)
+    const input = message.params || {}
+    let params
+    if (message.method === 'turn/started' || message.method === 'turn/completed') {
+      const usage = message.method === 'turn/completed' ? this.turnUsage(input.turn || {}) : {}
+      params = {
+        threadId: safeText(input.threadId, 200),
+        turnId: safeText(input.turnId || input.turn?.id, 200),
+        turn: {
+          id: safeText(input.turn?.id || input.turnId, 200),
+          status: message.method === 'turn/started' ? 'inProgress' : outcome,
+          error: !!input.turn?.error,
+          ...(Object.keys(usage).length && { usage }),
+        },
+      }
+    } else if (input.item) {
+      const item = input.item.type === 'fileChange'
+        ? editReceipt(input.item)
+        : this.summarizeItem(this.redactObject(input.item))
       if (!item) return
-      params = { ...params, item }
-    }
+      params = { ...this.redactObject({ threadId: input.threadId, turnId: input.turnId }), item }
+    } else params = this.redactObject(input)
     if (message.method === 'approval')
       params = this.approvalInfo(
         message.id,
@@ -1357,19 +1409,6 @@ class Phone {
       )
     if (message.method === 'crew/changed') params = { agents: this.catalog().agents }
     if (message.method === 'catalog/changed') params = { etag: this.catalog().etag }
-    if (message.method === 'turn/started' || message.method === 'turn/completed') {
-      const usage = message.method === 'turn/completed' ? this.turnUsage(message.params?.turn || {}) : {}
-      params = {
-        threadId: params.threadId,
-        turnId: params.turnId,
-        turn: {
-          id: params.turn?.id,
-          status: params.turn?.status,
-          error: !!params.turn?.error,
-          ...(Object.keys(usage).length && { usage }),
-        },
-      }
-    }
     if (message.method === 'item/commandExecution/outputDelta') params = { ...params, delta: safeText(params.delta, 2048) }
     if (message.method === 'chat/updated' && params.chat) {
       const chat = params.chat

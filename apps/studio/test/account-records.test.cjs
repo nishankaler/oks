@@ -292,18 +292,45 @@ test('agent and project receipts confirm the exact request without sharing other
   }
 })
 
-test('dotted looks retain 70 marks and room for both eyes in compact and full previews', async () => {
+test('each entrance uses every logo dot once, reserving the opposite inner pair for the eyes', async () => {
   const { formations } = await import('../src/account-dots.mjs')
-  assert.equal(formations.size, 4)
-  for (const [shape, { eyes, dots, compact }] of formations) {
-    assert.ok(outlines.includes(shape))
+  const expected = []
+  const round = (n) => Math.round(n * 1000) / 1000
+  for (const [count, distance, radius] of [
+    [16, 68, 10.7],
+    [24, 86.5, 5.9],
+    [32, 104, 3.5],
+  ]) {
+    for (let i = 0; i < count; i++) {
+      if (count === 16 && (i === 4 || i === 12)) continue
+      const angle = (2 * Math.PI * i) / count
+      expected.push([round(distance * Math.sin(angle)), round(-distance * Math.cos(angle)), radius].join())
+    }
+  }
+  for (const [shape, { origins }] of formations) {
+    assert.equal(origins, formations.get('ring').origins)
+    assert.deepEqual(
+      origins.map((dot) => dot.join()),
+      expected,
+      shape
+    )
+  }
+})
+
+test('all account shapes use the same three dot weights and two 15.7-radius eyes', async () => {
+  const { formations, eyeRadius } = await import('../src/account-dots.mjs')
+  assert.deepEqual([...formations.keys()], outlines)
+  assert.equal(eyeRadius, 15.7)
+  for (const [shape, { spacing, eyes, dots, alpha }] of formations) {
     assert.equal(dots.length, 70)
-    assert.ok(compact.length >= 24 && compact.length < 70)
-    for (const [x, y, r, detail] of dots) {
-      assert.ok([x, y, r].every(Number.isFinite))
-      const projected = detail ? r : r * 1.52
-      assert.ok(projected > 0 && Math.max(Math.abs(x), Math.abs(y)) + projected < 115)
-      assert.ok(Math.hypot(Math.abs(x) - 27, y - eyes + 5) > 18 + projected, shape)
+    assert.equal(alpha.length, dots.length)
+    assert.equal(alpha, formations.get('ring').alpha)
+    assert.ok(spacing > eyeRadius && Math.max(spacing, Math.abs(eyes)) + eyeRadius < 115, shape)
+    for (const [i, [x, y, r]] of dots.entries()) {
+      assert.equal(r, i < 14 ? 7.276 : i < 38 ? 5.074 : 3.01, shape)
+      assert.equal(alpha[i], i < 14 ? 0.94 : i < 38 ? 0.7 : 0.45, shape)
+      assert.ok(Math.max(Math.abs(x), Math.abs(y)) + r < 115, shape)
+      assert.ok(Math.hypot(Math.abs(x) - spacing, y - eyes) > eyeRadius + r, shape)
     }
   }
 })
