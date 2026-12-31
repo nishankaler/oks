@@ -9,14 +9,13 @@ ipcRenderer.on('studio:screen-locked', (_, locked) => {
   document.dispatchEvent(new Event('studio:lockchange'))
 })
 
-// Full Access requires one continuous, trusted hold on the context ring.
+// Permission changes require a continuous, trusted hold on the context ring.
 // Only its synchronous event can request a grant through the bridge.
 const accessHoldMs = 1500
 const limitlessHoldMs = 2000
 let confirmed = false
 let holdingEnter = false
 let completedEnter = false
-let lastRelease
 const holdTarget = (event) =>
   event.target.closest?.(
     '.contextRingButton[data-full-hold]:not([aria-disabled="true"]), .contextRingButton[data-limitless-hold]:not([aria-disabled="true"])'
@@ -35,12 +34,8 @@ function hold(event) {
   if (!target || !event.isTrusted || event.isComposing || event.repeat || target.matches(':disabled'))
     return
   if (!keyboard && (!event.isPrimary || event.button !== 0)) return
-  const double =
-    lastRelease?.target === target && performance.now() - lastRelease.time <= 350
-  if (double && !target.hasAttribute('data-limitless-hold')) return
-  const limitless = double
-  if (limitless ? !target.hasAttribute('data-limitless-hold') : !target.hasAttribute('data-full-hold'))
-    return
+  const limitless = target.hasAttribute('data-limitless-hold')
+  if (!limitless && !target.hasAttribute('data-full-hold')) return
   if (target.hasAttribute('data-holding') || target.hasAttribute('data-limitless-holding')) return
   if (keyboard) holdingEnter = true
   const controller = new AbortController()
@@ -97,19 +92,9 @@ function hold(event) {
 window.addEventListener('pointerdown', hold, true)
 window.addEventListener('keydown', hold, true)
 window.addEventListener(
-  'pointerup',
-  (event) => {
-    const target = holdTarget(event)
-    if (target) lastRelease = { target, time: performance.now() }
-  },
-  true
-)
-window.addEventListener(
   'keyup',
   (event) => {
     if (event.key === 'Enter' || event.key === ' ') {
-      const target = holdTarget(event)
-      if (target) lastRelease = { target, time: performance.now() }
       holdingEnter = false
       if (completedEnter) {
         event.preventDefault()

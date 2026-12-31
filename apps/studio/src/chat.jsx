@@ -2235,9 +2235,9 @@ export function Chat({
                               : accessMode === 'limitless'
                                 ? 'Limitless is on'
                                 : fullAccess
-                                  ? 'Double-click and hold the context ring for 2 seconds to enable Limitless'
-                                  : 'Hold the context ring for 1.5 seconds to enable Full Access; double-click and hold for Limitless',
-                          canLimitless: abliteratedModel && !limitless,
+                                  ? 'Hold the context ring for 2 seconds to enable Limitless'
+                                  : 'Hold the context ring for 1.5 seconds to enable Full Access; hold again for Limitless',
+                          canLimitless: fullAccess && abliteratedModel && !limitless,
                           choose: choosePermission,
                         }
                       : undefined
