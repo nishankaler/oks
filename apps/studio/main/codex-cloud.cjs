@@ -11,7 +11,7 @@ const maxPrompt = 32000
 const maxOutput = 1024 * 1024
 const setupUrl = 'https://chatgpt.com/codex/settings/environments'
 const setupMessage =
-  'This project needs a GitHub origin and Codex Cloud setup. Configure it at ' + setupUrl
+  'This project needs a GitHub origin and cloud computer setup. Configure it at ' + setupUrl
 const threadIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const clean = (value, limit = 2000) =>
   typeof value === 'string'
@@ -23,11 +23,14 @@ const clean = (value, limit = 2000) =>
     : ''
 
 function needsApproval(mode, fullAccess) {
-  if (mode === 'read') throw Error('Codex Cloud is unavailable in Read Only.')
+  if (mode === 'read') throw Error('The cloud computer is unavailable in Read Only.')
   return !fullAccess
 }
 
 function hasGitHubOrigin(cwd) {
+  return !!repoFromOrigin(cwd)
+}
+function repoFromOrigin(cwd) {
   let remote
   try {
     remote = execFileSync('git', ['config', '--get', 'remote.origin.url'], {
@@ -37,19 +40,21 @@ function hasGitHubOrigin(cwd) {
       timeout: 3000,
     }).trim()
   } catch {
-    return false
+    return ''
   }
-  if (remote.startsWith('git@github.com:'))
-    return /^git@github\.com:[^/]+\/[^/]+(?:\.git)?$/.test(remote)
+  let value
+  if (remote.startsWith('git@github.com:')) value = remote.slice('git@github.com:'.length)
   try {
-    const url = new URL(remote)
-    return (
-      ['https:', 'ssh:'].includes(url.protocol) &&
-      url.hostname.toLowerCase() === 'github.com' &&
-      /^\/[^/]+\/[^/]+(?:\.git)?\/?$/.test(url.pathname)
-    )
+    if (!value) {
+      const url = new URL(remote)
+      if (!['https:', 'ssh:'].includes(url.protocol) || url.hostname.toLowerCase() !== 'github.com')
+        return ''
+      value = url.pathname.replace(/^\/+|\/+$/g, '')
+    }
+    const match = /^([^/]+)\/([^/]+?)(?:\.git)?$/.exec(value)
+    return match ? match[1] + '/' + match[2] : ''
   } catch {
-    return false
+    return ''
   }
 }
 
@@ -60,16 +65,106 @@ function cloudSetupError(stderr) {
 }
 
 class CodexCloud {
-  constructor({ dir, runtimes, chatgpt, notify = () => {}, spawnProcess = spawn }) {
+  constructor({
+    dir,
+    runtimes,
+    chatgpt,
+    notify = () => {},
+    spawnProcess = spawn,
+    resolveProject = () => '',
+  }) {
     this.dir = dir
     this.runtimes = runtimes
     this.chatgpt = chatgpt
     this.notify = notify
     this.spawnProcess = spawnProcess
+    this.resolveProject = resolveProject
     this.runs = new Map()
+    this.file = path.join(dir, 'cloud-runs.json')
+    this.enabled = true
+    this.restore()
   }
   available() {
     return !!this.chatgpt?.account
+  }
+  toolAvailable(cwd) {
+    return this.enabled && this.available() && hasGitHubOrigin(cwd)
+  }
+  setEnabled(enabled) {
+    if (typeof enabled !== 'boolean') throw Error('Choose whether chats can use the cloud computer.')
+    this.enabled = enabled
+    this.persist()
+    return this.enabled
+  }
+  restore() {
+    try {
+      const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'))
+      if (saved?.version !== 1 || !Array.isArray(saved.runs)) return
+      this.enabled = saved.enabled !== false
+      const rows = saved.runs
+        .filter((row) => row && typeof row.id === 'string' && typeof row.started === 'number')
+        .map((row) => ({
+          id: row.id,
+          threadId: typeof row.threadId === 'string' ? row.threadId : null,
+          status: row.status === 'running' || row.status === 'stopping' ? 'detached' : row.status,
+          steps: Array.isArray(row.steps) ? row.steps.slice(-8).map((step) => clean(step, 400)) : [],
+          finalText: clean(row.finalText, 16000),
+          currentStep: clean(row.status === 'running' ? 'Detached; the cloud computer may still be running.' : row.currentStep, 400),
+          started: row.started,
+          ...(Number.isFinite(row.finished) && { finished: row.finished }),
+          ...(row.error && { error: clean(row.error, 500) }),
+          ...(row.url && { url: clean(row.url, 1000) }),
+          prompt: clean(row.prompt, 2000),
+          project: clean(row.project, 200),
+          repo: clean(row.repo, 200),
+          chatId: clean(row.chatId, 200),
+          projectId: clean(row.projectId, 200),
+        }))
+        .sort((a, b) => a.started - b.started)
+        .slice(-100)
+      this.runs = new Map(rows.map((run) => [run.id, run]))
+      if (rows.length) this.persist()
+    } catch {}
+  }
+  serialize() {
+    return {
+      version: 1,
+      enabled: this.enabled,
+      runs: [...this.runs.values()]
+        .sort((a, b) => a.started - b.started)
+        .slice(-100)
+        .map((run) => ({
+          ...this.public(run),
+          prompt: clean(run.prompt, 2000),
+          project: clean(run.project, 200),
+          repo: clean(run.repo, 200),
+          chatId: clean(run.chatId, 200),
+          projectId: clean(run.projectId, 200),
+        })),
+    }
+  }
+  persist() {
+    clearTimeout(this.persistTimer)
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null
+      try {
+        const temporary = this.file + '.tmp'
+        fs.writeFileSync(temporary, JSON.stringify(this.serialize()), { mode: 0o600 })
+        fs.chmodSync(temporary, 0o600)
+        fs.renameSync(temporary, this.file)
+      } catch {}
+    }, 100)
+    this.persistTimer.unref()
+  }
+  flush() {
+    clearTimeout(this.persistTimer)
+    this.persistTimer = null
+    try {
+      const temporary = this.file + '.tmp'
+      fs.writeFileSync(temporary, JSON.stringify(this.serialize()), { mode: 0o600 })
+      fs.chmodSync(temporary, 0o600)
+      fs.renameSync(temporary, this.file)
+    } catch {}
   }
   validate({ cwd, prompt, env }) {
     if (!this.available()) throw Error('Connect ChatGPT in Settings → Account.')
@@ -80,7 +175,7 @@ class CodexCloud {
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > maxPrompt)
       throw Error('Enter a prompt of up to 32,000 characters.')
     if (env !== undefined && (typeof env !== 'string' || !environmentId.test(env)))
-      throw Error('Invalid Codex Cloud environment ID.')
+      throw Error('Invalid cloud computer environment ID.')
   }
   public(run) {
     return {
@@ -94,6 +189,11 @@ class CodexCloud {
       ...(run.finished && { finished: run.finished }),
       ...(run.error && { error: run.error }),
       ...(run.url && { url: run.url }),
+      prompt: run.prompt || '',
+      project: run.project || '',
+      repo: run.repo || '',
+      chatId: run.chatId || '',
+      projectId: run.projectId || '',
     }
   }
   update(run, event) {
@@ -104,6 +204,7 @@ class CodexCloud {
           run.url = url.href
       } catch {}
     }
+    this.persist()
     this.notify(this.public(run))
   }
   event(run, event) {
@@ -132,7 +233,7 @@ class CodexCloud {
     }
     this.update(run, event)
   }
-  async launch({ cwd, prompt, env, threadId, signal }) {
+  async launch({ cwd, prompt, env, threadId, signal, project, repo, projectId, chatId }) {
     this.validate({ cwd, prompt, env })
     signal?.throwIfAborted()
     let program = this.runtimes.find('codex')
@@ -147,7 +248,7 @@ class CodexCloud {
         ? this.chatgpt.codexHome
         : undefined
     if (this.chatgpt.sessionOnly && !codexHome) {
-      throw Error('Codex Cloud needs a saved ChatGPT sign-in or a signed-in ~/.codex account.')
+      throw Error('The cloud computer needs a saved ChatGPT sign-in or a signed-in ~/.codex account.')
     }
     const { options } = launchOptions(
       this.dir,
@@ -164,10 +265,15 @@ class CodexCloud {
       env,
       threadId: threadId || null,
       status: 'running',
-      currentStep: 'Starting Codex Cloud',
+      currentStep: 'Starting cloud computer',
       steps: [],
       finalText: '',
       started: Date.now(),
+      prompt: clean(prompt, 2000),
+      project: clean(project || path.basename(cwd), 200),
+      repo: clean(repo || repoFromOrigin(cwd), 200),
+      projectId: clean(projectId, 200),
+      chatId: clean(chatId, 200),
     }
     this.runs.set(id, run)
     this.update(run)
@@ -187,7 +293,7 @@ class CodexCloud {
       if (output.bytes > maxOutput) {
         run.outputExceeded = true
         run.status = 'failed'
-        run.error = 'Codex Cloud output exceeded the 1 MB limit.'
+        run.error = 'Cloud computer output exceeded the 1 MB limit.'
         this.stop(id)
         return
       }
@@ -210,7 +316,7 @@ class CodexCloud {
       if (output.bytes > maxOutput) {
         run.outputExceeded = true
         run.status = 'failed'
-        run.error = 'Codex Cloud output exceeded the 1 MB limit.'
+        run.error = 'Cloud computer output exceeded the 1 MB limit.'
         this.stop(id)
         return
       }
@@ -244,7 +350,7 @@ class CodexCloud {
         if (run.status === 'failed' && !run.error)
           run.error = cloudSetupError(output.stderr)
             ? setupMessage
-            : clean(output.stderr) || 'Codex Cloud failed.'
+            : clean(output.stderr) || 'Cloud computer failed.'
         run.currentStep = run.status === 'completed' ? 'Finished' : run.currentStep
         run.signal = killedBy || undefined
         this.update(run)
@@ -256,19 +362,31 @@ class CodexCloud {
   start(options) {
     return this.launch(options)
   }
-  followUp({ threadId, prompt, signal }) {
+  followUp({ threadId, prompt, signal, projectId, chatId }) {
     if (typeof threadId !== 'string' || !threadIdPattern.test(threadId))
-      throw Error('Invalid Codex Cloud thread ID.')
+      throw Error('Invalid cloud computer thread ID.')
     const previous = [...this.runs.values()].reverse().find((run) => run.threadId === threadId)
-    if (!previous) throw Error('Codex Cloud thread not found in this Studio session.')
-    return this.launch({ cwd: previous.cwd, env: previous.env, threadId, prompt, signal })
+    if (!previous) throw Error('Cloud computer thread not found in Studio history.')
+    const cwd = previous.cwd || this.resolveProject(previous.projectId || projectId)
+    if (!cwd) throw Error('The project for this cloud computer run is no longer available.')
+    return this.launch({
+      cwd,
+      env: previous.env,
+      threadId,
+      prompt,
+      signal,
+      project: previous.project,
+      repo: previous.repo,
+      projectId: previous.projectId || projectId,
+      chatId: previous.chatId || chatId,
+    })
   }
   status(id) {
     const run = this.runs.get(id) || [...this.runs.values()].find((item) => item.threadId === id)
     return run ? this.public(run) : null
   }
   list() {
-    return [...this.runs.values()].map((run) => this.public(run))
+    return [...this.runs.values()].sort((a, b) => b.started - a.started).map((run) => this.public(run))
   }
   stop(id) {
     const run = this.runs.get(id) || [...this.runs.values()].find((item) => item.threadId === id)
@@ -295,4 +413,4 @@ class CodexCloud {
   }
 }
 
-module.exports = { CodexCloud, environmentId, clean, needsApproval }
+module.exports = { CodexCloud, environmentId, clean, needsApproval, hasGitHubOrigin, repoFromOrigin, setupMessage }

@@ -7,6 +7,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { CodexCloud, needsApproval } = require('../main/codex-cloud.cjs')
+const { agentTools } = require('../main/agent-tools.cjs')
 
 const threadId = '12345678-1234-1234-1234-123456789abc'
 
@@ -88,6 +89,8 @@ test('Codex Cloud uses no shell, separates the prompt with --, parses and redact
     assert.deepEqual(result.steps, ['Finished [redacted]'])
     assert.equal(result.currentStep, 'Finished')
     assert.equal(result.finalText, 'Finished [redacted]')
+    assert.equal(result.repo, '21ar/TMS')
+    assert.equal(result.prompt, prompt)
     assert.equal(result.url, undefined)
   } finally {
     cleanup()
@@ -146,8 +149,75 @@ test('Codex Cloud asks for a GitHub origin and saved environment when the projec
   try {
     await assert.rejects(
       service.start({ cwd, prompt: 'test' }),
-      /GitHub origin and Codex Cloud setup.*https:\/\/chatgpt\.com\/codex\/settings\/environments/
+      /GitHub origin and cloud computer setup.*https:\/\/chatgpt\.com\/codex\/settings\/environments/
     )
+  } finally {
+    cleanup()
+  }
+})
+
+test('cloud computer availability follows ChatGPT, GitHub origin, and the account toggle', () => {
+  const connected = setup()
+  const unconfigured = setup({ origin: false })
+  try {
+    assert.equal(connected.service.toolAvailable(connected.cwd), true)
+    connected.service.setEnabled(false)
+    assert.equal(connected.service.toolAvailable(connected.cwd), false)
+    connected.service.setEnabled(true)
+    assert.equal(unconfigured.service.toolAvailable(unconfigured.cwd), false)
+    connected.chatgpt.account = null
+    assert.equal(connected.service.toolAvailable(connected.cwd), false)
+  } finally {
+    connected.cleanup()
+    unconfigured.cleanup()
+  }
+})
+
+test('the cloud computer tool describes its plan, repo boundary, and intended long-running work', () => {
+  const tool = agentTools('default', null, []).find((row) => row.name === 'codex_cloud')
+  assert.match(tool.description, /^Run a coding task on a cloud computer \(Codex Cloud, uses the user's ChatGPT plan\)/)
+  assert.match(tool.description, /large refactors, full test suites, or parallel tasks/)
+  assert.match(tool.description, /cannot use this Mac's files outside the repo, apps, or screen/)
+})
+
+test('cloud computer runs persist safely, cap history, and detach active runs on reload', () => {
+  const { service, dir, cwd, runtimes, chatgpt, cleanup } = setup()
+  try {
+    for (let i = 0; i < 102; i++) {
+      service.runs.set('run-' + i, {
+        id: 'run-' + i,
+        threadId,
+        status: i === 101 ? 'running' : 'completed',
+        steps: ['step ' + i],
+        finalText: 'answer ' + i,
+        currentStep: 'working',
+        started: i,
+        prompt: i === 101 ? 'key sk-abcdefghijklmnopqr' : 'task ' + i,
+        project: 'Fixture',
+        repo: '21ar/TMS',
+        projectId: 'project-secret',
+        chatId: 'chat-secret',
+        cwd,
+        env: 'secret-environment',
+      })
+    }
+    service.setEnabled(false)
+    service.flush()
+    const file = path.join(dir, 'cloud-runs.json')
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600)
+    const stored = fs.readFileSync(file, 'utf8')
+    assert.doesNotMatch(stored, /sk-abcdefghijklmnopqr|secret-environment|"cwd"|\/repo/)
+    const restored = new CodexCloud({ dir, runtimes, chatgpt, resolveProject: () => cwd })
+    assert.equal(restored.enabled, false)
+    assert.equal(restored.list().length, 100)
+    assert.equal(restored.list()[0].id, 'run-101')
+    assert.equal(restored.status('run-101').status, 'detached')
+    assert.equal(restored.status('run-101').prompt, 'key [redacted]')
+    assert.equal(restored.status('run-101').project, 'Fixture')
+    assert.equal(restored.status('run-101').repo, '21ar/TMS')
+    assert.equal(restored.status('run-101').chatId, 'chat-secret')
+    assert.equal(restored.runs.get('run-101').cwd, undefined)
+    assert.equal(restored.runs.get('run-101').env, undefined)
   } finally {
     cleanup()
   }
@@ -204,7 +274,7 @@ test('Codex Cloud resumes a known cloud thread and validates environment IDs', a
     assert.ok(calls[1].includes('--cloud'))
     await assert.rejects(
       service.start({ cwd, prompt: 'bad env', env: '../bad' }),
-      /Invalid Codex Cloud environment ID/
+      /Invalid cloud computer environment ID/
     )
     await assert.rejects(
       service.start({ cwd, prompt: 'x'.repeat(32001) }),
@@ -212,7 +282,7 @@ test('Codex Cloud resumes a known cloud thread and validates environment IDs', a
     )
     assert.throws(
       () => service.followUp({ threadId: 'not-a-uuid', prompt: 'bad id' }),
-      /Invalid Codex Cloud thread ID/
+      /Invalid cloud computer thread ID/
     )
   } finally {
     cleanup()
@@ -296,7 +366,7 @@ test('Codex Cloud bounds output and reports an exceeded limit as failure', async
   fake.stdout.write('x'.repeat(1024 * 1024 + 1))
   const result = await running
   assert.equal(result.status, 'failed')
-  assert.equal(result.error, 'Codex Cloud output exceeded the 1 MB limit.')
+  assert.equal(result.error, 'Cloud computer output exceeded the 1 MB limit.')
 })
 
 test('Codex Cloud approval is required by default and unavailable in Read Only', () => {

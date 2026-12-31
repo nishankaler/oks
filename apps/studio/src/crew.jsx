@@ -167,10 +167,10 @@ export function CrewActivity({ agents, chats, sessions, open, edit, close }) {
           )
         })}
         {cloudRuns.map((run) => (
-          <section className="crewCard codexCloudCard" key={run.id} aria-label="Codex Cloud activity">
+          <section className="crewCard codexCloudCard" key={run.id} aria-label="Cloud computer activity">
             <div className="row crewCardHeader">
               <span className="crewAvatar"><Cloud /></span>
-              <b className="grow">Codex Cloud</b>
+              <b className="grow">Cloud computer</b>
               <span className={'crewState ' + run.status}>{run.status}</span>
             </div>
             <p className="crewCurrent" aria-live="polite">{run.currentStep || run.status}</p>

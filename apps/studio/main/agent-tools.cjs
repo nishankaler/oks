@@ -133,7 +133,7 @@ const writable = [
   ]),
   tool(
     'codex_cloud',
-    'Start, follow up on, or check a Codex Cloud coding task on this project’s GitHub repository.',
+    "Run a coding task on a cloud computer (Codex Cloud, uses the user's ChatGPT plan) for this project's GitHub repository. Prefer it for long or heavy work such as large refactors, full test suites, or parallel tasks that should keep running while the Mac is busy or asleep. It cannot use this Mac's files outside the repo, apps, or screen.",
     { action: choice('start', 'follow_up', 'status'), prompt: str, threadId: str, id: str },
     ['action']
   ),

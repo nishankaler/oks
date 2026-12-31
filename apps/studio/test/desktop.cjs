@@ -1462,6 +1462,7 @@ async function test() {
     assert.notEqual(scoutActivity.elapsed, '0s')
     await evaluate("window.studio.call('codexCloudPreview')")
     await wait('!!document.querySelector(".codexCloudCard")')
+    await wait('Array.from(document.querySelectorAll(".side nav button")).some(button => button.innerText.trim() === "Cloud computer")')
     assert.equal(await evaluate('!!document.querySelector(".codexCloudCard button")'), true)
     assert.equal(
       await evaluate(
@@ -1471,12 +1472,21 @@ async function test() {
     )
     await evaluate('document.querySelector(".codexCloudCard").scrollIntoView({ block: "center", inline: "center" })')
     await screenshot('cc-card', '.codexCloudCard', 440, 240)
-    await screenshot('q-activity')
     releaseCrewMessage?.()
-    await wait(
-      'document.querySelector(\'.crewCard[aria-label="Builder"] .crewState\')?.textContent === "Done"'
-    )
+    await wait('document.querySelector(\'.crewCard[aria-label="Builder"] .crewState\')?.textContent === "Done"')
     holdCrewMessage = false
+    await click('.modal [title="Close"]')
+    await evaluate('Array.from(document.querySelectorAll(".side nav button")).find(button => button.innerText.trim() === "Cloud computer").click()')
+    await wait('!!document.querySelector(".cloudComputerPage .cloudRun")')
+    await click('header [aria-label="Light"]')
+    await wait('document.documentElement.dataset.theme === "light"')
+    await screenshot('s21-cloud-light')
+    await click('header [aria-label="Dark"]')
+    await wait('document.documentElement.dataset.theme === "dark"')
+    await screenshot('s21-cloud-dark')
+    await click('header [aria-label="System"]')
+    await wait('document.documentElement.dataset.theme === "system"')
+    await screenshot('q-activity')
   }
   if (process.env.STUDIO_TEST_ACCOUNT_WORKSPACE) {
     await wait(

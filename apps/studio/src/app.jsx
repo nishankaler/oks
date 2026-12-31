@@ -4,6 +4,7 @@ import { useWorkspaceStyle } from './studio-settings'
 import { useEditorPalette } from './plugin-packs'
 import { ProjectHub, isProjectTool } from './project-hub'
 import { GameDev } from './game-dev'
+import { CloudComputer } from './cloud-computer'
 import { Gamepad2 } from 'lucide-react'
 import { Recap } from './recap'
 import { T3Import } from './t3-import'
@@ -191,6 +192,20 @@ const offerSetup = new URLSearchParams(location.search).get('setup')
 function App() {
   useEditorPalette()
   const [library, setLibrary] = useState({ projects: [], chats: [], servers: [] })
+  const [cloudAvailable, setCloudAvailable] = useState(false)
+  useEffect(() => {
+    let alive = true
+    const stop = window.studio.listen(({ method, params }) => {
+      if (method === 'chatgpt/status') setCloudAvailable(!!params.connected)
+    })
+    call('codexCloudAvailable')
+      .then((value) => alive && setCloudAvailable(value))
+      .catch(() => {})
+    return () => {
+      alive = false
+      stop()
+    }
+  }, [])
   const [phoneStatus, setPhoneStatus] = useState({ devices: [] })
   const detectedPhone = phoneStatus.detectedIPhone
     ? 'iPhone'
@@ -1619,6 +1634,16 @@ function App() {
                 Guest Links<kbd>{rooms.reduce((sum, r) => sum + r.pending, 0) || rooms.length}</kbd>
               </button>
             )}
+            {cloudAvailable && (
+              <button
+                className={!inOpenBot && page === 'Cloud computer' ? 'chosen' : ''}
+                aria-current={!inOpenBot && page === 'Cloud computer' ? 'page' : undefined}
+                onClick={() => go('Cloud computer')}
+              >
+                <Cloud />
+                Cloud computer
+              </button>
+            )}
             <button className={!inOpenBot && page === 'GameDev' ? 'chosen' : ''}
               aria-current={!inOpenBot && page === 'GameDev' ? 'page' : undefined}
               onClick={() => go('GameDev')}>
@@ -1969,6 +1994,19 @@ function App() {
                 }
                 if (!stay) bump(n => n + 1)
               }}
+            />
+          )}
+          {page === 'Cloud computer' && (
+            <CloudComputer
+              project={project}
+              openChat={(chatId) => {
+                const chat = library.chats.find((row) => row.id === chatId)
+                if (chat) {
+                  selectChat(chat)
+                  go('Chat')
+                }
+              }}
+              notice={notice}
             />
           )}
           {page === 'GitHub' && <GitHub open={openLibrary} notice={notice} />}

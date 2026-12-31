@@ -1685,16 +1685,22 @@ class Agent {
             }
             case 'codex_cloud': {
               if (!this.codexCloud?.available()) throw Error('Connect ChatGPT in Settings → Account.')
+              if (!this.codexCloud.toolAvailable(root))
+                throw Error('The cloud computer needs a GitHub origin and must be enabled in Settings → Account.')
               const approvalRequired = require('./codex-cloud.cjs').needsApproval(mode, fullAccess)
               if (op.action !== 'status' && approvalRequired)
                 await approve(
-                  'Run a chargeable coding task on OpenAI Codex Cloud using your GitHub repository and ChatGPT plan?'
+                  'Run a chargeable coding task on the cloud computer using your GitHub repository and ChatGPT plan?'
                 )
               const project = this.library.project(chat.project)
               const task = {
                 prompt: op.prompt,
                 threadId: op.threadId,
                 signal,
+                project: project.name,
+                projectId: project.id,
+                chatId: chat.id,
+                repo: require('./codex-cloud.cjs').repoFromOrigin(root),
               }
               result = JSON.stringify(
                 op.action === 'start'
@@ -1822,7 +1828,7 @@ class Agent {
                 !fileOnly ||
                 ['diff', 'symbols', 'locate', 'compute', 'tasks', 'question'].includes(tool.name)
             )
-            .filter((tool) => tool.name !== 'codex_cloud' || this.codexCloud?.available())
+            .filter((tool) => tool.name !== 'codex_cloud' || this.codexCloud?.toolAvailable(root))
             .filter((tool) => tool.name !== 'locate' || (locate && (!excerpts || preload.partial)))
             .filter((tool) =>
               noFolder ? chatTools.has(tool.name) : allowDelegation || !researchTools.has(tool.name)

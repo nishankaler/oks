@@ -1328,19 +1328,54 @@ const handlers = {
   },
   codexCloudRuns: () => codexCloud?.list() || [],
   codexCloudStop: (id) => codexCloud?.stop(id) || false,
+  codexCloudAvailable: () => !!codexCloud?.available(),
+  codexCloudEnabled: () => codexCloud?.enabled !== false,
+  setCodexCloudEnabled(enabled) {
+    const value = codexCloud.setEnabled(enabled)
+    broadcast({ method: 'codexCloud/settings', params: { enabled: value } })
+    return value
+  },
+  codexCloudProject(id) {
+    const project = library.project(id || library.data.current)
+    const repo = require('./codex-cloud.cjs').repoFromOrigin(project.root)
+    return {
+      id: project.id,
+      name: project.name,
+      repo,
+      setup: !repo,
+      message: repo ? '' : require('./codex-cloud.cjs').setupMessage,
+    }
+  },
+  async codexCloudFollowUp(id, prompt) {
+    const run = codexCloud.status(id)
+    if (!run?.threadId) throw Error('This cloud computer run cannot be continued.')
+    return codexCloud.followUp({
+      threadId: run.threadId,
+      prompt,
+      projectId: run.projectId,
+      chatId: run.chatId,
+    })
+  },
   codexCloudPreview() {
     if (!process.env.STUDIO_TEST_PREVIEWS) throw Error('Preview is unavailable.')
+    const project = library.project(library.data.current)
     const run = {
       id: 'codex-cloud-preview',
-      cwd: library.project(library.data.current).root,
-      threadId: null,
+      cwd: project.root,
+      threadId: '12345678-1234-1234-1234-123456789abc',
       status: 'running',
+      prompt: 'Update the project files and verify the change.',
+      project: project.name,
+      projectId: project.id,
+      repo: '21ar/TMS',
+      chatId: library.data.chats[0]?.id || '',
       currentStep: 'Updating the project files',
       steps: ['Reviewed the repository'],
-      finalText: 'Codex Cloud is working on the requested change.',
+      finalText: 'The cloud computer is working on the requested change.',
       started: Date.now(),
     }
     codexCloud.runs.set(run.id, run)
+    broadcast({ method: 'chatgpt/status', params: { connected: true } })
     codexCloud.update(run)
     return codexCloud.public(run)
   },
@@ -1348,28 +1383,28 @@ const handlers = {
     library.project(library.data.current).codexCloudEnvironment || '',
   setCodexCloudEnvironment(id) {
     if (typeof id !== 'string' || (id && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id)))
-      throw Error('Enter a valid Codex Cloud environment ID.')
+      throw Error('Enter a valid cloud computer environment ID.')
     const project = library.project(library.data.current)
     project.codexCloudEnvironment = id || undefined
     library.save()
     return project.codexCloudEnvironment || ''
   },
-  async codexCloudStart(prompt, threadId) {
+  async codexCloudStart(prompt, threadId, projectId) {
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 32000)
-      throw Error('Enter a Codex Cloud task of up to 32,000 characters.')
+      throw Error('Enter a cloud computer task of up to 32,000 characters.')
     const chat = threadId ? library.chat(threadId) : null
     if (
       chat?.mode === 'read' ||
       (chat?.profile && !['build', 'plan'].includes(chat.profile))
     )
-      throw Error('Codex Cloud is unavailable in Read Only.')
-    const project = library.project(chat?.project || library.data.current)
+      throw Error('The cloud computer is unavailable in Read Only.')
+    const project = library.project(chat?.project || projectId || library.data.current)
     const fullAccess = !!chat && (chat.limitless || agent.grants.has(chat.id))
     if (
       !fullAccess &&
       !(await ask(
-        'Start a chargeable Codex Cloud task?',
-        "This runs on OpenAI's cloud using the GitHub repository and your ChatGPT plan.",
+        'Start a chargeable cloud computer task?',
+        "This runs on Codex using the GitHub repository and your ChatGPT plan.",
         'Start task'
       ))
     )
@@ -1378,6 +1413,10 @@ const handlers = {
       cwd: project.root,
       env: project.codexCloudEnvironment,
       prompt,
+      project: project.name,
+      projectId: project.id,
+      repo: require('./codex-cloud.cjs').repoFromOrigin(project.root),
+      chatId: chat?.id || '',
     })
   },
   openCodexCloudUrl(url) {
@@ -1385,10 +1424,10 @@ const handlers = {
     try {
       parsed = new URL(url)
     } catch {
-      throw Error('Invalid Codex Cloud URL.')
+      throw Error('Invalid cloud computer URL.')
     }
     if (parsed.protocol !== 'https:' || !['chatgpt.com', 'chat.openai.com'].includes(parsed.hostname))
-      throw Error('Invalid Codex Cloud URL.')
+      throw Error('Invalid cloud computer URL.')
     return shell.openExternal(parsed.href)
   },
   cancelGemini: () => gemini.cancel(),
@@ -2265,6 +2304,13 @@ else {
         dir: data,
         runtimes,
         chatgpt,
+        resolveProject: (id) => {
+          try {
+            return library.project(id).root
+          } catch {
+            return ''
+          }
+        },
         notify: (run) => broadcast({ method: 'codexCloud/changed', params: { run } }),
       })
       connections.chatgptApps = chatgptApps = new (require('./chatgpt-apps.cjs').ChatGPTApps)({
@@ -2793,6 +2839,7 @@ else {
     })
   app.on('window-all-closed', () => app.quit())
   app.on('before-quit', (event) => {
+    codexCloud?.flush()
     if (!lidSleep?.enabled || lidQuit) return
     event.preventDefault()
     lidQuit = true

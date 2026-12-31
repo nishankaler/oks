@@ -1176,15 +1176,15 @@ export function Chat({
     }
     const cloudTask = draft.trim().match(/^\/cloud(?:\s+([\s\S]+))?$/i)
     if (cloudTask) {
-      if (mode === 'read') return notice('Codex Cloud is unavailable in Read Only.', true)
+      if (mode === 'read') return notice('The cloud computer is unavailable in Read Only.', true)
       if (!cloudTask[1]?.trim()) return notice('Use /cloud followed by a coding task.')
       if (pending || session.compacting || historyLoading || changing) return
       try {
         const result = await call('codexCloudStart', cloudTask[1].trim(), active?.id)
         setDraft('')
-        if (result.status === 'failed') notice(result.error || 'Codex Cloud task failed.', true)
-        else if (result.status === 'stopped') notice('Codex Cloud task stopped.')
-        else notice(result.finalText || 'Codex Cloud task finished.')
+        if (result.status === 'failed') notice(result.error || 'Cloud computer task failed.', true)
+        else if (result.status === 'stopped') notice('Cloud computer task stopped.')
+        else notice(result.finalText || 'Cloud computer task finished.')
       } catch (error) {
         notice(error.message, true)
       }

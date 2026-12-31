@@ -1,0 +1,115 @@
+.cloudComputerPage {
+  height: 100%;
+  overflow: auto;
+  padding: 24px;
+}
+.cloudComputerPage > header {
+  margin: 0 auto 20px;
+  max-width: 900px;
+}
+.cloudComputerPage h1 {
+  font-size: 1.4rem;
+  margin: 0;
+}
+.cloudComputerPage header p {
+  color: var(--muted);
+  margin: 5px 0 0;
+}
+.cloudTask,
+.cloudSetup,
+.cloudRun {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin: 0 auto 12px;
+  max-width: 900px;
+  padding: 16px;
+}
+.cloudTask label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+.cloudTask textarea,
+.cloudFollow input {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--fg);
+  padding: 10px;
+  width: 100%;
+}
+.cloudTask .row,
+.cloudRun .row {
+  gap: 10px;
+}
+.cloudSetup {
+  align-items: flex-start;
+  display: flex;
+  gap: 12px;
+}
+.cloudSetup p,
+.cloudRun p {
+  margin: 8px 0;
+}
+.cloudSetup svg,
+.cloudActions svg {
+  height: 16px;
+  width: 16px;
+}
+.cloudRuns {
+  margin: 24px auto;
+  max-width: 900px;
+}
+.cloudRuns h2 {
+  font-size: 1.05rem;
+}
+.cloudRun > small,
+.cloudSteps small {
+  color: var(--secondary);
+  display: block;
+  margin-top: 6px;
+}
+.cloudStatus {
+  border-radius: 999px;
+  background: var(--hover);
+  font-size: 12px;
+  padding: 3px 9px;
+}
+.cloudStatus.completed {
+  color: var(--green);
+}
+.cloudStatus.failed {
+  color: var(--red);
+}
+.cloudCurrent {
+  font-size: 13px;
+}
+.cloudFinal {
+  white-space: pre-wrap;
+}
+.cloudError {
+  color: var(--red);
+}
+.cloudSteps details {
+  margin-top: 6px;
+}
+.cloudSteps summary {
+  align-items: center;
+  cursor: pointer;
+  display: flex;
+  gap: 4px;
+  font-size: 12px;
+}
+.cloudSteps summary svg {
+  height: 14px;
+  width: 14px;
+}
+.cloudActions {
+  margin-top: 12px;
+}
+.cloudFollow {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+}

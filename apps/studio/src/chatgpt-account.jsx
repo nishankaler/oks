@@ -100,11 +100,34 @@ export function ChatGPTPanel({
 }) {
   const [attempt, retry] = useState(0)
   const account = useChatGPT(attempt)
+  const [cloudEnabled, setCloudEnabled] = useState(true)
   const [selected, pick] = useState('')
   const [error, fail] = useState('')
   const [pending, request] = useState('')
   const [showInstall, setShowInstall] = useState(false)
   const connected = account?.connected
+  useEffect(() => {
+    if (usageOnly) return
+    let alive = true
+    const stop = window.studio.listen(({ method, params }) => {
+      if (method === 'codexCloud/settings') setCloudEnabled(params.enabled !== false)
+    })
+    call('codexCloudEnabled')
+      .then((value) => alive && setCloudEnabled(value !== false))
+      .catch(() => {})
+    return () => {
+      alive = false
+      stop()
+    }
+  }, [usageOnly])
+  async function enableCloud(value) {
+    setCloudEnabled(value)
+    try {
+      await call('setCodexCloudEnabled', value)
+    } catch {
+      setCloudEnabled(!value)
+    }
+  }
   async function run(method, ...args) {
     fail('')
     request(method)
@@ -424,6 +447,20 @@ export function ChatGPTPanel({
             </small>
           )}
           {!usageOnly && connected && <CodexCloudEnvironment />}
+          {!usageOnly && connected && (
+            <label className="row entry">
+              <span className="grow">
+                <strong>Let chats and bots use the cloud computer</strong>
+                <small>Uses your ChatGPT plan for GitHub projects.</small>
+              </span>
+              <input
+                type="checkbox"
+                aria-label="Let chats and bots use the cloud computer"
+                checked={cloudEnabled}
+                onChange={(event) => enableCloud(event.target.checked)}
+              />
+            </label>
+          )}
           {!usageOnly && choice && onChoose && (
             <div>
               <div className="row gptPick">
@@ -488,9 +525,9 @@ function CodexCloudEnvironment() {
   return (
     <div className="gptCloudEnvironment">
       <label>
-        <strong>Codex Cloud environment</strong>
+        <strong>Cloud computer environment</strong>
         <input
-          aria-label="Codex Cloud environment"
+          aria-label="Cloud computer environment"
           value={value}
           onChange={(event) => setValue(event.target.value)}
           placeholder="Optional · use the project’s GitHub repository"
