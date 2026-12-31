@@ -58,6 +58,11 @@ function hold(event) {
     }
   }, limitless ? limitlessHoldMs : accessHoldMs)
   target.setAttribute(limitless ? 'data-limitless-holding' : 'data-holding', '')
+  if (!keyboard) {
+    try {
+      target.setPointerCapture(event.pointerId)
+    } catch {}
+  }
   window.addEventListener('blur', cancel, { signal: controller.signal })
   target.addEventListener('blur', cancel, listen)
   document.addEventListener('visibilitychange', cancel, listen)
@@ -80,13 +85,12 @@ function hold(event) {
       (e) => {
         if (
           e.pointerId === event.pointerId &&
-          Math.hypot(e.clientX - event.clientX, e.clientY - event.clientY) > 6
+          Math.hypot(e.clientX - event.clientX, e.clientY - event.clientY) > 40
         )
           cancel()
       },
       listen
     )
-    target.addEventListener('pointerleave', cancel, listen)
   }
 }
 window.addEventListener('pointerdown', hold, true)
