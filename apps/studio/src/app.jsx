@@ -49,7 +49,6 @@ import { useRef, useEffect, useMemo, useReducer, useState } from 'react'
 import {
   ArrowRight,
   Bot,
-  Inbox,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -70,7 +69,6 @@ import {
   SquarePen,
   TriangleAlert,
   SquareTerminal,
-  Command,
   Download,
   GitFork,
   Pin,
@@ -1500,10 +1498,6 @@ function App() {
               <SquarePen />
               New chat<kbd>⌘N</kbd>
             </button>
-            <button onClick={() => modal('inbox')}>
-              <Inbox />
-              Inbox{inbox.length ? <kbd>{inbox.length}</kbd> : null}
-            </button>
             {remote.running && (
               <button onClick={() => modal('companion')}>
                 <Smartphone />
@@ -1699,11 +1693,6 @@ function App() {
           <span className="grow" />
           {prefs.performance && <MonitorStats />}
           {!small && <ThemeSwitch compact appearance={appearance} />}
-          {isChat && project && (
-            <Icon title="Commands (⇧⌘P)" onClick={() => window.dispatchEvent(new Event('commands'))}>
-              <Command />
-            </Icon>
-          )}
           {isChat && project && !slim && (
             <div className="browserTabs row">
               {browserTab}
@@ -1775,34 +1764,6 @@ function App() {
               {library.projects.find((p) => !p.noFolder && p.id === card.chat.project)?.root}
               {card.chat.cwd ? '/' + card.chat.cwd : ''}
             </small>
-          </div>
-        )}
-        {isChat && !small && !agentProject && opened.length > 1 && (
-          <div className="row chatTabs scroll">
-            {opened.map((c) => (
-              <div className={'row terminalTab ' + (id === c.id ? 'chosen' : '')} key={c.id}>
-                <button
-                  aria-label={c.title}
-                  onMouseEnter={(e) => peekTab(e, c)}
-                  onMouseLeave={leaveTab}
-                  onMouseDown={leaveTab}
-                  onClick={() => selectChat(c)}
-                >
-                  {sessions[c.id]?.busy ? (
-                    <Spinner />
-                  ) : unread.includes(c.id) ? (
-                    <span className="dot" />
-                  ) : null}
-                  <span>{c.title}</span>
-                </button>
-                <Icon title={'Close tab · ' + c.title} onClick={() => closeTab(c)}>
-                  <X />
-                </Icon>
-              </div>
-            ))}
-            <Icon title="New chat" onClick={() => runCommand('chat')}>
-              <Plus />
-            </Icon>
           </div>
         )}
         <div className="mainRow" ref={live.row}>
