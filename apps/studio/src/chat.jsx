@@ -2164,10 +2164,7 @@ export function Chat({
                       ? { levels: allowedEfforts, value: effort, change: setEffort, model: selected }
                       : undefined
                   }
-                >
-                  {selected && <ModelIcon model={selected.model} />}
-                  <span className="modelName">{selected?.label || 'Choose model'}</span>
-                </ModelControl>
+                />
               ) : (
                 <>
                   <Icon title="Get more models" onClick={browse}>

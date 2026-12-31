@@ -20,7 +20,7 @@ Vault.prototype.list = () => [
   {
     id: 'long-model',
     model: 'studio-a-very-long-model-name-that-must-be-ellipsized',
-    label: 'Long fixture key',
+    label: 'Long fixture key model with a very long display name that should ellipsize',
   },
 ]
 Vault.prototype.read = (id) => ({
@@ -145,7 +145,7 @@ async function test() {
   await ready.promise
   nativeTheme.themeSource = 'light'
   await run('window.addEventListener("error", e => console.error(e.error?.stack || e.message))')
-  await wait(has('Studio Test'))
+  await wait(el('.modelLabel') + '?.getAttribute("aria-valuetext")==="Default"')
   await wait(el('textarea[aria-label=Message]'))
   await wait(has('No folder · Open folder'))
   await wait(el('.modelLabel'))
@@ -223,16 +223,18 @@ async function test() {
   const panel = el('.modelPanel')
   await screenshot('s5-pill')
   await screenshot('s10-short')
+  const closedSliderTop = await run(el('.effortTrack') + '.getBoundingClientRect().top')
   await click('.modelLabel')
   await wait(el('.effortInline'))
   await screenshot('s5-pill-slider')
-  await wait(panel + '.matches(":popover-open")')
+  await wait(panel + '.hasAttribute("data-open")')
   await screenshot('s5-models')
   await screenshot('s10-dropdown')
   const geometry = await run(`(() => {
     const pill = document.querySelector('.modelPill').getBoundingClientRect()
     const slider = document.querySelector('.effortTrack').getBoundingClientRect()
     const menu = document.querySelector('.modelPanel').getBoundingClientRect()
+    const inner = document.querySelector('.modelRows')
     const name = document.querySelector('.modelRow[data-model="long-model"] .modelRowName')
     const meta = document.querySelector('.modelRow[data-model="long-model"] .modelMeta')
     const actions = [...document.querySelectorAll('.modelActions .modelRow')]
@@ -245,6 +247,7 @@ async function test() {
       right: pill.right - slider.right,
       alignedRight: Math.abs(menu.right - pill.right) < 1,
       padding: parseFloat(getComputedStyle(document.querySelector('.modelPanel')).paddingLeft),
+      innerPadding: parseFloat(getComputedStyle(inner).paddingLeft),
       nameWhiteSpace: getComputedStyle(name).whiteSpace,
       nameOverflow: getComputedStyle(name).textOverflow,
       nameClips: name.scrollWidth > name.clientWidth,
@@ -257,15 +260,21 @@ async function test() {
         const text = action.querySelector('.modelRowName')
         return text.scrollWidth <= text.clientWidth
       }),
-      ariaValue: document.querySelector('.effortTrack input').getAttribute('aria-valuetext'),
-      title: document.querySelector('.effortTrack input').title,
+      ariaValue: document.querySelector('.effortInline').getAttribute('aria-valuetext'),
+      title: document.querySelector('.effortInline').title,
+      upward: menu.top < slider.top,
+      controlEdges: Math.abs(menu.left - pill.left) < 1 && Math.abs(menu.right - pill.right) < 1,
+      sliderTop: slider.top,
     }
   })()`)
   assert.equal(Math.round(geometry.menu), Math.round(geometry.pill))
   assert.equal(geometry.alignedRight, true)
-  assert.equal(Math.round(geometry.left), 8)
-  assert.equal(Math.round(geometry.right), 8)
-  assert.equal(geometry.padding, 8)
+  assert.ok(Math.abs(geometry.left - geometry.right) < 1)
+  assert.equal(geometry.padding, 0)
+  assert.equal(geometry.innerPadding, 8)
+  assert.equal(geometry.upward, true)
+  assert.equal(geometry.controlEdges, true)
+  assert.equal(geometry.sliderTop, closedSliderTop)
   assert.equal(geometry.nameWhiteSpace, 'nowrap')
   assert.equal(geometry.nameOverflow, 'ellipsis')
   assert.equal(geometry.nameClips, true)
@@ -283,20 +292,13 @@ async function test() {
   assert.equal(await run('document.querySelector(".modelControlWrap .contextRingButton") === null'), true)
   const shortWidth = await run(el('.modelPill') + '.getBoundingClientRect().width')
   await click('.modelRow[data-model="long-model"]')
-  await wait(el('.modelLabel') + '.textContent.includes("A Very Long Model")')
+  await wait(el('.modelLabel') + '.dataset.value === "long-model"')
   const longWidth = await run(el('.modelPill') + '.getBoundingClientRect().width')
   assert.equal(longWidth, shortWidth)
-  assert.equal(
-    await run(`(() => {
-      const name = document.querySelector('.modelLabel .modelName')
-      const style = getComputedStyle(name)
-      return style.whiteSpace === 'nowrap' && style.textOverflow === 'ellipsis' && name.scrollWidth > name.clientWidth
-    })()`),
-    true
-  )
+  assert.equal(await run(el('.modelControlWrap') + '.querySelector(".modelName") === null'), true)
   await screenshot('s10-long')
   await click('.modelLabel')
-  await wait(panel + '.matches(":popover-open")')
+  await wait(panel + '.hasAttribute("data-open")')
   await click('.modelRow[data-model="key-test"]')
   const permission = el('.contextRingButton')
   const holding = permission + '.hasAttribute("data-holding")'
@@ -307,7 +309,7 @@ async function test() {
   await mouse('mouseMoved', position)
   await mouse('mousePressed', position)
   await wait(holding)
-  await wait('!' + panel + '.matches(":popover-open")')
+  await wait('!' + panel + '.hasAttribute("data-open")')
   await delay(600)
   await screenshot('s5-perm-hold')
   await screenshot('s10-hold')
@@ -317,7 +319,7 @@ async function test() {
   await mouse('mouseMoved', position)
   await mouse('mousePressed', position)
   await wait(holding)
-  await wait('!' + panel + '.matches(":popover-open")')
+  await wait('!' + panel + '.hasAttribute("data-open")')
   await wait(permission + '.getAttribute("aria-pressed") === "true"')
   await mouse('mouseReleased', position)
   await wait('!' + holding)
@@ -411,7 +413,7 @@ async function test() {
   await wait(el('[title="Fork after this turn"]'))
   assert.equal(await run(el('[title="Undo from this prompt"]') + ' != null'), false)
   assert.ok((await studio('plugins')).some((p) => p.id === 'review' && p.installed))
-  if (!(await run('!!document.querySelector(".modelPanel:popover-open")'))) await click('.modelLabel')
+  if (!(await run('!!document.querySelector(".modelPanel[data-open]")'))) await click('.modelLabel')
   await click('.modelRow[data-model="alternate"]')
   await click('.contextRingButton')
   await command('plan')

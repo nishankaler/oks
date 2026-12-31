@@ -3,7 +3,6 @@ import { CrewActivity, CrewEditor, CrewList, useCrew } from './crew'
 import { useWorkspaceStyle } from './studio-settings'
 import { useEditorPalette } from './plugin-packs'
 import { ProjectHub, isProjectTool } from './project-hub'
-import { PanelsTopLeft } from 'lucide-react'
 import { Recap } from './recap'
 import { T3Import } from './t3-import'
 import { Transfer } from './transfer'
@@ -1515,12 +1514,6 @@ function App() {
               <button onClick={() => modal('guests')}>
                 <Users />
                 Guest Links<kbd>{rooms.reduce((sum, r) => sum + r.pending, 0) || rooms.length}</kbd>
-              </button>
-            )}
-            {folder && (
-              <button onClick={() => runCommand('project-tools')}>
-                <PanelsTopLeft />
-                Project tools
               </button>
             )}
             <button

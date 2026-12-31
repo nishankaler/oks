@@ -80,7 +80,7 @@ module.exports = async ({
       'editor.foreground': '#eeeeee',
     },
   })
-  if (!(await run('!!document.querySelector(".modelPanel:popover-open")'))) await click('.modelLabel')
+  if (!(await run('!!document.querySelector(".modelPanel[data-open]")'))) await click('.modelLabel')
   if ((await run(el('.contextRingButton') + '.getAttribute("aria-label")')) !== 'Permissions: Read Only')
     await click('.contextRingButton')
   const localApps = (await studio('connections')).rows
@@ -272,7 +272,7 @@ module.exports = async ({
   git('commit', '-qm', 'Fixture')
   choose(root)
   await click('[title="Open a project folder"]')
-  await press('Project tools', '.side')
+  await command('project-tools')
   await wait(el('[aria-label="Project tools"]'))
   await screenshot('project-hub')
   await close()

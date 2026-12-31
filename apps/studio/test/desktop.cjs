@@ -1,5 +1,5 @@
 // Run with Electron, using only a temporary Studio profile and loopback fixtures.
-const { app, BrowserWindow, dialog } = require('./fixtures/electron.cjs')
+const { app, BrowserWindow, dialog, nativeTheme } = require('./fixtures/electron.cjs')
 const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
@@ -26,7 +26,13 @@ fs.writeFileSync(
 const project = path.join(data, 'fixture')
 fs.mkdirSync(project)
 process.argv.push('--project=' + project)
-const fakeModel = { id: 'key-test', model: 'gpt-6.3-astra', label: 'Fixture' }
+const fakeModel = {
+  id: 'key-test',
+  model: 'gpt-6.3-astra',
+  label: 'Fixture',
+  protocol: 'chatgpt',
+  efforts: ['default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
+}
 const modelIds = ['claude-sonnet-4', 'google/gemini-2.5-pro', 'deepseek-r1', 'ollama/llama3.2', 'custom']
 Vault.prototype.list = () => [
   fakeModel,
@@ -89,6 +95,7 @@ const site = http.createServer((_req, res) => {
 const listen = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 async function test() {
   await ready.promise
+  nativeTheme.themeSource = 'dark'
   main.webContents.setBackgroundThrottling(false)
   const evaluate = (code) => main.webContents.executeJavaScript(code)
   const wait = async (code) => {
@@ -105,18 +112,30 @@ async function test() {
     await wait(el + ' && !' + el + '.disabled')
     await evaluate(el + '.click()')
   }
+  const screenshot = async (name) => {
+    if (!process.env.STUDIO_TEST_PREVIEWS) return
+    main.webContents.invalidate()
+    await delay(300)
+    const shot = await main.webContents.capturePage()
+    fs.writeFileSync(
+      path.join(process.env.STUDIO_TEST_PREVIEWS, name + '.png'),
+      shot.resize({ width: 1120 }).toPNG()
+    )
+  }
   const has = (label) => 'document.body.innerText.includes(' + JSON.stringify(label) + ')'
-  await wait(has('GPT 6.3 Astra'))
-  assert.equal(await evaluate('document.querySelector(".modelName").textContent'), 'GPT 6.3 Astra')
-  // The model list and inline effort control have separate entry points.
-  const effort = 'document.querySelector(\'.effortInline input[aria-label="Effort"]\')'
+  await click('header [aria-label="Dark"]')
+  await wait('document.documentElement.dataset.theme === "dark"')
+  await wait('!!document.querySelector(".modelLabel[data-value=key-test]")')
+  assert.equal(await evaluate('document.querySelector(".modelLabel").getAttribute("role")'), 'slider')
+  assert.equal(await evaluate('document.querySelector(".modelControlWrap .modelName")'), null)
+  const effort = 'document.querySelector(\'.effortInline[aria-label="Effort"]\')'
   const key = (keyCode) => {
     for (const type of ['keyDown', 'keyUp']) main.webContents.sendInputEvent({ type, keyCode })
   }
   const control = 'document.querySelector(".modelLabel")'
   const rows = 'Array.from(document.querySelectorAll(".modelRow[data-model]"))'
   const openModels = async () => {
-    if (!(await evaluate('!!document.querySelector(".modelPanel:popover-open")')))
+    if (!(await evaluate('!!document.querySelector(".modelPanel[data-open]")')))
       await main.webContents.executeJavaScript(control + '.click()', true)
     await wait(rows + '.length > 0')
   }
@@ -146,26 +165,102 @@ async function test() {
   await click('.modelLabel')
   await wait('!!' + effort)
   await evaluate(effort + '.focus()')
-  const level = 'document.querySelector(".effortTrack input").getAttribute("aria-valuetext")'
+  const level = effort + '.getAttribute("aria-valuetext")'
   key('Right')
-  await wait(level + ' === "Low"')
+  await wait(level + ' === "None"')
   key('Up')
-  await wait(level + ' === "Medium"')
+  await wait(level + ' === "Minimal"')
   key('Down')
-  await wait(level + ' === "Low"')
+  await wait(level + ' === "None"')
   key('End')
-  await wait(level + ' === "High"')
+  await wait(level + ' === "Persistent"')
+  key('Home')
+  await wait(level + ' === "Default"')
+  await wait(level + ' === "Default"')
+  key('Enter')
+  await wait('!!document.querySelector(".modelPanel[data-open]")')
+  key('Escape')
+  await wait('!document.querySelector(".modelPanel[data-open]")')
+  key('Space')
+  await wait('!!document.querySelector(".modelPanel[data-open]")')
+  key('Escape')
+  await wait('!document.querySelector(".modelPanel[data-open]")')
+  const modelDebugger = main.webContents.debugger
+  if (!modelDebugger.isAttached()) modelDebugger.attach('1.3')
+  const modelMouse = (type, point, buttons = 0) =>
+    modelDebugger.sendCommand('Input.dispatchMouseEvent', {
+      type,
+      ...point,
+      button: 'left',
+      buttons,
+      clickCount: 1,
+    })
+  const modelPoint = await evaluate(`(() => {
+    const rect = document.querySelector('.effortTrack').getBoundingClientRect()
+    return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) }
+  })()`)
+  await modelMouse('mouseMoved', modelPoint)
+  await modelMouse('mousePressed', modelPoint, 1)
+  await modelMouse('mouseMoved', { x: modelPoint.x + 3, y: modelPoint.y }, 1)
+  await modelMouse('mouseReleased', { x: modelPoint.x + 3, y: modelPoint.y })
+  await wait('!!document.querySelector(".modelPanel[data-open]")')
+  assert.equal(await evaluate(level), 'Default')
+  await modelMouse('mouseMoved', modelPoint)
+  await modelMouse('mousePressed', modelPoint, 1)
+  await modelMouse('mouseReleased', modelPoint)
+  await wait('!document.querySelector(".modelPanel[data-open]")')
+  assert.equal(await evaluate(level), 'Default')
+  await modelMouse('mouseMoved', modelPoint)
+  await modelMouse('mousePressed', modelPoint, 1)
+  await modelMouse('mouseMoved', { x: modelPoint.x + 80, y: modelPoint.y }, 1)
+  await modelMouse('mouseReleased', { x: modelPoint.x + 80, y: modelPoint.y })
+  await wait(level + ' === "Persistent"')
+  await wait('!document.querySelector(".modelPanel[data-open]")')
+  key('Home')
+  await wait(level + ' === "Default"')
+  if (process.env.STUDIO_TEST_PREVIEWS) await screenshot('s12-default')
+  for (let i = 0; i < 7; i++) key('Right')
+  await wait(level + ' === "Max"')
+  await wait('document.querySelector(".effortTrack").dataset.tier === "max"')
+  if (process.env.STUDIO_TEST_PREVIEWS) await screenshot('s12-max')
+  key('Right')
+  await wait(level + ' === "Ultra"')
+  await wait('document.querySelector(".effortTrack").dataset.tier === "ultra"')
+  if (process.env.STUDIO_TEST_PREVIEWS) await screenshot('s12-ultra')
+  key('End')
+  await wait(level + ' === "Persistent"')
+  await wait('document.querySelector(".effortTrack").dataset.tier === "persistent"')
+  if (process.env.STUDIO_TEST_PREVIEWS) await screenshot('s12-persistent')
   key('Home')
   await wait(level + ' === "Default"')
   await click('.modelLabel')
+  await wait('!!document.querySelector(".modelPanel[data-open]")')
+  if (process.env.STUDIO_TEST_PREVIEWS) await screenshot('s12-open')
   for (const index of [1, 0]) {
     await openModels()
     await evaluate(rows + '[' + index + '].click()')
     await wait(control + '.dataset.value === "' + ['key-test', 'model-0'][index] + '"')
-    assert.equal(await evaluate('document.querySelector(".modelLabel img").src'), modelLogos[index])
+    assert.equal(
+      await evaluate('document.querySelector(".modelLabel .effortKnob img").src'),
+      modelLogos[index]
+    )
   }
-  await wait('!document.querySelector(".modelPanel:popover-open")')
-  console.log('Passed the model menu, logos, fallback label and effort slider.')
+  await wait('!document.querySelector(".modelPanel[data-open]")')
+  console.log('Passed the model menu, logo slider, click/drag behavior and tiered efforts.')
+  const shellAction =
+    'Array.from(document.querySelectorAll(".menu button")).find(button => button.textContent.trim() === "Run shell command")'
+  await click('[title="Add context"]')
+  await wait('!!(' + shellAction + ')')
+  await evaluate(shellAction + '.click()')
+  await wait('!!document.querySelector(".modelLabel[role=slider]")')
+  await click('.modelLabel')
+  await wait('!!document.querySelector(".modelPanel[data-open]")')
+  await click('.modelRow[data-model="key-test"]')
+  const writeAction =
+    'Array.from(document.querySelectorAll(".menu button")).find(button => button.textContent.trim() === "Write message")'
+  await click('[title="Add context"]')
+  await wait('!!(' + writeAction + ')')
+  await evaluate(writeAction + '.click()')
   assert.equal(await evaluate('!!document.querySelector(".composer .pluginButton, .controlStrip")'), false)
   await click('[title="Add context"]')
   const pluginsButton =
@@ -329,7 +424,7 @@ async function test() {
     await wait(mode + ' === "edit"')
   }
   const openPermissions = async () => {
-    if (!(await evaluate('!!document.querySelector(".modelPanel:popover-open")')))
+    if (!(await evaluate('!!document.querySelector(".modelPanel[data-open]")')))
       await click('.modelLabel')
     await wait('!!document.querySelector(".contextRingButton")')
   }
@@ -360,7 +455,7 @@ async function test() {
   await mouse('mouseMoved', position)
   await mouse('mousePressed', position)
   await wait(holding)
-  await wait('!document.querySelector(".modelPanel")?.matches(":popover-open")')
+  await wait('!document.querySelector(".modelPanel[data-open]")')
   await delay(250)
   await mouse('mouseReleased', position)
   await wait('!' + holding)
