@@ -37,6 +37,7 @@ function hold(event) {
   const limitless = target.hasAttribute('data-limitless-hold')
   if (!limitless && !target.hasAttribute('data-full-hold')) return
   if (target.hasAttribute('data-holding') || target.hasAttribute('data-limitless-holding')) return
+  const retainKeyboardFocus = keyboard && document.activeElement === target
   if (keyboard) holdingEnter = true
   const controller = new AbortController()
   const listen = { signal: controller.signal, capture: true }
@@ -55,6 +56,17 @@ function hold(event) {
       target.dispatchEvent(new Event(limitless ? 'studio:limitless-hold' : 'studio:full-hold', { bubbles: true }))
     } finally {
       confirmed = false
+    }
+    if (retainKeyboardFocus) {
+      setTimeout(() => {
+        requestAnimationFrame(() => {
+          const current = target.isConnected
+            ? target
+            : document.querySelector('.contextRingButton[data-limitless-hold], .contextRingButton[data-full-hold]') ||
+              document.querySelector('.contextRingButton')
+          current?.focus({ preventScroll: true })
+        })
+      }, 50)
     }
   }, limitless ? limitlessHoldMs : accessHoldMs)
   target.setAttribute(limitless ? 'data-limitless-holding' : 'data-holding', '')

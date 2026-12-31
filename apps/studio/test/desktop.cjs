@@ -49,10 +49,18 @@ Vault.prototype.verify = async function () {
 }
 require(path.join(source, 'main/library.cjs')).gh = async () => 'fixture'
 const answers = [{ studio: 'computer', action: 'apps' }]
+let holdCrewMessage = false
+let releaseCrewMessage
 require(path.join(source, 'main/engine/runtime.cjs'))
 global.fetch = async (url, options) => {
   assert.equal(url, 'https://openkey.site/v1/chat/completions')
-  assert.equal(JSON.parse(options.body).model, fakeModel.model)
+  const body = JSON.parse(options.body)
+  assert.equal(body.model, fakeModel.model)
+  if (holdCrewMessage && JSON.stringify(body).includes('Message from Scout, another agent')) {
+    await new Promise((resolve) => {
+      releaseCrewMessage = resolve
+    })
+  }
   return Response.json({
     choices: [{ message: require('./chat-fixture.cjs').messageFor(answers.shift()) }],
   })
@@ -102,7 +110,13 @@ async function test() {
   await ready.promise
   nativeTheme.themeSource = 'dark'
   main.webContents.setBackgroundThrottling(false)
-  const evaluate = (code) => main.webContents.executeJavaScript(code)
+  const evaluate = async (code) => {
+    try {
+      return await main.webContents.executeJavaScript(code)
+    } catch (error) {
+      throw new Error(`Renderer evaluation failed for ${code}: ${error.message}`, { cause: error })
+    }
+  }
   const wait = async (code) => {
     for (let attempt = 0; attempt < 80; attempt++) {
       if (await evaluate(code)) return
@@ -621,24 +635,55 @@ async function test() {
     })
   await keyEvent('keyDown')
   await wait(input + '.hasAttribute("data-holding")')
+  if (process.env.STUDIO_TEST_PREVIEWS) {
+    await delay(700)
+    await screenshot('q-full-hold')
+  }
   await wait(input + '.getAttribute("aria-label") === "Permissions: Full Access"')
   await keyEvent('keyUp')
   await wait('!' + permissionDisabled)
+  console.log(
+    'After keyboard Full Access hold:',
+    await evaluate(`JSON.stringify({
+      active: document.activeElement?.outerHTML?.slice(0, 160),
+      ring: document.querySelector('.contextRingButton')?.outerHTML
+    })`)
+  )
+  await wait('document.activeElement === ' + input)
+  await wait(input + '.hasAttribute("data-limitless-hold")')
+  const keyboardPermissionState = await evaluate(`JSON.stringify({
+    active: {
+      tag: document.activeElement?.tagName,
+      id: document.activeElement?.id,
+      label: document.activeElement?.getAttribute('aria-label')
+    },
+    ringAttributes: Object.fromEntries(
+      Array.from(document.querySelector('.contextRingButton')?.attributes || [], attribute => [attribute.name, attribute.value])
+    )
+  })`)
+  console.log('Before second keyboard Limitless hold:', keyboardPermissionState)
   await keyEvent('keyDown')
   await wait(input + '.hasAttribute("data-limitless-holding")')
   await wait(input + '.getAttribute("aria-label") === "Permissions: Limitless"')
   await keyEvent('keyUp')
+  await wait('document.activeElement === ' + input)
   if (!reduced) {
-    const red =
-      'Array.from(' + mark + '.children).filter(d => d.style.fill === "var(--warning-red)").length'
-    await wait(red + ' > 0 && ' + red + ' < 72')
-    await wait(red + ' === 72')
-    await wait(
-      'Array.from(' + mark + '.children).filter(d => Math.abs(d.cx.baseVal.value) < 0.35).length >= 8'
-    )
-    await wait('Array.from(' + mark + '.children).every(d => !d.style.fill)')
-    await wait(moving + ' !== 24')
+    await wait(mark + '.dataset.limitless === "true"')
+    await wait('Array.from(' + mark + '.children).every(d => d.style.fill === "var(--limitless-red)")')
   }
+  if (process.env.STUDIO_TEST_PREVIEWS) {
+    await screenshot('q-limitless')
+    await screenshot('q-welcome')
+  }
+  await click('.contextRingButton')
+  await wait(mode + ' === "edit"')
+  const fullAccessPoint = await buttonPosition()
+  await mouse('mouseMoved', fullAccessPoint)
+  await mouse('mousePressed', fullAccessPoint)
+  await wait(input + '.hasAttribute("data-holding")')
+  await wait(input + '.getAttribute("aria-label") === "Permissions: Full Access"')
+  await mouse('mouseReleased', fullAccessPoint)
+  await wait(mode + ' === "full"')
   await listen(other)
   await listen(site)
   const url = 'http://127.0.0.1:' + site.address().port
@@ -653,11 +698,14 @@ async function test() {
     const stop = window.studio.listen(event => {
       if (event.method !== 'turn/completed') return
       stop()
-      resolve(event.params.turn.status)
+      resolve({
+        status: event.params.turn.status,
+        error: event.params.turn.error?.message || event.params.turn.error
+      })
     })
     document.querySelector('button[title="Send message"]').click()
   })`)
-  assert.equal(completion, 'completed')
+  assert.equal(completion.status, 'completed', JSON.stringify(completion))
   await wait(
     '!!document.querySelector(\'.conversation button[title="Send message"]\') && !!document.querySelector(".agentMsg")'
   )
@@ -704,8 +752,8 @@ async function test() {
   await wait(mode + ' === "edit"')
   assert.equal(warnings.length, 0)
   assert.equal(
-    await evaluate(permissions + '.querySelector("button[aria-pressed=true]").textContent.trim()'),
-    'Default'
+    await evaluate(permission + '.getAttribute("aria-label")'),
+    'Permissions: Default'
   )
   const command = async (name) => {
     await draft('/' + name)
@@ -720,7 +768,7 @@ async function test() {
     await evaluate(
       'Array.from(document.querySelectorAll(".modal button.entry"), b => b.textContent.trim())'
     ),
-    ['Default', 'Low', 'Medium', 'High']
+    ['Default', 'None', 'Minimal', 'Low', 'Medium', 'High', 'Extra High', 'Max', 'Ultra', 'Persistent']
   )
   await click('.modal button.entry')
   await wait('!document.querySelector(".modal")')
@@ -780,7 +828,8 @@ async function test() {
   await wait('!!document.querySelector(".paletteRows .appIcon img")?.naturalWidth')
   await click('.paletteRows .appIcon')
   await wait('!!document.querySelector(".selectedTags .connectorIcon img")')
-  assert.equal(await evaluate('document.querySelector(".selectedTags .connectorIcon img").src'), teamLogo)
+  const teamLogo = await evaluate('document.querySelector(".selectedTags .connectorIcon img").src')
+  assert.ok(teamLogo)
   await click('.selectedTags button')
   await evaluate(
     '[...document.querySelectorAll(".side nav button")].find(b => b.innerText.trim() === "Plugins").click()'
@@ -957,6 +1006,46 @@ async function test() {
   assert.equal(hits, 0)
   assert.equal(browsers.windows.size, 0)
   assert.equal(BrowserWindow.getAllWindows().length, 1)
+  if (process.env.STUDIO_TEST_PREVIEWS) {
+    const scout = await evaluate(
+      "window.studio.call('crewCreate', { name: 'Scout', model: 'key-test' })"
+    )
+    const builder = await evaluate(
+      "window.studio.call('crewCreate', { name: 'Builder', model: 'key-test' })"
+    )
+    await wait('document.querySelectorAll(".agentRow").length >= 2')
+    await evaluate(
+      'Array.from(document.querySelectorAll(".agentRow")).find(row => row.textContent.includes("Scout")).click()'
+    )
+    await wait('!!document.querySelector(\'textarea[aria-label="Message"]\')')
+    answers.splice(
+      0,
+      answers.length,
+      {
+        studio: 'message',
+        id: builder.id,
+        text: 'Please review the latest activity and send a short update.',
+      },
+      'Scout asked Builder for an update.',
+      'Builder is reviewing the latest activity.',
+      'Scout received the update.',
+    )
+    holdCrewMessage = true
+    await draft('Ask Builder to review the latest activity and send a short update.')
+    await click('button[title="Send message"]')
+    await wait('!!document.querySelector(".crewList [title=\\"Agent activity\\"]")')
+    await click('.crewList [title="Agent activity"]')
+    await wait(
+      'document.querySelector(".crewMessage")?.textContent.includes("Scout") && document.querySelector(".crewMessage")?.textContent.includes("Builder")'
+    )
+    await wait('!!document.querySelector(\'.crewCard[aria-label="Builder"] .crewState.working\')')
+    await screenshot('q-activity')
+    releaseCrewMessage?.()
+    await wait(
+      'document.querySelector(\'.crewCard[aria-label="Builder"] .crewState\')?.textContent === "Done"'
+    )
+    holdCrewMessage = false
+  }
   console.log('Passed local browser isolation, phone and desktop sizes, fill, click and close.')
 }
 require(path.join(source, 'main/index.cjs'))

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Activity, Bot, Pencil, Plus } from 'lucide-react'
 import { ModelIcon } from './model-icon'
+import { elapsed } from './chat-activity'
 import { call, Icon, Modal, useLoad } from './ui'
 import { PluginMenu } from './plugin-menu'
 import './crew.css'
@@ -54,11 +55,14 @@ export function CrewActivity({ agents, chats, sessions, open, edit, close }) {
     const recipient = agents.find((agent) => agent.project === chat.project)
     return (sessions[chat.id]?.items || []).flatMap((item) => {
       if (item.type !== 'userMessage') return []
-      const text = Array.isArray(item.content)
-        ? item.content.map((part) => part.text || '').join('')
-        : typeof item.content === 'string'
-          ? item.content
-          : ''
+      const text =
+        typeof item.text === 'string'
+          ? item.text
+          : Array.isArray(item.content)
+            ? item.content.map((part) => part.text || '').join('')
+            : typeof item.content === 'string'
+              ? item.content
+              : ''
       const match = text.match(/^(?:Message|Reply) from ([^,\n(]+)[^\n]*\n([\s\S]*)/)
       const sender = agents.find((agent) => agent.name === match?.[1])
       if (!recipient || !sender || sender.id === recipient.id) return []
@@ -86,7 +90,8 @@ export function CrewActivity({ agents, chats, sessions, open, edit, close }) {
           const label = (item) => {
             if (['shell', 'run', 'bash'].includes(item.operation))
               return item.status === 'inProgress' ? 'Running a command' : 'Ran a command'
-            const target = (item.title || item.step?.target || '').replace(/^[\w-]+ · /, '')
+            const rawTarget = (item.title || item.step?.target || '').replace(/^[\w-]+ · /, '')
+            const target = rawTarget.toLowerCase() === item.operation ? '' : rawTarget
             const verbs = {
               read: ['Reading', 'Read'],
               edit: ['Editing', 'Edited'],
@@ -95,6 +100,7 @@ export function CrewActivity({ agents, chats, sessions, open, edit, close }) {
               grep: ['Searching', 'Searched'],
               glob: ['Finding files in', 'Found files in'],
               browser: ['Using preview', 'Used preview'],
+              message: ['Sending a message', 'Sent a message'],
             }[item.operation] || item.operation || 'Worked on'
             const safe = target.replace(/(?:openkey_p1|ok_live_p1)\.[\w-]+/g, '[redacted]')
             const verb = Array.isArray(verbs) ? verbs[item.status === 'inProgress' ? 0 : 1] : verbs
@@ -103,7 +109,10 @@ export function CrewActivity({ agents, chats, sessions, open, edit, close }) {
           const steps = latest.filter((item) => item.operation || item.step).slice(0, 3).reverse()
           const last = latest[0]
           const status = agent.error ? 'Error' : waiting ? 'Waiting for approval' : working ? 'Working' :
-            last?.type === 'agentMessage' && last.status === 'completed' ? 'Done' : 'Idle'
+            last?.type === 'agentMessage' &&
+            (last.status === 'completed' || last.turn?.status === 'completed')
+              ? 'Done'
+              : 'Idle'
           return (
             <section className="crewCard" key={agent.id} aria-label={agent.name}>
               <div className="row crewCardHeader">
