@@ -142,7 +142,7 @@ function receiveEvents({
       )
   })
   async function permission(data) {
-    let decision = 'reject'
+    let decision
     const files = data.metadata?.files || []
     const detail =
       files.map((file) => file.patch).join('\n') ||
@@ -159,11 +159,8 @@ function receiveEvents({
       }
       decision = 'once'
     } catch {
-      if (!signal.aborted) {
-        finish.reject(Error('Action declined.'))
-        await api('session/' + sessionID + '/interrupt', {}).catch(() => {})
-      }
-      return
+      if (signal.aborted) return
+      decision = 'reject'
     }
     // A parallel lint and typecheck can hold two copies of the source tree
     // while the preview server compiles. Keep the model batch, approvals and
@@ -183,7 +180,14 @@ function receiveEvents({
       }
     }
     if (signal.aborted || ended) return
-    await api('session/' + sessionID + '/permission/' + data.id + '/reply', { decision }, signal)
+    await api(
+      'session/' + sessionID + '/permission/' + data.id + '/reply',
+      {
+        decision,
+        ...(decision === 'reject' && { message: 'The user declined this action. Continue without it.' }),
+      },
+      signal
+    )
   }
   return (type, data) => {
     if (signal.aborted) return

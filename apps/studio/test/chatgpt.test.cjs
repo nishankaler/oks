@@ -16,6 +16,8 @@ const {
 const { ChatGPTServer, launchOptions, findCodex } = require('../main/chatgpt-rpc.cjs')
 const { completeChatGPT, prepare } = require('../main/chatgpt-turn.cjs')
 const { Models, complete } = require('../main/models.cjs')
+const { Agent } = require('../main/agent.cjs')
+const { Library } = require('../main/library.cjs')
 const { setImmediate: tick } = require('node:timers/promises')
 
 function tmp(t) {
@@ -593,6 +595,62 @@ test('Stop interrupts only the active thread and action envelopes are never stre
   assert.deepEqual(rpc.calls.at(-1), ['turn/interrupt', { threadId: 'thread', turnId: 'turn' }])
   assert.equal(rpc.listenerCount('notification'), 0)
   assert.equal(rpc.released, 'thread')
+})
+test('ChatGPT/Codex RPC tool calls use Studio approval, return denials, and respect Read Only', async (t) => {
+  for (const scenario of [
+    { name: 'approved', mode: 'edit', answer: true, prompts: 1, file: true },
+    { name: 'denied', mode: 'edit', answer: false, prompts: 1, file: false },
+    { name: 'read-only', mode: 'read', answer: true, prompts: 0, file: false },
+  ]) {
+    await t.test(scenario.name, async (t) => {
+      const dir = tmp(t)
+      const root = path.join(dir, 'project')
+      fs.mkdirSync(root)
+      const library = new Library(dir)
+      const project = library.open(root).id
+      const pair = { id: 'codex-fixture', model: item.model, protocol: 'chatgpt', efforts: [] }
+      const vault = {
+        read: (id) => (id === pair.id ? pair : undefined),
+        forRequest: async () => pair,
+      }
+      const rpc = new Fake()
+      const events = []
+      let resolveTurn
+      const done = new Promise((resolve) => {
+        resolveTurn = resolve
+      })
+      const agent = new Agent(dir, library, vault, (event) => {
+        events.push(event)
+        if (event.method === 'approval') agent.respond(event.id, scenario.answer)
+        if (event.method === 'turn/completed') resolveTurn(event.params.turn)
+      })
+      t.after(() => agent.engine.close())
+      agent.engine.withServer = async (work) => work(rpc)
+      agent.engine.prompt = async (server, options) => {
+        assert.equal(server, rpc)
+        await server.newThread({ model: pair.model })
+        await server.request('turn/start', { threadId: 'thread', input: [{ text: 'fixture' }] })
+        const result = await options.execute(
+          'create',
+          { path: 'rpc-approved.txt', content: 'fixture' },
+          options.tools(),
+          'rpc-call'
+        )
+        return result.content[0].text
+      }
+      await agent.send({ project, text: 'Use a fixture tool.', model: pair.id, mode: scenario.mode })
+      const turn = await done
+      assert.equal(turn.status, 'completed', `${scenario.name}: ${turn.error?.message}`)
+      assert.equal(events.filter((event) => event.method === 'approval').length, scenario.prompts)
+      assert.equal(fs.existsSync(path.join(root, 'rpc-approved.txt')), scenario.file)
+      if (scenario.name === 'denied') {
+        assert.match(turn.items.find((item) => item.status === 'declined').aggregatedOutput, /declined/i)
+      }
+      if (scenario.name === 'read-only') {
+        assert.match(turn.items.find((item) => item.status === 'failed').aggregatedOutput, /unavailable/i)
+      }
+    })
+  }
 })
 test('Server failures never expose private failure payloads and invalid tools always stop', async () => {
   for (const [method, value, expected] of [

@@ -103,7 +103,10 @@ async function harness(t, answers, allow = true, native = false) {
     vault,
     (msg) => {
       events.push(msg)
-      if (msg.method === 'approval') agent.respond(msg.id, allow)
+      if (msg.method === 'approval') {
+        const answer = typeof allow === 'function' ? allow(msg) : allow
+        if (answer !== undefined) agent.respond(msg.id, answer)
+      }
       if (msg.method === 'turn/completed') resolve(msg.params.turn)
     },
     {}
@@ -1093,6 +1096,352 @@ test('denied parallel Studio writes each get a prompt and return a tool result',
       .every((message) => /declined/.test(message.content))
   )
   for (const file of ['first', 'later']) assert.ok(!fs.existsSync(path.join(ctx.root, file)))
+})
+
+test('denying a native OpenCode shell call returns a tool result and completes the turn', async (t) => {
+  const call = {
+    id: 'call_denied_native_shell',
+    type: 'function',
+    function: { name: 'shell', arguments: JSON.stringify({ command: 'printf should-not-run' }) },
+  }
+  const ctx = await nativeHarness(
+    t,
+    [{ content: null, tool_calls: [call] }, 'The command was declined.'],
+    false
+  )
+  const { turn } = await ctx.send()
+  assert.equal(turn.status, 'completed', turn.error?.message)
+  assert.equal(ctx.events.filter((event) => event.method === 'approval').length, 1)
+  assert.equal(ctx.actions.length, 2)
+  const result = ctx.actions[1].messages.find(
+    (message) => message.role === 'tool' && message.tool_call_id === call.id
+  )
+  assert.ok(result)
+  assert.match(result.content, /declin|reject/i)
+  assert.ok(turn.items.some((item) => item.status === 'declined' || item.status === 'failed'))
+})
+
+test('shared tool approval matrix covers contexts, modes, approve, deny, and tool failures', async (t) => {
+  const modes = [
+    { name: 'Read Only', chat: 'read', agent: 'default', abliterated: false },
+    { name: 'Default', chat: 'edit', agent: 'default', abliterated: false },
+    { name: 'Full Access', chat: 'edit', agent: 'full-access', abliterated: false },
+    { name: 'Limitless', chat: 'edit', agent: 'limitless', abliterated: true },
+  ]
+  const tools = [
+    {
+      name: 'read',
+      operation: (phase) => ({
+        studio: 'read',
+        path: phase === 'error' ? 'missing-matrix-file' : 'main.js',
+      }),
+    },
+    {
+      name: 'write/edit',
+      operation: (phase, label) => ({
+        studio: 'create',
+        path: phase === 'error' ? '../matrix-escape' : `matrix-${label}-${phase}.txt`,
+        content: 'Fixture edit',
+      }),
+    },
+    {
+      name: 'bash',
+      approval: true,
+    },
+    {
+      name: 'web fetch',
+      operation: (phase) => ({
+        studio: 'websearch',
+        query: phase === 'error' ? 'fixture failure' : 'fixture',
+      }),
+    },
+    {
+      name: 'browser',
+      operation: (phase) => ({
+        studio: 'browser',
+        action: 'open',
+        url: 'https://fixture.invalid',
+        url:
+          phase === 'error'
+            ? 'https://fixture.invalid/failure'
+            : 'https://fixture.invalid',
+      }),
+    },
+    {
+      name: 'computer use',
+      operation: (phase) => ({
+        studio: 'computer',
+        action: 'inspect',
+        app: 'com.example.Studio',
+        query: phase === 'error' ? 'fixture failure' : 'fixture',
+      }),
+    },
+    {
+      name: 'MCP tool',
+      operation: (phase) => ({
+        studio: 'mcp',
+        server: 'fixture',
+        tool: 'fake',
+        arguments: {},
+        arguments: phase === 'error' ? { fail: true } : {},
+      }),
+    },
+    {
+      name: 'codex_cloud',
+      operation: (phase) => ({
+        studio: 'codex_cloud',
+        action: 'start',
+        prompt: phase === 'error' ? 'Matrix failure' : 'Matrix fixture',
+      }),
+    },
+    {
+      name: 'extension',
+      operation: (phase) => ({
+        studio: 'extension',
+        id: 'fixture',
+        command: 'run',
+        input: { fail: phase === 'error' },
+      }),
+    },
+  ]
+
+  for (const context of ['chat', 'agent']) {
+    for (const mode of modes) {
+      for (const tool of tools) {
+        const decisions = []
+        const ctx = await harness(t, [], () => decisions.shift() ?? false)
+        const project = ctx.agent.library.open(ctx.root).id
+        if (mode.abliterated) {
+          const read = ctx.agent.vault.read.bind(ctx.agent.vault)
+          ctx.agent.vault.read = (id) => ({ ...read(id), model: 'abliterated-fixture' })
+        }
+        if (context === 'agent') {
+          const bot = {
+            id: 'fixture-agent',
+            project,
+            permission: mode.agent,
+            full: mode.agent !== 'default',
+            tags: [],
+          }
+          ctx.agent.crew = {
+            of: (id) => (id === project ? bot : undefined),
+            guidance: () => '',
+            ended: () => {},
+            update: (_id, patch) => Object.assign(bot, patch),
+          }
+        } else if (mode.name === 'Full Access' || mode.name === 'Limitless') {
+          ctx.agent.validGrant = () => true
+        }
+        ctx.agent.tools = new Toolkit(ctx.dir)
+        ctx.agent.tools.context = async () => ''
+        ctx.agent.tools.direct = async (_id, operation, _tags, _mode, _signal, approve) => {
+          await approve('Fixture ' + operation.studio)
+          if (
+            operation.query === 'fixture failure' ||
+            operation.url?.endsWith('/failure') ||
+            operation.arguments?.fail
+          )
+            throw Error('Fixture tool failure')
+          return 'Fixture result'
+        }
+        ctx.agent.scripts = {
+          list: () => [],
+          invoke: async (_id, _command, input) => {
+            if (input?.fail) throw Error('Fixture tool failure')
+            return 'Fixture extension result'
+          },
+        }
+        ctx.agent.codexCloud = {
+          available: () => true,
+          start: async ({ prompt }) => {
+            if (prompt === 'Matrix failure') throw Error('Fixture tool failure')
+            return { id: 'fixture-run', status: 'completed' }
+          },
+          followUp: async () => ({ id: 'fixture-run', status: 'completed' }),
+          status: () => ({ id: 'fixture-run', status: 'completed' }),
+        }
+        const results = []
+        let operations = []
+        ctx.agent.engine.run = async (options) => {
+          for (const operation of operations) {
+            if (tool.name === 'read') {
+              try {
+                results.push(fs.readFileSync(path.join(ctx.root, operation.path), 'utf8'))
+              } catch (error) {
+                results.push(error.message)
+              }
+            } else if (tool.approval) {
+              if (mode.name === 'Read Only') {
+                results.push('This tool is unavailable in the current chat.')
+                continue
+              }
+              try {
+                await options.approve('Fixture bash')
+                results.push(operation.phase === 'error' ? 'Fixture bash tool failure' : 'Fixture bash result')
+              } catch (error) {
+                results.push(error.message)
+              }
+            } else {
+              const { studio, ...input } = operation
+              const result = await options.execute(studio, input, options.tools(), 'matrix-call')
+              results.push(result.content?.map((part) => part.text).join('\n'))
+            }
+          }
+          return 'Matrix turn complete.'
+        }
+        const label = `${context}-${mode.name.replaceAll(' ', '-')}-${tool.name.replaceAll(' ', '-').replaceAll('/', '-')}`
+        const readOnlyBlocked = mode.name === 'Read Only' && tool.name !== 'read'
+        const phases =
+          tool.name === 'read' || mode.name !== 'Default'
+            ? ['success', 'error']
+            : ['success', 'deny', 'error']
+        operations = phases.map((phase) =>
+          tool.approval
+            ? { phase }
+            : tool.operation(phase, label)
+        )
+        if (mode.name === 'Default' && tool.name !== 'read') {
+          decisions.push(true, false, true)
+        } else if (mode.name === 'Default' && tool.name === 'read') {
+          decisions.push()
+        }
+        const beforePrompts = ctx.events.filter((event) => event.method === 'approval').length
+        const options = {
+          mode: mode.name === 'Read Only' ? 'read' : 'edit',
+          ...(tool.name === 'MCP tool' && {
+            tags: [{ kind: 'connection', id: 'fixture', name: 'Fixture', provider: 'Fixture' }],
+          }),
+          ...(tool.name === 'web fetch' && {
+            tags: [{ kind: 'web', id: 'fixture', name: 'Fixture web' }],
+          }),
+          ...(context === 'chat' &&
+            (mode.name === 'Full Access' || mode.name === 'Limitless') && {
+              accessToken: 'matrix-access',
+              limitless: mode.name === 'Limitless',
+            }),
+        }
+        const { turn } = await ctx.send(options)
+        const promptCount =
+          ctx.events.filter((event) => event.method === 'approval').length - beforePrompts
+        const expectedPrompts =
+          mode.name === 'Default' && tool.name !== 'read'
+            ? tool.name === 'write/edit'
+              ? 2
+              : 3
+            : 0
+        const cell = `${context} / ${mode.name} / ${tool.name}`
+        assert.equal(turn.status, 'completed', `${cell}: ${turn.error?.message}`)
+        assert.equal(
+          promptCount,
+          expectedPrompts,
+          `${cell}: unexpected approval count; results=${JSON.stringify(results)}; items=${JSON.stringify(turn.items)}`
+        )
+        if (readOnlyBlocked) {
+          assert.ok(
+            results.some((result) => /read only|unavailable/i.test(result)),
+            `${cell}: missing refusal result`
+          )
+        } else if (mode.name === 'Default' && tool.name !== 'read') {
+          assert.ok(results.some((result) => /declined/i.test(result)), `${cell}: missing denial result`)
+        }
+        if (!['bash', 'read'].includes(tool.name)) {
+          const failure = turn.items.find((item) => item.status === 'failed')
+          assert.ok(failure, `${cell}: tool error missing from the UI`)
+          assert.ok(
+            results.includes(failure.aggregatedOutput),
+            `${cell}: model results ${JSON.stringify(results)}, UI result ${JSON.stringify(failure.aggregatedOutput)}`
+          )
+        }
+        if (tool.name === 'read') assert.match(results[0], /const x = 1/)
+        else if (tool.name !== 'bash' && mode.name !== 'Read Only')
+          assert.ok(results[0], `${cell}: approved call returned no tool result`)
+      }
+    }
+  }
+})
+
+test('Full Access grants remain scoped to each chat in both contexts', async (t) => {
+  for (const context of ['chat', 'agent']) {
+    const ctx = await harness(t, [])
+    const project = ctx.agent.library.open(ctx.root).id
+    if (context === 'agent') {
+      const bot = { id: 'fixture-agent', project, permission: 'default', full: false, tags: [] }
+      ctx.agent.crew = {
+        of: (id) => (id === project ? bot : undefined),
+        guidance: () => '',
+        ended: () => {},
+        update: (_id, patch) => Object.assign(bot, patch),
+      }
+    }
+    const first = await ctx.send()
+    ctx.agent.setGrant(first.chat.id, {
+      project,
+      model: ctx.b.id,
+      profile: 'chat',
+      noFolder: false,
+      token: 'fixture-grant',
+    })
+    const second = await ctx.send()
+    assert.notEqual(first.chat.id, second.chat.id)
+    assert.deepEqual(ctx.agent.leavingFullAccess(first.chat.id), [first.chat.id])
+    assert.deepEqual(ctx.agent.leavingFullAccess(second.chat.id), [])
+    assert.equal(ctx.agent.grants.has(second.chat.id), false)
+  }
+})
+
+test('parallel approval prompts and Stop cleanup work in chat and agent contexts', async (t) => {
+  for (const context of ['chat', 'agent']) {
+    let ctx
+    let stopOnApproval = false
+    let calls = 0
+    ctx = await harness(t, [], (event) => {
+      if (stopOnApproval) {
+        stopOnApproval = false
+        ctx.agent.stop(event.params.threadId)
+        return undefined
+      }
+      return true
+    })
+    const project = ctx.agent.library.open(ctx.root).id
+    if (context === 'agent') {
+      const bot = { id: 'fixture-agent', project, permission: 'default', full: false, tags: [] }
+      ctx.agent.crew = {
+        of: (id) => (id === project ? bot : undefined),
+        guidance: () => '',
+        ended: () => {},
+        update: (_id, patch) => Object.assign(bot, patch),
+      }
+    }
+    ctx.agent.engine.run = async (options) => {
+      const tools = options.tools()
+      calls++
+      if (calls === 1) {
+        await Promise.all(
+          ['parallel-one', 'parallel-two'].map((file) =>
+            options.execute('create', { path: file, content: 'Fixture' }, tools, file)
+          )
+        )
+        return 'Parallel calls complete.'
+      }
+      if (calls === 2) {
+        await options.execute('create', { path: 'stopped', content: 'No write' }, tools, 'stopped')
+        return 'Unexpected completion.'
+      }
+      return 'Next turn works.'
+    }
+    const first = await ctx.send()
+    assert.equal(first.turn.status, 'completed')
+    assert.equal(ctx.events.filter((event) => event.method === 'approval').length, 2)
+    stopOnApproval = true
+    const stopped = await ctx.send({ id: first.chat.id })
+    assert.equal(stopped.turn.status, 'interrupted')
+    assert.equal(ctx.agent.requests.size, 0)
+    const next = await ctx.send({ id: first.chat.id })
+    assert.equal(next.turn.status, 'completed')
+    assert.equal(calls, 3)
+    assert.equal(ctx.agent.requests.size, 0)
+    assert.equal(ctx.events.filter((event) => event.method === 'approval').length, 3)
+  }
 })
 
 test('invalid schema or conflicting operation names cannot redirect a native tool', async (t) => {

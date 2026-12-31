@@ -25,6 +25,10 @@ const data = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-settings-'))
 process.env.STUDIO_DATA_DIR = data
 process.env.STUDIO_TEST_SETUP = 'fixture-install'
 process.env.HOME = data
+fs.writeFileSync(
+  path.join(data, 'computer-apps.json'),
+  JSON.stringify([{ app: 'com.example.FixtureNotes', name: 'Fixture Notes' }])
+)
 const migrationHome = path.join(data, 'transfer-home')
 const migrationSupport = path.join(data, 'transfer-support')
 process.env.STUDIO_TEST_MIGRATE_HOME = migrationHome
@@ -393,6 +397,12 @@ async function run() {
   await key('Escape')
   await wait('!document.querySelector(".modal")')
   assert.equal(await selected(), 'projects')
+  await section('computer')
+  await wait('document.body.innerText.includes("Always allowed apps")')
+  assert.equal(await evaluate('document.body.innerText.includes("Fixture Notes")'), true)
+  await click('[aria-label="Remove Fixture Notes"]')
+  await wait('document.body.innerText.includes("No apps yet.")')
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, 'computer-apps.json'), 'utf8')), [])
   await section('general')
   await click('[aria-label="Collapse long pastes"]')
   await input('[aria-label="Shell for new terminals"]', '/bin/bash')

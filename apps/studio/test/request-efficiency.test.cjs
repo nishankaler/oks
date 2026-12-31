@@ -458,12 +458,14 @@ test('account catalogs preserve integer bounds, descriptions, unknown constraint
   assert.match(fallback, /"additionalProperties":false/)
 })
 
-test('declining a tool still counts the completed model call exactly once', async () => {
+test('declining native permission returns a tool rejection and counts the model call once', async () => {
   const { receiveEvents } = require('../main/engine/events.cjs')
   for (const delivered of [false, true]) {
     const finish = Promise.withResolvers()
+    const replied = Promise.withResolvers()
     const turn = { model: 'gpt-6.3-astra', performance: {} }
     const updates = []
+    const replies = []
     let report = {
       prompt_tokens: 350,
       prompt_tokens_details: { cached_tokens: 200 },
@@ -483,7 +485,10 @@ test('declining a tool still counts the completed model call exactly once', asyn
       async approve() {
         throw Error('Denied')
       },
-      async api() {},
+      async api(route, payload) {
+        replies.push({ route, payload })
+        replied.resolve()
+      },
     })
     const step = () =>
       receive('session.step.ended', {
@@ -502,10 +507,24 @@ test('declining a tool still counts the completed model call exactly once', asyn
       total_tokens: 300050,
     }
     if (delivered) step()
-    receive('permission.asked', { action: 'shell', source: { id: 'check' }, resources: ['npm test'] })
-    await assert.rejects(finish.promise, /Action declined/)
-    assert.equal(turn.tokens, 300410)
+    receive('permission.asked', {
+      id: 'request',
+      action: 'shell',
+      source: { id: 'check' },
+      resources: ['npm test'],
+    })
+    await replied.promise
+    assert.deepEqual(replies, [
+      {
+        route: 'session/permission/permission/request/reply',
+        payload: {
+          decision: 'reject',
+          message: 'The user declined this action. Continue without it.',
+        },
+      },
+    ])
     if (!delivered) step()
+    assert.equal(turn.tokens, 300410)
     assert.deepEqual(updates, [360, 300410])
     assert.equal(turn.cached, 280200)
     assert.deepEqual(turn.performance.long, { input: 300000, cached: 280000, output: 50 })

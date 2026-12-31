@@ -464,15 +464,28 @@ test('edit access expires each turn and never extends to shell commands', async 
     { studio: 'run', argv: ['touch', 'should-not-exist'] },
     { studio: 'create', path: 'c', content: 'c' },
     'Done',
+    { studio: 'create', path: 'd', content: 'd' },
+    'Done',
   ]
   t.mock.method(global, 'fetch', async () => chatCompletion(replies.shift()))
   const data = { id: chat.id, project, model: 'key', mode: 'edit', text: 'Edit' }
   await agent.send(data)
-  assert.equal((await finish(agent, chat.id)).status, 'failed')
+  const first = await finish(agent, chat.id)
+  assert.equal(first.status, 'completed', first.error?.message)
+  const denied = first.items.find((item) => item.operation === 'shell')
+  assert.equal(denied?.status, 'failed')
+  assert.match(denied.aggregatedOutput, /declin|reject/i)
   assert.equal(fs.existsSync(path.join(root, 'should-not-exist')), false)
   assert.equal(fs.readFileSync(path.join(root, 'b'), 'utf8'), 'b')
+  assert.equal(fs.readFileSync(path.join(root, 'c'), 'utf8'), 'c')
+  assert.deepEqual(
+    reviews.map((r) => r.patch),
+    [true, false]
+  )
   await agent.send(data)
-  assert.equal((await finish(agent, chat.id)).status, 'completed')
+  const second = await finish(agent, chat.id)
+  assert.equal(second.status, 'completed', second.error?.message)
+  assert.equal(fs.readFileSync(path.join(root, 'd'), 'utf8'), 'd')
   assert.deepEqual(
     reviews.map((r) => r.patch),
     [true, false, true]
