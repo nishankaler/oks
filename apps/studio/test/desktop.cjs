@@ -1053,8 +1053,75 @@ async function test() {
     )
     holdCrewMessage = false
   }
+  if (process.env.STUDIO_TEST_ACCOUNT_WORKSPACE) {
+    await wait(
+      'Array.from(document.querySelectorAll("button")).some(button => button.textContent.trim() === "Account chats")'
+    )
+    await evaluate(
+      'Array.from(document.querySelectorAll("button")).find(button => button.textContent.trim() === "Account chats").click()'
+    )
+    await wait('!!document.querySelector(".accountWorkspace")')
+    await wait('document.querySelector(".accountWorkspace")?.textContent.includes("Project kickoff")')
+    await evaluate(`(() => {
+      const project = document.querySelector('.accountWorkspace aside select[aria-label="Project"]')
+      project.value = 'shared-project'
+      project.dispatchEvent(new Event('change', { bubbles: true }))
+    })()`)
+    await wait(
+      'document.querySelector(\'.accountWorkspace aside select[aria-label="Project"]\')?.value === "shared-project"'
+    )
+    await wait('document.querySelector(".accountWorkspace")?.textContent.includes("Scout")')
+    await evaluate(
+      'Array.from(document.querySelectorAll(".accountWorkspace aside button")).find(button => button.textContent.trim() === "Project kickoff").click()'
+    )
+    await wait(
+      'document.querySelector(".accountMessages")?.textContent.includes("A shared conversation for the team.")'
+    )
+    await screenshot('q-merge-sidebar')
+    console.log('Passed account workspace sidebar and shared conversation.')
+  }
   console.log('Passed local browser isolation, phone and desktop sizes, fill, click and close.')
 }
+
+if (process.env.STUDIO_TEST_ACCOUNT_WORKSPACE) {
+  const { AccountSync } = require(path.join(source, 'main/account-sync.cjs'))
+  const { AccountWorkspace } = require(path.join(source, 'main/account-workspace.cjs'))
+  AccountSync.prototype.status = function () {
+    return {
+      saved: true,
+      hasKeys: true,
+      state: this.state,
+      needsSignIn: false,
+      profile: { workspace: 'fixture-workspace' },
+    }
+  }
+  AccountWorkspace.prototype.action = async (owner, body) => {
+    assert.equal(owner, 'fixture-workspace')
+    if (body.op === 'list') {
+      return {
+        records: [
+          { id: 'shared-project', kind: 'project', title: 'Launch plan' },
+          { id: 'shared-chat', kind: 'chat', title: 'Project kickoff', project: 'shared-project', version: 1 },
+          { id: 'shared-agent', kind: 'agent', title: 'Scout', project: 'shared-project', version: 1 },
+        ],
+        models: [{ model: fakeModel.model, label: fakeModel.label, source: 'fixture-source' }],
+        computers: [{ id: 'studio-mac', name: 'Studio Mac', online: true }],
+      }
+    }
+    if (body.op === 'read' && body.id === 'shared-chat') {
+      return {
+        id: 'shared-chat',
+        title: 'Project kickoff',
+        model: fakeModel.model,
+        source: 'fixture-source',
+        version: 1,
+        items: [{ id: 'shared-message', type: 'assistant', text: 'A shared conversation for the team.' }],
+      }
+    }
+    throw Error('Unexpected account workspace action: ' + body.op)
+  }
+}
+
 require(path.join(source, 'main/index.cjs'))
 test()
   .then(
