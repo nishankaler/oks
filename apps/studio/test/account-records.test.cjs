@@ -151,9 +151,9 @@ test('only a verified project list exposes orphaned drafts without merging them 
   assert.deepEqual(drafts.removedProjects(active), [])
 })
 
-test('all 20 silhouettes and 12 color names preserve saved, inherited and explicit choices', () => {
-  assert.equal(new Set(outlines).size, 20)
-  assert.equal(new Set(inks).size, 12)
+test('all 24 silhouettes and 18 color names preserve saved, inherited and explicit choices', () => {
+  assert.equal(new Set(outlines).size, 24)
+  assert.equal(new Set(inks).size, 18)
   for (const shape of outlines)
     for (const ink of inks) {
       const value = shape + '/' + ink
@@ -288,6 +288,22 @@ test('agent and project receipts confirm the exact request without sharing other
         { project: 'other' },
       ])
         await assert.rejects(accept({ ...row, ...wrong }), /verify/)
+    }
+  }
+})
+
+test('dotted looks retain 70 marks and room for both eyes in compact and full previews', async () => {
+  const { formations } = await import('../src/account-dots.mjs')
+  assert.equal(formations.size, 4)
+  for (const [shape, { eyes, dots, compact }] of formations) {
+    assert.ok(outlines.includes(shape))
+    assert.equal(dots.length, 70)
+    assert.ok(compact.length >= 24 && compact.length < 70)
+    for (const [x, y, r, detail] of dots) {
+      assert.ok([x, y, r].every(Number.isFinite))
+      const projected = detail ? r : r * 1.52
+      assert.ok(projected > 0 && Math.max(Math.abs(x), Math.abs(y)) + projected < 115)
+      assert.ok(Math.hypot(Math.abs(x) - 27, y - eyes + 5) > 18 + projected, shape)
     }
   }
 })

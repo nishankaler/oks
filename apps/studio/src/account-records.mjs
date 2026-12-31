@@ -19,6 +19,10 @@ export const outlines = [
   'mushroom',
   'axolotl',
   'manta',
+  'spiral',
+  'lotus',
+  'kite',
+  'squid',
 ]
 export const inks = [
   'graphite',
@@ -33,6 +37,12 @@ export const inks = [
   'meadow',
   'iris',
   'ember',
+  'glacier',
+  'honey',
+  'dawn',
+  'berry',
+  'ocean',
+  'lilac',
 ]
 
 export const customInk = (value) => typeof value === 'string' && /^#[0-9a-f]{6}$/.test(value)

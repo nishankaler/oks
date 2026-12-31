@@ -157,6 +157,30 @@
   color: light-dark(#f7b00d, #ffd959);
   --portrait-end: light-dark(#de2e1a, #ff6354);
 }
+.accountAvatar[data-ink='glacier'] {
+  color: light-dark(#07899b, #bcffff);
+  --portrait-end: light-dark(#364ca3, #47c2db);
+}
+.accountAvatar[data-ink='honey'] {
+  color: light-dark(#d48a09, #fff290);
+  --portrait-end: light-dark(#984315, #ffa544);
+}
+.accountAvatar[data-ink='dawn'] {
+  color: light-dark(#7052ca, #a5adff);
+  --portrait-end: light-dark(#e15674, #ff9c86);
+}
+.accountAvatar[data-ink='berry'] {
+  color: light-dark(#e13873, #ffa4bf);
+  --portrait-end: light-dark(#77165a, #ef55a3);
+}
+.accountAvatar[data-ink='ocean'] {
+  color: light-dark(#185bd3, #74baff);
+  --portrait-end: light-dark(#008b73, #42f2b0);
+}
+.accountAvatar[data-ink='lilac'] {
+  color: light-dark(#ac62d0, #f1bbff);
+  --portrait-end: light-dark(#5939bb, #ae99ff);
+}
 .accountHeading .accountAvatar {
   width: 38px;
   height: 38px;

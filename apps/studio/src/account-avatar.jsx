@@ -1,4 +1,5 @@
 import { useId, useState } from 'react'
+import { formations } from './account-dots.mjs'
 import { appearance, customInk, inks, outlines, outlineTint } from './account-records.mjs'
 
 // Resting poses from the iPhone's 230-unit OpenKey mark. The two halves
@@ -260,7 +261,7 @@ function radial(shape, i, count) {
 // Build each silhouette only once, including in a long agent directory.
 const poses = Object.fromEntries(
   outlines
-    .filter((shape) => !['planet', 'jellyfish'].includes(shape))
+    .filter((shape) => !formations.has(shape) && !['planet', 'jellyfish'].includes(shape))
     .map((shape) => {
       if (contours[shape]) return [shape, contour(contours[shape])]
       const path = Array.from({ length: 64 }, (_, i) => radial(shape, i, 64).slice(0, 2).join(' '))
@@ -373,11 +374,12 @@ export function AccountAvatar({ value, busy, preview = false }) {
   const id = useId()
   const body = 'url(#core' + id + ')'
   const line = 'url(#dots' + id + ')'
-  const pose = poses[shape]
-  const classic = shape === 'classic'
+  const formation = formations.get(shape)
+  const pose = formation ?? poses[shape]
+  const classic = shape === 'classic' || !!formation
   const pearl = ink === 'graphite'
   const custom = customInk(ink)
-  const blend = ['lagoon', 'aurora', 'sunset', 'meadow', 'iris', 'ember'].includes(ink)
+  const blend = inks.indexOf(ink) >= inks.indexOf('lagoon')
   const eyes = shape === 'jellyfish' ? -27 : shape === 'planet' ? -7 : (pose?.eyes ?? 0)
   return (
     <svg
@@ -426,7 +428,18 @@ export function AccountAvatar({ value, busy, preview = false }) {
       )}
       {pose?.body && <path d={pose.body} fill={body} />}
       {contours[shape] && <Highlights shape={shape} />}
-      {classic && preview ? (
+      {formation ? (
+        (preview ? formation.dots : formation.compact).map(([x, y, r, detail], i) => (
+          <circle
+            key={i}
+            cx={x}
+            cy={y}
+            r={preview ? r : r * 1.52}
+            fill={line}
+            opacity={detail ? '.74' : '.94'}
+          />
+        ))
+      ) : classic && preview ? (
         <Classic line={line} />
       ) : (
         pose?.dots.map(([x, y, r], i) => (
@@ -436,10 +449,10 @@ export function AccountAvatar({ value, busy, preview = false }) {
       {[-1, 1].map((side) => (
         <ellipse
           key={side}
-          cx={side * (classic ? 30 : 23)}
+          cx={side * (formation ? 27 : classic ? 30 : 23)}
           cy={eyes - 5}
-          rx={classic ? '18' : '15'}
-          ry={classic ? '18' : '21'}
+          rx={formation && preview ? '15.7' : classic ? '18' : '15'}
+          ry={formation && preview ? '15.7' : classic ? '18' : '21'}
           fill={classic ? line : '#0c0d16'}
         />
       ))}
