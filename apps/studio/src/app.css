@@ -14,7 +14,7 @@
   --hover: light-dark(#0000000a, #ffffff13);
   --selected: light-dark(#00000010, #ffffff21);
   --green: light-dark(#20844c, #84d0a7);
-  --red: light-dark(#b84035, #fa948c);
+  --red: light-dark(#d70015, #ff453a);
   --shade: 0 3px 12px #0000000a, 0 1px 3px #00000008;
   font:
     14px/1.45 -apple-system,
@@ -549,7 +549,7 @@ input::placeholder {
 .picker:is(:hover, :open):enabled {
   background: var(--hover);
 }
-.picker:not([data-permissions]) > button > svg:last-of-type,
+.picker > button > svg:last-of-type,
 .modelAdd svg {
   height: 13px;
   width: 13px;
@@ -611,6 +611,38 @@ input::placeholder {
 .chips svg {
   width: 14px;
   height: 14px;
+}
+.selectedTags {
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 0 3px 9px;
+}
+.selectedTags button {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  gap: 5px;
+  padding: 4px 7px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--soft);
+  font-size: 12px;
+}
+.selectedTags button > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.selectedTags button > svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.selectedTags .pluginIcon,
+.selectedTags .appIcon {
+  width: 16px;
+  height: 16px;
+  flex: none;
 }
 .dismiss,
 .veil {
@@ -973,6 +1005,15 @@ form select:focus {
   width: 17px;
   height: 17px;
 }
+.chips .connectorIcon.compact {
+  flex-basis: 17px;
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+}
+.chips .connectorIcon.compact.fallback::before {
+  font-size: 9px;
+}
 .pluginDetailHeading {
   margin: 4px 0 12px;
 }
@@ -1198,12 +1239,14 @@ form select:focus {
     animation: none;
   }
 }
-.modelName {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 260px;
+.toolbar .picker:first-of-type {
+  flex-shrink: 0;
 }
 @container chat (max-width:540px) {
+  .toolbar .picker:first-of-type {
+    font-size: 0;
+    gap: 0;
+  }
   .measure {
     width: calc(100% - 24px);
   }

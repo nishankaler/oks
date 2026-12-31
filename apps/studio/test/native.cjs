@@ -73,7 +73,8 @@ test(
         action: 'press',
         app,
         pid: child.pid,
-        ...button,
+        path: '0.' + 0,
+        label: button.label,
         lineage: [after[0].label, button.label],
       }),
       /Control changed/

@@ -313,7 +313,7 @@ class Toolkit extends WorkspaceTools {
         signal.throwIfAborted()
         if (this.controlStop?.begin(id, signal)) this.controlActive?.(id)
       }
-      return JSON.stringify(await this.computer.run(op, signal, reviewComputer, preview))
+      return JSON.stringify(await this.computer.run(op, signal, reviewComputer, preview, progress))
     }
     // Full access stays turn-scoped. A normal chat can open a public site with
     // approval, while a local development page stays locked to its own origin.

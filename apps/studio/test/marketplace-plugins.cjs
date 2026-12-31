@@ -71,7 +71,14 @@ module.exports = async ({
     const localApps = (await studio('connections')).rows
     const search = '.pluginControls input[placeholder="Search plugins"]'
     await wait(el('.pluginMarkets .marketRow'))
+    await wait('document.querySelectorAll(".marketRows .marketRow").length > 12')
     assert.equal(await run('document.querySelectorAll(".pluginMarkets .filter input").length'), 1)
+    assert.equal(
+      await run(
+        'document.querySelectorAll(".marketPaging, .marketPageEnd, [title=\\"Next page\\"]").length'
+      ),
+      0
+    )
     assert.equal(await run('document.querySelectorAll(".page .tabs:not(.pluginViews), .marketHost, .marketHosts").length'), 0)
     await set('Web browser', search)
     await wait(el('.marketRow .pluginIdentity') + '?.title.startsWith("Web browser")')
@@ -101,7 +108,7 @@ module.exports = async ({
     await wait(el('.studioAppChoices [title="Connect GitHub"]'))
     await press('All apps', '.studioApps')
     await wait(el('[aria-label="Plugin status"] .chosen') + '?.textContent==="Apps"')
-    // Installed controls and bundled instructions can fill the first page.
+    // Installed controls and bundled instructions can fill the first rows.
     // Find the connector explicitly, then restore the initial grid checks.
     await set('Airtable', search)
     await wait(el('.marketRow[data-provider="Airtable"] img') + '?.naturalWidth > 0')
@@ -110,6 +117,10 @@ module.exports = async ({
     await wait(el('.studioApps'))
     await wait(el('.marketRow .pluginIdentity') + '?.title.startsWith("Web browser")')
     await run('document.querySelector(".scroll.page").scrollTop=0')
+    await wait(
+      'Array.from(document.querySelectorAll(".marketRows .marketRow")).every(r => {const image=r.querySelector(".pluginIdentity img");return !!r.querySelector(".pluginIdentity .connectorIcon[data-initial]") || (image?.complete && image.naturalWidth>0)})'
+    )
+    await screenshot('s2-plugins')
     await run('document.querySelector(\'.toast[role="alert"] button\')?.click()')
     await wait('!' + el('.toast[role="alert"]'))
     assert.ok(
@@ -156,8 +167,9 @@ module.exports = async ({
         assets.length +
         ' bundled connector images plus the existing app logos.'
     )
-    await click('.marketBar [title="Next page"]')
-    await wait(el('.marketBar .marketPaging span') + '?.textContent.startsWith("2 /")')
+    await run('document.querySelector(".marketSentinel")?.scrollIntoView({ block: "end" })')
+    await wait('document.querySelectorAll(".marketRows .marketRow").length > 60')
+    assert.equal(await run('document.querySelectorAll(".marketPaging, .marketPageEnd").length'), 0)
     await set('commit-commands', search)
     await wait(el('.marketRow[data-plugin="commit-commands"]'))
     await set('xcode', search)
@@ -281,7 +293,7 @@ module.exports = async ({
     await press('Cancel')
     await wait('!' + el('.modal'))
     await press('Select', '.pluginMarkets')
-    await press('Select page', '.pluginMarkets')
+    await press('Select all', '.pluginMarkets')
     await press('Review selected (2)', '.pluginMarkets')
     await wait(has('2 selected · 0 skipped'))
     await screenshot('plugin-catalog-batch')

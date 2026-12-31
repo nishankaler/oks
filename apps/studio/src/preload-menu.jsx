@@ -27,6 +27,23 @@ const outcomes = {
   skipped: 'Skipped',
 }
 
+function time(ms) {
+  if (ms == null) return 'Not recorded'
+  if (ms < 1000) return Math.round(ms) + ' ms'
+  return ms < 60000 ? (ms / 1000).toFixed(3) + ' s' : elapsed(ms)
+}
+
+function DraftAge({ since }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 100)
+    return () => clearInterval(timer)
+  }, [])
+  return (
+    <span className="preloadReady">Started early · {(Math.max(0, now - since) / 1000).toFixed(1)} s</span>
+  )
+}
+
 function DraftFiles({ message, draft, early }) {
   const [status, setStatus] = useState()
   const text = draft.trim()
@@ -59,9 +76,7 @@ function DraftFiles({ message, draft, early }) {
       {text && (
         <div className="row">
           <strong className="grow">Draft generation</strong>
-          <span aria-live="polite" className={early ? 'preloadReady' : undefined}>
-            {early ? 'Started early' : 'Waiting for Send'}
-          </span>
+          {early ? <DraftAge since={early} /> : <span>Waiting for Send</span>}
         </div>
       )}
       <div className="row">
@@ -89,6 +104,15 @@ function generation(turn) {
   return turn.busy ? 'Started early' : 'Started early · Not reused'
 }
 
+function savingsNote(stats) {
+  if (!stats.reusedEarly) return 'Only reused responses count toward savings.'
+  if (stats.earlyTimingSource === 'provider-log')
+    return 'Recovered from provider logs. Savings count model work before Studio recorded the request.'
+  if (stats.provider !== 'chatgpt')
+    return 'Counts time before Send up to the response headers. Streaming time is excluded.'
+  return 'Counts work before Send, excluding time the finished reply sat waiting.'
+}
+
 function Requests({ session }) {
   const [index, select] = useState(0)
   const requests = session.items
@@ -99,7 +123,9 @@ function Requests({ session }) {
   const turn = requests[index] || requests[0]
   if (!turn)
     return (
-      <p>After Send, you’ll see whether Studio reused the response, plus token counts and estimated cost.</p>
+      <p>
+        After Send, you’ll see whether Studio reused the response, plus token counts and estimated cost.
+      </p>
     )
   const stats = turn.performance
   const { rate, usd } = requestUsage(turn)
@@ -114,7 +140,7 @@ function Requests({ session }) {
               ? 'Last request'
               : 'Request ' + (requests.length - index) + ' of ' + requests.length}
         </strong>
-        {turn.duration != null && <span>{elapsed(turn.duration)}</span>}
+        {turn.duration != null && <span>After Send · {time(turn.duration)}</span>}
         {requests.length > 1 && (
           <>
             <button
@@ -146,6 +172,12 @@ function Requests({ session }) {
           <dl>
             <dt>Generation</dt>
             <dd className={stats.reusedEarly ? 'preloadReady' : undefined}>{generation(turn)}</dd>
+            <dt>Head start</dt>
+            <dd>{time(stats.earlyLeadMs)}</dd>
+            <dt>Est. wait saved</dt>
+            <dd className={stats.earlySavedMs > 0 ? 'preloadReady' : undefined}>
+              {time(stats.earlySavedMs)}
+            </dd>
             <dt>File preload</dt>
             <dd className={stats.preloaded ? 'preloadReady' : undefined}>
               {outcome}
@@ -157,6 +189,7 @@ function Requests({ session }) {
               {stats.calls} / {stats.batches}
             </dd>
           </dl>
+          {stats.earlyLeadMs > 0 && <p>{savingsNote(stats)}</p>}
         </>
       )}
       {rate == null ? (

@@ -4,12 +4,11 @@ import { CodeActions, PredictCode, SuggestedFiles, usePredictComposer } from './
 import { usePredictPrefs } from './predict'
 import { usePreemptive } from './preemptive'
 import { PreloadMenu } from './preload-menu'
+import { PluginMenu } from './plugin-menu'
 import { ModelControl } from './model-control'
 import { ChatModelDetails, ContextMeter, SpecLine } from './model-specs'
-import { PluginIcon } from './plugin-icon'
 import { Markup } from './markup'
 import { ChatGPTPanel } from './chatgpt-account'
-import { useLocalAgents } from './local-agents'
 import { OpenKeyAction, OpenKeyMark } from './keys'
 import { ActivityGroup, ToolActivity, elapsed, phase } from './chat-activity'
 import { ArtifactResult, GeneratedMedia } from './chat-picture'
@@ -45,7 +44,6 @@ import {
   Check,
   ChevronDown,
   Clipboard,
-  Eye,
   FileCode2,
   FolderOpen,
   FolderSearch,
@@ -54,8 +52,6 @@ import {
   Paperclip,
   Plug,
   Plus,
-  ShieldCheck,
-  TriangleAlert,
   Square,
   Terminal,
   X,
@@ -63,6 +59,7 @@ import {
 import { call, Icon, GitHubIcon, Spinner, Link, Modal } from './ui'
 import { Palette } from './palette'
 import { AppIcon } from './app-icon'
+import { ConnectorIcon } from './connector-icon'
 import { AppLink } from './app-link'
 import { requestedApp } from '../main/shared/apps.cjs'
 import { chatPanels } from '../main/shared/cli-panels.cjs'
@@ -90,8 +87,8 @@ const markdown = {
   img: ({ alt }) => <span>{alt}</span>,
 }
 function TagIcon({ tag }) {
-  if (tag.kind === 'plugin' || tag.kind === 'skill') return <PluginIcon plugin={tag} />
-  if (tag.kind === 'connection' || tag.provider) return <AppIcon app={tag} />
+  if (tag.kind === 'plugin' || tag.kind === 'skill' || tag.kind === 'connection' || tag.provider)
+    return <ConnectorIcon item={tag} small />
   if (tag.kind === 'builtin') return tag.id === 'browser' ? <Globe /> : <Monitor />
   return tag.kind === 'web' ? <Globe /> : <Blocks />
 }
@@ -379,13 +376,12 @@ function Approval({ request, resolve }) {
     </div>
   )
 }
-const PickerOptions = memo(function PickerOptions({ options, hint }) {
+const PickerOptions = memo(function PickerOptions({ options }) {
   return options.map(([id, name, icon, detail, model]) => (
     <option key={id} value={id}>
       {icon}
       <span>
         {name}
-        {hint && id === 'full' && <small className="accessHint">Hold</small>}
         {detail && <small> · {detail}</small>}
         {model && (
           <>
@@ -397,24 +393,14 @@ const PickerOptions = memo(function PickerOptions({ options, hint }) {
     </option>
   ))
 })
-function Picker({ label, value, change, children, options, disabled, permissions }) {
+function Picker({ label, value, change, children, options }) {
   return (
-    <select
-      ref={permissions}
-      data-permissions={permissions ? '' : undefined}
-      title={permissions ? label + ' · ' + permissionNames[value] : undefined}
-      style={permissions ? { '--access-hold': window.studio.accessHoldMs + 'ms' } : undefined}
-      className="picker"
-      disabled={disabled}
-      aria-label={label}
-      onChange={(e) => change(e.target.value)}
-      value={value}
-    >
+    <select className="picker" aria-label={label} onChange={(e) => change(e.target.value)} value={value}>
       <button type="button">
         {children}
-        {!permissions && <ChevronDown />}
+        <ChevronDown />
       </button>
-      <PickerOptions options={options} hint={!!permissions && value !== 'full'} />
+      <PickerOptions options={options} />
     </select>
   )
 }
@@ -533,13 +519,15 @@ export function Chat({
   // Older read-only chats can have mode "edit" and rely on their saved role for the restriction.
   const restricted = active?.profile && !['build', 'plan'].includes(active.profile)
   const [mode, permission] = useState(
-    !session.grant && (choices?.mode ?? (restricted ? 'read' : active?.mode) ?? prefs.permissions) === 'read'
+    !session.grant &&
+      (choices?.mode ?? (restricted ? 'read' : active?.mode) ?? prefs.permissions) === 'read'
       ? 'read'
       : 'edit'
   )
   const [plan, setPlan] = useState(choices?.plan ?? !!(active?.plan || active?.profile === 'plan'))
   const [menu, toggle] = useState(false)
   const textarea = useRef(),
+    pluginMenu = useRef(null),
     scroll = useRef(),
     stick = useRef(true)
   const narration = useReadAloud(scroll)
@@ -553,14 +541,9 @@ export function Chat({
     favorite(list)
     localStorage.setItem('modelFavorites', JSON.stringify(list))
   }
-  const local = useLocalAgents()
   const selected = modelId
     ? models.find((m) => m.id === modelId)
     : models.find((m) => !m.base) || models.find((m) => !active && m.protocol === 'chatgpt' && m.local)
-  const connections =
-    account.connected || local.rows.some((row) => row.connected) || models.some((m) => m.protocol === 'chatgpt')
-  // A single pay-as-you-go key can list hundreds of models. Keep the native
-  // select and its rich options stable while typing and streaming replies.
   const missing = !selected
   const modelOptions = useMemo(
     () => [
@@ -575,13 +558,11 @@ export function Chat({
             : 'Sign in with OpenKey…',
         <OpenKeyMark />,
       ],
-      ...(connections ? [['connections', 'Manage connections…', <Plug />]] : []),
-      ['market', 'Get more models', <Store />],
       ['provider', 'Connect model…', <Plus />],
+      ['market', 'Get more models', <Store />],
     ],
-    [options, missing, connections, account.connected, account.needsSignIn]
+    [options, missing, account.connected, account.needsSignIn]
   )
-  const favoriteModel = favorites.includes(selected?.id)
   const accountModel = selected?.protocol === 'chatgpt'
   const allowedEfforts = effortLevels.filter((level) => supportsEffort(selected, level))
   const [changing, change] = useState(false)
@@ -880,7 +861,6 @@ export function Chat({
     window.addEventListener('commands', show)
     return () => window.removeEventListener('commands', show)
   }, [])
-  const duplicate = selected?.keyLabel && options.filter((m) => m.label === selected.label).length > 1
   const grant = session.grant
   const fullAccess = bot
     ? !!bot.full && !plan
@@ -894,7 +874,6 @@ export function Chat({
         ? 'Finish pending replies first'
         : ''
   const [warning, showWarning] = useState(false)
-  const permissions = useRef(null)
   useEffect(() => {
     if (!fullAccess) {
       showWarning(false)
@@ -1080,7 +1059,9 @@ export function Chat({
       return
     }
     if (draft.trim() && !selected && !shell && !historyLoading && !changing)
-      return notice(options.length ? 'Choose a model to send.' : 'Connect a model to send. Your draft stays here.')
+      return notice(
+        options.length ? 'Choose a model to send.' : 'Connect a model to send. Your draft stays here.'
+      )
     if (
       !draft.trim() ||
       pending ||
@@ -1092,15 +1073,11 @@ export function Chat({
       return
     if (
       shell &&
-      (mode === 'read' ||
-        plan ||
-        refs.length ||
-        images.length ||
-        tags.length ||
-        shareFile ||
-        goal)
+      (mode === 'read' || plan || refs.length || images.length || tags.length || shareFile || goal)
     )
-      return notice('Use default permissions outside plan mode and remove attachments before running a command.')
+      return notice(
+        'Use default permissions outside plan mode and remove attachments before running a command.'
+      )
     if (delivery === 'auto' && steerOnEnter) return steer()
     textarea.current?.focus()
     historyIndex.current = -1
@@ -1242,9 +1219,7 @@ export function Chat({
       case 'auto-accept':
         if (fullAccess) return choosePermission('edit')
         if (accessUnavailable) return notice(accessUnavailable)
-        permissions.current.showPicker()
-        permissions.current.querySelector('option[value="full"]').focus()
-        return
+        return notice('Hold the effort slider for 1.5 seconds to enable Full Access.')
       case 'speed':
         if (fast) {
           setFast(false)
@@ -1478,11 +1453,7 @@ export function Chat({
             warning={warning}
             onWarningEnd={showWarning}
           />
-          {greetingKey !== null && (
-            <h1>
-              {bot ? bot.name : <Greeting key={greetingKey} idle={!draft} />}
-            </h1>
-          )}
+          {greetingKey !== null && <h1>{bot ? bot.name : <Greeting key={greetingKey} idle={!draft} />}</h1>}
           {bot?.instructions && <p className="agentJob">{bot.instructions}</p>}
         </div>
       ) : (
@@ -1762,14 +1733,7 @@ export function Chat({
                 onClose={() => popup(null)}
               />
             )}
-            {(autoEdit ||
-              fast ||
-              shareFile ||
-              shell ||
-              plan ||
-              goal ||
-              tags.length > 0 ||
-              refs.length > 0) && (
+            {(autoEdit || fast || shareFile || shell || plan || goal || refs.length > 0) && (
               <div className="row chips">
                 {autoEdit && (
                   <button className="modeChip" onClick={() => allow(false)}>
@@ -1804,17 +1768,26 @@ export function Chat({
                     Goal <X />
                   </button>
                 )}
-                {tags.map((t) => (
-                  <button key={t.kind + t.id} onClick={() => setTags(tags.filter((tag) => tag !== t))}>
-                    <TagIcon tag={t} />
-                    {t.name}
-                    <X />
-                  </button>
-                ))}
                 {refs.map((f) => (
                   <button key={f} onClick={() => addRefs(refs.filter((v) => v !== f))}>
                     <FileCode2 />
                     {f}
+                    <X />
+                  </button>
+                ))}
+              </div>
+            )}
+            {tags.length > 0 && (
+              <div className="row selectedTags" aria-label="Selected plugins and tools">
+                {tags.map((tag) => (
+                  <button
+                    type="button"
+                    key={tag.kind + tag.id}
+                    aria-label={'Remove ' + tag.name}
+                    onClick={() => setTags(tags.filter((item) => item !== tag))}
+                  >
+                    <TagIcon tag={tag} />
+                    <span>{tag.name}</span>
                     <X />
                   </button>
                 ))}
@@ -2027,10 +2000,17 @@ export function Chat({
                 />
               )}
             <div className="row toolbar">
-              <div className="relative">
+              <div className="relative pluginMenuAnchor">
                 <Icon title="Add context" onClick={() => toggle(!menu)}>
                   <Plus />
                 </Icon>
+                <PluginMenu
+                  ref={pluginMenu}
+                  tags={tags}
+                  setTags={setTags}
+                  manage={() => go('Plugins')}
+                  showButton={false}
+                />
                 {menu && (
                   <>
                     <div className="dismiss" onClick={() => toggle(false)} />
@@ -2123,42 +2103,48 @@ export function Chat({
                           {b.name}
                         </button>
                       ))}
+                      <button
+                        onClick={() => {
+                          toggle(false)
+                          pluginMenu.current.open()
+                        }}
+                      >
+                        <Plug />
+                        Plugins
+                      </button>
                     </div>
                   </>
                 )}
               </div>
               {predict.button}
               <span className="grow" />
-              {/* Replacing the picker cancels a hold if its permission scope changes. */}
-              {!shell && (
-                <Picker
-                  key={JSON.stringify([project.id, selected?.id, plan, accessMode, accessUnavailable, changing])}
-                  permissions={permissions}
-                  label="File permissions"
-                  value={accessMode}
-                  disabled={plan || changing}
-                  change={choosePermission}
-                  options={[
-                    ['read', permissionNames.read, <Eye />],
-                    ['edit', permissionNames.edit, <ShieldCheck />],
-                    ['full', permissionNames.full, <TriangleAlert />],
-                  ]}
-                >
-                  {fullAccess ? <TriangleAlert /> : accessMode === 'edit' ? <ShieldCheck /> : <Eye />}
-                </Picker>
-              )}
-              {options.length ? (
+              {modelOptions.length ? (
                 <ModelControl
                   value={selected?.id || ''}
                   choose={(v) => {
                     if (v === 'add') return addKey(account.needsSignIn)
                     if (v === 'market') return browse()
-                    if (v === 'connections') return connectModels()
                     if (v === 'provider') return command('provider')
                     model(v)
                     chooseModel(v)
                   }}
                   options={modelOptions}
+                  fullAccess={fullAccess}
+                  permission={
+                    !shell
+                      ? {
+                          value: accessMode,
+                          disabled: !!(plan || changing),
+                          holdDisabled: !!(plan || changing || accessUnavailable),
+                          hint:
+                            accessUnavailable ||
+                            (fullAccess
+                              ? 'Full Access is on'
+                              : 'Hold the slider knob to turn on Full Access'),
+                          choose: choosePermission,
+                        }
+                      : undefined
+                  }
                   effort={
                     !shell && selected
                       ? { levels: allowedEfforts, value: effort, change: setEffort, model: selected }
@@ -2166,14 +2152,7 @@ export function Chat({
                   }
                 >
                   {selected && <ModelIcon model={selected.model} />}
-                  <span className="modelName">
-                    {selected?.label || 'Choose model'}
-                    {duplicate || selected?.base
-                      ? ' · ' + selected.keyLabel
-                      : selected?.payAsYouGo
-                        ? ' · OpenKey™'
-                        : ''}
-                  </span>
+                  <span className="modelName">{selected?.label || 'Choose model'}</span>
                 </ModelControl>
               ) : (
                 <>
@@ -2321,18 +2300,6 @@ export function Chat({
                   }
                 }}
               />
-            )}
-            {!shell && selected && (
-              <button
-                type="button"
-                className="favoriteModel"
-                title={favoriteModel ? 'Remove model from favorites' : 'Favorite this model'}
-                aria-label="Favorite this model"
-                aria-pressed={favoriteModel}
-                onClick={() => toggleFavorite(selected.id)}
-              >
-                <Star fill={favoriteModel ? 'currentColor' : 'none'} />
-              </button>
             )}
             {branch && (
               <button title="Choose branch" className="branchName" onClick={() => command('branch')}>
@@ -2637,17 +2604,6 @@ export function Chat({
                 >
                   Connect model
                 </button>
-                {connections && (
-                  <button
-                    className="button"
-                    onClick={() => {
-                      modal('')
-                      connectModels()
-                    }}
-                  >
-                    <Plug /> Manage connections…
-                  </button>
-                )}
                 <OpenKeyAction
                   account={account}
                   onClick={(reconnect) => {

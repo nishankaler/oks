@@ -5,8 +5,8 @@ module.exports = function runFixture() {
     path = require('node:path'),
     assert = require('node:assert/strict')
   const home = process.env.CODEX_HOME
-  assert.equal(home, process.env.HOME)
   const temporary = path.basename(home) === 'chatgpt-session'
+  assert.equal(process.env.HOME, temporary ? home : path.dirname(home))
   assert.ok(temporary || path.basename(home) === 'chatgpt-profile')
   assert.equal(process.env.OPENKEY_API_KEY, undefined)
   assert.equal(process.env.OPENAI_API_KEY, undefined)
@@ -20,6 +20,7 @@ module.exports = function runFixture() {
   const loggedIn = path.join(home, 'fixture-login')
   const trace = path.join(home, 'trace.log')
   const connector = 'fixture-studio-notes'
+  const transcripts = new Map()
   function controls(text, tool) {
     const last = text.startsWith('[') ? JSON.parse(text).at(-1) : null
     if (last?.role !== 'tool') return { studio: 'tools', query: tool }
@@ -155,6 +156,7 @@ module.exports = function runFixture() {
           })
         }
         case 'thread/unsubscribe':
+          transcripts.delete(p.threadId)
           return reply({ status: 'unsubscribed' })
         case 'app/list':
           assert.ok(apps)
@@ -199,7 +201,15 @@ module.exports = function runFixture() {
           return reply({ content: [{ type: 'text', text: 'Approved note hit' }] })
         case 'turn/start': {
           assert.equal(apps, false)
-          const text = p.input[0].text
+          // On the same thread Studio sends just the latest tool results.
+          // Keep each fixture conversation isolated, as the app server does.
+          const input = p.input[0].text
+          const previous = transcripts.get(p.threadId)
+          const messages = p.outputSchema ? JSON.parse(input) : []
+          if (previous) assert.equal(messages[0].role, 'tool')
+          const history = previous ? previous.concat(messages) : messages
+          if (p.outputSchema) transcripts.set(p.threadId, history)
+          const text = previous ? JSON.stringify(history) : input
           assert.ok(!text.includes('UNINTENDED_FILE'))
           let answer
           if (text.includes('Approved note hit')) answer = 'The launch note was found.'

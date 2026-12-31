@@ -1,7 +1,8 @@
 // Test the real app, native guest and renderer together using a disposable profile.
-const { app, BrowserWindow, dialog } = require('./fixtures/electron.cjs')
+const { app, BrowserWindow, WebContentsView, dialog, shell } = require('./fixtures/electron.cjs')
 const { setTimeout: delay } = require('node:timers/promises')
 const assert = require('node:assert/strict')
+const { execFileSync } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
@@ -14,6 +15,9 @@ process.env.STUDIO_DATA_DIR = dir
 process.env.HOME = dir
 process.argv.push('--project=' + root)
 app.commandLine.appendSwitch('disable-gpu-shader-disk-cache')
+app.commandLine.appendSwitch('host-resolver-rules', 'MAP studio-public.test 127.0.0.1')
+const external = []
+shell.openExternal = async (url) => external.push(url)
 
 let visits = 0
 const site = http.createServer((req, res) => {
@@ -78,14 +82,15 @@ async function test() {
   await ready.promise
   main.webContents.setBackgroundThrottling(false)
   await new Promise((resolve) => site.listen(0, '127.0.0.1', resolve))
-  const host = '127.0.0.1:' + site.address().port
+  const host = 'studio-public.test:' + site.address().port
   await click('[title="Website previews"]')
   await wait(() => run('!!' + element('.previewSource input[type=url]')), 'Address box')
-  await address('https://example.test')
-  await wait(() => run('!!' + element('.previewSource [role=alert]')), 'Reject public URLs')
+  await address('javascript:alert(1)')
+  await wait(() => run('!!' + element('.previewSource [role=alert]')), 'Reject non-HTTP URLs')
   assert.equal(guest(), undefined)
-  await address(host + '/draft')
+  await address('http://' + host + '/draft')
   await wait(fits, 'Default form submission must dock the local site')
+  assert.ok(guest() instanceof WebContentsView)
   assert.equal(BrowserWindow.getAllWindows().length, 1)
   const page = guest().webContents
   assert.equal(page.getURL(), 'http://' + host + '/draft')
@@ -160,15 +165,49 @@ async function test() {
       await wait(() => !guest().getVisible(), 'Show chat on small screens')
       await click('.slimTabs .browserTab')
       await wait(fits, 'Restore the compact preview')
+      await click('.slimTabs .browserTab')
+      await wait(() => !guest().getVisible(), 'Toggle the compact side browser closed')
+      await click('.slimTabs .browserTab')
+      await wait(fits, 'Toggle the compact side browser open')
     }
   }
+  if (process.env.STUDIO_TEST_PREVIEWS) {
+    delete main.show
+    delete main.showInactive
+    main.show()
+    const ui = await main.webContents.capturePage()
+    const pageImage = await guest().webContents.capturePage()
+    const { width, height } = ui.getSize()
+    const scale = width / 1310
+    const x = Math.round(630 * scale)
+    const y = Math.round(182 * scale)
+    const pageWidth = Math.round(292 * scale)
+    const pageHeight = Math.round(627 * scale)
+    const uiPath = path.join(process.env.STUDIO_TEST_PREVIEWS, 's3-browser-ui.png')
+    const pagePath = path.join(process.env.STUDIO_TEST_PREVIEWS, 's3-browser-page.png')
+    fs.writeFileSync(uiPath, ui.toPNG())
+    fs.writeFileSync(pagePath, pageImage.resize({ width: pageWidth, height: pageHeight }).toPNG())
+    execFileSync('composite', [
+      '-geometry',
+      `+${x}+${y}`,
+      pagePath,
+      uiPath,
+      path.join(process.env.STUDIO_TEST_PREVIEWS, 's3-browser.png'),
+    ])
+  }
   assert.equal(visits, 1, 'Resizing must not reload the site')
+  await page.executeJavaScript('window.open("/opened", "_blank")')
+  await wait(() => page.getURL().endsWith('/opened'), 'Popup navigation must stay in the side pane')
+  assert.equal(guest().webContents, page)
+  assert.equal(BrowserWindow.getAllWindows().length, 1)
   await page.executeJavaScript('history.pushState({}, "", "/notes?hidden=value#private")')
   await wait(() => run(element('.liveAddress') + '.innerText.endsWith("/notes")'), 'Current path only')
   await click('.liveBar [title=Back]')
-  await wait(() => page.getURL().endsWith('/draft'), 'Back')
+  await wait(() => page.getURL().endsWith('/opened'), 'Back')
   await click('.liveBar [title=Forward]')
   await wait(() => page.getURL().includes('/notes?'), 'Forward')
+  await click('[title="Open in default browser"]')
+  assert.deepEqual(external, [page.getURL()])
   await click('[title="Choose preview source"]')
   await wait(() => !guest().getVisible(), 'Hide native view below modal')
   assert.ok(await run('!!' + element('.deviceChoices [aria-label=Phone][aria-pressed=true]')))

@@ -490,17 +490,6 @@ main:has(.dock:not([hidden])) .conversation .paletteRows {
 .jumpList .chosen {
   background: var(--selected);
 }
-.location .favoriteModel {
-  flex: none;
-  padding: 5px;
-}
-.location .favoriteModel svg {
-  width: 15px;
-  height: 15px;
-}
-.location .favoriteModel[aria-pressed='true'] {
-  color: light-dark(#9a6107, #f9bd64);
-}
 @container chat (max-width: 640px) {
   .toolbar .followUp {
     padding: 0;

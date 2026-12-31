@@ -178,7 +178,7 @@ async function run() {
   // A returning account also skips setup if only its saved session remains.
   await evaluate('localStorage.removeItem("studio.setup")')
   await reload()
-  await wait('!!' + find('.modelRow[data-action=connections]'))
+  await wait('!!' + find('.modelRow[data-action=add]'))
   assert.equal(await evaluate('!!' + find('.studioSetup')), false)
   assert.equal(signIns, 1)
   console.log('Passed one-time setup, update, saved session, optional permissions and reload.')

@@ -138,7 +138,7 @@ async function run() {
   )
   await shot('Recovery')
   await evaluate(use + '.click()')
-  await wait('document.querySelector("select[aria-label=Model]")?.value.startsWith("cli-")')
+  await wait('document.querySelector(".modelControl")?.dataset.value.startsWith("cli-")')
   await wait('document.querySelector("textarea[aria-label=Message]").value === "Where should I start?"')
   await wait('localStorage.getItem("preferredModel")?.startsWith("cli-")')
   assert.equal(requests, 0)

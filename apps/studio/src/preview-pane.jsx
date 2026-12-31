@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
-  Copy,
+  ExternalLink,
   Globe,
   CircleAlert,
   Maximize2,
@@ -412,17 +412,8 @@ export function PreviewPane({ page, hidden: covered, close, options, notice, liv
             <Globe />
             <span>{address?.replace(/^https?:\/\//, '').replace(/\/$/, '') || 'Starting localhost…'}</span>
           </button>
-          <Icon
-            title="Copy local address"
-            disabled={!address}
-            onClick={() =>
-              navigator.clipboard.writeText(address).then(
-                () => notice('Address copied.'),
-                () => notice('Could not copy address.')
-              )
-            }
-          >
-            <Copy />
+          <Icon title="Open in default browser" disabled={!address} onClick={() => control('openExternal')}>
+            <ExternalLink />
           </Icon>
         </div>
         {!live.compact && (

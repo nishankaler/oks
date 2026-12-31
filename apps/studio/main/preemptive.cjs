@@ -72,8 +72,16 @@ class Draft {
     if (this.response) throw Error('Draft already started.')
     this.pair = run.pair
     this.body = comparable(run, body)
+    this.started = performance.now()
     this.response = request(this.controller.signal)
-    this.response.catch(() => this.cancel())
+    // A ChatGPT reply resolves in full. For streaming APIs the fetch resolves
+    // at the headers. Never consume a draft stream just to time it.
+    this.response.then(
+      () => {
+        this.ready = performance.now()
+      },
+      () => this.cancel()
+    )
     // Even a complete function call must never reach the temporary session.
     run.finish.resolve()
   }
@@ -95,7 +103,12 @@ class Draft {
     }
     clearTimeout(this.timer)
     this.body = undefined
-    if (run.metrics) run.metrics.reusedEarly = true
+    if (run.metrics) {
+      run.metrics.reusedEarly = true
+      // A finished response can sit unused before Send. Exclude that idle time.
+      const end = Math.min(this.sent, this.ready ?? this.sent)
+      run.metrics.earlySavedMs = Math.round(end - this.started)
+    }
     run.signal.addEventListener('abort', () => this.cancel(), { once: true })
     return this.response
   }
@@ -145,15 +158,17 @@ class Preemptive {
     return agent.preview(options, draft).then(
       () => {
         if (!draft.response) draft.cancel()
-        return this.drafts.get(owner) === draft
+        return this.drafts.get(owner) === draft && performance.timeOrigin + draft.started
       },
       () => draft.cancel()
     )
   }
   submit(owner, options) {
+    const sent = performance.now()
     const draft = this.drafts.get(owner)
     this.drafts.delete(owner)
     const early = draft?.response && draft.matches(options)
+    if (early) draft.sent = sent
     if (early && !options.preload) return draft
     // Send can beat the speculative request even when local retrieval finished.
     if (

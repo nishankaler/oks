@@ -80,7 +80,8 @@ module.exports = async ({
       'editor.foreground': '#eeeeee',
     },
   })
-  await set('read', 'select[aria-label="File permissions"]')
+  if (!(await run('!!document.querySelector(".modelPanel:popover-open")'))) await click('.modelControl')
+  await click('.permissionSegments button:first-child')
   const localApps = (await studio('connections')).rows
   await press('Plugins', '.side')
   await press('Scan this Mac', '.packLibrary')
@@ -105,9 +106,12 @@ module.exports = async ({
   await click('.packContents summary')
   await press('Use in chat')
   await wait(el('textarea[aria-label=Message]'))
-  await wait(el('.chips button') + '?.textContent.trim()==="explain"')
-  assert.equal(await run(el('select[aria-label="File permissions"]') + '.value'), 'read')
-  await set('edit', 'select[aria-label="File permissions"]')
+  await wait(el('.selectedTags button') + '?.textContent.trim()==="explain"')
+  assert.equal(
+    await run(el('.permissionSegments button:first-child') + '.getAttribute("aria-pressed")'),
+    'true'
+  )
+  await click('.permissionSegments button:nth-child(2)')
   await press('Plugins', '.side')
   await press('Scan this Mac', '.packLibrary')
   await press('Review all local (1)', '.packLibrary')
@@ -134,7 +138,7 @@ module.exports = async ({
   await screenshot('tools-compact')
   await click('.toolSetUse')
   await wait(el('textarea[aria-label=Message]'))
-  assert.equal(await run('document.querySelectorAll(".chips button").length'), 1)
+  assert.equal(await run('document.querySelectorAll(".selectedTags button").length'), 1)
   await resize(false)
   await set('Use my new plugin')
   const sent = prompts.length
@@ -165,7 +169,7 @@ module.exports = async ({
   await wait(el('select[aria-label="Tool for example"]') + '?.value===' + JSON.stringify(connection.id))
   await press('Use in chat', '.packApp')
   await wait(message + '?.includes("Explain this fixture.")')
-  assert.equal(await run('document.querySelectorAll(".chips button").length'), 2)
+  assert.equal(await run('document.querySelectorAll(".selectedTags button").length'), 2)
   assert.equal(prompts.length, sent)
   replies.push({ studio: 'mcp', server: connection.id, tool: 'ping', arguments: {} }, 'The plugin worked.')
   await click('[aria-label="Send message"]')

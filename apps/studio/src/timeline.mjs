@@ -39,6 +39,7 @@ function clean(item) {
         background: item.background,
         workdir: item.workdir,
         provider: item.provider,
+        step: item.step,
         title: item.command,
         child: item.child,
         artifact: item.artifact,

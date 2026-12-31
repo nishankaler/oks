@@ -33,7 +33,11 @@ const address =
 const item = {
   model: 'gpt-fixture',
   inputModalities: ['text', 'image'],
-  supportedReasoningEfforts: [{ reasoningEffort: 'high' }],
+  supportedReasoningEfforts: [
+    { reasoningEffort: 'high' },
+    { reasoningEffort: 'minimal' },
+    { reasoningEffort: 'none' },
+  ],
   isDefault: true,
 }
 const chat = {
@@ -164,7 +168,7 @@ test('ChatGPT stays opt-in, accepts only a matching managed browser login and sh
   assert.equal(rows[0].id, 'prepaid')
   assert.equal(rows[1].model, item.model)
   assert.equal(rows[1].protocol, 'chatgpt')
-  assert.deepEqual(rows[1].efforts, ['high'])
+  assert.deepEqual(rows[1].efforts, ['high', 'minimal', 'none'])
   assert.doesNotMatch(JSON.stringify([status, rows, events]), /authUrl|redirect_uri|just-a-fixture|omitted/)
   assert.equal(fs.readFileSync(path.join(dir, 'chatgpt-enabled'), 'utf8'), 'enabled\n')
   const id = rows[1].id
@@ -508,7 +512,7 @@ test('Only inline images and valid effort reach a text turn, history preserves r
     messages: [...chat.messages, { role: 'assistant', content: 'Earlier' }, image],
     reasoning_effort: 'high',
   }
-  const row = { images: true, efforts: ['high'] }
+  const row = { images: true, efforts: ['high', 'minimal', 'none'] }
   const prepared = prepare(input, row)
   assert.equal(prepared.input[1].url, url)
   assert.deepEqual(
@@ -516,6 +520,8 @@ test('Only inline images and valid effort reach a text turn, history preserves r
     ['user', 'assistant', 'user']
   )
   assert.equal(prepared.effort, 'high')
+  for (const effort of ['minimal', 'none'])
+    assert.equal(prepare({ ...input, reasoning_effort: effort }, row).effort, effort)
   assert.throws(() => prepare(input, { images: false }), /images/)
   assert.throws(() => prepare({ ...input, reasoning_effort: 'low' }, row), /effort/)
   assert.throws(() => prepare({ ...input, service_tier: 'priority' }, row), /priority/)

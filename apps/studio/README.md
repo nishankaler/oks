@@ -31,6 +31,8 @@ The experiment works in project and folderless chats, including the expanded pro
 
 Click **Preload on** to inspect local matches, see whether each request used them or needed a search at Send, or turn preload off for the project. The input cache hit rate is cached input divided by total input for that request. This measures provider caching separately from file selection. For supported ChatGPT models the estimate uses [OpenAI API pricing](https://developers.openai.com/api/docs/pricing#text-tokens) in USD as of December 30, 2026, accounting for speed and long context per model call. Your plan and actual charges can differ. Estimates only cover reported usage for the request.
 
+**Preload timing.** The live timer starts when Studio dispatches the draft to the provider. Head start measures the gap until Studio receives Send. Estimated wait saved counts only the part of that interval when a reused request was still waiting for the provider. It stops at the complete ChatGPT reply or at the response headers for streaming providers. Waiting after the response is ready adds no savings. A discarded response saves zero. After Send measures the submitted request through completion. Timings describe the observed request. A separate request could take a different amount of time.
+
 Studio maintains local chat history. The engine keeps up to 24 recent sessions in memory and exits after five idle minutes. After a restart Studio can supply the latest 16 user and assistant messages plus any saved summary. Turning memory off creates an isolated session for each turn.
 
 ## Agents
@@ -70,7 +72,7 @@ The inbox groups running work, approvals and unread replies. Use `/closed` and `
 
 **Review.** In Changes, choose All changes, Staged or Unstaged. Expand individual patches or all patches in lists of up to 24 files. In a focused patch, J and K step through hunks, [ and ] move between files, V changes view, F toggles the expanded panel and R toggles review status. Use U and D to scroll half a page. `/editor` opens the inspected text file with the Mac’s default text editor.
 
-**Model controls.** Star the selected model beside Effort to move it to the top of the picker. F2 cycles through your favorites. `/presets` stores nine model and effort combinations. Recall them with ⌥⌘1–9. `/speed` offers an opt-in priority tier for OpenKey, compatible direct APIs and ChatGPT models that offer Fast. Priority can cost more. Choose the same model, explicit effort and speed for timed comparisons. A local Codex setting can override the model’s default effort. `/usage` shows reported tokens, actions, failures and durations from saved turns. Counts are not a billing statement. `/auto` can preapprove direct edits for the next reply. Commands and external tools still prompt.
+**Model controls.** Open `/model` and star a model to move it to the top of the picker. F2 cycles through your favorites. `/presets` stores nine model and effort combinations. Recall them with ⌥⌘1–9. `/speed` offers an opt-in priority tier for OpenKey, compatible direct APIs and ChatGPT models that offer Fast. Priority can cost more. Choose the same model, explicit effort and speed for timed comparisons. A local Codex setting can override the model’s default effort. `/usage` shows reported tokens, actions, failures and durations from saved turns. Counts are not a billing statement. `/auto` can preapprove direct edits for the next reply. Commands and external tools still prompt.
 
 **Delivery.** Ask for a text artifact or bundle a project folder. Use `/artifacts` to inspect source, save files in a fresh folder, share a version locally or remove it. The agent can list, read and update bundles. Updates create new versions. The limit is 32 UTF-8 files and 512 KB. Links display source as plain text on this Mac for one hour. Removing a version revokes its link. File contents remain inert in Studio. Check generated code before running it. `/share` creates a text-only snapshot accessible to anyone on this Mac who has the link. Links expire after one hour, on `/unshare`, on removal or when Studio quits. They are served on loopback only. `/diagnostics` saves and opens JSON captures containing event types, timestamps and counts.
 
@@ -120,7 +122,7 @@ Start a message with `Text only: ` to turn tools off for that reply. When a writ
 
 ## Full access
 
-Choose a model and leave plan mode. Click the permissions icon just left of the model name. Hold **Full Access** until the bar fills. You can also highlight it with the arrow keys and hold **Enter**. Release early to cancel. Completing the hold confirms your choice without a second prompt. The icon stays red while Full Access is on.
+Choose a model and leave plan mode. Open the model panel. Hold the effort slider knob for 1.5 seconds to enable **Full Access**. With the slider focused, you can also hold **Enter**. Release early to cancel. Completing the hold confirms your choice without a second prompt. The icon stays red while Full Access is on.
 
 **This can permanently delete files, damage your Mac’s setup or expose private data.** The agent can act without individual approvals, including running commands outside the project, controlling Mac apps, browsing the internet and using connections you select. A file or web page can contain misleading instructions. Use this mode only with trusted tasks, models and sources.
 
@@ -189,6 +191,7 @@ Project chats and chats without a folder start with your chosen model and permis
 - Press Command-P for quick open. Enter a filename or `path:line`. In the inspector, select a range and add a comment to your draft. Open **Changes** for side-by-side diffs, change navigation, review marks and the expanded view. Review marks last until the panel closes or refreshes.
 - The agent can search by glob, list common code declarations, inspect Git changes, propose multi-file patches and check formatting. Studio bundles parsers for JavaScript, TypeScript, CSS, SCSS, JSON, HTML and Markdown. It uses built-in style settings. Review the patch before applying. **Allow edits this reply** covers subsequent direct edits in this reply only. Commands and external tools still prompt individually.
 - `/automations` creates one-time, hourly, daily or weekly project tasks. Tasks are read-only unless you choose **Edit files in a separate copy**. Those tasks edit without asking in a new Git worktree that starts from your last commit. They can’t run commands, and use up to 30 model requests per run. A later run reuses the worktree only when it has nothing left to review. Choose **Review changes** to see the diff, then **Apply to project** or **Discard**. Applying leaves the changes uncommitted. If your project changed in the same places, nothing is applied. Select a model and review the prompt and cost before scheduling. Studio checks due tasks every 30 seconds while open and idle. A late task runs once and skips missed intervals. Each run creates a chat. Read-only runs use up to six model requests. Studio pauses its schedule on error or interruption. Pause, resume or remove a schedule from the same dialog. Expand Instructions to edit it, run an extra check or open the last 20 runs. Stop a running check in its chat. Nothing is scheduled by default.
+- **Fix automatically** appears beside a watched pull request in **Source control → Pull Requests**. When checks fail or a collaborator comments, Studio sends the logs and comments to your chosen model, which prepares a fix in a separate worktree without running commands. Choose **Review fix**, then **Push to pull request** or **Discard**. Nothing is pushed before that. Each pull request gets up to three fixes of up to 30 requests each. Pull requests from forks aren’t supported. Watches and fixes waiting for review are cleared when Studio quits, but the worktree stays.
 - `/web` lets you select a connected MCP search tool or a direct Responses model with web search for the next prompt. Studio asks before sending a direct search query. Provider fees may apply. Check the returned sources. MCP resources and prompts are available alongside tools through selected connections.
 
 ## Work with conversations and code
@@ -240,7 +243,7 @@ Open **Build and run project** in the chat toolbar or type `/actions`. Select a 
 
 Choose **+ → Computer use** or type `/computer`. In **Settings → Computer use**, allow **Accessibility** for mouse, keyboard and app controls. Allow **Screen Recording** for desktop screenshots on macOS 14 or later. Reopen Studio if macOS asks and check both indicators again. The isolated browser works without either permission. **Test browser** checks page inspection and clicks without sharing the page or using your account. You do not need to select either one before asking.
 
-Try “Open TextEdit, create a blank document, type a short checklist, then select the first line.” Studio’s Swift helper can launch and focus apps by bundle ID, inspect windows, raise a window, press a control and replace text. It checks the process and control path after approval. Studio can also move the pointer, click up to three times with the left, right or middle button, drag between displays, scroll in both directions, type Unicode text and use keyboard shortcuts. It checks the target app before typing and refuses fields identified as secure. Handle passwords and system prompts yourself.
+Try “Open TextEdit, create a blank document, type a short checklist, then select the first line.” Studio’s Swift helper can launch and focus apps by name or bundle ID, inspect windows, raise a window, press one or several controls in order and replace text. It checks the process and control path after approval, follows a control that moved only when a single match has the same identity in the same window, and returns the updated controls after each change. A blue pointer shows where Studio is working. It sits directly above the target window, so windows in front still cover it, and it never takes clicks or focus. The chat lists each step with the app’s icon. Studio can also move the pointer, click up to three times with the left, right or middle button, drag between displays, scroll in both directions, type Unicode text and use keyboard shortcuts. It checks the target app before typing and refuses fields identified as secure. Handle passwords and system prompts yourself.
 
 Ask for a specific window when you want to keep other apps out of the screenshot. Studio checks the app process, window ID, title and bounds before capture. It can press an accessible button in a covered window without moving your mouse. It stops if the target is ambiguous or the app refuses. You can also ask it to find a menu command by name, insert text at a selection, open a control’s context menu or move a supported scroll bar to a percentage.
 
@@ -388,7 +391,19 @@ npm run test:development
 npm run test:preview
 ```
 
-Run `npm run bundle` to build and verify `out/OpenKey Studio.app` for this Mac. Run `npm run package` for a zip. Both use local ad hoc signing. A public macOS release still needs Developer ID signing and notarization.
+Run `npm run bundle` to build and verify `out/OpenKey Studio.app` for this Mac. Run `npm run package` for a zip. Both use local ad hoc signing unless you set a signing identity.
+
+macOS ties Accessibility, Screen Recording and Keychain approval to the signature. An ad hoc signature changes on every build, so each update asks again. Sign with a Developer ID certificate to keep those approvals, and notarize a build before sharing it.
+
+```sh
+# Once: save an app-specific password from account.apple.com in your keychain.
+xcrun notarytool store-credentials studio-notary --apple-id you@example.com --team-id TEAMID
+
+# Omit STUDIO_NOTARY_PROFILE for a build that stays on this Mac.
+STUDIO_SIGN_IDENTITY="Developer ID Application: Company (TEAMID)" STUDIO_NOTARY_PROFILE=studio-notary npm run package
+```
+
+`node scripts/sign.cjs "OpenKey Studio.app"` applies the same settings to an existing app.
 
 When the checkout lives in a cloud-synced folder, build directly into an unsynced folder. File providers can add Finder metadata after signing. The new desktop bundle uses `site.openkey.studio.desktop` so a previous version of Studio can stay installed.
 

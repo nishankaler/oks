@@ -1,6 +1,11 @@
 const effortNames = { default: 'Default', low: 'Low', medium: 'Medium', high: 'High' }
 const chatEffortNames = {
-  ...effortNames,
+  default: effortNames.default,
+  none: 'None',
+  minimal: 'Minimal',
+  low: effortNames.low,
+  medium: effortNames.medium,
+  high: effortNames.high,
   xhigh: 'Extra High',
   max: 'Max',
   ultra: 'Ultra',

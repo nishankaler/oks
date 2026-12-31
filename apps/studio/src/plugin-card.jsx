@@ -1,9 +1,7 @@
-import { PluginIcon, pluginWebsite } from './plugin-icon'
-import { useState } from 'react'
-import { ChevronDown, Check, Globe, Monitor } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ChevronDown, Check } from 'lucide-react'
 import { appDetail, connectionStatus, links, publicApp } from '../main/shared/apps.cjs'
 import { ConnectorIcon } from './connector-icon'
-import { AppIcon } from './app-icon'
 
 function sourceName(row, markets) {
   const origin = row.repo
@@ -46,6 +44,7 @@ export function PluginCard({
   card,
   markets,
   localIcon,
+  loadArtwork,
   selecting,
   checked,
   toggle,
@@ -73,7 +72,26 @@ export function PluginCard({
     connection,
     changed,
   } = card
+  const row = useRef(null)
   const [expanded, expand] = useState(false)
+  useEffect(() => {
+    if (!listing?.local || localIcon || !loadArtwork) return
+    if (typeof IntersectionObserver === 'undefined') {
+      loadArtwork(listing.id)
+      return
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          loadArtwork(listing.id)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '120px' }
+    )
+    if (row.current) observer.observe(row.current)
+    return () => observer.disconnect()
+  }, [listing?.id, listing?.local, localIcon, loadArtwork])
   const name = pack?.name || card.name
   const primary = pack
     ? 'pack'
@@ -126,10 +144,11 @@ export function PluginCard({
     changed && 'Update available',
     listing?.legacy && 'Legacy',
   ].filter(Boolean)
-  const item = listing || pack || plugin || account || card
+  const item = listing || pack || plugin || account || connection || card
   const status = (row) => connectionStatus(row) + ' · ' + row.tools.length + ' tools'
   return (
     <article
+      ref={row}
       className={'marketRow' + (expanded ? ' isOpen' : '')}
       data-plugin={listing?.name || name}
       data-account-id={account?.id}
@@ -146,15 +165,7 @@ export function PluginCard({
           onClick={() => expand(!expanded)}
           title={name + (details ? ' · ' + details : '')}
         >
-          {tool ? (
-            <span className="connectorIcon">{tool.id === 'browser' ? <Globe /> : <Monitor />}</span>
-          ) : plugin && pluginWebsite(plugin.id) ? (
-            <PluginIcon plugin={plugin} tile />
-          ) : provider || connection ? (
-            <AppIcon app={provider ? { provider: provider.name, name: provider.name } : connection} tile />
-          ) : (
-            <ConnectorIcon item={item} localIcon={localIcon} />
-          )}
+          <ConnectorIcon item={item} localIcon={localIcon} />
           <span className="grow">
             <strong>{name}</strong>
             <small className="connectorMeta">

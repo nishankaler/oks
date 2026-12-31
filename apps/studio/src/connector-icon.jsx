@@ -1,20 +1,4 @@
 import { useState } from 'react'
-import {
-  Blocks,
-  BookOpen,
-  Brush,
-  ChartColumn,
-  Code2,
-  Database,
-  Globe,
-  HeartPulse,
-  Megaphone,
-  MessagesSquare,
-  Shield,
-  Telescope,
-  Workflow,
-  Wrench,
-} from 'lucide-react'
 import { appArt, logos } from './app-icon'
 import artwork from '../assets/connector-art.json'
 import './connector-icon.css'
@@ -94,8 +78,21 @@ const aliases = {
   'deploy-on-aws': 'aws',
   'databases-on-aws': 'aws',
   'auth0-skills': 'auth0',
+  'discord-threads': 'discord',
+  'github-cli-health-check': 'github',
+  'github-reuse-assistant': 'github',
+  'github-talent-mcp': 'github',
   'google-analytics-4': 'google-analytics',
+  'google-multi-account': 'google',
+  'google-workspace': 'google',
+  'google-workspace-mcp': 'google',
   'gitlab-mcp': 'gitlab',
+  'linear-claude-skill': 'linear',
+  'microsoft-docs': 'microsoft',
+  'notion-markdown-sync': 'notion',
+  'notion-memory': 'notion',
+  'openai-ads-conversions': 'openai',
+  'openai-developers': 'openai',
 }
 function lookup(value) {
   const normalized = normalize(String(value || '').split(' · ')[0])
@@ -105,7 +102,7 @@ function lookup(value) {
     ''
   )
   const family =
-    /^(aws|azure|cloudflare|grafana|shopify|stripe|figma|firebase|atlassian|huggingface|microsoft|google-cloud|google-ads|postgresql|datadog|slack|salesforce|oracle|twilio|sentry|terraform|playwright|supabase|cloudinary|resend|databricks|clickhouse|redis|qdrant|newrelic)-/.exec(
+    /^(aws|azure|cloudflare|grafana|shopify|stripe|figma|firebase|atlassian|huggingface|microsoft|google-cloud|google-ads|google|postgresql|datadog|slack|salesforce|oracle|twilio|sentry|terraform|playwright|supabase|cloudinary|resend|databricks|clickhouse|redis|qdrant|newrelic|github|linear|notion|discord|openai)-/.exec(
       id
     )?.[1]
   return (
@@ -131,42 +128,45 @@ export function connectorName(row) {
         .join(' ')
     : slug
 }
-function categoryIcon(item) {
-  const name = (item.category + ' ' + item.name).toLowerCase()
-  if (/communication|chat|message/.test(name)) return MessagesSquare
-  if (/security|auth|identity/.test(name)) return Shield
-  if (/finance|analytics|chart|business/.test(name)) return ChartColumn
-  if (/marketing|social|campaign/.test(name)) return Megaphone
-  if (/database|storage|sql/.test(name)) return Database
-  if (/design|creative|image|video|media/.test(name)) return Brush
-  if (/research|science/.test(name)) return Telescope
-  if (/health|medical/.test(name)) return HeartPulse
-  if (/learning|education|documentation|knowledge/.test(name)) return BookOpen
-  if (/automation|workflow|productivity/.test(name)) return Workflow
-  if (/deployment|web|cloud/.test(name)) return Globe
-  if (/developer|development|coding|code|lsp/.test(name)) return Code2
-  return item.category ? Wrench : Blocks
-}
 export function ConnectorIcon({ item, small = false, localIcon }) {
-  const found =
-    lookup(item.provider) || lookup(item.catalog?.name) || lookup(item.name) || lookup(item.title)
-  const url =
-    lookup(item.provider)?.url ||
-    appArt(item.provider) ||
-    found?.url ||
-    (/^data:image\/(?:png|svg\+xml);base64,/.test(localIcon) ? localIcon : lookup(item.source)?.url || '')
-  const [failed, fail] = useState('')
-  const Glyph = categoryIcon(item)
-  const branded = url && failed !== url
-  // Studio's own skills have no brand, so each keeps a steady color instead.
-  const hue = Array.from(item.name || '').reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 360, 7)
+  const provider = typeof item.provider === 'object' ? item.provider?.name : item.provider
+  const candidates = [
+    /^data:image\/(?:png|svg\+xml);base64,/.test(localIcon || '') ? localIcon : '',
+    lookup(provider)?.url,
+    appArt(provider),
+    lookup(item.catalog?.name)?.url,
+    lookup(item.name)?.url,
+    lookup(item.title)?.url,
+    typeof item.source === 'string' ? lookup(item.source)?.url : '',
+  ].filter(Boolean)
+  const signature = candidates.join('\u0000')
+  const [failure, setFailure] = useState({ signature: '', urls: [] })
+  const failed = failure.signature === signature ? failure.urls : []
+  const url = candidates.find((candidate) => !failed.includes(candidate))
+  const seed = String(item.id || item.name || item.title || provider || 'plugin')
+  const hue = Array.from(seed).reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 360, 7)
+  const label = String(item.name || item.title || provider || 'Plugin').trim()
+  const initial = (Array.from(label)[0] || 'P').toUpperCase()
   return (
     <span
       aria-hidden="true"
-      className={'connectorIcon' + (small ? ' compact' : '') + (branded ? ' branded' : ' tinted')}
-      style={branded ? undefined : { '--hue': hue }}
+      className={'connectorIcon' + (small ? ' compact' : '') + (url ? ' branded' : ' fallback')}
+      data-initial={url ? undefined : initial}
+      style={url ? undefined : { '--hue': hue }}
     >
-      {branded ? <img draggable={false} src={url} alt="" onError={() => fail(url)} /> : <Glyph />}
+      {url && (
+        <img
+          draggable={false}
+          src={url}
+          alt=""
+          onError={() =>
+            setFailure((previous) => {
+              const urls = previous.signature === signature ? previous.urls : []
+              return { signature, urls: urls.includes(url) ? urls : [...urls, url] }
+            })
+          }
+        />
+      )}
     </span>
   )
 }

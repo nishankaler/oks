@@ -543,8 +543,8 @@ class Agent {
       text.length > 100000
     )
       throw Error('Check the message and permissions.')
-    if (!Object.hasOwn(chatEffortNames, effort))
-      throw Error('Choose a supported effort.')
+    const access = shell ? undefined : this.vault.read(model)
+    if (!supportsEffort(access, effort)) throw Error('Choose a supported effort.')
     const profile =
       profileId === undefined
         ? plan
@@ -572,7 +572,6 @@ class Agent {
     )
       throw Error('Check attached files.')
     const images = validateImages(options.images)
-    const access = shell ? undefined : this.vault.read(model)
     if (shell) {
       if (
         profile.readOnly ||
@@ -586,7 +585,6 @@ class Agent {
         throw Error('Use default permissions outside plan mode for local commands.')
       if (redacted(text) !== text) throw Error('Keep credentials out of shell commands.')
     } else {
-      if (!supportsEffort(access, effort)) throw Error('Choose a supported effort.')
       if (fast && access?.base && !supportsPriority(access))
         throw Error('Priority speed requires a compatible direct model.')
     }
@@ -910,6 +908,8 @@ class Agent {
           fast: !!chat.fast,
           startedEarly: !!candidate?.response,
           reusedEarly: false,
+          earlyLeadMs: candidate?.response ? Math.round(candidate.sent - candidate.started) : 0,
+          earlySavedMs: 0,
           preloaded: !!excerpts,
           preloadStatus: excerpts
             ? prepared ? 'on-send' : 'hit'
@@ -995,7 +995,11 @@ class Agent {
                 screenshot = image
               emit('studio/preview', { itemId: item.id, image })
             },
-            (p) => output(redacted(String(p.message || p.progress)) + '\n')
+            (p) => {
+              if (!p.step) return output(redacted(String(p.message || p.progress)) + '\n')
+              item.step = JSON.parse(redacted(JSON.stringify(p.step)))
+              emit('item/started', { item: { ...item } })
+            }
           )
         try {
           if (call) nativeTools.validateCall(tools, call)
@@ -1483,6 +1487,7 @@ class Agent {
       candidate?.cancel()
       if (!speculation) {
         this.tools?.controlStop?.end(signal)
+        this.tools?.computer?.pointer?.end(signal)
         if (fullAccess) this.tools?.browsers?.close(signal, turn.status === 'completed')
         this.steering.delete(threadId)
         turn.finished = Date.now()

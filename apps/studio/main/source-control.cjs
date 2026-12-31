@@ -413,4 +413,4 @@ async function sourceControl(root, action, data = {}, ask, idle, remote = gh, la
     writing.delete(root)
   }
 }
-module.exports = { sourceControl, githubOrigin, origin }
+module.exports = { sourceControl, githubOrigin, origin, writeGit }

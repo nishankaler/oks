@@ -30,6 +30,43 @@ if ["status", "authorize", "authorizeScreen"].contains(action) {
   finish(["trusted": AXIsProcessTrusted(), "screen": CGPreflightScreenCaptureAccess()])
 }
 
+// Accept the name people see as well as a bundle ID.
+if action == "resolve" {
+  guard let name = input["name"] as? String, !name.isEmpty else { fail("Choose an app by name.") }
+  func found(_ url: URL) -> Never {
+    guard let id = Bundle(url: url)?.bundleIdentifier else { fail("That app has no bundle ID.") }
+    let title = FileManager.default.displayName(atPath: url.path)
+    finish([
+      "app": id, "path": url.path,
+      "name": title.hasSuffix(".app") ? String(title.dropLast(4)) : title,
+    ])
+  }
+  func matches(_ value: String?) -> Bool { value?.caseInsensitiveCompare(name) == .orderedSame }
+  if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: name) { found(url) }
+  if let url = NSWorkspace.shared.runningApplications.first(where: {
+    $0.activationPolicy == .regular && matches($0.localizedName)
+  })?.bundleURL {
+    found(url)
+  }
+  let files = FileManager.default
+  let folders = [
+    "/Applications", "/Applications/Utilities", "/System/Applications",
+    "/System/Applications/Utilities", NSHomeDirectory() + "/Applications",
+  ]
+  for folder in folders {
+    for entry in (try? files.contentsOfDirectory(atPath: folder)) ?? [] where entry.hasSuffix(".app") {
+      let path = folder + "/" + entry
+      let shown = files.displayName(atPath: path)
+      if matches(String(entry.dropLast(4))) || matches(shown)
+        || (shown.hasSuffix(".app") && matches(String(shown.dropLast(4))))
+      {
+        found(URL(fileURLWithPath: path))
+      }
+    }
+  }
+  fail("No installed app is named “\(name)”. Use apps to list open apps.")
+}
+
 // Display-local macOS points, from the top left, even for Retina and displays
 // to the left of or above the main one. Never silently switch a missing screen.
 struct Display {
@@ -122,8 +159,10 @@ func capture(_ display: Display) -> Never {
       "x": Int(source.minX), "y": Int(source.minY), "width": Int(source.width),
       "height": Int(source.height),
     ]
+    // Studio's own pointer overlay is not part of the user's screen.
+    let own = content?.windows.filter { $0.owningApplication?.processID == getppid() } ?? []
     sendImage(
-      SCContentFilter(display: screen, excludingWindows: []), source, response, window: false)
+      SCContentFilter(display: screen, excludingWindows: own), source, response, window: false)
   }
   dispatchMain()
 }
@@ -407,7 +446,7 @@ if ["move", "click", "drag", "scroll"].contains(action) {
 
 guard let id = input["app"] as? String,
   let app = apps.first(where: { $0.bundleIdentifier == id })
-else { fail("Choose the bundle ID of an open app from apps.") }
+else { fail("That app isn’t open. Use launch to open it, or apps to list open apps.") }
 
 if action == "focus" {
   guard app.activate(options: []) else { fail("Could not activate that app.") }
@@ -505,13 +544,28 @@ if action == "menus" || input["menu"] != nil {
   windows = items.filter { attr($0, "AXTitle") as? String == title }
   guard windows.count == 1 else { fail("List menus and choose a unique menu title.") }
 } else {
-  windows = attr(root, "AXWindows") as? [AXUIElement] ?? []
+  // Electron apps only build their accessibility tree when a client asks.
+  if attr(root, "AXManualAccessibility") as? Bool == false,
+    AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+      == .success
+  {
+    usleep(700_000)
+  }
+  // A launched app can be running before its first window exists.
+  var open = attr(root, "AXWindows") as? [AXUIElement] ?? []
+  for _ in 0..<30 where open.isEmpty && action == "inspect" {
+    usleep(100_000)
+    open = attr(root, "AXWindows") as? [AXUIElement] ?? []
+  }
+  windows = open
   guard !windows.isEmpty else { fail("No accessible windows. Open a window in the app first.") }
 }
 if action == "inspect" || action == "menus" {
   var rows = [[String: Any]]()
+  let deadline = Date(timeIntervalSinceNow: 4)
+  let full = { rows.count >= 900 || Date() > deadline }
   func visit(_ el: AXUIElement, _ path: String, _ depth: Int) {
-    if depth > 14 || rows.count >= 140 || secure(el) { return }
+    if depth >= 40 || full() || secure(el) { return }
     var row: [String: Any] = ["path": path, "label": label(el)]
     row["frame"] = frame(el)
     var operations = supportedActions(el).compactMap {
@@ -535,13 +589,36 @@ if action == "inspect" || action == "menus" {
     rows.append(row)
     if let children = attr(el, "AXChildren") as? [AXUIElement] {
       for (i, child) in children.enumerated() {
-        if rows.count >= 140 { break }
+        if full() { break }
         visit(child, path + "." + String(i), depth + 1)
       }
     }
   }
   for (i, window) in windows.enumerated() { visit(window, String(i), 0) }
-  finish(["pid": app.processIdentifier, "controls": rows])
+  // Match each window to its WindowServer ID by owner and exact frame. This
+  // needs no Screen Recording access and leaves ambiguous windows out.
+  let listed =
+    CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+  let own = listed.filter { $0[kCGWindowOwnerPID as String] as? pid_t == app.processIdentifier }
+  var ids = [String: UInt32]()
+  if action == "inspect" {
+    for (i, window) in windows.enumerated() {
+      guard let bounds = frame(window) else { continue }
+      let same = own.filter {
+        guard let value = $0[kCGWindowBounds as String] as? NSDictionary,
+          let r = CGRect(dictionaryRepresentation: value)
+        else { return false }
+        return Int(r.minX.rounded()) == bounds["x"] && Int(r.minY.rounded()) == bounds["y"]
+          && Int(r.width.rounded()) == bounds["width"]
+          && Int(r.height.rounded()) == bounds["height"]
+      }
+      if same.count == 1 { ids[String(i)] = same[0][kCGWindowNumber as String] as? UInt32 }
+    }
+  }
+  finish([
+    "pid": app.processIdentifier, "name": app.localizedName ?? "App", "controls": rows,
+    "windows": ids,
+  ])
 }
 
 // Recheck the process and entire path after the user reviews the request.
@@ -553,7 +630,7 @@ guard input["pid"] as? Int32 == app.processIdentifier,
   let target = input["label"] as? String, !target.isEmpty, expected.last == target
 else { fail(stale) }
 let indices = path.components(separatedBy: ".")
-guard indices.count == expected.count, indices.count <= 15 else { fail(stale) }
+guard indices.count == expected.count, indices.count <= 40 else { fail(stale) }
 var children = windows
 var element = root
 for (index, name) in zip(indices, expected) {
@@ -584,6 +661,10 @@ case "setText", "insertText":
   result = AXUIElementSetAttributeValue(element, key as CFString, text as CFString)
 case "raise": result = AXUIElementPerformAction(element, "AXRaise" as CFString)
 default: fail("Unsupported computer action.")
+}
+// Opening a dialog can block the app past the timeout after the press worked.
+if result == .cannotComplete, action == "press" || action == "showMenu" {
+  finish(["completed": true, "unconfirmed": true])
 }
 guard result == .success else { fail("The app refused this action. Inspect its controls again.") }
 finish(["completed": true])

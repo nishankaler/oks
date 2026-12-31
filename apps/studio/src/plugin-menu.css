@@ -1,6 +1,9 @@
 .pluginButton {
   anchor-name: --plugin-menu;
 }
+.pluginMenuAnchor {
+  anchor-name: --plugin-menu;
+}
 .pluginMenu {
   position-anchor: --plugin-menu;
   inset: auto;

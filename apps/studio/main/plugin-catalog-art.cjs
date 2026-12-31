@@ -1,4 +1,4 @@
-// Local artwork is read only after a scan, only for the visible page. A plugin
+// Local artwork is read only after a scan, only for requested visible rows. A plugin
 // cannot make the renderer request a remote URL or give it a filesystem path.
 const fs = require('node:fs/promises')
 const path = require('node:path')
@@ -100,7 +100,7 @@ function type(bytes, filename) {
   return 'svg+xml'
 }
 async function localArtwork(items) {
-  if (!Array.isArray(items) || items.length > 12) throw Error('Choose one page of marketplace artwork.')
+  if (!Array.isArray(items) || items.length > 12) throw Error('Choose up to 12 marketplace artwork items.')
   const out = {}
   for (const { view, item } of items) {
     if (!view.local || !item.artwork) continue

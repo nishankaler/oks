@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, FolderOpen, Library, RefreshCw, ScanSearch, Trash2, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { FolderOpen, Library, RefreshCw, ScanSearch, Trash2, X } from 'lucide-react'
 import { call, Filter, Icon, Load, Modal, Spinner, useLoad } from './ui'
 import { AppLink } from './app-link'
 import { Services } from './services'
@@ -11,7 +11,7 @@ import { connectorName, ConnectorIcon } from './connector-icon'
 import './plugin-catalog.css'
 
 const empty = { rows: [], markets: [], issues: [] }
-const pageSize = 12
+const initialRows = 60
 const views = [
   ['', 'All'],
   ['installed', 'Installed'],
@@ -160,16 +160,17 @@ export function PluginCatalog({
   const [source, setSource] = useState('')
   const [status, setStatus] = useState('')
   const [choices, choose] = useState(new Map())
-  const [page, setPage] = useState(0)
+  const [rendered, setRendered] = useState(initialRows)
   const [modal, manage] = useState(false)
   const [app, link] = useState('')
   const [connectionId, manageConnection] = useState('')
   const [operation, start] = useState('')
-  const [scanRevision, rescanned] = useState(0)
   const [error, fail] = useState('')
   const [selected, check] = useState([])
   const [selecting, setSelecting] = useState(false)
-  const top = useRef(null)
+  const sentinel = useRef(null)
+  const requestedArt = useRef(new Set())
+  const [images, setImages] = useState({})
   const busy = otherBusy || !!operation || loaded.loading
   const market = useMemo(() => new Map(data.markets.map((m) => [m.id, m])), [data])
   const chosen = market.get(source)
@@ -193,23 +194,43 @@ export function PluginCatalog({
     () => filterLibrary(cards, { query, source, status, choices }),
     [cards, query, source, status, choices]
   )
-  const pages = Math.ceil(filtered.length / pageSize)
-  const current = Math.min(page, Math.max(0, pages - 1))
-  const rows = filtered.slice(current * pageSize, (current + 1) * pageSize)
-  const visible = rows.flatMap((r) => (r.listing?.local ? [r.listing.id] : []))
-  const images = useLoad(
-    () => (visible.length ? catalog('catalog-art', visible) : {}),
-    [visible.join(','), scanRevision]
-  )
-  const pickable = rows.filter((r) => r.listing && !r.listing.reason)
+  const rows = filtered.length > 200 ? filtered.slice(0, rendered) : filtered
+  const pickable = filtered.filter((r) => r.listing && !r.listing.reason)
   const selectedRows = filtered.flatMap((r) => (selected.includes(r.listing?.id) ? [r.listing] : []))
   const remote = selectedRows.filter((r) => r.remote).length
   const tooMany = remote > 12 || selectedRows.length > 1024
   const local = status === 'local' ? filtered.filter((r) => r.listing.local && !r.listing.reason) : []
+  const loadArtwork = useCallback((id) => {
+    if (!id || requestedArt.current.has(id)) return
+    requestedArt.current.add(id)
+    catalog('catalog-art', [id])
+      .then((result) => {
+        if (result?.[id]) setImages((previous) => ({ ...previous, [id]: result[id] }))
+      })
+      .catch(() => requestedArt.current.delete(id))
+  }, [])
   useEffect(() => {
-    setPage(0)
+    setRendered(initialRows)
     check([])
-  }, [query, source, status])
+  }, [filtered])
+  useEffect(() => {
+    if (filtered.length <= 200 || rendered >= filtered.length) return
+    if (typeof IntersectionObserver === 'undefined') {
+      setRendered(filtered.length)
+      return
+    }
+    const node = sentinel.current
+    if (!node) return
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting)
+          setRendered((previous) => Math.min(filtered.length, previous + initialRows))
+      },
+      { rootMargin: '480px 0px' }
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [filtered.length, rendered])
   useEffect(() => {
     check([])
   }, [installed.data])
@@ -217,7 +238,6 @@ export function PluginCatalog({
     if (revision) {
       setSource('')
       setStatus('')
-      setPage(0)
     }
   }, [revision])
   function changeSource(id, nextStatus = '') {
@@ -226,7 +246,6 @@ export function PluginCatalog({
     setQuery('')
     manage(false)
     check([])
-    setPage(0)
   }
   async function mutate(action, value) {
     if (busy) return
@@ -238,10 +257,10 @@ export function PluginCatalog({
       show(result)
       check([])
       choose(new Map())
-      setPage(0)
       if (source && !result.markets.some((m) => m.id === source)) setSource('')
       if (action === 'catalog-scan' || action === 'catalog-pick') {
-        rescanned((n) => n + 1)
+        requestedArt.current.clear()
+        setImages({})
         const found = result.markets.filter((m) => m.local)
         if (found.length) changeSource('', 'local')
         notice(count(found.length) + (found.length === 1 ? ' local source' : ' local sources'))
@@ -289,29 +308,8 @@ export function PluginCatalog({
       start('')
     }
   }
-  function move(n) {
-    setPage(n)
-    top.current?.scrollIntoView({ block: 'start' })
-  }
-  function pageControls() {
-    if (pages < 2) return null
-    return (
-      <div className="row marketPaging">
-        <Icon title="Previous page" disabled={busy || !current} onClick={() => move(current - 1)}>
-          <ArrowLeft />
-        </Icon>
-        <span>
-          {current + 1} / {pages}
-        </span>
-        <Icon title="Next page" disabled={busy || current + 1 === pages} onClick={() => move(current + 1)}>
-          <ArrowRight />
-        </Icon>
-      </div>
-    )
-  }
-
   return (
-    <section className="pluginMarkets" ref={top} aria-label="Plugin library">
+    <section className="pluginMarkets" aria-label="Plugin library">
       {!source && !query && !status && services.data?.providers && (
         <div className="studioApps" aria-label="Connect an app">
           <div className="row">
@@ -472,10 +470,9 @@ export function PluginCatalog({
             disabled={busy}
             onClick={() => check([...new Set([...selected, ...pickable.map((r) => r.listing.id)])])}
           >
-            Select page
+            Select all
           </button>
         )}
-        {pageControls()}
       </div>
       {!!selectedRows.length && (
         <p className={tooMany ? 'marketWarning' : 'marketNote'}>
@@ -502,7 +499,8 @@ export function PluginCatalog({
             markets={market}
             services={services.data || empty}
             manage={manageConnection}
-            localIcon={images.data?.[card.listing?.id]}
+            localIcon={images[card.listing?.id]}
+            loadArtwork={loadArtwork}
             selecting={selecting}
             checked={selected.includes(card.listing?.id)}
             toggle={(value) =>
@@ -516,8 +514,10 @@ export function PluginCatalog({
             }}
           />
         ))}
+        {filtered.length > rows.length && (
+          <div className="marketSentinel" ref={sentinel} aria-hidden="true" />
+        )}
       </div>
-      {pages > 1 && <div className="row marketPageEnd">{pageControls()}</div>}
       <p className="marketNote">
         Inspect reads files from this Mac or public GitHub. Review before importing. Scripts and hooks stay
         off. Connections require separate approval.

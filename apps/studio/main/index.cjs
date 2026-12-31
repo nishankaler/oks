@@ -270,6 +270,7 @@ const emit = (msg) => {
       projectChanged(turn.project, false)
     queue?.completed(msg.params)
     schedules?.completed(msg.params)
+    watches.fixes?.completed(msg.params)
     sequences?.completed(msg.params)
   }
   if (!msg.method.toLowerCase().includes('delta')) log(msg.method, msg.params?.turn?.error?.message || '')
@@ -343,7 +344,7 @@ function contextRoot(id) {
   const project = library.project(id)
   return project.noFolder ? null : project.root
 }
-const watches = new (require('./pr-watch.cjs').Watches)(root, (project, number, message) => {
+const prChanged = (project, number, message) => {
   const text = message ? 'PR #' + number + ' · ' + message : ''
   broadcast({ method: 'pr/changed', params: { project, number, message: text } })
   if (
@@ -353,7 +354,8 @@ const watches = new (require('./pr-watch.cjs').Watches)(root, (project, number, 
     Notification.isSupported()
   )
     new Notification({ title: 'OpenKey Studio', body: text }).show()
-})
+}
+const watches = new (require('./pr-watch.cjs').Watches)(root, prChanged)
 let background
 const companion = new (require('./companion.cjs').Companion)({
   get library() {
@@ -1010,6 +1012,11 @@ const handlers = {
   },
   checkBrowser,
   computerApps: () => tools.appGrants.list(),
+  macAppIcon: async (name) => {
+    if (process.platform !== 'darwin' || typeof name !== 'string') return null
+    const match = await computer({ action: 'resolve', name })
+    return (await app.getFileIcon(match.path, { size: 'normal' })).toDataURL()
+  },
   removeComputerApp: (app) => tools.appGrants.remove(app),
   computerStatus: async (request = false) => {
     const action = request === 'screen' ? 'authorizeScreen' : request === true ? 'authorize' : 'status'
@@ -1334,6 +1341,8 @@ const handlers = {
   previewMarkup: (text) => require('./file-editor.cjs').previewMarkup(text),
   preview: (id, rel) => preview(root(id), rel),
   watchPR: (id, action, data) => watches.change(id, action, data),
+  fixPR: (id, action, data) => watches.fix(id, action, data),
+  reviewPRFix: (id, number, action, token) => watches.fixes.review(id, number, action, token),
   sourceControl: (id, action, data) =>
     require('./source-control.cjs').sourceControl(
       root(id),
@@ -1953,7 +1962,13 @@ else {
       }
       tools.browsers.embed = (tab, thread, url) =>
         panes.browser(tab, thread, library.chat(thread).project, url)
+      tools.browsers.canEmbed = (thread) => panes.canEmbed(thread)
       tools.computer.invoke = desktopInvoker(computer, windows)
+      if (process.platform === 'darwin')
+        tools.computer.pointer = new (require('./pointer.cjs').Pointer)({
+          BrowserWindow,
+          screen: require('electron').screen,
+        })
       runtimes = new (require('./runtimes.cjs').Runtimes)(data)
       claude = new (require('./claude-account.cjs').ClaudeAccount)({
         runtimes,
@@ -2090,6 +2105,7 @@ else {
       schedules = new Schedules(data, agent, ask)
       sequences = new (require('./sequences.cjs').Sequences)(agent, ask)
       agent.schedules = schedules
+      watches.fixes = new (require('./pr-fix.cjs').Fixes)({ agent, home: data, ask, notify: prChanged })
       scheduleTimer = setInterval(() => {
         // Also pick up purchases made on another device while Studio stays open.
         if (

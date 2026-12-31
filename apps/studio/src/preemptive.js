@@ -107,7 +107,9 @@ export function usePreemptive(setting, draft, options) {
       const paused = data.paused >= mode.pausedThreshold && /\S+\s+\S+\s+\S+/.test(draft)
       const simple =
         setting === 'aggressive' &&
-        /^(?:hi|hello|hey|thanks|thank you|say hi|\d+(?:\.\d+)? *[+*/×÷-] *\d+(?:\.\d+)?)[!?.]?$/i.test(draft)
+        /^(?:hi|hello|hey|thanks|thank you|say hi|\d+(?:\.\d+)? *[+*/×÷-] *\d+(?:\.\d+)?)[!?.]?$/i.test(
+          draft
+        )
       if (!confident && !paused && !simple) return
       timer = setTimeout(
         () => {
@@ -120,8 +122,8 @@ export function usePreemptive(setting, draft, options) {
           started = true
           timer = setTimeout(cancel, 15000)
           call('preemptive', 'start', { ...options, text: draft.trim() })
-            .then((active) => {
-              if (started && active) setEarly(true)
+            .then((startedAt) => {
+              if (started && startedAt) setEarly(startedAt)
             })
             .catch(cancel)
         },

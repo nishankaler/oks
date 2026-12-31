@@ -198,7 +198,7 @@ const connections = [
 const web = tool('websearch', 'Search the web. Cite sources.', query, ['query'])
 const browser = tool(
   'browser',
-  'Open a local URL beside chat with action open. To check responsive layouts in the same call, include widths (up to 5 CSS widths, 320–2560) on open or inspect. Returns overflow and visible control heights at each width, then restores the device. Use action resize with device to switch, click with a current ref or selector, inspect for full text and fresh refs.',
+  'Open public websites and local previews beside chat with action open. Use the selected browser. To check responsive layouts in the same call, include widths (up to 5 CSS widths, 320–2560) on open or inspect. Returns overflow and visible control heights at each width, then restores the device. Use action resize with device to switch, click with a current ref or selector, inspect for full text and fresh refs.',
   {
     action: choice(...require('./browser-input.cjs').browserActions),
     tab: num,
@@ -217,12 +217,14 @@ const browser = tool(
 )
 const computer = tool(
   'computer',
-  'Control the Mac. Inspect the target app first. Prefer current accessibility refs and window actions. Reinspect after changes to verify results. Stop on unexpected focus changes or user intervention.',
+  'Control the Mac. Inspect the target app first. Prefer current accessibility refs and window actions. Changes return the updated controls, so verify there. Stop on unexpected focus changes or user intervention.',
   {
     action: { type: 'string', enum: require('./mac-input.cjs').computerActions },
     app: str,
     menu: str,
+    query: str,
     ref: str,
+    refs: array(str),
     path: str,
     label: str,
     text: str,
