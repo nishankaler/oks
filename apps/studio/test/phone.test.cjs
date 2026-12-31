@@ -69,6 +69,7 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   const skillRows = [{ id: 'Studio/skills/review.md', name: 'Review' }]
   const crewRows = []
   const workflowRows = []
+  const usageCalls = []
   const workflowApi = {
     list: (project) => workflowRows.filter((row) => row.project === project),
     async change(project, id) {
@@ -161,6 +162,15 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
       },
     },
     sequences: () => workflowApi,
+    usage: async (project, days) => {
+      usageCalls.push([project, days])
+      return {
+        chats: 1,
+        rows: [{ label: 'Test model', provider: 'Test', turns: 2, tokens: 30, input: 20, output: 10, cached: 5, rateKey: 'private-key' }],
+        days: [{ date: '2026-01-01', turns: 2, tokens: 30, parts: [{ label: 'Test model', tokens: 30, rateKey: 'private-key' }] }],
+        tools: [['edit', 1]],
+      }
+    },
     plugins: () => pluginRows,
     compare: async ({ project }) => {
       const results = ['compare-1', 'compare-2'].map((id) => {
@@ -219,7 +229,7 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   assert.ok(hello.capabilities.includes('chatOrganization'))
   assert.ok(hello.capabilities.includes('chatBranches'))
   assert.ok(hello.capabilities.includes('followUps'))
-  for (const capability of ['pendingApprovals', 'questions', 'agentRuns'])
+  for (const capability of ['pendingApprovals', 'questions', 'agentRuns', 'usage', 'modelDetails', 'turnUsage'])
     assert.ok(hello.capabilities.includes(capability))
   assert.equal(hello.capabilities.includes('push'), false)
   assert.equal(
@@ -397,7 +407,13 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   assert.deepEqual(JSON.parse(catalog.body).chatModes.map(({ id }) => id), ['plan', 'explore', 'text-only'])
   assert.equal(JSON.parse(catalog.body).plugins[0].selectable, true)
   assert.deepEqual(JSON.parse(catalog.body).skills, skillRows)
-  assert.deepEqual(JSON.parse(catalog.body).models[0], { id: 'model-1', name: 'Test', provider: 'model', efforts: [], defaultEffort: 'default', images: true, abliterated: false })
+  assert.deepEqual(JSON.parse(catalog.body).models[0], { id: 'model-1', name: 'Test', provider: 'model', efforts: [], defaultEffort: 'default', images: true, abliterated: false, context: 8192 })
+  const usage = await request(`https://${host}/v1/usage?project=project-2&days=7`, 'GET', deviceToken)
+  assert.equal(usage.status, 200)
+  assert.deepEqual(usageCalls, [['project-2', 7]])
+  assert.equal(JSON.parse(usage.body).rows[0].tokens, 30)
+  assert.equal(JSON.stringify(JSON.parse(usage.body)).includes('private-key'), false)
+  assert.equal((await request(`https://${host}/v1/usage?days=2`, 'GET', deviceToken)).status, 422)
   assert.ok(JSON.parse(catalog.body).permissions.includes('limitless'))
   modelName = 'Updated'
   phone.event({ method: 'models/updated', params: {} })
@@ -932,11 +948,36 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   assert.equal(steered.status, 202)
   assert.deepEqual(agent.lastSteer, ['chat-1', 'Focus on tests'])
   histories.set('chat-1', [{
+    id: 'turn-usage',
+    started: 10,
+    finished: 125,
+    input: 20,
+    output: 5,
+    cached: 4,
+    performance: { calls: 2 },
     items: [
       { id: 'user-1', type: 'userMessage', content: [{ type: 'text', text: 'Original request' }] },
       { id: 'assistant-1', type: 'agentMessage', text: 'Previous answer' },
     ],
   }])
+  const detailWithUsage = JSON.parse((await request(`https://${host}/v1/chats/chat-1`, 'GET', deviceToken)).body)
+  assert.deepEqual(detailWithUsage.items.at(-1).usage, {
+    inputTokens: 20,
+    outputTokens: 5,
+    cachedTokens: 4,
+    calls: 2,
+    elapsedMs: 115,
+  })
+  phone.event({
+    method: 'turn/completed',
+    params: {
+      threadId: 'chat-1',
+      turnId: 'turn-usage',
+      turn: { id: 'turn-usage', status: 'completed', started: 10, finished: 125, input: 20, output: 5, cached: 4, performance: { calls: 2 } },
+    },
+  })
+  const completedEvent = phone.events.findLast((event) => event.method === 'turn/completed')
+  assert.deepEqual(completedEvent.params.turn.usage, detailWithUsage.items.at(-1).usage)
   const branch = await request(`https://${host}/v1/chats/chat-1/branches`, 'POST', deviceToken, {
     throughItemId: 'assistant-1',
   })

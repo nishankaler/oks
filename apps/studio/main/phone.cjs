@@ -69,6 +69,7 @@ class Phone {
     plugins,
     compare,
     sequences,
+    usage,
     version,
     grantFullAccess,
     leaveFullAccess,
@@ -86,6 +87,7 @@ class Phone {
       plugins,
       compare,
       sequences,
+      usage,
       version,
       grantFullAccess,
       leaveFullAccess,
@@ -546,6 +548,7 @@ class Phone {
     const pushRoute = route === 'POST /v1/push' && this.pushConfigured()
     const known = [
       'GET /v1/hello', 'GET /v1/catalog', 'GET /v1/chats', 'GET /v1/events', 'GET /v1/approvals',
+      'GET /v1/usage',
       'POST /v1/pair', 'POST /v1/pair/status', 'POST /v1/photos',
       ...['POST'].flatMap((method) => [
         `${method} /v1/chats`, `${method} /v1/chats/:id/messages`, `${method} /v1/chats/:id/stop`,
@@ -620,7 +623,7 @@ class Phone {
         return send(200, {
           protocol: 1,
           studio: { name: safeText(this.library.data.name || 'OpenKey Studio', 150), version: this.version },
-          capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', 'turnOptions', 'chatOrganization', 'chatBranches', 'followUps', 'pendingApprovals', 'questions', 'agentRuns', ...(this.pushConfigured() ? ['push'] : [])],
+          capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', 'turnOptions', 'chatOrganization', 'chatBranches', 'followUps', 'pendingApprovals', 'questions', 'agentRuns', 'usage', 'modelDetails', 'turnUsage', ...(this.pushConfigured() ? ['push'] : [])],
         })
       if (route === 'GET /v1/catalog') {
         const catalog = await this.refreshCatalog()
@@ -630,6 +633,37 @@ class Phone {
       }
       if (route === 'GET /v1/approvals')
         return send(200, { requests: [...(this.agent.requestDetails || new Map())].map(([id, detail]) => this.approvalInfo(id, detail)) })
+      if (route === 'GET /v1/usage') {
+        const project = url.searchParams.get('project') || ''
+        const days = Number(url.searchParams.get('days') || 30)
+        if (!Number.isInteger(days) || ![0, 1, 7, 30, 90].includes(days))
+          return send(422, { error: 'Choose a supported usage range.' })
+        const usage = this.usage ? await this.usage(project, days) : { chats: 0, rows: [], days: [], tools: [] }
+        const count = (value) => Number.isSafeInteger(value) && value >= 0 ? value : undefined
+        const safeRows = (rows) => rows.map((row) => ({
+          ...(row.label && { label: safeText(row.label, 150) }),
+          ...(row.provider && { provider: safeText(row.provider, 80) }),
+          ...(row.external && { external: safeText(row.external, 150) }),
+          ...(row.agent && { agent: safeText(row.agent, 80) }),
+          ...Object.fromEntries(['turns', 'tokens', 'input', 'output', 'cached', 'ms', 'failed'].flatMap((key) => {
+            const value = count(row[key])
+            return value === undefined ? [] : [[key, value]]
+          })),
+          ...(row.planUsage === true && { planUsage: true }),
+        }))
+        return send(200, {
+          ...(Number.isSafeInteger(usage.chats) && { chats: usage.chats }),
+          ...(Number.isSafeInteger(usage.skipped) && usage.skipped > 0 && { skipped: usage.skipped }),
+          rows: safeRows(usage.rows || []),
+          days: (usage.days || []).map((day) => ({
+            date: safeText(day.date, 10),
+            turns: count(day.turns) || 0,
+            tokens: count(day.tokens) || 0,
+            ...(day.parts && { parts: safeRows(day.parts) }),
+          })),
+          tools: (usage.tools || []).map(([name, total]) => [safeText(name, 80), count(total) || 0]),
+        })
+      }
       if (agentRunsRoute) {
         const agentId = decodeURIComponent(pathName.split('/')[3])
         const agent = this.crew.list().find((row) => row.id === agentId)
@@ -935,24 +969,46 @@ class Phone {
       used: Number(chat.context?.used || reported?.used || 0),
       limit: Number(chat.context?.limit || reported?.size || model?.specs?.context || model?.specs?.maxInput || 0),
     }
-    const items = turns.flatMap((turn) => turn.items).map((item) => {
+    const items = turns.flatMap((turn) => {
+      const usage = this.turnUsage(turn)
+      const lastAssistant = turn.items.findLast((item) => item.type === 'agentMessage')?.id
+      return turn.items.map((item) => {
       if (item.type === 'userMessage') return { id: item.id, type: 'user', text: safeText(item.content?.filter((v) => v.type === 'text').map((v) => v.text).join('\n')) }
-      if (item.type === 'agentMessage') return { id: item.id, type: 'assistant', text: safeText(item.text) }
+      if (item.type === 'agentMessage') return { id: item.id, type: 'assistant', text: safeText(item.text), ...(item.id === lastAssistant && Object.keys(usage).length && { usage }) }
       if (['commandExecution', 'toolCall'].includes(item.type)) return { id: item.id, type: 'tool', title: safeText(item.command || item.operation || 'Tool', 200), status: safeText(item.status || 'completed', 40), detail: safeText(item.aggregatedOutput || item.detail || '', 4096) }
       return null
-    }).filter(Boolean)
+      })
+    }).flat().filter(Boolean)
     const queued = (this.queue.rows.get(chat.id)?.items || []).map(({ key, options }) => ({
       id: key, text: safeText(options.text, 200), delivery: 'queue',
     }))
     return { chat: { id: chat.id, title: safeText(chat.title || 'New chat', 150), updated: chat.updated || 0, model: chat.model, effort: chat.effort || 'default', permission: this.chatPermission(chat), busy: this.agent.active.has(chat.id), context, agent: this.crew.of(chat.project)?.id || null }, items, queued }
   }
+  turnUsage(turn) {
+    const values = {
+      inputTokens: turn.input,
+      outputTokens: turn.output,
+      cachedTokens: turn.cached,
+      calls: turn.performance?.calls ?? turn.calls,
+      elapsedMs: turn.finished && turn.started ? turn.finished - turn.started : undefined,
+    }
+    return Object.fromEntries(Object.entries(values).filter(([, value]) =>
+      Number.isSafeInteger(value) && value >= 0
+    ))
+  }
   catalog() {
-    const models = this.models().map((row) => ({
-      id: row.id, name: safeText(row.label || row.model, 150), provider: safeText(row.provider || row.id.split('-')[0], 80),
-      efforts: row.efforts || [], defaultEffort: row.defaultEffort || 'default',
-      images: modelSpecs(row).inputs.includes('image'),
-      abliterated: isAbliteratedModel(row),
-    }))
+    const models = this.models().map((row) => {
+      const specs = modelSpecs(row)
+      return {
+        id: row.id, name: safeText(row.label || row.model, 150), provider: safeText(row.provider || row.id.split('-')[0], 80),
+        efforts: row.efforts || [], defaultEffort: row.defaultEffort || 'default',
+        images: specs.inputs.includes('image'),
+        abliterated: isAbliteratedModel(row),
+        ...(specs.context && { context: specs.context }),
+        ...(specs.maxInput && { maxInput: specs.maxInput }),
+        ...(specs.maxOutput && { maxOutput: specs.maxOutput }),
+      }
+    })
     const agents = this.crew.list().map((row) => ({
       id: row.id, name: safeText(row.name, 100), model: safeText(row.model || this.crew.conversation(row)?.model || '', 150),
       chatId: this.crew.conversation(row)?.id || '', busy: row.working,
@@ -1136,10 +1192,16 @@ class Phone {
     if (message.method === 'crew/changed') params = { agents: this.catalog().agents }
     if (message.method === 'catalog/changed') params = { etag: this.catalog().etag }
     if (message.method === 'turn/started' || message.method === 'turn/completed') {
+      const usage = message.method === 'turn/completed' ? this.turnUsage(message.params?.turn || {}) : {}
       params = {
         threadId: params.threadId,
         turnId: params.turnId,
-        turn: { id: params.turn?.id, status: params.turn?.status, error: !!params.turn?.error },
+        turn: {
+          id: params.turn?.id,
+          status: params.turn?.status,
+          error: !!params.turn?.error,
+          ...(Object.keys(usage).length && { usage }),
+        },
       }
     }
     if (message.method === 'item/commandExecution/outputDelta') params = { ...params, delta: safeText(params.delta, 2048) }
