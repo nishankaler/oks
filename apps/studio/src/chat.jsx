@@ -1521,6 +1521,7 @@ export function Chat({
             idle={prefs.motion !== false && !draft}
             warning={warning}
             onWarningEnd={showWarning}
+            limitless={limitless}
           />
           {greetingKey !== null && <h1>{bot ? bot.name : <Greeting key={greetingKey} idle={!draft} />}</h1>}
           {bot?.instructions && <p className="agentJob">{bot.instructions}</p>}

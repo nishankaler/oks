@@ -1,6 +1,9 @@
 .contextRingButton {
   --hold-angle: 0deg;
 }
+:root {
+  --limitless-red: light-dark(#b00000, #ff1a1a);
+}
 @property --hold-angle {
   syntax: '<angle>';
   inherits: false;

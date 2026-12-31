@@ -7,7 +7,7 @@ import { accessWarning, fps, opening, plan, prepareWarning, resting, settle } fr
 function animate(svg, transient) {
   const dots = Array.from(svg.children)
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-  let idle, shown, current, next, work, warningDone
+  let idle, shown, current, next, work, warningDone, morphing
   let warmup = prepareWarning()
   let index = -1,
     position = 0,
@@ -18,6 +18,33 @@ function animate(svg, transient) {
     returning = false,
     animation = 0,
     preparation = 0
+  let limitlessMode = false
+
+  function limitlessPoints() {
+    const points = []
+    const add = (x, y, r = 11) => points.push({ x, y, r, opacity: 1, fill: 'var(--limitless-red)' })
+    for (const reverse of [false, true]) {
+      const start = reverse ? [178, -160] : [-178, -160]
+      const end = reverse ? [-178, 160] : [178, 160]
+      for (let i = 0; i < 10; i++) {
+        const t = i / 9
+        add(start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t, 9)
+      }
+      for (const [x, y] of [start, end]) {
+        for (const a of [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2, Math.PI / 4, (5 * Math.PI) / 4])
+          add(x + Math.cos(a) * 15, y + Math.sin(a) * 15, 10)
+      }
+    }
+    for (let i = 0; i < 14; i++) {
+      const a = (i * Math.PI * 2) / 14
+      add(Math.cos(a) * 75, -15 + Math.sin(a) * 76, 11)
+    }
+    for (let i = 0; i < 8; i++) add(-35 + i * 10, 95, 9)
+    for (const x of [-38, -28, 28, 38]) add(x, -20, 10)
+    for (const y of [5, 15]) add(0, y, 9)
+    return points
+  }
+  const skull = limitlessPoints()
 
   function paint(points) {
     if (shown === points) return
@@ -29,14 +56,41 @@ function animate(svg, transient) {
       dot.cy.baseVal.value = p.y
       dot.r.baseVal.value = p.r
       dot.style.opacity = p.opacity
-      if (p.red || dot.style.fill) {
-        dot.style.fill = !p.red
+      if (p.fill || p.red || dot.style.fill) {
+        dot.style.fill = p.fill || (!p.red
           ? ''
           : p.red === 1
             ? 'var(--warning-red)'
-            : 'color-mix(in oklab, currentColor, var(--warning-red) ' + (100 * p.red).toFixed(2) + '%)'
+            : 'color-mix(in oklab, currentColor, var(--warning-red) ' + (100 * p.red).toFixed(2) + '%)')
       }
     }
+  }
+
+  function morph(to, done) {
+    cancelAnimationFrame(morphing)
+    const from = shown || resting
+    if (reduced.matches) {
+      paint(to)
+      done?.()
+      return
+    }
+    const start = performance.now()
+    const frame = (now) => {
+      const t = Math.min(1, (now - start) / 650)
+      const eased = t * t * (3 - 2 * t)
+      paint(to.map((p, i) => ({
+        ...p,
+        x: from[i].x + (p.x - from[i].x) * eased,
+        y: from[i].y + (p.y - from[i].y) * eased,
+        r: from[i].r + (p.r - from[i].r) * eased,
+      })))
+      if (t < 1) morphing = requestAnimationFrame(frame)
+      else {
+        morphing = 0
+        done?.()
+      }
+    }
+    morphing = requestAnimationFrame(frame)
   }
 
   // Build only one effect ahead, using spare time between paints. If the
@@ -69,8 +123,9 @@ function animate(svg, transient) {
 
   function stop() {
     cancelAnimationFrame(animation)
+    cancelAnimationFrame(morphing)
     cancelIdleCallback(preparation)
-    animation = preparation = 0
+    animation = preparation = morphing = 0
     last = null
   }
 
@@ -109,6 +164,10 @@ function animate(svg, transient) {
   function update() {
     stop()
     next = work = null
+    if (limitlessMode) {
+      paint(skull)
+      return
+    }
     if (reduced.matches || (!idle && !shown)) {
       warningDone?.(false)
       warningDone = null
@@ -187,6 +246,14 @@ function animate(svg, transient) {
       idle = value
       update()
     },
+    setLimitless(value) {
+      if (limitlessMode === value) return
+      stop()
+      next = work = current = null
+      limitlessMode = value
+      if (value) morph(skull)
+      else morph(resting, update)
+    },
     dispose() {
       stop()
       current = next = work = null
@@ -202,7 +269,13 @@ function animate(svg, transient) {
   }
 }
 
-export const WelcomeMark = memo(function WelcomeMark({ idle, warning, onWarningEnd, transient = false }) {
+export const WelcomeMark = memo(function WelcomeMark({
+  idle,
+  warning,
+  onWarningEnd,
+  limitless = false,
+  transient = false,
+}) {
   const svg = useRef(null)
   const player = useRef(null)
   useLayoutEffect(() => {
@@ -211,6 +284,7 @@ export const WelcomeMark = memo(function WelcomeMark({ idle, warning, onWarningE
     return () => logo.dispose()
   }, [transient])
   useLayoutEffect(() => player.current.setIdle(idle), [idle])
+  useLayoutEffect(() => player.current.setLimitless(limitless), [limitless])
   useLayoutEffect(() => {
     if (warning) player.current.warn(onWarningEnd)
     else player.current.cancelWarning()
@@ -220,6 +294,7 @@ export const WelcomeMark = memo(function WelcomeMark({ idle, warning, onWarningE
       ref={svg}
       className={transient ? 'brandMark accessAnimation' : 'brandMark'}
       style={transient ? { opacity: 0 } : undefined}
+      data-limitless={limitless || undefined}
       role="img"
       aria-label="OpenKey Studio"
       viewBox="-312 -312 624 624"
