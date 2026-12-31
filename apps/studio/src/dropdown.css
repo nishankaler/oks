@@ -162,6 +162,22 @@ select:not([multiple]) option::checkmark {
   display: inline;
   font-weight: 400;
 }
+.toolbar .picker[data-permissions] {
+  flex: none;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+}
+.picker[data-permissions] > button > svg {
+  width: 18px;
+  height: 18px;
+}
+.picker[data-permissions]:has(option[value='full']:checked) > button,
+.picker[data-permissions] option[value='full'] svg {
+  color: var(--red);
+}
 .picker[data-permissions] option[value='full'] {
   position: relative;
   overflow: hidden;
@@ -179,7 +195,7 @@ select:not([multiple]) option::checkmark {
   height: 3px;
   background: var(--red);
   transform-origin: left;
-  animation: accessHold 1.5s linear forwards;
+  animation: accessHold var(--access-hold) linear forwards;
 }
 @keyframes accessHold {
   from {

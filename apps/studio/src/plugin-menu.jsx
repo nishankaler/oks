@@ -8,7 +8,7 @@ import './plugin-menu.css'
 const added = (tag) => ['plugin', 'connection'].includes(tag.kind)
 const same = (a, b) => a.kind === b.kind && a.id === b.id
 
-function Rows({ tags, setTags, browse }) {
+function Rows({ tags, setTags }) {
   const [query, search] = useState('')
   const plugins = useLoad(() => call('plugins', false))
   const connections = useConnections()
@@ -70,18 +70,11 @@ function Rows({ tags, setTags, browse }) {
           )
         })}
       </div>
-      {browse && (
-        <button type="button" className="pluginBrowse" onClick={browse}>
-          <Plug />
-          Browse all plugins
-        </button>
-      )}
     </>
   )
 }
 
-// Adding a plugin applies to the next message straight away.
-export function PluginMenu({ tags, setTags, manage }) {
+export function PluginMenu({ tags, setTags }) {
   const id = useId()
   const [open, show] = useState(false)
   const chosen = tags.filter(added)
@@ -98,7 +91,7 @@ export function PluginMenu({ tags, setTags, manage }) {
         ) : (
           <Plug />
         )}
-        <span className="controlLabel">
+        <span>
           {chosen.length === 1
             ? connectorName(chosen[0])
             : 'Plugins' + (chosen.length ? ' · ' + chosen.length : '')}
@@ -113,7 +106,7 @@ export function PluginMenu({ tags, setTags, manage }) {
         aria-label="Add plugins"
         onToggle={(e) => show(e.newState === 'open')}
       >
-        {open && <Rows {...{ tags, setTags }} browse={manage} />}
+        {open && <Rows {...{ tags, setTags }} />}
       </div>
     </>
   )

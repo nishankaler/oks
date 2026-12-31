@@ -30,8 +30,20 @@
   color: var(--studio-accent);
 }
 main:has(.livePane:not([hidden])) {
-  --preview-column: clamp(310px, var(--preview-width, 50%), 100% - 350px);
+  --split-space: calc(100% - var(--side-chat-width, 0px));
+  --preview-column: clamp(
+    310px,
+    var(--split-space) * var(--preview-ratio, 0.5),
+    var(--split-space) - 350px
+  );
   --preview-terminal: clamp(175px, 31vh, 350px);
+}
+/* The native browser is always above the renderer. Reserve a real column for side chat. */
+main:has(.predictSide ~ .livePane:not([hidden], .compact, .expanded)) {
+  --side-chat-width: clamp(334px, 28%, 450px);
+}
+.predictSide:has(~ .livePane:not([hidden], .compact, .expanded)) {
+  flex-basis: var(--side-chat-width);
 }
 /* Keep the live device at full height next to the chat and its terminal.
    The terminal stays mounted while resizing, expanding and changing tabs. */
@@ -114,7 +126,7 @@ main:has(.livePane:not([hidden])) .dockBar .scroll {
 .livePane:is(.expanded, .compact) .liveSplitter {
   display: none;
 }
-.mainRow:has(.livePane:is(.expanded, .compact):not([hidden])) > .chat {
+.mainRow:has(.livePane:is(.expanded, .compact):not([hidden])) > :is(.chat, .predictSide) {
   visibility: hidden;
 }
 .livePane.compact {

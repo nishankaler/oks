@@ -48,7 +48,7 @@ async function main() {
         NSMicrophoneUsageDescription: 'Dictate a draft on this Mac or record a voice draft for your chosen transcription provider.',
       },
       asar: {
-        unpack: '**/{StudioControl,StudioDictation,worker.cjs,pattern.cjs,t3-reader.cjs,debug-bootstrap.mjs,keychain.node}',
+        unpack: '**/{StudioControl,StudioDictation,worker.cjs,pattern.cjs,file-scan.cjs,t3-reader.cjs,debug-bootstrap.mjs,keychain.node}',
         unpackDir: 'build/runtime',
       },
       prune: false,
@@ -75,7 +75,7 @@ async function main() {
     const embedded = path.join(resources, 'OpenBot')
     execFileSync('ditto', ['--norsrc', path.join(workspace, 'Contents/Resources'), embedded])
     fs.rmSync(path.join(embedded, 'default_app.asar'), { force: true })
-    execFileSync('codesign', ['--force', '--sign', '-', app])
+    require('./sign-mac.cjs').signMac(app)
     execFileSync('codesign', ['--verify', '--deep', '--strict', app])
     execFileSync(vercel, ['--version'], {
       env: { HOME: stage, CI: '1', VERCEL_TELEMETRY_DISABLED: '1' },

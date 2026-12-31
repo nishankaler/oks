@@ -1,10 +1,10 @@
 import { useId, useRef, useState } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
-import { chatEffortNames } from './studio'
+import { effortLabel } from '../main/shared/effort.cjs'
 import { SpecLine } from './model-specs'
 import './model-control.css'
 
-function EffortSlider({ levels, value, change }) {
+function EffortSlider({ levels, value, change, model }) {
   const last = Math.max(1, levels.length - 1)
   const index = Math.max(0, levels.indexOf(value))
   // The knob follows the pointer freely, then glides to the nearest level.
@@ -20,7 +20,7 @@ function EffortSlider({ levels, value, change }) {
     <div className="effort" data-dragging={drag !== null || undefined}>
       <div className="row">
         <strong className="grow">Effort</strong>
-        <span>{chatEffortNames[levels[index]]}</span>
+        <span>{effortLabel(model, levels[index])}</span>
       </div>
       <div className="effortTrack" style={{ '--at': (drag ?? index) / last }}>
         <div className="effortFill" />
@@ -31,7 +31,7 @@ function EffortSlider({ levels, value, change }) {
         <input
           type="range"
           aria-label="Effort"
-          aria-valuetext={chatEffortNames[levels[index]]}
+          aria-valuetext={effortLabel(model, levels[index])}
           min="0"
           max={last}
           step="any"
@@ -54,8 +54,8 @@ function EffortSlider({ levels, value, change }) {
         />
       </div>
       <div className="row effortEnds" aria-hidden="true">
-        <small className="grow">{levels.length < 2 ? 'This model has one level' : 'Faster'}</small>
-        {levels.length > 1 && <small>Smarter</small>}
+        <small className="grow">{levels.length < 2 ? 'This model has one level' : 'Default'}</small>
+        {levels.length > 1 && <small>{effortLabel(model, levels.at(-1))}</small>}
       </div>
     </div>
   )
@@ -101,7 +101,7 @@ export function ModelControl({ options, value, choose, children, effort }) {
         data-value={value}
       >
         {children}
-        {effort && <span className="effortName">{chatEffortNames[effort.value]}</span>}
+        {effort && <span className="effortName">{effortLabel(effort.model, effort.value)}</span>}
         <ChevronDown />
       </button>
       <div

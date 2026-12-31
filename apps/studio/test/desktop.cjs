@@ -151,18 +151,9 @@ async function test() {
   }
   await wait('!document.querySelector(".modelPanel:popover-open")')
   console.log('Passed the model menu, logos, fallback label and effort slider.')
-  await main.webContents.executeJavaScript('document.querySelector(".pluginButton").click()', true)
-  const plugin = 'document.querySelector(".pluginRows button:enabled")'
-  await wait(plugin + '?.querySelector("img")?.naturalWidth')
-  for (const on of [true, false]) {
-    await evaluate(plugin + '.click()')
-    await wait(plugin + '?.ariaPressed === "' + on + '"')
-    await wait(
-      'document.querySelector(".pluginButton").ariaLabel === "' + (on ? 'Plugins · 1' : 'Plugins') + '"'
-    )
-  }
-  await evaluate('document.querySelector(".pluginMenu").hidePopover()')
-  console.log('Passed adding and removing a plugin from the message box.')
+  assert.equal(await evaluate('!!document.querySelector(".composer .pluginButton, .controlStrip")'), false)
+  assert.ok(await evaluate(control + '.previousElementSibling.matches("select[data-permissions]")'))
+  assert.equal(await evaluate('document.querySelectorAll("[data-permissions] > button svg").length'), 1)
   await wait('document.querySelector(".side .sidebarBrand .studioWordmark")?.innerText === "OpenKey"')
   assert.equal(await evaluate('document.querySelectorAll(".studioWordmark").length'), 1)
   assert.equal(await evaluate('document.querySelector(".studioWordmark").childElementCount'), 0)
@@ -210,6 +201,16 @@ async function test() {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, ${JSON.stringify(text)})
       el.dispatchEvent(new Event('input', {bubbles: true}))
     }`)
+  await draft('Review this @review')
+  const plugin = `Array.from(document.querySelectorAll('.paletteRows button'))
+    .find(row => row.querySelector('strong').textContent === 'Code review')`
+  await wait(plugin + '?.querySelector("img")?.naturalWidth')
+  await evaluate(plugin + '.click()')
+  await wait('document.querySelector(".chips")?.innerText.includes("Code review")')
+  assert.equal(await evaluate('document.querySelector("textarea[aria-label=Message]").value'), 'Review this ')
+  await click('.chips button')
+  await wait('!document.querySelector(".chips")')
+  console.log('Passed attaching and removing a plugin using @ without losing the draft.')
   await draft('x')
   assert.equal(await evaluate(heading), next)
   await wait(`Array.from(${mark}.children).every((d,i) =>
@@ -285,7 +286,7 @@ async function test() {
     ),
     ['Read Only', 'Default Permissions', 'Full Access']
   )
-  assert.match(await evaluate(option + '.text'), /Hold for 1.5s · Mouse or Enter/)
+  assert.equal(await evaluate(option + '.querySelector(".accessHint").textContent'), 'Hold')
   const warnings = []
   dialog.showMessageBox = async (_window, options) => {
     warnings.push(options)
@@ -296,6 +297,7 @@ async function test() {
   await wait('document.activeElement === ' + option)
   holdKey('keyDown')
   await wait(holding)
+  assert.equal(await evaluate('getComputedStyle(' + option + ', "::after").animationDuration'), '0.75s')
   await delay(250)
   holdKey('keyUp')
   await wait('!' + holding)
@@ -327,7 +329,7 @@ async function test() {
   const start = Date.now()
   holdKey('keyDown')
   await wait(holding)
-  await delay(800)
+  await delay(350)
   assert.equal(warnings.length, 0)
   if (process.env.STUDIO_TEST_PREVIEWS) {
     const shot = await main.webContents.capturePage()
@@ -338,7 +340,7 @@ async function test() {
   }
   await wait(mode + ' === "full"')
   holdKey('keyUp')
-  assert.ok(Date.now() - start >= 1500)
+  assert.ok(Date.now() - start >= 750)
   assert.equal(await evaluate('window.studio.call("enableFullAccess", {})'), false)
   await openPermissions('Up')
   key('Enter')
@@ -350,9 +352,9 @@ async function test() {
   await wait(holding)
   await wait(mode + ' === "full"')
   mouse('mouseUp')
-  assert.ok(Date.now() - mouseStart >= 1500)
+  assert.ok(Date.now() - mouseStart >= 750)
   assert.equal(warnings.length, 0)
-  await wait(has('Full Access'))
+  assert.match(await evaluate(permissions + '.title'), /Full Access/)
   if (!reduced) {
     const red =
       'Array.from(' + mark + '.children).filter(d => d.style.fill === "var(--warning-red)").length'
@@ -373,7 +375,16 @@ async function test() {
     'Full access test complete.'
   )
   await draft('Test the isolated page and create a temporary file.')
-  await click('button[title="Send message"]')
+  // The first reply starts the coding engine, loads a browser and runs a command.
+  const completion = await evaluate(`new Promise(resolve => {
+    const stop = window.studio.listen(event => {
+      if (event.method !== 'turn/completed') return
+      stop()
+      resolve(event.params.turn.status)
+    })
+    document.querySelector('button[title="Send message"]').click()
+  })`)
+  assert.equal(completion, 'completed')
   await wait(
     '!!document.querySelector(\'.conversation button[title="Send message"]\') && !!document.querySelector(".agentMsg")'
   )
@@ -401,7 +412,7 @@ async function test() {
   key('Enter')
   await wait(mode + ' === "edit"')
   assert.equal(warnings.length, 0)
-  await wait(has('Default Permissions'))
+  assert.match(await evaluate(permissions + '.title'), /Default Permissions/)
   const command = async (name) => {
     await draft('/' + name)
     await wait(
@@ -470,7 +481,10 @@ async function test() {
   )
   await wait(has('Web browser'))
   await wait('!!document.querySelector(".pluginControls .filter input")')
-  assert.equal(await evaluate('document.querySelectorAll(".pluginMarkets .tabs").length'), 0)
+  assert.equal(
+    await evaluate('document.querySelectorAll(".pluginMarkets .tabs:not(.pluginViews)").length'),
+    0
+  )
   const searchPlugins = async (text) => {
     await evaluate(`{
       const input = document.querySelector('.pluginControls .filter input')
@@ -569,8 +583,14 @@ async function test() {
     shell.openExternal = originalExternal
   }
   await wait(has('Uninstall'))
+  dialog.showMessageBox = async (_window, options) => {
+    assert.match(options.message, /^(Uninstall|Install) T3 workflows\?$/)
+    return { response: 1 }
+  }
   await click('.modal .footer .danger')
   await wait('!document.querySelector(".modal")')
+  // Uninstalled guides sort behind installed ones and can move off the first page.
+  await searchPlugins('T3 workflows')
   await wait(
     `document.querySelector('.marketRow[data-instruction="t3-t3-workflows"] .instructionDetail')?.innerText === 'View'`
   )

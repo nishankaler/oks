@@ -575,7 +575,10 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
       <label className="row entry">
         <span className="grow">
           <strong>Tool activity</strong>
-          <small>Compact hides completed tools. Detailed expands the results.</small>
+          <small>
+            Normal groups runs of three or more reads, searches and commands while working. Compact hides
+            completed tools. Detailed expands results.
+          </small>
         </span>
         <select
           aria-label="Tool activity"
@@ -595,7 +598,7 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
       />
       <SwitchRow
         label="Group inspections"
-        description="Combine consecutive project inspections into one expandable step."
+        description="Group consecutive inspections in the expanded history too, starting with two steps."
         checked={grouped}
         change={group}
       />
@@ -617,7 +620,7 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
               </small>
               <small>
                 Balanced checks again when you pause. Aggressive starts sooner and may cost more.
-                A lightning bolt on Send means the model started early.
+                With project preload on, open Preload diagnostics to see early starts and reuse.
               </small>
             </span>
             <select

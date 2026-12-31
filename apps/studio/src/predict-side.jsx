@@ -32,10 +32,19 @@ const markdown = {
   img: ({ alt }) => <span>{alt}</span>,
 }
 
-function Reply({ content, truncated }) {
+function Reply({ content, truncated, sources }) {
   const [copied, copy] = useState(false)
   return (
     <div className="agentMsg">
+      {sources?.length > 0 && (
+        <div className="predictSources" aria-label="Project excerpts used">
+          {sources.map((row) => (
+            <code key={row.path + ':' + row.start}>
+              {row.path}:{row.start}
+            </code>
+          ))}
+        </div>
+      )}
       <Markdown remarkPlugins={[gfm]} components={markdown}>
         {content}
       </Markdown>
@@ -54,7 +63,7 @@ function Reply({ content, truncated }) {
   )
 }
 
-export function PredictSide({ start, items, actions, close }) {
+export function PredictSide({ start, items, project, refs, actions, close }) {
   const modes = actions.filter(([, , , name]) => name)
   const [task, choose] = useState(start.task)
   const mode = modes.find(([key]) => key === task) || modes[0]
@@ -62,6 +71,7 @@ export function PredictSide({ start, items, actions, close }) {
   const [history, update] = useState([])
   const [pending, send] = useState(null)
   const [error, fail] = useState('')
+  const [search, include] = useState(true)
   const field = useRef()
   const stream = useRef()
   const long = text.length > 3500
@@ -83,10 +93,13 @@ export function PredictSide({ start, items, actions, close }) {
     async function ask() {
       const { context, clipped } = await transcript(items, pending.task === 'summary' ? 4000 : 50000)
       if (!live) return
+      const previous = history.at(-1)?.sources?.map((row) => row.path) || []
       const result = await runLocal(
         pending.task,
         {
           text: pending.text,
+          project: search && pending.task !== 'summary' ? project : undefined,
+          refs: refs.length || !/\b(this|it|that|those|these)\b/i.test(pending.text) ? refs : previous,
           context,
           history: history.slice(-20).map(({ role, content }) => ({ role, content })),
         },
@@ -101,6 +114,7 @@ export function PredictSide({ start, items, actions, close }) {
         {
           role: 'assistant',
           content: result.text,
+          sources: result.sources,
           truncated: result.truncated,
           clipped:
             clipped ||
@@ -172,8 +186,10 @@ export function PredictSide({ start, items, actions, close }) {
           <div className="predictIntro">
             <strong>{mode?.[1] || 'Summarize recent chat'}</strong>
             <p>
-              Ask about the main chat or paste a snippet. This conversation stays on your Mac and clears
-              when you close it.
+              {project && search
+                ? 'Name a file or function, attach a file in the main chat, or ask about the open file.'
+                : 'Ask about the main chat or paste a snippet.'}{' '}
+              Closing this panel clears the side chat.
             </p>
           </div>
         )}
@@ -275,12 +291,23 @@ export function PredictSide({ start, items, actions, close }) {
         </form>
       )}
       <small className="predictSideNote">
+        {project && (
+          <label>
+            <input
+              type="checkbox"
+              checked={search}
+              disabled={!!pending}
+              onChange={(e) => include(e.target.checked)}
+            />
+            Search project
+          </label>
+        )}
         {history.at(-1)?.clipped
           ? 'Older context shortened · '
-          : items.length
-            ? 'Uses text from the main chat · '
+          : search && history.at(-1)?.sources?.length === 0
+            ? 'No matching files · '
             : ''}
-        No tools or web access
+        Read-only · Offline
       </small>
     </aside>
   )

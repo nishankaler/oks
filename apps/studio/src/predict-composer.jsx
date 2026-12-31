@@ -1,14 +1,14 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Bug, CodeXml, Cpu, FileText, MessageCircle, TextSearch, WandSparkles } from 'lucide-react'
+import { Bug, CodeXml, Cpu, FileText, MessageCircle, Plus, TextSearch, WandSparkles, X } from 'lucide-react'
 import { unsafe } from '../main/shared/text-safety.cjs'
 import { cancelLocal, runLocal, usePredictPrefs } from './predict'
-import { Icon, Spinner } from './ui'
+import { call, Icon, Spinner } from './ui'
 import { PredictSide } from './predict-side'
 import { CodeBlock } from './chat-tools'
 import './predict-composer.css'
 
 const tools = [
-  ['offline', 'Ask offline', MessageCircle, 'Ask', 'Ask a question about this chat…'],
+  ['offline', 'Ask offline', MessageCircle, 'Ask', 'Ask about code or this chat…'],
   ['improve', 'Improve prompt', WandSparkles],
   ['summary', 'Summarize recent chat', FileText],
   ['explain', 'Explain code', TextSearch, 'Explain', 'Paste code or ask about code in this chat…'],
@@ -17,6 +17,65 @@ const tools = [
 ]
 
 export const CodeActions = createContext(null)
+
+export function SuggestedFiles({ project, draft, refs, addRefs, textarea }) {
+  const [matches, show] = useState([])
+  useEffect(() => {
+    if (/^[/!\s]/.test(draft) || unsafe(draft)) return
+    let running = false
+    const timer = setTimeout(async () => {
+      if (
+        document.hidden ||
+        document.activeElement !== textarea.current ||
+        document.documentElement.hasAttribute('data-screen-locked')
+      )
+        return
+      running = true
+      const result = await call('predict', 'files', project, draft.replace(/\s+/g, ' ')).catch(() => [])
+      if (running) show(result)
+      running = false
+    }, 550)
+    return () => {
+      clearTimeout(timer)
+      if (running) cancelLocal('files')
+      running = false
+    }
+  }, [project, draft, textarea])
+  const files = matches.filter((row) => !refs.includes(row.path))
+  if (!files.length) return null
+  return (
+    <div className="row predictFiles" role="group" aria-label="Suggested project files">
+      <span>Suggested</span>
+      {files.map((file) => (
+        <button
+          type="button"
+          className="row"
+          key={file.path}
+          title={'Attach ' + file.path + ' · Match on line ' + file.line}
+          aria-label={'Attach ' + file.path}
+          onClick={() => {
+            addRefs([...refs, file.path])
+            textarea.current?.focus()
+          }}
+        >
+          <Plus size={13} />
+          <span>
+            <bdi>{file.path}</bdi>
+          </span>
+        </button>
+      ))}
+      <Icon
+        title="Dismiss suggested files"
+        onClick={() => {
+          show([])
+          textarea.current?.focus()
+        }}
+      >
+        <X />
+      </Icon>
+    </div>
+  )
+}
 
 export function PredictCode({ children }) {
   const actions = useContext(CodeActions)
@@ -43,7 +102,17 @@ export function PredictCode({ children }) {
   )
 }
 
-export function usePredictComposer({ rows, items, blocked, shell, draft, setDraft, textarea }) {
+export function usePredictComposer({
+  rows,
+  items,
+  project,
+  refs,
+  blocked,
+  shell,
+  draft,
+  setDraft,
+  textarea,
+}) {
   const prefs = usePredictPrefs()
   const [menu, toggle] = useState(false)
   const [side, open] = useState(null)
@@ -199,6 +268,7 @@ export function usePredictComposer({ rows, items, blocked, shell, draft, setDraf
   }
   return {
     open: !!(menu || side || rewrite),
+    suggestFiles: available && prefs.files,
     hint,
     codeActions,
     edit(e) {
@@ -307,6 +377,8 @@ export function usePredictComposer({ rows, items, blocked, shell, draft, setDraf
       <PredictSide
         start={side}
         items={items}
+        project={project}
+        refs={refs}
         actions={actions}
         close={() => {
           open(null)

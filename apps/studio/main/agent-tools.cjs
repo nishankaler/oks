@@ -23,6 +23,10 @@ const point = { x: num, y: num, toX: num, toY: num, count: num }
 const connected = { server: str, tool: str, arguments: obj }
 
 const project = [
+  tool(
+    'locate',
+    'Get predicted project file paths and line numbers for the original user request. Use for an initial source search. Matches are approximate, verify with read or grep.'
+  ),
   tool('list', 'List a project directory. Defaults to the root.', file),
   tool('read', 'Read a text file at an optional character offset.', { ...file, offset: num }, ['path']),
   tool('find', 'Find files by name.', query),
@@ -194,13 +198,14 @@ const connections = [
 const web = tool('websearch', 'Search the web. Cite sources.', query, ['query'])
 const browser = tool(
   'browser',
-  'Use the selected browser. Open local sites and web simulations here beside chat. Choose desktop, tablet or phone with device. Inspect for current control refs.',
+  'Open a local URL beside chat with action open. To check responsive layouts in the same call, include widths (up to 5 CSS widths, 320–2560) on open or inspect. Returns overflow and visible control heights at each width, then restores the device. Use action resize with device to switch, click with a current ref or selector, inspect for full text and fresh refs.',
   {
-    action: str,
+    action: choice(...require('./browser-input.cjs').browserActions),
     tab: num,
     url: str,
     newTab: bool,
-    device: str,
+    device: choice('phone', 'tablet', 'desktop'),
+    widths: array(num),
     ref: str,
     selector: str,
     text: str,

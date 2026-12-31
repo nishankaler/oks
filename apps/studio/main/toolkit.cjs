@@ -10,7 +10,37 @@ function selected(tags, kind, id) {
 function selectedControl(tags, id) {
   return selected(tags, 'builtin', id) || (id === 'browser' && selected(tags, 'builtin', 'computer'))
 }
+function cachedTools(connections, row) {
+  const entry = row.chatgpt ? connections.chatgptApps?.links.get(row.id) : connections.active?.get(row.id)
+  if (!entry?.stale && !entry?.updating) return entry?.tools
+}
+function connectionNote(row, native) {
+  const id = row.id
+  const action = row.app ? 'app' : 'mcp'
+  const use = native
+    ? 'Use studio_tools to discover, then studio_' + action + ' with server ' + id + ' for both.'
+    : 'Call tools then ' +
+      action +
+      ' with server and tool from the result. First send ' +
+      JSON.stringify({ studio: 'tools', server: id }) +
+      ', then ' +
+      JSON.stringify({ studio: action, server: id, tool: 'NAME', arguments: {} }) +
+      ' using the returned schema.'
+  return (
+    (row.app ? 'Selected app ' : 'Selected connection ') +
+    row.name +
+    '. ' +
+    use +
+    ' Tools: ' +
+    row.tools.slice(0, 16).join(', ') +
+    (row.tools.length > 16 ? '… Search for additional tools by name.' : '')
+  )
+}
+
 class Toolkit extends WorkspaceTools {
+  notes = new WeakMap()
+  search = new WeakMap()
+
   constructor(dir, connections, integrations) {
     super(dir)
     this.connections = connections
@@ -18,6 +48,46 @@ class Toolkit extends WorkspaceTools {
     this.browsers = new Browsers()
     this.computer = new Computer()
     this.appGrants = new (require('./app-grants.cjs').AppGrants)(dir)
+  }
+  // Only warm local metadata. get() may start a server or refresh a stale catalog.
+  prepare(tags, mode, text) {
+    if (!text || !['read', 'edit', 'full'].includes(mode) || !tags.some((t) => t.kind === 'connection'))
+      return
+    const terms =
+      text
+        .slice(-400)
+        .toLowerCase()
+        .match(/[a-z0-9]{3,}/g)
+        ?.slice(-8) || []
+    const until = performance.now() + 2
+    for (const row of this.connections?.list() || []) {
+      if (row.disabled || !selected(tags, 'connection', row.id)) continue
+      if (performance.now() >= until) return
+      const tools = cachedTools(this.connections, row)
+      if (!tools) continue
+      this.notes.set(tools, {
+        id: row.id,
+        name: row.name,
+        app: row.app,
+        length: row.tools.length,
+        names: row.tools.slice(0, 16),
+        native: connectionNote(row, true),
+        text: connectionNote(row, false),
+      })
+      for (const [i, tool] of tools.entries()) {
+        if (performance.now() >= until) return
+        const cached = this.search.get(tool)
+        if (cached?.name === tool.name && cached.description === tool.description) continue
+        const name = tool.name.toLowerCase()
+        if (i >= 16 && !terms.some((term) => name.includes(term))) continue
+        if (tool.description?.length > 8192) continue
+        this.search.set(tool, {
+          name: tool.name,
+          description: tool.description,
+          label: [tool.name, tool.description].join(' ').toLowerCase(),
+        })
+      }
+    }
   }
   async context(tags, root, mode, strict = false, native = false) {
     const fullAccess = mode === 'full'
@@ -78,25 +148,14 @@ class Toolkit extends WorkspaceTools {
       } else if (kind === 'connection') {
         const row = this.connections.list().find((r) => r.id === id)
         if (!row || row.disabled) throw Error('Connection unavailable. Select it again in Plugins.')
-        const action = row.app ? 'app' : 'mcp'
-        const use = native
-          ? 'Use studio_tools to discover, then studio_' + action + ' with server ' + id + ' for both.'
-          : 'Call tools then ' +
-            action +
-            ' with server and tool from the result. First send ' +
-            JSON.stringify({ studio: 'tools', server: id }) +
-            ', then ' +
-            JSON.stringify({ studio: action, server: id, tool: 'NAME', arguments: {} }) +
-            ' using the returned schema.'
-        notes.push(
-          (row.app ? 'Selected app ' : 'Selected connection ') +
-            row.name +
-            '. ' +
-            use +
-            ' Tools: ' +
-            row.tools.slice(0, 16).join(', ') +
-            (row.tools.length > 16 ? '… Search for additional tools by name.' : '')
-        )
+        const cached = this.notes.get(cachedTools(this.connections, row))
+        const current =
+          cached?.id === id &&
+          cached.name === row.name &&
+          cached.app === row.app &&
+          cached.length === row.tools.length &&
+          cached.names.every((name, i) => row.tools[i] === name)
+        notes.push(current ? cached[native ? 'native' : 'text'] : connectionNote(row, native))
       } else if (kind === 'skill') {
         notes.push(await this.skill(root, id))
       } else if (kind === 'plugin') {
@@ -155,14 +214,22 @@ class Toolkit extends WorkspaceTools {
       const entry = await this.connections.get(row.id, false, signal)
       signal.throwIfAborted()
       for (const t of entry.tools) {
-        if (all || [t.name, t.description].join(' ').toLowerCase().includes(q))
-          rows.push({
-            server: row.id,
-            tool: t.name,
-            ...(q || options.server
-              ? { description: t.description?.slice(0, 240), arguments: t.inputSchema }
-              : {}),
-          })
+        if (!all) {
+          // Schemas and permission decisions are always live.
+          const cached = this.search.get(t)
+          const label =
+            cached?.name === t.name && cached.description === t.description
+              ? cached.label
+              : [t.name, t.description].join(' ').toLowerCase()
+          if (!label.includes(q)) continue
+        }
+        rows.push({
+          server: row.id,
+          tool: t.name,
+          ...(q || options.server
+            ? { description: t.description?.slice(0, 240), arguments: t.inputSchema }
+            : {}),
+        })
       }
     }
     return toolPage(rows, q, options.offset)

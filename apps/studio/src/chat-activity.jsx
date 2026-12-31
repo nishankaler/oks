@@ -19,6 +19,7 @@ import {
   Terminal,
 } from 'lucide-react'
 import { AppIcon } from './app-icon'
+import { chatEffortNames } from '../main/shared/effort.cjs'
 import { checkUpdate } from './chat-progress.mjs'
 import './chat-activity.css'
 
@@ -28,6 +29,7 @@ const operations = {
   glob: [FolderSearch, 'Finding files', 'Found files'],
   find: [FolderSearch, 'Finding files', 'Found files'],
   grep: [Search, 'Searching', 'Searched'],
+  locate: [FolderSearch, 'Checking predicted locations', 'Checked predicted locations'],
   symbols: [Search, 'Looking up symbols', 'Looked up symbols'],
   diff: [GitCompare, 'Checking changes', 'Checked changes'],
   edit: [FilePenLine, 'Editing', 'Edited'],
@@ -44,6 +46,11 @@ const operations = {
   tools: [Plug, 'Finding tools', 'Checked tools'],
 }
 const icons = { tool: Plug, browser: Globe, computer: Monitor, file: FilePenLine }
+const browserActions = {
+  'browser open': ['Opening preview', 'Opened preview'],
+  'browser resize': ['Resizing preview', 'Resized preview'],
+  'browser click': ['Clicking in preview', 'Clicked in preview'],
+}
 
 export function elapsed(ms) {
   const seconds = Math.max(0, Math.floor(ms / 1000))
@@ -51,7 +58,7 @@ export function elapsed(ms) {
 }
 
 export function ActivityGroup({ group, open, toggle, children }) {
-  const { duration, status } = group.turn
+  const { duration, status, performance, tokens, input, cached, output } = group.turn
   const count = group.steps.length
   const steps = count === 1 ? '1 step' : count + ' steps'
   const prefix =
@@ -70,6 +77,26 @@ export function ActivityGroup({ group, open, toggle, children }) {
         <ChevronDown aria-hidden="true" />
       </button>
       <div id={'steps-' + group.id} className="activitySteps" hidden={!open}>
+        {open && !!tokens && (
+          <div className="activityUsage">
+            {performance && (
+              <div>
+                {[
+                  performance.model,
+                  chatEffortNames[performance.effort],
+                  performance.fast ? 'Fast' : 'Standard',
+                  performance.preloaded && 'Files preloaded',
+                  performance.calls + (performance.calls === 1 ? ' model call' : ' model calls'),
+                  !!performance.batches && performance.batches + (performance.batches === 1 ? ' batch' : ' batches'),
+                ].filter(Boolean).join(' · ')}
+              </div>
+            )}
+            {tokens.toLocaleString()} tokens
+            {Number.isFinite(cached) && Number.isFinite(input) && Number.isFinite(output) &&
+              ' · ' + (input - cached).toLocaleString() + ' uncached input · ' + cached.toLocaleString() +
+              ' cached input · ' + output.toLocaleString() + ' output'}
+          </div>
+        )}
         {children}
       </div>
     </div>
@@ -208,15 +235,25 @@ export function ToolActivity({ item, detailed, indicator, approval, check }) {
   if (!live && item.status !== 'completed') label = op
   if (op === 'artifact' && title === 'artifact list')
     title = live ? 'Checking saved files' : 'Checked saved files'
+  if (op === 'browser' && Object.hasOwn(browserActions, title) && (live || item.status === 'completed'))
+    title = browserActions[title][live ? 0 : 1]
   const status =
     item.exit != null ? 'Exit ' + item.exit : !live && item.status !== 'completed' ? item.status : ''
   const expandable = !!item.detail || !!item.progress
+  const split = ['read', 'edit', 'write'].includes(op) ? title.lastIndexOf('/') + 1 : 0
   const header = (
     <>
       {item.provider ? <AppIcon app={item} /> : <Glyph />}
       {label && <span>{label}</span>}
       <span className="grow toolTarget" title={title}>
-        {title}
+        {split > 0 && split < title.length ? (
+          <>
+            <span className="toolDirectory">{title.slice(0, split)}</span>
+            {title.slice(split)}
+          </>
+        ) : (
+          title
+        )}
       </span>
       {item.type === 'file' && <Changes diff={item.detail} />}
       {indicator}

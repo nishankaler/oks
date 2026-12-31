@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { effortNames, chatEffortNames } from '../main/shared/effort.cjs'
 import {
   ArrowRight,
   Check,
@@ -477,9 +478,7 @@ export function Gallery({ generated, session, images, start, close }) {
   )
 }
 
-export const effortNames = { default: 'Default', low: 'Low', medium: 'Medium', high: 'High' }
-// Extra high is only offered by ChatGPT account models that support it.
-export const chatEffortNames = { ...effortNames, xhigh: 'Extra High' }
+export { effortNames, chatEffortNames }
 
 export function Presets({ models, presets, save, apply, selected, effort, close }) {
   return (
@@ -781,7 +780,7 @@ const workspaceOptions = [
   [
     'autoCompact',
     'Automatic compaction',
-    'Summarize earlier messages before sending. Requires chat memory and uses one extra model request each time.',
+    'Summarize earlier messages before sending. Requires chat memory. Uses one extra model request unless Compact conversations locally is on in Experimental.',
   ],
   [
     'restoreDrafts',

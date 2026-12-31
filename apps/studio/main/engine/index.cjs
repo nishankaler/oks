@@ -178,7 +178,8 @@ class Engine {
     signal.throwIfAborted()
     const model = modelRef(
       options.textControls ? {} : pair,
-      modelSpecs({ ...pair, id: chat.model }).context
+      modelSpecs({ ...pair, id: chat.model }).context,
+      options.multiEdit
     )
     const permissions = rules(options)
     const agent = profile.id === 'plan' ? 'plan' : 'build'
@@ -226,10 +227,17 @@ class Engine {
         }))
     const available = () =>
       options.textOnly ? [] : options.tools().filter((tool) => !builtin.has(tool.name))
+    const preload = speculation?.preload || options.candidate?.preload
     const run = {
       cacheID: reuse ? previous.id : sessionID,
+      metrics: turn.performance,
       speculation,
       candidate: options.candidate,
+      compactTools: !!options.multiEdit,
+      patchPaths:
+        options.multiEdit && preload?.multiEdit && preload.singlePatch && !preload.related && !preload.rows.some((r) => r.batch)
+          ? preload.files
+          : undefined,
       pair,
       chat,
       signal,
@@ -284,6 +292,9 @@ class Engine {
     try {
       signal.throwIfAborted()
       const files = images.map((img) => ({ uri: 'data:' + img.mimeType + ';base64,' + img.data }))
+      // A preview switches the fork only. Preserve live context when the next
+      // request needs a different native editing tool.
+      if (reuse && previous.modelID !== model.id) await api(route + '/model', { model }, signal)
       await api(route + '/prompt', { text, files }, signal)
       steering.send = (value) => api(route + '/prompt', { text: value, delivery: 'steer' }, signal)
       for (const value of steering.pending.splice(0)) await steering.send(value)
@@ -302,6 +313,7 @@ class Engine {
         turn: turn.id,
         agent,
         model: chat.model,
+        modelID: model.id,
         textOnly: options.textOnly,
         textControls: options.textControls,
         mode,
@@ -329,6 +341,7 @@ class Engine {
       if (run.failure) throw Error(run.failure)
       throw error
     } finally {
+      run.accountScope?.close?.()
       signal.removeEventListener('abort', interrupt)
       this.active.delete(sessionID)
       if (speculation || !this.sessions.has(chat.id) || chat.memoryOff) {

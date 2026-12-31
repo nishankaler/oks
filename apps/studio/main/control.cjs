@@ -158,7 +158,7 @@ function browserURL(value, internet = false) {
     )
   return url
 }
-const { BrowserInput } = require('./browser-input.cjs')
+const { BrowserInput, browserActions } = require('./browser-input.cjs')
 const sizes = { phone: [390, 844], tablet: [768, 1024], desktop: [1280, 800] }
 // Both the interactive previews and the chat browser use the same CSS viewport.
 // A Mac screen may be shorter than the device, so scale the view to fit.
@@ -307,6 +307,17 @@ class Browsers {
     if (!target) throw Error('Unknown browser tab. Use tabs to list this chat’s tabs.')
     return target
   }
+  async thumbnail(id) {
+    const tab = this.tabFor(id)
+    if (!tab?.pane) return
+    const page = tab.win.webContents
+    const url = browserURL(page.getURL())
+    const shot = await page.capturePage()
+    if (shot.isEmpty() || page.isDestroyed() || page.getURL() !== url.href) return
+    const { width, height } = shot.getSize()
+    const crop = shot.crop({ x: 0, y: 0, width, height: Math.min(height, Math.ceil(width * 0.66)) })
+    return 'data:image/jpeg;base64,' + crop.resize({ width: 200 }).toJPEG(77).toString('base64')
+  }
   openTab(id, url, internet, thread) {
     const group = this.groups.get(id) || new Map()
     if (group.size >= 8) throw Error('Close a browser tab first. Each chat supports eight tabs.')
@@ -337,30 +348,12 @@ class Browsers {
   async run(id, op, signal, preview, internet = false, thread = id) {
     signal.throwIfAborted()
     const { action, device } = op
-    if (
-      ![
-        'open',
-        'tabs',
-        'switch',
-        'waitFor',
-        'type',
-        'drag',
-        'hover',
-        'inspect',
-        'screenshot',
-        'click',
-        'fill',
-        'submit',
-        'key',
-        'scroll',
-        'resize',
-        'reload',
-        'back',
-        'forward',
-        'close',
-      ].includes(action)
-    )
-      throw Error('Unknown browser action.')
+    if (!browserActions.includes(action)) throw Error('Unknown browser action.')
+    if (op.widths !== undefined && (
+      !['open', 'inspect'].includes(action) || !Array.isArray(op.widths) ||
+      op.widths.length < 1 || op.widths.length > 5 ||
+      op.widths.some((w) => !Number.isInteger(w) || w < 320 || w > 2560)
+    )) throw Error('For open or inspect, choose up to five CSS widths from 320 to 2560.')
     if (device && !Object.hasOwn(sizes, device)) throw Error('Choose phone, tablet or desktop.')
     if (action === 'tabs')
       return JSON.stringify(
@@ -439,7 +432,26 @@ class Browsers {
       if (!internet && current.origin !== tab.origin) throw Error('Preview left its local origin.')
       tab.origin = current.origin
       tab.input ??= new BrowserInput(wc)
+      const layouts = []
+      if (op.widths && tab.pane && loopback(current)) {
+        const pane = tab.pane
+        const height = sizes[pane.size][1]
+        const view = win.getBounds()
+        try {
+          for (const w of new Set(op.widths)) {
+            signal.throwIfAborted()
+            fitDevice(wc, [w, height], view.width, view.height)
+            await wait(60, undefined, { signal })
+            const frame = (await tab.input.frames())[0]
+            layouts.push(await tab.input.call(frame, { action: 'layout' }))
+          }
+        } finally {
+          if (!wc.isDestroyed()) pane.restoreViewport()
+        }
+        await wait(60, undefined, { signal })
+      }
       const snapshot = await tab.input.inspect(signal)
+      if (layouts.length) snapshot.layouts = layouts
       snapshot.tab = tab.id
       tab.title = snapshot.title
       signal.throwIfAborted()
@@ -458,6 +470,19 @@ class Browsers {
       }
       // Keep tab IDs, valid JSON and actionable refs within the agent output limit.
       const data = { ...snapshot, console: logs.slice(-6) }
+      // Keep the full snapshot available through inspect. Routine local actions
+      // only need current control refs and the start of the page.
+      if (tab.pane && action !== 'inspect') {
+        if (data.text.length > 900) {
+          data.text = data.text.slice(0, 900)
+          data.moreText = true
+        }
+        if (data.controls.length > 24) data.moreControls = true
+        data.controls = data.controls.slice(0, 24).map((row) => ({
+          ref: row.ref, name: row.name, role: row.accessibilityRole || row.role,
+          disabled: row.disabled, frame: row.frame,
+        }))
+      }
       while (data.controls.length && JSON.stringify(data).length > 15500) {
         data.controls.pop()
         data.moreControls = true

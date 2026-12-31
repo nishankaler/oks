@@ -2,6 +2,7 @@ const { randomUUID } = require('node:crypto')
 const { git } = require('./library.cjs')
 const { createTree } = require('./workspaces.cjs')
 const { modelLabel } = require('./model-label.cjs')
+const { chatEffortNames, supportsEffort } = require('./shared/effort.cjs')
 
 // Every lane is a new chat. No previous chat history, pending tool access, attachments or grants transfer.
 async function compare({ library, models, queue, ask, dir }, { project, text, ids, effort, isolated }) {
@@ -11,7 +12,7 @@ async function compare({ library, models, queue, ask, dir }, { project, text, id
     typeof text !== 'string' ||
     !text.trim() ||
     text.length > 100000 ||
-    !['low', 'medium', 'high', 'default'].includes(effort)
+    !Object.hasOwn(chatEffortNames, effort)
   )
     throw Error('Check the prompt and effort.')
   if (!Array.isArray(ids) || ids.length < 2 || ids.length > 4 || new Set(ids).size !== ids.length)
@@ -21,6 +22,7 @@ async function compare({ library, models, queue, ask, dir }, { project, text, id
     return ids.map((id) => {
       const m = available.find((m) => m.id === id)
       if (!m) throw Error('A selected model is no longer available.')
+      if (!supportsEffort(m, effort)) throw Error('Choose an effort supported by every selected model.')
       return { id, label: modelLabel(m.model), provider: m.base || 'OpenKey', model: m.model, key: m.label }
     })
   }

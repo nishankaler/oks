@@ -11,6 +11,7 @@ ipcRenderer.on('studio:screen-locked', (_, locked) => {
 
 // Full Access requires one continuous, trusted input on the open option.
 // Only its synchronous change event can request a grant through the bridge.
+const accessHoldMs = 750
 let confirmed = false
 let holdingEnter = false
 const accessOption = (event) =>
@@ -53,7 +54,7 @@ function hold(event) {
     } finally {
       confirmed = false
     }
-  }, 1500)
+  }, accessHoldMs)
   option.setAttribute('data-holding', '')
   window.addEventListener('blur', cancel, { signal: controller.signal })
   document.addEventListener('visibilitychange', cancel, listen)
@@ -96,6 +97,7 @@ for (const name of ['mousedown', 'mouseup', 'click']) {
 
 contextBridge.exposeInMainWorld('studio', {
   platform: process.platform,
+  accessHoldMs,
   async call(name, ...args) {
     if (typeof name !== 'string') throw Error('Unknown operation')
     if (name === 'enableFullAccess') {

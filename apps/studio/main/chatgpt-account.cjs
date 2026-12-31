@@ -5,6 +5,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const { ChatGPTServer, findCodex, loginFailure, supportsIsolation } = require('./chatgpt-rpc.cjs')
 const { completeChatGPT } = require('./chatgpt-turn.cjs')
 const { declaredSpecs } = require('./shared/model-specs.cjs')
+const { chatEffortNames } = require('./shared/effort.cjs')
 const { redact } = require('./stream.cjs')
 
 const clean = (s, n = 100) =>
@@ -76,6 +77,14 @@ async function readAfterLogin(server, signal) {
 }
 async function modelsFor(server, account, signal) {
   const rows = new Map()
+  // Codex can override the catalog's default. Read it once during discovery,
+  // never on the critical path of an individual model request.
+  const configured = server.local
+    ? server.request('config/read', {}, { signal, timeout: 1500 }).then(
+        (r) => r.config?.model_reasoning_effort,
+        () => undefined
+      )
+    : undefined
   let cursor
   const seen = new Set()
   do {
@@ -108,13 +117,22 @@ async function modelsFor(server, account, signal) {
         specs: declaredSpecs(item),
         recommended: item.isDefault === true,
         images: item.inputModalities?.includes('image') === true,
+        priority:
+          Array.isArray(item.serviceTiers) && item.serviceTiers.some((tier) => tier?.id === 'priority'),
         efforts: (Array.isArray(item.supportedReasoningEfforts) ? item.supportedReasoningEfforts : [])
           .map((e) => e.reasoningEffort)
-          .filter((s) => ['low', 'medium', 'high', 'xhigh'].includes(s)),
+          .filter((s) => s !== 'default' && Object.hasOwn(chatEffortNames, s)),
+        defaultEffort: item.defaultReasoningEffort,
       })
     }
     cursor = page.nextCursor
   } while (typeof cursor === 'string' && cursor)
+  const override = await configured
+  for (const row of rows.values()) {
+    const level = override || row.defaultEffort
+    if (row.efforts.includes(level)) row.defaultEffort = level
+    else delete row.defaultEffort
+  }
   return [...rows.values()].sort((a, b) => Number(b.recommended) - Number(a.recommended))
 }
 function authAddress(address) {
@@ -240,11 +258,13 @@ class ChatGPTAccount {
       summary: this.summary || null,
       updated: this.updated || null,
       message: this.message || '',
-      models: this.rows.map(({ id, model, protocol, efforts, specs }) => ({
+      models: this.rows.map(({ id, model, protocol, efforts, defaultEffort, priority, specs }) => ({
         id,
         model,
         protocol,
         efforts,
+        defaultEffort,
+        priority,
         specs,
       })),
     }
@@ -574,7 +594,7 @@ class ChatGPTAccount {
       throw Error('Choose an available ChatGPT model in Settings → Account.')
     return {
       ...row,
-      runChatGPT: async (chat, signal, delta, usage, summary) => {
+      runChatGPT: async (chat, signal, delta, usage, summary, scope) => {
         const server = await this.check(await this.server(), signal)
         if (!this.rows.some((m) => m.id === id)) throw Error('Refresh your ChatGPT models.')
         try {
@@ -594,7 +614,8 @@ class ChatGPTAccount {
               }
               usage?.(u)
             },
-            summary
+            summary,
+            scope
           )
         } finally {
           this.scheduleUsage()

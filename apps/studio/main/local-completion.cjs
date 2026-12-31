@@ -47,7 +47,7 @@ async function download(file, signal) {
   }
 }
 
-function request(socketPath, prompt, signal) {
+function request(socketPath, prompt, signal, choices) {
   return new Promise((resolve, reject) => {
     const req = http.request(
       {
@@ -73,7 +73,14 @@ function request(socketPath, prompt, signal) {
     )
     req.on('error', reject)
     req.end(
-      JSON.stringify({ prompt, temperature: 0, n_predict: 24, stop: ['\n', '<|'], cache_prompt: true })
+      JSON.stringify({
+        prompt,
+        temperature: 0,
+        n_predict: choices ? 6 : 24,
+        ...(choices && { grammar: 'root ::= ' + choices.map((name) => JSON.stringify(name)).join(' | ') }),
+        stop: ['\n', '<|'],
+        cache_prompt: true,
+      })
     )
   })
 }
@@ -148,7 +155,7 @@ class LocalCompletion {
     })
     return worker
   }
-  async complete(owner, before, after) {
+  async complete(owner, before, after, choices) {
     this.cancel(owner)
     if (
       this.status() !== 'ready' ||
@@ -159,16 +166,20 @@ class LocalCompletion {
       !before.trim()
     )
       return ''
+    // Editor completions take priority over background ranking on the single local slot.
+    if (choices && this.requests.size) return ''
     const worker = this.start()
     const controller = new AbortController()
     this.requests.set(owner, controller)
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
-    const prompt = '<|fim_prefix|>' + before + '<|fim_suffix|>' + after + '<|fim_middle|>'
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(choices ? 300 : 30000)])
+    const prompt = choices
+      ? before
+      : '<|fim_prefix|>' + before + '<|fim_suffix|>' + after + '<|fim_middle|>'
     try {
       for (;;) {
         if (worker.failed) throw Error('The local completion engine could not start.')
         if (fs.existsSync(worker.socket)) {
-          const result = await request(worker.socket, prompt, signal)
+          const result = await request(worker.socket, prompt, signal, choices)
           if (result) {
             const text = JSON.parse(result).content
             return typeof text === 'string' && text.trim() ? text.split(/[\r\n]/)[0].trimEnd() : ''

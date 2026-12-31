@@ -549,7 +549,7 @@ input::placeholder {
 .picker:is(:hover, :open):enabled {
   background: var(--hover);
 }
-.picker > button > svg:last-of-type,
+.picker:not([data-permissions]) > button > svg:last-of-type,
 .modelAdd svg {
   height: 13px;
   width: 13px;
@@ -1203,14 +1203,7 @@ form select:focus {
   text-overflow: ellipsis;
   max-width: 260px;
 }
-.toolbar .picker:first-of-type {
-  flex-shrink: 0;
-}
 @container chat (max-width:540px) {
-  .toolbar .picker:first-of-type {
-    font-size: 0;
-    gap: 0;
-  }
   .measure {
     width: calc(100% - 24px);
   }

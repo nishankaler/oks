@@ -16,7 +16,11 @@ const supported =
 const generated = /(?:^|[._-])(?:min|gen|generated|bundle|designer|pb|lock|map|g)\.[^.]+$|\.d\.ts$/i
 const declaration =
   /\b(?:class|struct|interface|enum|type|protocol|func|function|def|impl|trait|fn|module|const|let|var|record)\s+([\w$]+)/
+const testPath = /(?:^|[./_-])(?:tests?|specs?|__tests__)(?:[./_-]|$)/i
+const testTitle = /^\s*(?:(?:test|it|describe)(?:\.\w+)*\s*\(\s*["'`]|(?:async\s+)?def\s+test_)/
+const { draftLimit } = require('./shared/preload.cjs')
 const busy = new Set()
+const filler = new Set('want need add make then now says doesnt anywhere see please just change update'.split(' '))
 
 function words(text) {
   return (
@@ -36,35 +40,98 @@ function stem(word) {
     .replace(/^(.{3,}?)(ing|ed|e)$/, '$1')
 }
 
-function query(text) {
-  if (typeof text !== 'string' || text.length > 400 || /[\t\r\n]/.test(text) || unsafe(text))
-    throw Error('Enter one line of up to 400 characters without credentials.')
+function fileReferences(text) {
   const paths = []
-  const topic = text.replace(/([\p{L}\p{N}_./-]+\.[a-zA-Z]{1,10})(?::(\d{1,7}))?/gu, (s, file, line) => {
-    if (!supported.test(file)) return s
-    paths.push({ file: file.replace(/^\.\//, '').toLowerCase(), line: Number(line) || 0 })
-    return ' '
-  })
+  const topic = text.replace(
+    /(?<![\p{L}\p{N}_./-])([\p{L}\p{N}_./-]{1,512}\.[a-zA-Z]{1,10})(?::(\d{1,7}))?/gu,
+    (s, file, line) => {
+      if (!supported.test(file)) return s
+      paths.push({ file: file.replace(/^\.\//, '').toLowerCase(), line: Number(line) || 0 })
+      return ' '
+    }
+  )
+  return { paths, topic }
+}
+
+function symbolsIn(topic) {
+  return [
+    ...new Set(
+      (topic.match(/[\p{L}\p{N}_$]+/gu) || []).filter(
+        (s) => /[a-z][A-Z]|\w_\w|\$/.test(s) && s.length <= 80
+      )
+    ),
+  ].slice(0, 14)
+}
+
+function query(text, preload, refs = []) {
+  if (
+    typeof text !== 'string' ||
+    text.length > (preload ? draftLimit : 400) ||
+    (!preload && /[\t\r\n]/.test(text)) ||
+    unsafe(text)
+  )
+    throw Error('Enter one line of up to 400 characters without credentials.')
+  const { paths, topic } = fileReferences(text)
+  // Pinned paths still have to match the filtered inventory.
+  for (const file of refs) paths.push({ file: file.toLowerCase(), exact: true })
+  // In long specifications, identifiers often occur after paragraphs of prose.
+  const names = symbolsIn(topic)
+  const nav = !paths.length && !names.length && /\b(?:nav(?:[ -]?bar|igation)?|top[ -]?bar)\b/i.test(topic)
   const terms = new Map()
-  for (const word of words(topic)) {
-    if (word.length > 80 || stop.has(word)) continue
+  for (const word of words(preload ? names.join(' ') + ' ' + topic : topic)) {
+    if (word.length > 80 || stop.has(word) || (preload && (/^\d+$/.test(word) || (!names.length && filler.has(word))))) continue
+    if (nav && /^(?:nav|navbar|navigation|topbar)$/.test(word)) {
+      terms.set('nav', 'navigation')
+      continue
+    }
     if (!terms.has(stem(word))) terms.set(stem(word), word)
-    if (terms.size === 14) break
+    if (terms.size === (preload ? 28 : 14)) break
   }
   if (!terms.size && !paths.length) throw Error('Include a topic, file path or symbol name.')
   const bits = new Map([...terms.keys()].map((word, i) => [word, 1 << i]))
-  const names = (topic.match(/[\p{L}\p{N}_$]+/gu) || [])
-    .filter((s) => /[a-z][A-Z]|_|\$/.test(s))
-    .slice(0, 14)
-    .map((s) => s.toLowerCase())
+  if (bits.has('nav')) {
+    for (const term of ['navbar', 'navigation', 'header', 'topbar']) {
+      if (!bits.has(term)) bits.set(term, bits.get('nav'))
+    }
+  }
+  const limits =
+    preload &&
+    !paths.length &&
+    !names.length &&
+    !/["“”`]/.test(topic) &&
+    /\b(?:limits?|maximum|counts?|thresholds?|ceilings?|caps?)\b/i.test(topic)
+  // Include module names such as "watch" in searches for a "watcher" limit.
+  if (limits) {
+    for (const [word, bit] of bits) {
+      if (word.length < 6 || !word.endsWith('er')) continue
+      const base = word.slice(0, -2)
+      if (!bits.has(base)) bits.set(base, bit)
+    }
+  }
+  // Let explicit paths, symbols and quoted text keep their existing ranking.
+  const question =
+    preload &&
+    !paths.length &&
+    !names.length &&
+    !/["“”`]|(?:^|\s)['‘]/.test(topic) &&
+    /^(?:where|which|what|how|why|when|who)\b|\?\s*$/i.test(topic)
   return {
+    nav: nav && bits.get('nav'),
+    control: nav && (bits.get('button') || bits.get('link')),
+    question,
+    limits,
+    tests: question && /\b(?:tests?|specs?|testing)\b/i.test(topic),
     labels: [...terms.values()],
     mask: (line) => {
       let mask = 0
       for (const word of words(line)) mask |= bits.get(stem(word)) || 0
       return mask
     },
-    names,
+    modules: preload && new Set(words(topic)),
+    phrases: preload
+      ? [...topic.matchAll(/["“`]([^"“”`\r\n]{5,100})["”`]/g)].slice(0, 6).map((m) => m[1])
+      : [],
+    names: names.map((s) => s.toLowerCase()),
     paths,
   }
 }
@@ -77,7 +144,7 @@ function count(mask) {
 
 // Let Git interpret nested ignore files and global excludes, including for tracked paths.
 // A failed or oversized listing must not silently widen the search.
-async function allowedPaths(root) {
+async function allowedPaths(root, signal) {
   let folder = root
   while (!fs.lstatSync(path.join(folder, '.git'), { throwIfNoEntry: false })) {
     const parent = path.dirname(folder)
@@ -85,13 +152,19 @@ async function allowedPaths(root) {
     folder = parent
   }
   const list = async (flag) =>
-    (await git(root, ['ls-files', '-z', '--cached', flag, '--exclude-standard', '--', '.'], 2500)).split(
-      '\0'
-    )
+    (
+      await git(
+        root,
+        ['ls-files', '-z', '--cached', flag, '--exclude-standard', '--', '.'],
+        signal ? 350 : 2500,
+        signal
+      )
+    ).split('\0')
   try {
-    const ignored = new Set(await list('--ignored'))
+    const [excluded, entries] = await Promise.all([list('--ignored'), list('--others')])
+    const ignored = new Set(excluded)
     const allowed = new Set()
-    for (const file of await list('--others')) {
+    for (const file of entries) {
       if (!file || path.isAbsolute(file) || file.length > 512 || ignored.has(file)) continue
       allowed.add(file)
       for (
@@ -135,11 +208,14 @@ function exclusions(root, folder, gitMode, inherited) {
 }
 
 async function inventory(root, match, scan) {
-  const allowed = await allowedPaths(root)
+  const allowed = await allowedPaths(root, scan.preload)
   const queue = [{ folder: '', inherited: [] }]
   const items = []
+  const explicit = scan.preload && match.paths.length > 0
   let visited = 0
   outer: for (const { folder, inherited } of queue) {
+    scan.signal?.throwIfAborted()
+    if (scan.signal && busy.has(root)) return []
     let entries, rules
     try {
       if (folder && fs.lstatSync(path.join(root, folder, '.git'), { throwIfNoEntry: false })) continue
@@ -167,60 +243,91 @@ async function inventory(root, match, scan) {
       )
         continue
       if (entry.dir) {
+        if (
+          explicit &&
+          !match.paths.some((p) => !p.file.includes('/') || p.file.startsWith(file.toLowerCase() + '/'))
+        )
+          continue
         if (queue.length < 250) queue.push({ folder: file, inherited: rules })
         else scan.partial = true
       } else if (supported.test(name) && !generated.test(name)) {
         const lower = file.toLowerCase()
-        const anchor = match.paths.find(({ file }) => lower === file || lower.endsWith('/' + file))
+        const anchor = match.paths.find(
+          ({ file, exact }) => lower === file || (!exact && (!explicit || !file.includes('/')) && lower.endsWith('/' + file))
+        )
+        if (explicit && !anchor) continue
         const mask = match.mask(file)
-        const priority = (anchor ? 100 : 0) + count(mask) * 3 + Number(/^(src|main|lib|app)\//i.test(file))
-        items.push({ file, anchor, mask, priority })
+        const base = path.parse(name).name
+        const moduleMatch =
+          scan.preload && words(base).every((word) => match.modules.has(word) || match.mask(word))
+        const priority =
+          (anchor ? 100 : 0) +
+          (moduleMatch ? 20 : 0) +
+          count(mask) * 3 +
+          Number(/^(src|main|lib|app)\//i.test(file))
+        items.push({ file, anchor, mask, priority, moduleMatch })
       }
     }
   }
   return items.sort((a, b) => b.priority - a.priority)
 }
 
-function snippets(item, lines, match, frequency) {
+function snippets(item, lines, match, frequency, side) {
   const { file, anchor, mask: pathMask } = item
+  const preferred = match.question && match.tests === testPath.test(file)
   const masks = lines.map(match.mask)
   const seen = masks.reduce((a, b) => a | b, pathMask)
   if (!seen && !anchor) return []
   for (let i = 0; i < frequency.length; i++) if (seen & (1 << i)) frequency[i]++
   const focus = anchor?.line && anchor.line <= lines.length ? anchor.line - 1 : -1
+  const navigation = match.nav && (pathMask & match.nav) && /\.(?:[cm]?[jt]sx?|html|vue|svelte|astro)$/i.test(file)
   const candidates = []
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     const hit = masks[i]
-    if (!hit && i !== focus) continue
+    const quoted = match.phrases.find((phrase) => line.includes(phrase))
+    if (!hit && i !== focus && !quoted) continue
     let nearby = 0
     for (let j = Math.max(0, i - 2); j <= i + 4 && j < lines.length; j++) nearby |= masks[j]
     const lower = line.toLowerCase()
     const name = match.names.some((name) => lower.includes(name))
     const definition = declaration.exec(line)?.[1]
     const named = definition ? count(match.mask(definition)) : 0
+    const exact = match.modules && definition && match.names.includes(definition.toLowerCase())
+    const control = navigation && (hit & match.control) && /^\s*<(?:button|a|link)\b/i.test(line)
     const score =
       (i === focus ? 300 : 0) +
-      (name ? 9 : 0) +
+      (control ? 28 : navigation && /<(?:nav|header)\b/i.test(line) ? 10 : 0) +
+      // Reward distinct terms across the visible excerpt before pruning to two hits per file.
+      (match.question ? count(nearby | pathMask) * 3 : 0) +
+      (preferred ? 8 : 0) +
+      (match.tests && testTitle.test(line) ? 8 : 0) +
+      (match.limits && pathMask && item.moduleMatch && named >= 2 && /\bconst [A-Z_0-9]+\s*=\s*\d/.test(line)
+        ? 32
+        : 0) +
+      (quoted ? 48 : 0) +
+      (exact ? 90 : name ? 9 : 0) +
       (named ? 5 + named * 2 : 0) +
       (anchor ? 24 : 0) +
       count(hit) * 4 +
       count(nearby) * 2 +
       count(pathMask)
-    candidates.push({ i, score, mask: nearby | pathMask })
+    candidates.push({ i, score, quoted, control, mask: nearby | pathMask })
   }
   if (!candidates.length)
     candidates.push({ i: 0, score: (anchor ? 24 : 0) + count(pathMask), mask: pathMask })
   candidates.sort((a, b) => b.score - a.score)
   const best = candidates[0]
-  const second = candidates.find((row) => Math.abs(row.i - best.i) >= 7)
-  return [best, second].filter(Boolean).map(({ i, score, mask }) => {
-    const start = Math.max(0, i - 2)
+  const second = candidates.find((row) => Math.abs(row.i - best.i) >= (side ? 32 : 7))
+  return [best, second].filter(Boolean).map(({ i, score, mask, quoted, control }) => {
+    const start = Math.max(0, i - (side ? 8 : 2))
     return {
       path: file,
+      ...(quoted && { quoted }),
+      ...(control && match.modules && { navigation: true }),
       line: i + 1,
       start: start + 1,
-      lines: lines.slice(start, i + 5).map((s) => {
+      lines: lines.slice(start, i + (side ? 24 : 5)).map((s) => {
         if (s.length <= 260) return s
         const column = match.labels.reduce((n, word) => {
           const at = s.toLowerCase().indexOf(word)
@@ -235,21 +342,53 @@ function snippets(item, lines, match, frequency) {
   })
 }
 
-async function codeContext({ root, project }, question) {
+function fileVersion(stat) {
+  return [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':')
+}
+
+async function codeContext({ root, project, declarations, refs }, question, signal) {
+  const preload = declarations && signal
   if (!root || !project || project.noFolder || root !== project.root) throw Error('Open a project first.')
-  const match = query(question)
+  const match = query(question, preload, refs)
+  if (
+    preload &&
+    !match.paths.length &&
+    !match.names.length &&
+    !match.labels.some((word) => word.length >= 4)
+  )
+    return { rows: [], scanned: 0, partial: false }
   if (busy.has(root)) throw Error('A search is running in this project. Try again when it finishes.')
-  busy.add(root)
+  // Background predictions yield to explicit searches, including Ask the codebase.
+  if (!signal) busy.add(root)
   try {
-    const scan = { until: Date.now() + 8000, partial: false }
+    const scan = { until: Date.now() + (preload ? 350 : signal ? 1200 : 8000), partial: false, preload, signal }
     const items = await inventory(root, match, scan)
+    // A slow inventory must still leave a short window to read the best matches.
+    if (preload) scan.until = Date.now() + 150
+    // For several named symbols, advance through new files on successive scans.
+    // Revisit known definitions first. Only the worker owns this short-lived index.
+    const lookup = preload && declarations && !match.paths.length && match.names.length >= 2
+    if (lookup) {
+      const tests = /\b(?:tests?|specs?)\b.{0,40}\b(?:for|cover|assert|check|verify)\b|\b(?:update|change|fix|add) (?:[\w-]+ ){0,4}(?:tests?|specs?)\b/i.test(question)
+      for (const item of items) {
+        if (!tests && !testPath.test(item.file)) item.priority += 32
+        if (words(path.dirname(item.file)).some((w) => w.length >= 4 && match.modules.has(w)))
+          item.priority += 6
+        const names = declarations.get(item.file)
+        if (names) item.priority += match.names.some((name) => names.includes(name)) ? 100 : -100
+      }
+      items.sort((a, b) => b.priority - a.priority)
+    }
     const frequency = match.labels.map(() => 0)
     const candidates = []
     let scanned = 0,
       bytes = 0,
       attempted = 0
     for (const item of items) {
-      if (++attempted > 600 || Date.now() > scan.until) {
+      signal?.throwIfAborted()
+      if (signal && busy.has(root)) break
+      if (lookup && item.priority < 0) break
+      if (++attempted > (lookup ? 160 : preload ? 48 : signal ? 100 : 600) || Date.now() > scan.until) {
         scan.partial = true
         break
       }
@@ -261,7 +400,7 @@ async function codeContext({ root, project }, question) {
           scan.partial = true
           continue
         }
-        if (bytes + stat.size > 8 * 1024 * 1024) {
+        if (bytes + stat.size > (lookup ? 2 * 1024 * 1024 : preload ? 512 * 1024 : (signal ? 1 : 8) * 1024 * 1024)) {
           scan.partial = true
           break
         }
@@ -280,8 +419,15 @@ async function codeContext({ root, project }, question) {
           scan.partial = true
           continue
         }
+        if (lookup) {
+          const names = [...text.matchAll(new RegExp(declaration, 'g'))].map((m) => m[1].toLowerCase())
+          if (declarations.size < 1200) declarations.set(item.file, names.slice(0, 160))
+          if (!match.names.some((name) => names.includes(name))) continue
+        }
         scanned++
-        candidates.push(...snippets(item, lines, match, frequency))
+        const rows = snippets(item, lines, match, frequency, !!refs)
+        if (preload) for (const row of rows) row.version = fileVersion(stat)
+        candidates.push(...rows)
       } catch {
         scan.partial = true
       }
@@ -296,9 +442,21 @@ async function codeContext({ root, project }, question) {
     }
     candidates.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path) || a.line - b.line)
     const rows = candidates.slice(0, 16).map(({ score, mask, ...row }) => row)
-    return { rows, scanned, partial: scan.partial }
+    const result = { rows, scanned, partial: scan.partial }
+    if (refs) {
+      const named = match.paths.filter((entry) => !entry.exact)
+      if (
+        named.length &&
+        !rows.some((row) => {
+          const path = row.path.toLowerCase()
+          return named.some((entry) => path === entry.file || path.endsWith('/' + entry.file))
+        })
+      )
+        return { ...result, missing: true }
+    }
+    return result
   } finally {
-    busy.delete(root)
+    if (!signal) busy.delete(root)
   }
 }
-module.exports = { codeContext }
+module.exports = { codeContext, fileReferences, fileVersion, symbolsIn }
