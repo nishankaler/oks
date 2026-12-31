@@ -63,6 +63,7 @@ async function refreshChatGPTApps() {
 }
 const { Agent, unattended } = require('./agent.cjs')
 const { Preemptive } = require('./preemptive.cjs')
+const { draftLimit } = require('./shared/preload.cjs')
 const preemptive = new Preemptive()
 const prompterInstalled = fs.existsSync(path.join(__dirname, '../build/prompter.js'))
 const { Toolkit } = require('./toolkit.cjs')
@@ -112,11 +113,15 @@ const broadcast = (message) => {
 openBot.on('agents', (nav) => broadcast({ method: 'openbot/agents', params: nav }))
 function setScreenLocked(locked) {
   screenLocked = locked
+  predict.locked = locked
   if (locked) {
     predict.controller?.abort()
     predict.stop()
   }
-  if (locked) for (const win of windows) preemptive.cancel(win)
+  if (locked) for (const win of windows) {
+    win.preload?.clear()
+    preemptive.cancel(win)
+  }
   for (const win of windows)
     if (!win.isDestroyed()) win.webContents.send('studio:screen-locked', locked)
 }
@@ -215,8 +220,9 @@ function applySleepPolicy() {
 }
 const emit = (msg) => {
   if (msg.method === 'turn/started' || msg.method === 'turn/completed') {
-    if (msg.method === 'turn/started') running.add(msg.params.turnId)
-    else running.delete(msg.params.turnId)
+    if (msg.method === 'turn/started') {
+      running.add(msg.params.turnId)
+    } else running.delete(msg.params.turnId)
     applySleepPolicy()
   }
   metrics.record(msg.method)
@@ -1460,7 +1466,7 @@ const handlers = {
     if (queue.rows.has(scope.id) && !agent.active.has(scope.id))
       throw Error('Finish queued messages before enabling full access.')
     const granted = await agent.enableFullAccess(scope, async () => {
-      // Holding the option for 1.5 seconds is the confirmation.
+      // The preload confirms the hold before forwarding this request.
       return !owner.isDestroyed() && owner.view.current === scope.project
     })
     if (granted) fs.writeFileSync(savedAccess(), '', { mode: 0o600 })
@@ -1484,6 +1490,7 @@ const handlers = {
     ),
   async send(options, source) {
     const candidate = preemptive.submit(source, options)
+    source.preload?.clear()
     // Validate plugin attachments before the renderer clears a draft or enqueues it.
     if (options.tags?.some((t) => t.kind === 'plugin')) {
       const tags =
@@ -1684,6 +1691,8 @@ function createWindow(view = { key: '', current: library.data.current }) {
     if (screenLocked) win.webContents.send('studio:screen-locked', true)
   })
   win.webContents.on('render-process-gone', () => {
+    win.preload?.clear()
+    win.preload = null
     predict.cancel(win)
     preemptive.cancel(win)
     panes.forget(win)
@@ -1691,9 +1700,14 @@ function createWindow(view = { key: '', current: library.data.current }) {
   win.webContents.on('did-start-navigation', (event) => {
     if (event.isMainFrame && !event.isSameDocument) panes.forget(win)
   })
-  win.on('blur', () => preemptive.cancel(win))
+  win.on('blur', () => {
+    // Local file matching belongs to the draft. Only the speculative provider
+    // request loses permission to run when the user changes windows.
+    preemptive.cancel(win)
+  })
   win.on('closed', () => {
     predict.cancel(win)
+    win.preload?.clear()
     localCode.cancel(win)
     preemptive.cancel(win)
     panes.forget(win)
@@ -1997,6 +2011,8 @@ else {
           : null
       models = new Models(data, safeStorage, vault, chatgpt, terminalModels)
       agent = new Agent(data, library, models, require('./stream.cjs').paceUpdates(emit), tools)
+      agent.predict = predict
+      predict.locked = screenLocked
       crew = agent.crew = new (require('./crew.cjs').Crew)(data, agent)
       tools.controlStop = new ControlStop(require('electron').globalShortcut, (id) => agent.stop(id))
       tools.controlActive = (threadId) => emit({ method: 'studio/control', params: { threadId } })
@@ -2166,6 +2182,67 @@ else {
         try {
           if (key === 'preemptive') {
             const [action, options] = args
+            if (action === 'discard') {
+              if (source.preload?.matches(options)) source.preload.clear()
+              return { value: true }
+            }
+            if (action === 'files' || action === 'prepare' || action === 'restore' || action === 'status') {
+              if (!source.aggressive || source.view.current !== options.project)
+                return { value: false }
+              if (action !== 'restore' && screenLocked) return { value: false }
+              if (action === 'files' && !source.isFocused()) return { value: false }
+              if (action === 'status')
+                return { value: source.preload?.status(options) || { state: 'idle' } }
+              if (action === 'prepare') {
+                if (!source.preload?.matches(options) || typeof options.text !== 'string')
+                  return { value: false }
+                if (!options.text || options.text.length > draftLimit) {
+                  source.preload.clear()
+                  return { value: false }
+                }
+                if (options.tags?.length && source.isFocused())
+                  tools.prepare(options.tags, options.mode, options.text)
+                await source.preload.prepare(options)
+                return { value: true }
+              }
+              preemptive.cancel(source)
+              source.preload?.clear()
+              source.preload = null
+              const project = folderProject(options.project)
+              const key = require('node:crypto').createHash('sha256')
+                .update(JSON.stringify([project.id, project.root])).digest('hex')
+              const saved = path.join(studioData, 'preload-' + key)
+              if (action === 'files' && !options.enable) {
+                fs.rmSync(saved, { force: true })
+                for (const win of windows) {
+                  if (win.preload?.project.id !== project.id) continue
+                  preemptive.cancel(win)
+                  win.preload.clear()
+                  win.preload = null
+                }
+                return { value: false }
+              }
+              if (action === 'restore' && !fs.existsSync(saved)) return { value: false }
+              const planner = predict.canBatch ? predict : null
+              if (!planner && localCode.status() !== 'ready') throw Error('Install Local AI first.')
+              if (action === 'files' && !await askIn(source)(
+                'Preload files from ' + project.name + '?',
+                'This Mac will remember your choice for this project across restarts and model changes. ' +
+                (planner
+                  ? 'Studio uses local search for clear matches and Qwen3.5 for requested patch splits. ' +
+                    (planner.reranker ? 'Qwen3 Reranker can compare ambiguous files. ' : '')
+                  : 'While you type, Studio searches locally and uses Qwen for ambiguous matches. ') +
+                'Studio can also warm attached files and cached tool descriptions without calling tools or connecting to servers. Before Send, Aggressive can share one excerpt with your selected model, or up to six for files, symbols or matching tests you request. Each includes its path and up to seven lines. Filters can miss sensitive information. Enable only for code you can share.',
+                'Enable for this project'
+              )) return { value: false }
+              if (action === 'files') {
+                if (screenLocked || source.view.current !== options.project || !source.aggressive) return { value: false }
+                fs.writeFileSync(saved, '', { mode: 0o600 })
+              }
+              const { FilePreload } = require('./file-preload.cjs')
+              source.preload = new FilePreload(project, options.model, localCode, planner)
+              return { value: true }
+            }
             if (
               action === 'start' &&
               source.preemptive &&
@@ -2177,8 +2254,12 @@ else {
               return { value: await preemptive.start(source, agent, options) }
             }
             preemptive.cancel(source)
-            if (action === 'configure')
+            if (action === 'configure') {
+              source.preload?.clear()
+              source.preload = null
               source.preemptive = prompterInstalled && ['balanced', 'aggressive'].includes(options)
+              source.aggressive = source.preemptive && options === 'aggressive'
+            }
             return { value: action === 'configure' && source.preemptive }
           }
           if (key === 'openBot') {
@@ -2228,6 +2309,7 @@ else {
           if (key === 'predict') {
             const [action, channel, task, input] = args
             if (action === 'save') return { value: predict.save(channel, task) }
+            if (action === 'files') return { value: await predict.files(source, folderProject(channel), task) }
             if (action === 'train' || action === 'install') {
               if (screenLocked) throw Error('Unlock this Mac to set up local AI.')
               return { value: predict.start(action, channel) }
@@ -2235,6 +2317,8 @@ else {
             if (action === 'cancelSetup') predict.controller?.abort()
             if (action === 'run') {
               if (screenLocked) throw Error('Unlock this Mac to run local AI.')
+              if (channel === 'tools' && input?.project)
+                return { value: await predict.ask(source, folderProject(input.project), task, input) }
               return { value: await predict.run(source, channel, task, input) }
             }
             if (action === 'cancel') predict.cancel(source, channel)

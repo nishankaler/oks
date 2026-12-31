@@ -45,11 +45,20 @@ const adapters = {
   gemini: 'google',
 }
 const limits = [8192, 16384, 32768, 65536, 128000, 200000, 262144, 400000, 524288, 1048576, 2097152]
-function modelRef(pair, context) {
+// The engine treats any ID containing "gpt-4" as a legacy model.
+// Keep the context size (including 400000) separate from the family.
+const patchID = (size) => 'studio-gpt-patch-' + size
+function modelRef(pair, context, multiEdit) {
   const format = pair.protocol === 'chatgpt' ? 'chat' : pair.protocol || 'chat'
   if (!Object.hasOwn(adapters, format)) throw Error('Unsupported provider format.')
   const size = limits.findLast((n) => n <= (context || 128000)) || limits[0]
-  return { providerID: 'studio-' + format, id: 'studio-' + size }
+  // OpenCode selects its native multi-file patch tool by model family. The
+  // gateway still supplies the exact user-selected model on every request.
+  const patch =
+    multiEdit &&
+    ['chat', 'responses'].includes(format) &&
+    /^gpt-(?:[5-9]|[1-9]\d)(?:[.-]|$)/i.test(pair.model)
+  return { providerID: 'studio-' + format, id: patch ? patchID(size) : 'studio-' + size }
 }
 function configuration(origin, token, tools) {
   const plugin = resources ? path.join(resources, 'studio-bridge') : path.join(__dirname, '../../bridge')
@@ -63,6 +72,7 @@ function configuration(origin, token, tools) {
       },
     ])
   )
+  const gpt = Object.fromEntries(limits.map((size) => [patchID(size), models['studio-' + size]]))
   const providers = Object.fromEntries(
     Object.entries(adapters).map(([protocol, adapter]) => [
       'studio-' + protocol,
@@ -70,7 +80,7 @@ function configuration(origin, token, tools) {
         name: 'OpenKey Studio',
         package: '@opencode/ai/providers/' + adapter,
         settings: { baseURL: origin + '/v1', apiKey: 'studio' },
-        models,
+        models: ['chat', 'responses'].includes(protocol) ? { ...models, ...gpt } : models,
       },
     ])
   )

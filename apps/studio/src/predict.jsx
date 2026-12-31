@@ -46,6 +46,16 @@ const sections = [
         'Suggest a follow-up after a reply. Press Tab to use it or Escape to dismiss.',
       ],
       ['complete', 'Complete as you type', 'Suggest a few words when you pause at the end of a draft.'],
+      [
+        'files',
+        'Suggest relevant files',
+        'Search this project on your Mac as you type. Choose a suggestion to attach the file.',
+      ],
+      [
+        'locate',
+        'Predict tool calls',
+        'Prepare a file or symbol search while the model thinks. It can request matching paths and line numbers.',
+      ],
       ['short', 'Short predictions', 'Limit next prompts to 32 tokens.'],
       ['context', 'Compact context', 'Use up to 1,400 characters from recent messages for next prompts.'],
     ],
@@ -56,10 +66,14 @@ const sections = [
       [
         'improve',
         'Improve prompt',
-        'Preview a rewrite below your draft. Press Tab to replace it or Escape to dismiss.',
+        'Clarify wording and fix typos. Press Tab to replace your draft or Escape to dismiss.',
       ],
       ['summary', 'Summarize recent chat', 'Recap the latest messages and open tasks.'],
-      ['offline', 'Ask offline', 'Open a private side chat with context from this conversation.'],
+      [
+        'offline',
+        'Ask offline',
+        'Ask about this chat and matching project code. Source excerpts stay on this Mac.',
+      ],
       [
         'explain',
         'Explain code',
@@ -72,6 +86,11 @@ const sections = [
   [
     'Workspace',
     [
+      [
+        'compact',
+        'Compact conversations locally',
+        'Use this Mac for /compact and automatic compaction. The selected model receives the summary with later messages. Turn on Automatic compaction in Chats & storage to run it before sending.',
+      ],
       ['title', 'Chat titles', 'Show a local title under the original name of chats you open.'],
       ['category', 'Chat categories', 'Add a searchable category to the sidebar. Labels stay on this Mac.'],
       ['commit', 'Draft commit messages', 'Generate a subject from staged changes in Source Control.'],
@@ -97,7 +116,8 @@ const mb = (n) => (n ? Math.round(n / 1000000).toLocaleString() + ' MB' : '—')
 
 const phases = {
   runtime: 'Installing MLX…',
-  model: 'Downloading Qwen…',
+  model: 'Downloading Qwen3.5…',
+  reranker: 'Downloading Qwen3 Reranker…',
   verifying: 'Verifying model files…',
   reading: 'Finding usable follow-ups…',
   training: 'Training on this Mac…',
@@ -105,18 +125,21 @@ const phases = {
 }
 const sources = { codex: 'Codex', claude: 'Claude Code' }
 
-function Setup({ status, action }) {
-  const { prefs, installed, setup, personalAvailable } = status
+function Setup({ status, action, training = false }) {
+  const { prefs, installed, personalAvailable } = status
+  const setup = status.setup?.action === (training ? 'train' : 'install') ? status.setup : null
   const [source, setSource] = useState(setup?.source || prefs.source || 'codex')
   const working = phases[setup?.phase]
   if (!status.supported) return <p className="entry">Local AI requires a Mac with Apple silicon.</p>
   return (
-    <section className="predictStats predictSetup" aria-label={installed ? 'Training' : 'Local AI setup'}>
+    <section className="predictStats predictSetup" aria-label={training ? 'Training' : 'Local AI setup'}>
       <div className="row">
         <LockKeyhole size={15} />
-        <strong>{installed ? 'Train on this Mac' : 'Set up Local AI'}</strong>
+        <strong>
+          {training ? 'Train on this Mac' : installed ? 'Rank project files' : 'Set up Local AI'}
+        </strong>
       </div>
-      {installed ? (
+      {training ? (
         <>
           <p>
             Studio reads the selected history only when you start. Chats stay on this Mac. Saved weights can
@@ -129,14 +152,19 @@ function Setup({ status, action }) {
               : 'A successful run turns on personalized suggestions.'}
           </small>
         </>
+      ) : installed ? (
+        <p>
+          Download Qwen3-Reranker-0.6B (347 MB) from Hugging Face. With Preload files on, Qwen3.5 groups
+          related edits and the reranker scores matching files on this Mac.
+        </p>
       ) : (
         <p>
-          Download Qwen3.5-0.8B and MLX once from Hugging Face and PyPI. You’ll need Python 3.11–3.14 and 2
-          GB free. Training and predictions work offline.
+          Download Qwen3.5-0.8B and Qwen3-Reranker-0.6B from Hugging Face and MLX from PyPI. You’ll need
+          Python 3.11–3.14 and 2 GB free. Training and predictions work offline.
         </p>
       )}
       <div className="row predictSetupControls">
-        {installed && (
+        {training && (
           <select
             aria-label="Local chat history"
             disabled={!!working}
@@ -163,9 +191,10 @@ function Setup({ status, action }) {
         ) : (
           <button
             className="button primary"
-            onClick={() => (installed ? action('train', source) : action('install'))}
+            disabled={!!phases[status.setup?.phase]}
+            onClick={() => (training ? action('train', source) : action('install'))}
           >
-            {installed ? 'Train locally' : 'Download and install'}
+            {training ? 'Train locally' : 'Download and install'}
           </button>
         )}
       </div>
@@ -184,7 +213,7 @@ function Setup({ status, action }) {
       )}
       {setup?.phase === 'cancelled' && (
         <small role="status">
-          {installed ? 'Training cancelled. Your model is unchanged.' : 'Installation cancelled.'}
+          {training ? 'Training cancelled. Your model is unchanged.' : 'Installation cancelled.'}
         </small>
       )}
       {setup?.phase === 'done' && setup.action === 'train' && (
@@ -192,7 +221,7 @@ function Setup({ status, action }) {
           Training complete. {prefs.examples} examples from {sources[prefs.source]}.
         </small>
       )}
-      {installed && personalAvailable && (
+      {training && personalAvailable && (
         <SwitchRow
           label="Personalized next prompts"
           description={
@@ -276,10 +305,15 @@ export function Experimental() {
     <>
       <SwitchRow
         label="Local AI"
-        description="Qwen3.5-0.8B · 4-bit MLX · Loads on first use. Find the chip icon in the composer."
+        description={
+          status.reranker
+            ? 'Qwen3.5-0.8B · 4-bit MLX · Preload files uses Qwen3-Reranker-0.6B to rank matches on this Mac.'
+            : 'Qwen3.5-0.8B · 4-bit MLX · Loads on first use. Find the chip icon in the composer.'
+        }
         checked={prefs.enabled}
         change={change('enabled')}
       />
+      {prefs.enabled && !status.reranker && <Setup {...{ status, action }} />}
       {error && (
         <p role="alert" className="error">
           {error}
@@ -291,7 +325,9 @@ export function Experimental() {
             <Cpu size={16} />
             <strong className="grow">
               {phases[status.setup?.phase]
-                ? 'Training'
+                ? status.setup.action === 'train'
+                  ? 'Training'
+                  : 'Installing'
                 : status.busy
                   ? 'Working…'
                   : status.loaded
@@ -356,7 +392,9 @@ export function Experimental() {
                 disabled={!prefs.enabled}
                 change={change(key)}
               />
-              {key === 'predict' && prefs.enabled && prefs.predict && <Setup {...{ status, action }} />}
+              {key === 'predict' && prefs.enabled && prefs.predict && (
+                <Setup training {...{ status, action }} />
+              )}
             </div>
           ))}
         </div>

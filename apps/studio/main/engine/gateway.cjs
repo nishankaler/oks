@@ -23,6 +23,7 @@ async function forward(run, body, res) {
   run.step = (run.step || 0) + 1
   run.emit('studio/progress', { message: 'Thinking', step: run.step })
   const protocol = run.textControls ? 'chat' : pair.protocol || 'chat'
+  if (run.metrics && protocol !== 'chatgpt') run.metrics.calls++
   const generation = run.steering.generation
   // Screenshots go to just the next request. They never enter either session history.
   for (const url of run.observations.splice(0)) {
@@ -66,6 +67,13 @@ async function forward(run, body, res) {
     }
   }
   if (protocol === 'chatgpt') return accountReply(run, body, res, signal)
+  // Stabilize the native tool prefix too. Preserve any provider-specific
+  // tool groups, transcript order and the order of actual calls.
+  if (Array.isArray(body.tools) && body.tools.length > 1) {
+    const name = (tool) => tool.function?.name ?? tool.name
+    if (body.tools.every((tool) => typeof name(tool) === 'string'))
+      body.tools.sort((a, b) => name(a).localeCompare(name(b)))
+  }
   if (run.textControls && run.speculation) throw Error('Controls require Send.')
   if (run.textControls) return controlReply(run, body, res, signal)
   if (pair.base ? /(?:openkey_p1|ok_live_p1)\./.test(pair.key) : !keyPattern.test(pair.key))

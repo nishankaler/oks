@@ -125,11 +125,11 @@ async function preview(root, relative) {
   if (text.includes('\0')) throw Error('This appears to be a binary file.')
   return text
 }
-async function git(root, args, timeout = 7000) {
+async function git(root, args, timeout = 7000, signal) {
   const { stdout } = await run(
     'git',
     ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', ...args],
-    { cwd: root, env: { ...env, GIT_TERMINAL_PROMPT: '0' }, timeout, maxBuffer: 3 * 1024 * 1024 }
+    { cwd: root, env: { ...env, GIT_TERMINAL_PROMPT: '0' }, timeout, signal, maxBuffer: 3 * 1024 * 1024 }
   )
   return stdout
 }

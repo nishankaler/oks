@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Check, ChevronDown, Plus, RefreshCw, Store, TriangleAlert } from 'lucide-react'
-import { chatEffortNames } from './studio'
+import { effortLabel } from '../main/shared/effort.cjs'
 import { SpecLine } from './model-specs'
 import './model-control.css'
 
 function EffortSlider({
   levels,
+  model,
   value,
   change,
   fullAccess,
@@ -36,7 +37,7 @@ function EffortSlider({
     <div className="effort" data-dragging={drag !== null || undefined}>
       <div className="row">
         <strong className="grow">Effort</strong>
-        <span>{chatEffortNames[levels[index]]}</span>
+        <span>{effortLabel(model, levels[index])}</span>
       </div>
       <div className="effortTrack" style={{ '--at': (drag ?? index) / last }}>
         <div className="effortFill" />
@@ -50,7 +51,7 @@ function EffortSlider({
           ref={input}
           type="range"
           aria-label="Effort"
-          aria-valuetext={chatEffortNames[levels[index]]}
+          aria-valuetext={effortLabel(model, levels[index])}
           title={holdHint}
           aria-disabled={holdDisabled || undefined}
           data-full-hold=""
@@ -152,7 +153,7 @@ export function ModelControl({ options, value, choose, children, effort, permiss
         data-value={value}
       >
         {children}
-        {effort && <span className="effortName">{chatEffortNames[effort.value]}</span>}
+        {effort && <span className="effortName">{effortLabel(effort.model, effort.value)}</span>}
         {fullAccess && <TriangleAlert className="fullAccessIcon" />}
         <ChevronDown />
       </button>

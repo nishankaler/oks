@@ -53,6 +53,8 @@ app.on('browser-window-created', (_event, win) => {
   win.show = win.showInactive = () => {}
   if (main) return
   main = win
+  // Exercise the visible-owner preview path while the test window stays hidden.
+  main.isVisible = () => true
   win.webContents.on('console-message', (e) => {
     if (e.level === 'error') errors.push(e.message)
   })
@@ -151,6 +153,7 @@ async function test() {
   }
   await wait('!document.querySelector(".modelRows")')
   console.log('Passed the model menu, logos, fallback label and effort slider.')
+  assert.equal(await evaluate('!!document.querySelector(".composer .pluginButton, .controlStrip")'), false)
   await click('[title="Add context"]')
   const pluginsButton =
     'Array.from(document.querySelectorAll(".menu button")).find(button => button.textContent.trim() === "Plugins")'
@@ -229,6 +232,16 @@ async function test() {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, ${JSON.stringify(text)})
       el.dispatchEvent(new Event('input', {bubbles: true}))
     }`)
+  await draft('Review this @review')
+  const palettePlugin = `Array.from(document.querySelectorAll('.paletteRows button'))
+    .find(row => row.querySelector('strong').textContent === 'Code review')`
+  await wait('!!(' + palettePlugin + '?.querySelector("img, svg"))')
+  await evaluate(palettePlugin + '.click()')
+  await wait('document.querySelector(".selectedTags")?.innerText.includes("Code review")')
+  assert.equal(await evaluate('document.querySelector("textarea[aria-label=Message]").value'), 'Review this ')
+  await click('.selectedTags button')
+  await wait('!document.querySelector(".selectedTags")')
+  console.log('Passed attaching and removing a plugin using @ without losing the draft.')
   await draft('x')
   assert.equal(await evaluate(heading), next)
   await wait(`Array.from(${mark}.children).every((d,i) =>
@@ -269,13 +282,13 @@ async function test() {
   await wait(has('Finish signing in through Safari'))
   await draft('List the newest deployment')
   authorization.resolve()
-  await wait('!!document.querySelector(".chips .appIcon img")')
+  await wait('!!document.querySelector(".selectedTags .connectorIcon img")')
   assert.equal(attempts, 1)
   assert.equal(
     await evaluate('document.querySelector("textarea[aria-label=Message]").value'),
     'List the newest deployment'
   )
-  await click('.chips .appIcon')
+  await click('.selectedTags button')
   await draft('')
   Connections.prototype.link = originalLink
   console.log('Passed direct app request, cancel, @ sign-in, draft preservation and chat attachment.')
@@ -285,10 +298,12 @@ async function test() {
   await wait('document.documentElement.dataset.theme==="light"')
   await click('header [aria-label="System"]')
   await wait('document.documentElement.dataset.theme==="system"')
+  await click('button[title="New chat in fixture"]')
+  await wait('!!document.querySelector(".location [aria-label=Project]")')
   const permissions = 'document.querySelector(".permissionSegments")'
   const mode =
-    'document.querySelector(".fullPermission").getAttribute("aria-pressed") === "true" ? "full" : ' +
-    'document.querySelector(".permissionSegments button[aria-pressed=true]").textContent.trim() === "Read Only" ? "read" : "edit"'
+    '(document.querySelector(".fullPermission").getAttribute("aria-pressed") === "true" ? "full" : ' +
+    'document.querySelector(".permissionSegments button[aria-pressed=true]").textContent.trim() === "Read Only" ? "read" : "edit")'
   const permissionDisabled = permissions + '.querySelector("button:nth-child(2)").disabled'
   const openPermissions = async () => {
     if (!(await evaluate('!!document.querySelector(".modelPanel:popover-open")')))
@@ -313,10 +328,11 @@ async function test() {
       button: 'left',
       clickCount: 1,
     })
-  const position = await evaluate(`(() => {
+  const knob = () => evaluate(`(() => {
     const rect = document.querySelector('.effortKnob').getBoundingClientRect()
     return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) }
   })()`)
+  const position = await knob()
   await mouse('mouseMoved', position)
   await mouse('mousePressed', position)
   await wait(holding)
@@ -339,9 +355,11 @@ async function test() {
   assert.equal(warnings.length, 0)
   assert.equal(await evaluate(mode), 'edit')
   await openPermissions()
+  await wait('!document.querySelector(".effortTrack").getAnimations().length')
+  const current = await knob()
   const start = Date.now()
-  await mouse('mouseMoved', position)
-  await mouse('mousePressed', position)
+  await mouse('mouseMoved', current)
+  await mouse('mousePressed', current)
   await wait(holding)
   await delay(800)
   assert.equal(warnings.length, 0)
@@ -353,11 +371,9 @@ async function test() {
     )
   }
   await wait(mode + ' === "full"')
-  await mouse('mouseReleased', position)
+  await mouse('mouseReleased', current)
   assert.ok(Date.now() - start >= 1500)
   assert.equal(await evaluate('window.studio.call("enableFullAccess", {})'), false)
-  await click('.permissionSegments button:nth-child(2)')
-  await wait(mode + ' === "edit"')
   await wait(has('Full Access'))
   if (!reduced) {
     const red =
@@ -379,7 +395,16 @@ async function test() {
     'Full access test complete.'
   )
   await draft('Test the isolated page and create a temporary file.')
-  await click('button[title="Send message"]')
+  // The first reply starts the coding engine, loads a browser and runs a command.
+  const completion = await evaluate(`new Promise(resolve => {
+    const stop = window.studio.listen(event => {
+      if (event.method !== 'turn/completed') return
+      stop()
+      resolve(event.params.turn.status)
+    })
+    document.querySelector('button[title="Send message"]').click()
+  })`)
+  assert.equal(completion, 'completed')
   await wait(
     '!!document.querySelector(\'.conversation button[title="Send message"]\') && !!document.querySelector(".agentMsg")'
   )
@@ -407,7 +432,7 @@ async function test() {
   await click('.permissionSegments button:nth-child(2)')
   await wait(mode + ' === "edit"')
   assert.equal(warnings.length, 0)
-  await wait(has('Default Permissions'))
+  assert.equal(await evaluate(permissions + '.querySelector("button[aria-pressed=true]").textContent.trim()'), 'Default')
   const command = async (name) => {
     await draft('/' + name)
     await wait(
@@ -481,15 +506,18 @@ async function test() {
   await wait('!!document.querySelector(".paletteRows .appIcon img")?.naturalWidth')
   const teamLogo = await evaluate('document.querySelector(".paletteRows .appIcon img").src')
   await click('.paletteRows .appIcon')
-  await wait('!!document.querySelector(".chips .appIcon img")')
-  assert.equal(await evaluate('document.querySelector(".chips .appIcon img").src'), teamLogo)
-  await click('.chips .appIcon')
+  await wait('!!document.querySelector(".selectedTags .connectorIcon img")')
+  assert.equal(await evaluate('document.querySelector(".selectedTags .connectorIcon img").src'), teamLogo)
+  await click('.selectedTags button')
   await evaluate(
     '[...document.querySelectorAll(".side nav button")].find(b => b.innerText.trim() === "Plugins").click()'
   )
   await wait(has('Web browser'))
   await wait('!!document.querySelector(".pluginControls .filter input")')
-  assert.equal(await evaluate('document.querySelectorAll(".pluginMarkets .tabs").length'), 0)
+  assert.equal(
+    await evaluate('document.querySelectorAll(".pluginMarkets .tabs:not(.pluginViews)").length'),
+    0
+  )
   const searchPlugins = async (text) => {
     await evaluate(`{
       const input = document.querySelector('.pluginControls .filter input')
@@ -498,7 +526,7 @@ async function test() {
     }`)
   }
   // Renamed manual servers and Studio app sign-in remain separate choices.
-  const teamIcon = 'document.querySelector(\'.marketRow[data-connection="studio-team"] .appIcon img\')'
+  const teamIcon = 'document.querySelector(\'.marketRow[data-connection="studio-team"] .connectorIcon img\')'
   await wait(teamIcon + '?.naturalWidth > 0')
   assert.equal(await evaluate(teamIcon + '.src'), teamLogo)
   const sources = [teamLogo]
@@ -506,8 +534,8 @@ async function test() {
     await searchPlugins(name)
     const card =
       'document.querySelector(' + JSON.stringify('.marketRow[data-provider="' + name + '"]') + ')'
-    await wait(card + '?.querySelector(".appIcon img")?.naturalWidth > 0')
-    sources.push(await evaluate(card + '.querySelector(".appIcon img").src'))
+    await wait(card + '?.querySelector(".connectorIcon img")?.naturalWidth > 0')
+    sources.push(await evaluate(card + '.querySelector(".connectorIcon img").src'))
     if (Object.hasOwn(publicTools, name)) {
       assert.equal(await evaluate(card + '.querySelector(".quickAction").innerText'), 'Use in chat')
       assert.equal(
@@ -560,7 +588,8 @@ async function test() {
   await click('.appLink button:not(.primary)')
   await wait('!document.querySelector(".appLink")')
   Connections.prototype.link = originalLink
-  assert.ok(sources.every((src) => src.startsWith('data:image/svg+xml')))
+  const artwork = new URL('./connectors/', main.webContents.getURL()).href
+  assert.ok(sources.every((src) => src.startsWith('data:image/svg+xml') || src.startsWith(artwork)))
   console.log('Passed offline logos for the app catalog, renamed connection, picker and chat chip.')
   await searchPlugins('Code review')
   await wait(has('Code review'))
@@ -570,7 +599,7 @@ async function test() {
   await click('button[title="Close"]')
   await searchPlugins('')
   await click('.pluginViews button:last-child')
-  const pluginImages = 'Array.from(document.querySelectorAll(".marketRow .pluginLogo img"))'
+  const pluginImages = 'Array.from(document.querySelectorAll(".marketRow .connectorIcon img"))'
   await wait(pluginImages + '.length > 0 && ' + pluginImages + '.every(i => i.naturalWidth > 0)')
   await click('.marketRow[data-instruction="t3-t3-workflows"] .instructionDetail')
   await wait(has('dependency-report'))
@@ -588,8 +617,14 @@ async function test() {
     shell.openExternal = originalExternal
   }
   await wait(has('Uninstall'))
+  dialog.showMessageBox = async (_window, options) => {
+    assert.match(options.message, /^(Uninstall|Install) T3 workflows\?$/)
+    return { response: 1 }
+  }
   await click('.modal .footer .danger')
   await wait('!document.querySelector(".modal")')
+  // Uninstalled guides sort behind installed ones and can move off the first page.
+  await searchPlugins('T3 workflows')
   await wait(
     `document.querySelector('.marketRow[data-instruction="t3-t3-workflows"] .instructionDetail')?.innerText === 'View'`
   )

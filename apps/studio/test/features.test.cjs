@@ -1068,3 +1068,54 @@ test('warming OpenCode prepares the project without sending a request, creating 
   assert.equal(agent.engine.server, ready)
   assert.equal(sent, 1)
 })
+
+test(
+  'local compaction and predicted search use MLX without a cloud summary or implicit source upload',
+  {
+    skip: process.env.STUDIO_TEST_LOCAL !== '1',
+  },
+  async (t) => {
+    const { agent, project, root, chat, dir } = fixture(t)
+    const { Predict } = require('../main/predict.cjs')
+    const local = new Predict(
+      path.join(os.homedir(), 'Library/Application Support/OpenKey Studio/LocalPredict'),
+      dir
+    )
+    t.after(() => local.stop())
+    agent.predict = local
+    for (const key of ['enabled', 'compact', 'locate']) local.save(key, true)
+    fs.writeFileSync(
+      path.join(root, 'auth.ts'),
+      'export function refreshSessionToken() { return "private fixture" }'
+    )
+    agent.saveHistory(
+      chat.id,
+      Array.from({ length: 8 }, (_, i) => ({
+        items: [{ type: 'agentMessage', text: 'Reviewed the login page. Build passed. Checkpoint ' + i }],
+      }))
+    )
+    const requests = []
+    t.mock.method(global, 'fetch', async (_, opts) => {
+      const body = JSON.parse(opts.body)
+      requests.push(body)
+      return chatCompletion(requests.length === 1 && body.tools ? { studio: 'locate' } : 'Done')
+    })
+    await agent.send({
+      project,
+      id: chat.id,
+      text: 'Find the definition of refreshSessionToken',
+      mode: 'read',
+      model: 'key',
+      autoCompact: true,
+    })
+    const turn = await finish(agent, chat.id)
+    assert.equal(turn.status, 'completed', turn.error?.message)
+    assert.equal(requests.length, 2)
+    assert.ok(agent.history(chat.id)[5].brief)
+    assert.match(JSON.stringify(requests[0].messages), /Earlier conversation summary/)
+    assert.match(JSON.stringify(requests[0].messages), /Checkpoint 7/)
+    assert.doesNotMatch(JSON.stringify(requests[0].messages), /auth\.ts/)
+    assert.match(JSON.stringify(requests[1].messages), /auth\.ts/)
+    assert.doesNotMatch(JSON.stringify(requests), /private fixture/)
+  }
+)

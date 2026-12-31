@@ -24,16 +24,61 @@ const roles = new Set([
   'DisclosureTriangle',
   'togglebutton',
 ])
+const browserActions = [
+  'open',
+  'tabs',
+  'switch',
+  'waitFor',
+  'type',
+  'drag',
+  'hover',
+  'inspect',
+  'screenshot',
+  'click',
+  'fill',
+  'submit',
+  'key',
+  'scroll',
+  'resize',
+  'reload',
+  'back',
+  'forward',
+  'close',
+]
 let sequence = 0
 
 // Only this fixed function runs in a separate Chromium world. All arguments
 // are data, and the page never receives any Studio API or execution bridge.
 function interact({ action, selector, x, y, text, direction, identity }) {
+  if (action === 'layout') {
+    const controls = []
+    for (const el of document.querySelectorAll('a,button,summary,[role="button"]')) {
+      if (controls.length >= 14) break
+      const rect = el.getBoundingClientRect()
+      if (
+        !rect.width ||
+        !rect.height ||
+        rect.bottom <= 0 ||
+        rect.top >= innerHeight ||
+        el.closest('[inert]') ||
+        getComputedStyle(el).visibility !== 'visible'
+      )
+        continue
+      const name = (el.getAttribute('aria-label') || el.innerText || '').trim().slice(0, 48)
+      if (name) controls.push([name, Math.round(rect.height)])
+    }
+    return {
+      width: innerWidth,
+      overflow: Math.max(0, document.documentElement.scrollWidth - innerWidth),
+      controls,
+    }
+  }
   if (action === 'page')
     return {
       title: document.title,
       url: location.href,
       viewport: [innerWidth, innerHeight],
+      overflow: Math.max(0, document.documentElement.scrollWidth - innerWidth),
       text: document.body?.innerText.slice(0, 5500) || '',
     }
   if (action === 'scroll') {
@@ -412,4 +457,4 @@ class BrowserInput {
     }
   }
 }
-module.exports = { BrowserInput }
+module.exports = { BrowserInput, browserActions }

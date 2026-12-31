@@ -5,6 +5,7 @@ import { useState, useRef } from 'react'
 import {
   ArrowUp,
   ArrowDown,
+  CornerUpRight,
   Check,
   Circle,
   CircleDot,
@@ -267,6 +268,16 @@ export function Pending({ id, session, restore, notice, hasDraft }) {
       {session.queue.map((row, i) => (
         <div key={row.key} className="row">
           <span className="grow">{row.text}</span>
+          {session.busy && row.canSteer && (
+            <button
+              type="button"
+              className="queueSteer"
+              title="Steer current reply with this message"
+              onClick={() => change(row.key, 'steer')}
+            >
+              <CornerUpRight /> Steer
+            </button>
+          )}
           {session.queue.length > 1 && (
             <>
               <Icon title="Move message up" disabled={i === 0} onClick={() => change(row.key, 'up')}>

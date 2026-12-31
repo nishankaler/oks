@@ -142,10 +142,11 @@ fs.writeFileSync(
 )
 
 buildSync({
-  entryPoints: ['main/pattern.cjs'],
+  entryPoints: ['main/pattern.cjs', 'main/file-scan.cjs'],
   platform: 'node',
   target: 'node22',
   bundle: true,
-  outfile: 'build/pattern.cjs',
+  outdir: 'build',
+  outExtension: { '.js': '.cjs' },
   minify: true,
 })

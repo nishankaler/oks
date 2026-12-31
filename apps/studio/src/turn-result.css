@@ -1,0 +1,123 @@
+.messages .turnPreview,
+.messages .turnEdits {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--soft);
+  font-size: 14px;
+  color: var(--fg);
+  line-height: 1.45;
+  overflow: hidden;
+  margin: 14px 0;
+}
+.messages .turnPreview {
+  display: flex;
+  justify-content: flex-start;
+  text-align: left;
+  height: auto;
+  padding: 12px;
+  gap: 11px;
+}
+.messages .turnPreview:hover {
+  background: var(--hover);
+}
+.turnPreview img,
+.turnPreview > svg {
+  width: 60px;
+  height: 40px;
+  object-fit: cover;
+  object-position: top;
+  border-radius: 7px;
+  flex: none;
+}
+.turnPreview > svg,
+.turnEdits .turnEditBar > svg {
+  padding: 9px;
+  background: var(--bg);
+  color: var(--secondary);
+}
+.turnPreview > span {
+  min-width: 0;
+}
+.turnPreview strong,
+.turnEdits strong {
+  font-weight: 500;
+  display: block;
+}
+.turnPreview strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.turnPreview small {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--secondary);
+  font-size: 13px;
+}
+.turnPreview small svg,
+.turnEdits button svg {
+  width: 14px;
+  height: 14px;
+}
+.turnEdits .turnEditBar,
+.turnEdits li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+.turnEdits .turnEditBar {
+  padding: 11px 12px;
+}
+.turnEdits .turnEditBar > svg {
+  width: 39px;
+  height: 39px;
+  border-radius: 10px;
+}
+.turnEdits .turnEditBar > div {
+  margin-right: auto;
+}
+.turnEdits .turnEditBar button {
+  padding: 6px 9px;
+  border-radius: 10px;
+  font-size: 13px;
+  gap: 5px;
+}
+.turnEdits .turnEditBar button:last-child {
+  border: 1px solid var(--line);
+  background: var(--hover);
+}
+.messages .turnEdits ul {
+  list-style: none;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  margin: 0;
+  background: color-mix(in srgb, var(--bg) 50%, transparent);
+  max-height: 230px;
+  overflow: auto;
+}
+.messages .turnEdits li {
+  justify-content: space-between;
+  padding: 6px 0;
+  margin: 0;
+  font-size: 13px;
+}
+.turnEdits li > span:first-child {
+  overflow-wrap: anywhere;
+  min-width: 0;
+  flex: 1;
+}
+.turnEdits li > span:first-child > span {
+  color: var(--secondary);
+}
+.turnCounts {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--red);
+}
+.turnCounts span:first-child {
+  color: var(--green);
+}

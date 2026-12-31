@@ -105,6 +105,13 @@ class PreviewPanes {
       if (pane.active()) this.layout(pane.owner, pane)
       pane.notify({ loading: false })
     })
+    pane.restoreViewport = () => {
+      if (pane.active() && pane.bounds) return this.layout(pane.owner, pane)
+      const viewport = pane.rotated ? [...sizes[pane.size]].reverse() : sizes[pane.size]
+      const [width, height] = viewport
+      view.setBounds({ x: 0, y: 0, width, height })
+      fitDevice(wc, viewport, width, height)
+    }
     pane.prepare = (device, show) => {
       if (wc.getBackgroundThrottling()) wc.setBackgroundThrottling(false)
       if (pane.inspector.session) pane.inspector.stop()
@@ -112,12 +119,7 @@ class PreviewPanes {
         pane.size = device || pane.size
         pane.rotated = false
         pane.ready = true
-        if (pane.active() && pane.bounds) this.layout(pane.owner, pane)
-        else {
-          const [width, height] = sizes[pane.size]
-          view.setBounds({ x: 0, y: 0, width, height })
-          fitDevice(wc, sizes[pane.size], width, height)
-        }
+        pane.restoreViewport()
         pane.notify({ device: pane.size, rotated: false })
       }
       if (!show) return
@@ -129,7 +131,7 @@ class PreviewPanes {
     // route can continue in a fresh, origin-locked manual preview.
     pane.finish = () => {
       const location = URL.parse(wc.getURL())
-      if (!pane.internet && pane.loaded && pane.active() && location?.origin === url.origin)
+      if (loopback(url) && pane.loaded && pane.active() && location?.origin === url.origin)
         pane.resume = {
           ...(pane.server
             ? { folder: pane.server.folder, route: location.pathname }

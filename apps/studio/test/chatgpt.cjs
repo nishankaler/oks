@@ -397,7 +397,9 @@ async function test() {
   await click('.bottomnav button')
   await click('.settingsDetail .button[title="Sign out"]')
   await wait(el('.settingsDetail .openKeySignIn'))
-  assert.equal(await run('!!document.querySelector(".gptSignIn, .claudePanel")'), false)
+  // ChatGPT can connect independently after signing out of OpenKey.
+  await wait(el('.settingsDetail .gptSignIn'))
+  assert.equal(await run('!!document.querySelector(".accountConnections, .claudePanel")'), false)
   await click('.settingsBack')
   await click(model)
   await wait(el('.modelRow[data-action=provider]'))

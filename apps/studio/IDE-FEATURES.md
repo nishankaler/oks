@@ -104,6 +104,18 @@ On an Apple silicon Mac, open **Settings → Experimental**. If prompted, instal
 
 Turn on **Local AI** and **Next prompt** to get a suggested follow-up after an assistant reply. Press **Tab** to put it in your draft or **Escape** to dismiss it. **Test prediction** shows timing and memory use.
 
+### Drafts and project searches
+
+- **Complete as you type** suggests a few words after you pause at the end of a short, single-line draft. Press **Tab** to insert them or **Escape** to dismiss.
+- **Suggest relevant files** searches locally after a pause in a project chat. Select any of the three suggested paths to attach files for the next message. The suggestions alone send no file contents. Remove an attachment with its **×** before sending.
+- **Predict tool calls** uses the local model after Send to anticipate a file or symbol search while the selected model works. The model can request the prepared paths and line numbers with `studio_locate`. This search runs no commands, edits or web requests. Results are hints from a bounded scan and can miss matches or become outdated.
+
+### Local compaction
+
+Turn on **Compact conversations locally** to use the local model for `/compact` and automatic compaction. For automatic summaries, also enable **Settings → Chats & storage → Automatic compaction**. The latest two turns stay in context. The selected model receives the saved summary, which may include short excerpts of earlier user messages, with later requests. Check important details against the transcript.
+
+If local compaction fails or you cancel it, Studio leaves the history unchanged. It will not retry the summary with a cloud provider. **Summarize recent chat** remains a separate preview in the offline side chat.
+
 ### Train on this Mac
 
 Choose **Codex** or **Claude Code**, then **Train locally**. Studio reads local Codex sessions and archived sessions under `~/.codex` or Claude Code projects under `~/.claude/projects`. It needs at least 24 usable follow-ups from two or more chats. It checks the model on separate conversations before activating the new weights. If you cancel or the check fails, the current model stays in place. Turn off **Personalized next prompts** to use the original model again.
@@ -112,4 +124,8 @@ Training uses up to 192 examples in memory. Studio saves the adapter in `~/Libra
 
 ### Composer tools
 
-Open the chip menu next to **Add context**. **Improve prompt** shows a rewrite below the original. Press **Tab** to replace your draft or **Escape** to keep it. **Ask offline** opens a temporary side chat using the main conversation. Switch between asking a question, explaining code, writing a snippet and debugging. Closing the panel clears the side conversation. Input is limited to chat text that fits the local context window. The offline model cannot browse, run code or edit files.
+Open the chip menu next to **Add context**. **Improve prompt** edits the wording of your draft and previews the result below the original. Press **Tab** to accept or **Escape** to keep your draft. If the rewrite appears to change the request, Studio may show no suggestion.
+
+**Ask offline** opens a temporary side chat using the main conversation. In a project chat, **Search project** looks for relevant code on your Mac. Ask about a filename or symbol, open a file in the inspector, or attach a file in the composer. The side chat shows the paths and starting lines of the excerpts it used. The scan is limited and skips ignored, generated and potentially sensitive files. Turn off **Search project** to stop looking up files for new questions.
+
+The offline model can explain code, suggest fixes and write snippets. It cannot browse the web, run commands or change your files. Closing the panel clears the side conversation.

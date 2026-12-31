@@ -19,12 +19,30 @@ const manifest = {
   'tokenizer_config.json': [1139, 'e98f1901ac6f0adff67b1d540bfa0c36ac1a0cf59eb72ed78146ef89aafa1182'],
   'vocab.json': [6722759, 'ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003'],
 }
+const reranker = {
+  name: 'reranker',
+  release:
+    'https://huggingface.co/mlx-community/Qwen3-Reranker-0.6B-4bit/resolve/5f324548f1d20c2b5a450f126fc6ef2fb1126524/',
+  files: {
+    'config.json': [1021, '09adff58b65e9305009c9caa4923b3365b18dd2f84135b44168aaf869278bea4'],
+    'model.safetensors': [335296756, '1d212560a5b1c36186787fdae19f11f20fecfc29bef91522e12a8e0d118f4545'],
+    'tokenizer.json': [11422650, 'be75606093db2094d7cd20f3c2f385c212750648bd6ea4fb2bf507a6a4c55506'],
+    'tokenizer_config.json': [377, '1689852cc9c45010de040c8302a8acdc0d2c4c6c740dd7e9dd0a8c704e16eada'],
+  },
+}
+
+function hasReranker(root) {
+  return Object.entries(reranker.files).every(
+    ([name, [size]]) =>
+      fs.statSync(path.join(root, reranker.name, name), { throwIfNoEntry: false })?.size === size
+  )
+}
 
 async function install(
   root,
   signal,
   progress,
-  { run = promisify(execFile), files = manifest, target = process.platform + '-' + process.arch } = {}
+  { run = promisify(execFile), files, target = process.platform + '-' + process.arch } = {}
 ) {
   if (target !== 'darwin-arm64') throw Error('Local AI requires a Mac with Apple silicon.')
   signal.throwIfAborted()
@@ -39,7 +57,8 @@ async function install(
     }
     stage = fs.mkdtempSync(path.join(root, '.install-'))
     const runtime = path.join(root, 'runtime')
-    const model = path.join(root, 'model')
+    const models = [{ name: 'model', release, files: files ?? manifest }]
+    if (!files) models.push(reranker)
     const env = {
       PATH: '/usr/bin:/bin',
       HOME: stage,
@@ -49,8 +68,7 @@ async function install(
     }
     const options = { signal, cwd: stage, env, timeout: 600000 }
     const newRuntime = !fs.existsSync(runtime)
-    const newModel = !fs.existsSync(model)
-    const directory = newModel ? path.join(stage, 'model') : model
+    const missing = models.filter((model) => !fs.existsSync(path.join(root, model.name)))
     const python = path.join(newRuntime ? stage : root, 'runtime/bin/python3')
 
     progress('runtime')
@@ -113,11 +131,12 @@ async function install(
       options
     )
 
-    if (newModel) {
-      progress('model')
+    for (const model of missing) {
+      progress(model.name)
       message = 'Couldn’t download Qwen. Check your connection and try again.'
+      const directory = path.join(stage, model.name)
       fs.mkdirSync(directory)
-      for (const [name, [size]] of Object.entries(files)) {
+      for (const [name, [size]] of Object.entries(model.files)) {
         signal.throwIfAborted()
         await run(
           '/usr/bin/curl',
@@ -136,27 +155,30 @@ async function install(
             '-fsSL',
             '-o',
             path.join(directory, name),
-            release + name,
+            model.release + name,
           ],
           options
         )
       }
     }
     progress('verifying')
-    message = newModel
-      ? 'The Qwen download failed verification. Try again.'
-      : 'The existing Qwen model is incomplete or damaged.'
-    for (const [name, [size, digest]] of Object.entries(files)) {
-      const file = path.join(directory, name)
-      if (fs.statSync(file).size !== size) throw Error()
-      const hash = createHash('sha256')
-      for await (const chunk of fs.createReadStream(file, { signal })) hash.update(chunk)
-      if (hash.digest('hex') !== digest) throw Error()
+    for (const model of models) {
+      const download = missing.includes(model)
+      message = download
+        ? 'The Qwen download failed verification. Try again.'
+        : 'The existing Qwen model is incomplete or damaged.'
+      for (const [name, [size, digest]] of Object.entries(model.files)) {
+        const file = path.join(download ? stage : root, model.name, name)
+        if (fs.statSync(file).size !== size) throw Error()
+        const hash = createHash('sha256')
+        for await (const chunk of fs.createReadStream(file, { signal })) hash.update(chunk)
+        if (hash.digest('hex') !== digest) throw Error()
+      }
     }
     message = 'Couldn’t save Local AI. Check your folder permissions.'
     signal.throwIfAborted()
     if (newRuntime) fs.renameSync(path.join(stage, 'runtime'), runtime)
-    if (newModel) fs.renameSync(directory, model)
+    for (const model of missing) fs.renameSync(path.join(stage, model.name), path.join(root, model.name))
   } catch (error) {
     signal.throwIfAborted()
     throw Error(error.code === 'ENOSPC' ? 'Free up 2 GB of disk space, then try again.' : message)
@@ -164,4 +186,4 @@ async function install(
     if (stage) fs.rmSync(stage, { recursive: true, force: true })
   }
 }
-module.exports = { install }
+module.exports = { hasReranker, install }

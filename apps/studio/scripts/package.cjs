@@ -49,7 +49,7 @@ async function main() {
         NSMicrophoneUsageDescription: 'Dictate a draft on this Mac or record a voice draft for your chosen transcription provider.',
       },
       asar: {
-        unpack: '**/{StudioControl,StudioDictation,worker.cjs,pattern.cjs,t3-reader.cjs,debug-bootstrap.mjs,keychain.node}',
+        unpack: '**/{StudioControl,StudioDictation,worker.cjs,pattern.cjs,file-scan.cjs,t3-reader.cjs,debug-bootstrap.mjs,keychain.node}',
         unpackDir: 'build/runtime',
       },
       prune: false,
@@ -79,7 +79,7 @@ async function main() {
     const { STUDIO_SIGN_IDENTITY: identity, STUDIO_NOTARY_PROFILE: profile } = process.env
     if (profile && !identity) throw Error('Set STUDIO_SIGN_IDENTITY to notarize this build.')
     if (identity) sign(app, identity)
-    else execFileSync('codesign', ['--force', '--sign', '-', app])
+    else require('./sign-mac.cjs').signMac(app)
     execFileSync('codesign', ['--verify', '--deep', '--strict', app])
     execFileSync(vercel, ['--version'], {
       env: { HOME: stage, CI: '1', VERCEL_TELEMETRY_DISABLED: '1' },

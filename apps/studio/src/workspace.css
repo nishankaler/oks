@@ -106,6 +106,20 @@ main header b {
   max-width: min(200px, 42cqw);
   max-height: 150px;
 }
+.stepResume {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 13px;
+}
+.stepResume span {
+  flex: 1;
+  min-width: 180px;
+}
 .queue,
 .tasks {
   padding: 9px 12px;
@@ -121,6 +135,33 @@ main header b {
 .queue .icon {
   width: 22px;
   height: 24px;
+}
+.queue .row {
+  gap: 5px;
+  min-height: 26px;
+}
+.queueSteer,
+.toolbar .followUp {
+  flex: none;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 16px;
+  height: 28px;
+  padding: 0 8px;
+}
+.queueSteer,
+.toolbar .followUp[data-default='true'] {
+  color: var(--fg);
+  background: var(--hover);
+}
+.queueSteer {
+  height: 24px;
+}
+.queueSteer:hover:not(:disabled),
+.toolbar .followUp:hover:not(:disabled) {
+  color: var(--fg);
+  background: var(--selected);
 }
 .tasks summary {
   font-weight: 500;
@@ -369,7 +410,7 @@ main header b {
   field-sizing: fixed;
 }
 @container chat (max-width:540px) {
-  .toolbar .picker:first-of-type .modelName {
+  .toolbar .modelName {
     font-size: 12px;
   }
   .location {
@@ -377,9 +418,6 @@ main header b {
   }
   .location > button {
     padding: 3px;
-  }
-  .toolbar .picker {
-    padding-inline: 4px;
   }
 }
 @media (max-width: 1110px) {
@@ -452,9 +490,23 @@ main:has(.dock:not([hidden])) .conversation .paletteRows {
 .jumpList .chosen {
   background: var(--selected);
 }
-@container chat (max-width:400px) {
-  .toolbar:has([title='Queue message']) .modelName {
-    max-width: 105px;
+@container chat (max-width: 640px) {
+  .toolbar .followUp {
+    padding: 0;
+    width: 28px;
+  }
+  .toolbar .followUp span {
+    display: none;
+  }
+}
+@container chat (max-width: 495px) {
+  .toolbar:has(.followUp) .effortName {
+    display: none;
+  }
+}
+@container chat (max-width: 400px) {
+  .toolbar:has(.followUp) .modelName {
+    display: none;
   }
 }
 @container chat (max-width:560px) {

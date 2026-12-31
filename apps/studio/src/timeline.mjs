@@ -73,14 +73,59 @@ function upsert(items, item) {
   if (i === -1) return items.toSpliced(messagePosition(items, item), 0, item)
   return items.with(i, item)
 }
+function turnResult(turn) {
+  if (turn.status !== 'completed' || turn.local) return
+  const answer = turn.items?.findLast((item) => item.type === 'agentMessage' && item.text && !hasStudioAction(item.text))
+  if (!answer) return
+  const files = new Map()
+  const browser = turn.items.findLast((item) => item.operation === 'browser' && item.status === 'completed' &&
+    item.command !== 'browser tabs')
+  let preview
+  if (browser && browser.command !== 'browser close') {
+    // Older sessions have only a bounded, sometimes truncated, browser report.
+    try {
+      const page = JSON.parse(browser.aggregatedOutput)
+      if (typeof page?.url === 'string')
+        preview = { url: page.url, title: typeof page.title === 'string' ? page.title : '', image: turn.previewThumb }
+    } catch {}
+  }
+  for (const item of turn.items) {
+    if (item.type !== 'fileChange' || item.status !== 'completed') continue
+    for (const change of item.changes) {
+      const file = files.get(change.path) || { path: change.path, added: 0, removed: 0 }
+      file.added += change.diff?.match(/^\+(?!\+\+ )/gm)?.length || 0
+      file.removed += change.diff?.match(/^-(?!-- )/gm)?.length || 0
+      files.set(change.path, file)
+    }
+  }
+  if (!files.size && !preview) return
+  const rows = [...files.values()]
+  return {
+    answer: answer.id,
+    preview,
+    edits: files.size ? {
+      prompt: turn.items.find((item) => item.type === 'userMessage' && !item.steer)?.id,
+      files: rows,
+      added: rows.reduce((total, file) => total + file.added, 0),
+      removed: rows.reduce((total, file) => total + file.removed, 0),
+    } : undefined,
+  }
+}
+
 // Only finished rows carry a turn. Keep the original tool payloads out of
 // this reference so older rows can still be released by the history pager.
 function finished(turn) {
   return {
     id: turn.id ?? turn.items?.[0]?.id,
+    result: turnResult(turn),
     duration: turn.finished >= turn.started ? turn.finished - turn.started : undefined,
     status: turn.status,
     local: turn.local,
+    performance: turn.performance,
+    tokens: turn.tokens,
+    input: turn.input,
+    output: turn.output,
+    cached: turn.cached,
   }
 }
 export const blank = { items: [], requests: [], busy: false }
@@ -130,6 +175,8 @@ function update(session, { id, method, kind, params: p }) {
         tokens: null,
         input: null,
         output: null,
+        cached: null,
+        performance: null,
         error: null,
         interrupted: false,
       }
@@ -151,6 +198,8 @@ function update(session, { id, method, kind, params: p }) {
         ...session,
         input: p.input,
         output: p.output,
+        cached: p.cached,
+        performance: p.performance,
         tokens: p.tokens ?? session.tokens,
         context: p.context ?? session.context,
         compacted: p.context ? false : session.compacted,
