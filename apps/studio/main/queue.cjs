@@ -64,6 +64,36 @@ class Queue {
     }
     return this.agent.send(options, undefined, candidate)
   }
+  enqueue(options) {
+    const { id, project } = options
+    const chat = this.agent.library.chat(id)
+    if (chat.project !== project) throw Error('Choose a chat in this project.')
+    if (!options.text?.trim() || options.text.length > 100000)
+      throw Error('Check your message.')
+    const row = this.rows.get(id) || { items: [], paused: false }
+    if (row.items.length >= 10) throw Error('Up to ten messages can wait in a chat.')
+    const key = randomUUID()
+    row.items.push({ key, options })
+    this.rows.set(id, row)
+    this.notify(id)
+    if (!this.agent.active.has(id)) setImmediate(() => this.next(id))
+    return key
+  }
+  enqueue(options) {
+    const { id, project } = options
+    const chat = this.agent.library.chat(id)
+    if (chat.project !== project) throw Error('Choose a chat in this project.')
+    if (!options.text?.trim() || options.text.length > 100000)
+      throw Error('Check your message.')
+    const row = this.rows.get(id) || { items: [], paused: false }
+    if (row.items.length >= 10) throw Error('Up to ten messages can wait in a chat.')
+    const key = randomUUID()
+    row.items.push({ key, options })
+    this.rows.set(id, row)
+    this.notify(id)
+    if (!this.agent.active.has(id)) setImmediate(() => this.next(id))
+    return key
+  }
   completed({ threadId, turn }) {
     if (!this.rows.has(threadId)) return
     if (turn.status !== 'completed') {

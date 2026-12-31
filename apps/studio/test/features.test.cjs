@@ -148,6 +148,24 @@ test('queue pauses on stop, supports edit, and never changes project or model', 
   assert.deepEqual(sent, [options])
   assert.equal(queue.rows.size, 0)
 })
+test('queue enqueue exposes a queued follow-up before dispatch', async (t) => {
+  const { agent, chat, project } = fixture(t)
+  const events = []
+  const queue = new Queue(agent, (event) => events.push(event))
+  agent.active.set(chat.id, new AbortController())
+  const queuedId = queue.enqueue({ id: chat.id, project, text: 'Focus on tests', model: 'chosen' })
+  assert.equal(queue.rows.get(chat.id).items[0].key, queuedId)
+  assert.equal(queue.rows.get(chat.id).items[0].options.text, 'Focus on tests')
+  assert.equal(events.at(-1).method, 'queue')
+  assert.deepEqual(events.at(-1).params.queue[0], {
+    key: queuedId,
+    text: 'Focus on tests',
+    canSteer: false,
+  })
+  queue.change(chat.id, queuedId, 'remove')
+  assert.equal(queue.rows.has(chat.id), false)
+  agent.active.delete(chat.id)
+})
 
 const { Models } = require('../main/models.cjs')
 const { batch, symbols, glob, searchHistory } = require('../main/project.cjs')

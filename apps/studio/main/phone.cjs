@@ -8,6 +8,7 @@ const {
   createPrivateKey,
   randomBytes,
   randomInt,
+  randomUUID,
   timingSafeEqual,
 } = require('node:crypto')
 const { redact } = require('./stream.cjs')
@@ -66,6 +67,7 @@ class Phone {
     models,
     crew,
     plugins,
+    compare,
     version,
     grantFullAccess,
     leaveFullAccess,
@@ -81,6 +83,7 @@ class Phone {
       models,
       crew,
       plugins,
+      compare,
       version,
       grantFullAccess,
       leaveFullAccess,
@@ -551,7 +554,12 @@ class Phone {
     const chatAction = req.method === 'POST' && /^\/v1\/chats\/[^/]+\/(?:messages|stop)$/.test(pathName)
     const approvalAction = req.method === 'POST' && /^\/v1\/approvals\/[^/]+$/.test(pathName)
     const photoChunk = req.method === 'POST' && /^\/v1\/photos\/[^/]+\/chunks$/.test(pathName)
-    if (!known.includes(route) && !detail && !chatAction && !approvalAction && !photoChunk && !pushRoute)
+    const chatPatch = req.method === 'PATCH' && /^\/v1\/chats\/[^/]+$/.test(pathName)
+    const chatBranch = req.method === 'POST' && /^\/v1\/chats\/[^/]+\/branches$/.test(pathName)
+    const chatRetry = req.method === 'POST' && /^\/v1\/chats\/[^/]+\/retry$/.test(pathName)
+    const chatCompare = req.method === 'POST' && /^\/v1\/chats\/[^/]+\/compare$/.test(pathName)
+    if (!known.includes(route) && !detail && !chatAction && !approvalAction && !photoChunk && !pushRoute &&
+      !chatPatch && !chatBranch && !chatRetry && !chatCompare)
       return send(404)
     try {
       let pending
@@ -572,8 +580,8 @@ class Phone {
         this.rate.set(auth.row.id, requests)
         this.save(this.devicesFile, this.devices)
       }
-      const body = req.method === 'POST' ? await this.body(req) : {}
-      if (req.method === 'POST' && !body) return send(415)
+      const body = ['POST', 'PATCH'].includes(req.method) ? await this.body(req) : {}
+      if (['POST', 'PATCH'].includes(req.method) && !body) return send(415)
       if (route === 'POST /v1/pair') {
         if (typeof body.name !== 'string' || typeof body.deviceId !== 'string' || !body.deviceId.trim()) return send(400)
         pending.name = safeText(body.name, 80) || 'iPhone'
@@ -608,7 +616,7 @@ class Phone {
         return send(200, {
           protocol: 1,
           studio: { name: safeText(this.library.data.name || 'OpenKey Studio', 150), version: this.version },
-          capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', 'turnOptions', ...(this.pushConfigured() ? ['push'] : [])],
+          capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', 'turnOptions', 'chatOrganization', 'chatBranches', 'followUps', ...(this.pushConfigured() ? ['push'] : [])],
         })
       if (route === 'GET /v1/catalog') {
         const catalog = await this.refreshCatalog()
@@ -619,9 +627,97 @@ class Phone {
       if (route === 'GET /v1/chats') {
         const before = Number(url.searchParams.get('before') || Infinity)
         const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') || 50)))
-        const chats = this.library.data.chats.filter((c) => !c.archived && !c.parent && c.updated < before)
+        const query = safeText(url.searchParams.get('query') || '', 200).toLowerCase()
+        const archived = url.searchParams.get('archived') === 'true'
+        const chats = this.library.data.chats.filter((c) => !!c.archived === archived && !c.parent && c.updated < before &&
+          (!query || safeText(c.title || '', 150).toLowerCase().includes(query)))
           .sort((a, b) => b.updated - a.updated).slice(0, limit).map((c) => this.chatSummary(c))
         return send(200, { chats })
+      }
+      if (chatPatch) {
+        const chat = this.library.chat(decodeURIComponent(pathName.split('/').at(-1)))
+        const bot = this.crew.of(chat.project)
+        if (bot && (Object.hasOwn(body, 'title') || body.archived === true || Object.hasOwn(body, 'project')))
+          return send(422, { error: 'Agent chats cannot be renamed, archived or moved.' })
+        if (Object.hasOwn(body, 'title')) {
+          const title = safeText(body.title, 90).trim()
+          if (!title) return send(422, { error: 'Enter a title.' })
+          chat.title = title
+        }
+        if (Object.hasOwn(body, 'pinned')) {
+          if (typeof body.pinned !== 'boolean') return send(422, { error: 'Pinned must be a boolean.' })
+          chat.pinned = body.pinned
+        }
+        if (Object.hasOwn(body, 'archived')) {
+          if (typeof body.archived !== 'boolean') return send(422, { error: 'Archived must be a boolean.' })
+          if (body.archived && (this.agent.active.has(chat.id) || this.queue.rows.has(chat.id)))
+            return send(422, { error: 'Finish the current reply before archiving this chat.' })
+          chat.archived = body.archived
+        }
+        if (Object.hasOwn(body, 'project')) {
+          const project = this.library.data.projects.find((item) => item.id === body.project)
+          if (!project) return send(422, { error: 'Project unavailable.' })
+          if (this.agent.active.has(chat.id) || this.queue.rows.has(chat.id))
+            return send(422, { error: 'Finish the current reply before moving this chat.' })
+          require('./commands.cjs').relocate(
+            {
+              library: this.library,
+              agent: this.agent,
+              reset: (id) => {
+                this.queue.rows.delete(id)
+                this.agent.disableFullAccess(id)
+              },
+            },
+            chat,
+            project.root,
+            this.agent.history(chat.id, true)
+          )
+        }
+        this.updateChat(chat)
+        return send(200, { chat: this.chatSummary(chat) })
+      }
+      if (chatBranch || chatRetry || chatCompare) {
+        const chatId = decodeURIComponent(pathName.split('/')[3])
+        const chat = this.library.chat(chatId)
+        if (chat.archived || chat.parent) return send(404)
+        if (chatBranch) {
+          if (typeof body.throughItemId !== 'string' || !body.throughItemId)
+            return send(422, { error: 'Choose an item to branch from.' })
+          const result = await require('./commands.cjs').command(
+            { library: this.library, agent: this.agent, queue: this.queue, dir: this.dir },
+            'fork',
+            chat.id,
+            chat.project,
+            body.throughItemId
+          )
+          const branch = this.library.chat(result.selected)
+          this.updateChat(branch)
+          return send(201, { id: branch.id })
+        }
+        if (chatRetry) {
+          const items = this.agent.history(chat.id).flatMap((turn) => turn.items)
+          const index = items.findIndex((item) => item.id === body.itemId)
+          if (index < 0) return send(404)
+          const user = items.slice(0, index + 1).reverse().find((item) => item.type === 'userMessage')
+          const text = user?.content?.filter((item) => item.type === 'text').map((item) => item.text).join('\n')
+          if (!text) return send(422, { error: 'No user message is available to retry.' })
+          const sent = await this.queue.send({
+            id: chat.id, project: chat.project, text, model: body.model || chat.model,
+            mode: chat.mode || 'edit', effort: chat.effort || 'default', tags: [], images: [],
+          })
+          return send(202, { id: sent.id })
+        }
+        if (typeof this.compare !== 'function') return send(404)
+        const result = await this.compare({
+          project: chat.project, text: body.text, ids: body.modelIds,
+          effort: chat.effort || 'default', isolated: false,
+        })
+        const chatIds = (result?.results || []).flatMap((item) => item.id ? [item.id] : [])
+        for (const id of chatIds) {
+          const compared = this.library.chat(id)
+          this.event({ method: 'chat/updated', params: { threadId: id, chat: compared } })
+        }
+        return send(201, { chatIds })
       }
       if (detail) {
         const chat = this.library.chat(decodeURIComponent(pathName.split('/').at(-1)))
@@ -658,6 +754,17 @@ class Phone {
         const photos = this.photosFor(row.id, body.photoIds)
         const permission = body.permission || this.chatPermission(chat)
         const turn = await this.turnOptions(body, this.library.project(chat.project), permission)
+        if (body.delivery !== undefined) {
+          if (!['steer', 'queue'].includes(body.delivery))
+            return send(422, { error: 'Choose steer or queue delivery.' })
+          if (body.delivery === 'steer') {
+            if (photos.images.length || turn.tags.length || body.mode)
+              return send(422, { error: 'Steer accepts plain text only.' })
+            await this.agent.steer(chat.id, turn.text)
+            this.event({ method: 'chat/updated', params: { threadId: chat.id, chat } })
+            return send(202, { queuedId: randomUUID() })
+          }
+        }
         const bot = this.crew.of(chat.project)
         if (bot) {
           if (permission === 'full-access' && !bot.full) return send(403, { error: 'Enable Full Access for this agent in Studio.' })
@@ -668,6 +775,16 @@ class Phone {
             return send(403, { error: 'Enable Limitless for this agent in Studio.' })
           if (photos.images.length && !this.supportsImages(model))
             return send(422, { error: 'This model does not accept photos.' })
+          if (body.delivery === 'queue') {
+            const queuedId = this.queue.enqueue({
+              id: chat.id, project: chat.project, text: turn.text, model,
+              effort: body.effort || chat.effort || 'default', mode: turn.mode, plan: turn.plan,
+              tags: turn.tags, images: photos.images,
+            })
+            this.consumePhotos(photos.rows)
+            this.event({ method: 'chat/updated', params: { threadId: chat.id, chat } })
+            return send(202, { queuedId })
+          }
           const id = this.crew.phoneSend(bot.id, {
             text: turn.text,
             model,
@@ -687,6 +804,16 @@ class Phone {
         if (photos.images.length && !this.supportsImages(model))
           return send(422, { error: 'This model does not accept photos.' })
         const accessToken = await this.accessToken(permission, { project: chat.project, id: chat.id, model, profile: chat.profile || 'build' })
+        if (body.delivery === 'queue') {
+          const queuedId = this.queue.enqueue({
+            id: chat.id, project: chat.project, text: turn.text, model,
+            effort: body.effort || chat.effort || 'default', mode: turn.mode, plan: turn.plan,
+            accessToken, limitless: permission === 'limitless', tags: turn.tags, images: photos.images,
+          })
+          this.consumePhotos(photos.rows)
+          this.event({ method: 'chat/updated', params: { threadId: chat.id, chat } })
+          return send(202, { queuedId })
+        }
         const sent = await this.queue.send({ id: chat.id, project: chat.project, text: turn.text, model, effort: body.effort || chat.effort || 'default', mode: turn.mode, plan: turn.plan, accessToken, limitless: permission === 'limitless', tags: turn.tags, images: photos.images })
         this.consumePhotos(photos.rows)
         return send(202, { id: sent.id })
@@ -742,7 +869,7 @@ class Phone {
     return {
       id: chat.id, title: safeText(chat.title || 'New chat', 150), updated: chat.updated || 0,
       busy: this.agent.active.has(chat.id), attention: [...this.approvals.values()].includes(chat.id),
-      project: chat.project, agent: bot?.id || null,
+      project: chat.project, agent: bot?.id || null, pinned: !!chat.pinned, archived: !!chat.archived,
     }
   }
   chatDetail(chat) {
@@ -759,7 +886,10 @@ class Phone {
       if (['commandExecution', 'toolCall'].includes(item.type)) return { id: item.id, type: 'tool', title: safeText(item.command || item.operation || 'Tool', 200), status: safeText(item.status || 'completed', 40), detail: safeText(item.aggregatedOutput || item.detail || '', 4096) }
       return null
     }).filter(Boolean)
-    return { chat: { id: chat.id, title: safeText(chat.title || 'New chat', 150), updated: chat.updated || 0, model: chat.model, effort: chat.effort || 'default', permission: this.chatPermission(chat), busy: this.agent.active.has(chat.id), context, agent: this.crew.of(chat.project)?.id || null }, items }
+    const queued = (this.queue.rows.get(chat.id)?.items || []).map(({ key, options }) => ({
+      id: key, text: safeText(options.text, 200), delivery: 'queue',
+    }))
+    return { chat: { id: chat.id, title: safeText(chat.title || 'New chat', 150), updated: chat.updated || 0, model: chat.model, effort: chat.effort || 'default', permission: this.chatPermission(chat), busy: this.agent.active.has(chat.id), context, agent: this.crew.of(chat.project)?.id || null }, items, queued }
   }
   catalog() {
     const models = this.models().map((row) => ({
@@ -846,6 +976,11 @@ class Phone {
       mode: chatPermission,
       text: mode === 'text-only' ? 'Text only: ' + body.text : body.text,
     }
+  }
+  updateChat(chat) {
+    this.library.save()
+    this.event({ method: 'chat/updated', params: { threadId: chat.id, chat } })
+    return chat
   }
   stream(req, res, deviceId) {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive' })

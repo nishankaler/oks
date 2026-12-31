@@ -43,6 +43,15 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   const library = {
     data: { projects: [{ id: 'empty', name: 'No folder', noFolder: true }], chats: [] },
     openChat() { return this.data.projects[0] },
+    save() { return this.data },
+    open(root) {
+      let project = this.data.projects.find((row) => row.root === root)
+      if (!project) {
+        project = { id: 'project-2', name: 'Project 2', root }
+        this.data.projects.push(project)
+      }
+      return project
+    },
     project(id) { return this.data.projects.find((row) => row.id === id) },
     chat(id) { return this.data.chats.find((row) => row.id === id) },
   }
@@ -54,6 +63,8 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   const sentOptions = []
   const fakeEngine = { turns: [] }
   const crewMessages = []
+  const histories = new Map()
+  const queueRows = new Map()
   const pluginRows = [{ id: 'plugin-review', name: 'Review', installed: true }]
   const skillRows = [{ id: 'Studio/skills/review.md', name: 'Review' }]
   const storageKey = randomBytes(32)
@@ -76,7 +87,10 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   const agent = {
     active: new Map(),
     grants: new Map(),
-    history: () => [],
+    history: (id) => histories.get(id) || [],
+    saveHistory: (id, turns) => histories.set(id, turns),
+    steer: async (id, text) => { agent.lastSteer = [id, text] },
+    disableFullAccess() {},
     stop() {},
     respond(id, allow) { this.lastApproval = [id, allow] },
     tools: {
@@ -89,6 +103,12 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
     library,
     agent,
     queue: {
+      rows: queueRows,
+      enqueue: (input) => {
+        const key = 'queued-1'
+        queueRows.set(input.id, { items: [{ key, options: input }], paused: false })
+        return key
+      },
       send: async (input) => {
         sentOptions.push(input)
         fakeEngine.turns.push({ images: input.images || [] })
@@ -124,6 +144,14 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
       },
     },
     plugins: () => pluginRows,
+    compare: async ({ project }) => {
+      const results = ['compare-1', 'compare-2'].map((id) => {
+        const chat = { id, project, title: id, updated: Date.now(), model: 'model-1' }
+        library.data.chats.push(chat)
+        return { id }
+      })
+      return { results }
+    },
     version: '1.0.0',
     grantFullAccess: async (scope) => {
       const grant = { ...scope, token: 'test-full-access-token' }
@@ -170,6 +198,9 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   const hello = JSON.parse((await request(`https://${host}/v1/hello`, 'GET', deviceToken)).body)
   assert.ok(hello.capabilities.includes('photos'))
   assert.ok(hello.capabilities.includes('turnOptions'))
+  assert.ok(hello.capabilities.includes('chatOrganization'))
+  assert.ok(hello.capabilities.includes('chatBranches'))
+  assert.ok(hello.capabilities.includes('followUps'))
   assert.equal(hello.capabilities.includes('push'), false)
   assert.equal(
     (
@@ -772,6 +803,84 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   assert.match((await delta).toString(), /item\/agentMessage\/delta/)
   phone.event({ method: 'item/commandExecution/outputDelta', params: { threadId: 'chat-1', itemId: 'tool-1', delta: 'x'.repeat(10000) } })
   assert.ok(Buffer.byteLength(phone.events.at(-1).params.delta) <= 2048)
+  phone.rate.delete('phone-1')
+  const followUp = await request(`https://${host}/v1/chats/chat-1/messages`, 'POST', deviceToken, {
+    text: 'Summarize next',
+    delivery: 'queue',
+  })
+  assert.equal(followUp.status, 202)
+  assert.deepEqual(JSON.parse(followUp.body), { queuedId: 'queued-1' })
+  const queuedDetail = await request(`https://${host}/v1/chats/chat-1`, 'GET', deviceToken)
+  assert.deepEqual(JSON.parse(queuedDetail.body).queued, [
+    { id: 'queued-1', text: 'Summarize next', delivery: 'queue' },
+  ])
+  const steered = await request(`https://${host}/v1/chats/chat-1/messages`, 'POST', deviceToken, {
+    text: 'Focus on tests',
+    delivery: 'steer',
+  })
+  assert.equal(steered.status, 202)
+  assert.deepEqual(agent.lastSteer, ['chat-1', 'Focus on tests'])
+  histories.set('chat-1', [{
+    items: [
+      { id: 'user-1', type: 'userMessage', content: [{ type: 'text', text: 'Original request' }] },
+      { id: 'assistant-1', type: 'agentMessage', text: 'Previous answer' },
+    ],
+  }])
+  const branch = await request(`https://${host}/v1/chats/chat-1/branches`, 'POST', deviceToken, {
+    throughItemId: 'assistant-1',
+  })
+  assert.equal(branch.status, 201)
+  const branchId = JSON.parse(branch.body).id
+  assert.ok(library.chat(branchId))
+  const retried = await request(`https://${host}/v1/chats/chat-1/retry`, 'POST', deviceToken, {
+    itemId: 'assistant-1',
+    model: 'model-1',
+  })
+  assert.equal(retried.status, 202)
+  assert.equal(sentOptions.at(-1).text, 'Original request')
+  assert.equal(sentOptions.at(-1).model, 'model-1')
+  const compared = await request(`https://${host}/v1/chats/chat-1/compare`, 'POST', deviceToken, {
+    text: 'Compare these',
+    modelIds: ['model-1', 'model-2'],
+  })
+  assert.deepEqual(JSON.parse(compared.body), { chatIds: ['compare-1', 'compare-2'] })
+  const renamed = await request(`https://${host}/v1/chats/chat-1`, 'PATCH', deviceToken, {
+    title: 'Release notes',
+    pinned: true,
+  })
+  assert.equal(renamed.status, 200)
+  assert.equal(JSON.parse(renamed.body).chat.pinned, true)
+  assert.equal(JSON.parse(renamed.body).chat.archived, false)
+  assert.ok(phone.events.some((event) => event.method === 'chat/updated' && event.params.threadId === 'chat-1'))
+  const filtered = await request(`https://${host}/v1/chats?query=release`, 'GET', deviceToken)
+  assert.equal(JSON.parse(filtered.body).chats[0].id, 'chat-1')
+  assert.equal(JSON.parse(filtered.body).chats[0].pinned, true)
+  agentConversation = true
+  assert.equal((await request(`https://${host}/v1/chats/chat-1`, 'PATCH', deviceToken, {
+    title: 'No rename',
+  })).status, 422)
+  assert.equal((await request(`https://${host}/v1/chats/chat-1`, 'PATCH', deviceToken, {
+    archived: true,
+  })).status, 422)
+  assert.equal((await request(`https://${host}/v1/chats/chat-1`, 'PATCH', deviceToken, {
+    project: 'project-2',
+  })).status, 422)
+  agentConversation = false
+  queueRows.delete('chat-1')
+  library.data.projects.push({ id: 'project-2', name: 'Project 2', root: dir })
+  const moved = await request(`https://${host}/v1/chats/chat-1`, 'PATCH', deviceToken, {
+    project: 'project-2',
+  })
+  assert.equal(moved.status, 200)
+  assert.equal(JSON.parse(moved.body).chat.project, 'project-2')
+  const archived = await request(`https://${host}/v1/chats/chat-1`, 'PATCH', deviceToken, {
+    archived: true,
+  })
+  assert.equal(archived.status, 200)
+  assert.equal((await request(`https://${host}/v1/chats/chat-1`, 'GET', deviceToken)).status, 404)
+  const archiveList = await request(`https://${host}/v1/chats?archived=true`, 'GET', deviceToken)
+  assert.ok(JSON.parse(archiveList.body).chats.some((chat) => chat.id === 'chat-1'))
+  assert.ok(phone.events.some((event) => event.method === 'chat/updated' && event.params.threadId === 'chat-1'))
   const closed = new Promise((resolve) => stream.once('end', resolve))
   phone.remove('phone-1')
   await closed
