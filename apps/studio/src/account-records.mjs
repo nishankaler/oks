@@ -1,11 +1,41 @@
-export const outlines = ['ring', 'cushion', 'bloom', 'star', 'jellyfish', 'heart', 'droplet', 'cat']
-export const inks = ['graphite', 'blue', 'violet', 'rose', 'amber', 'teal']
+export const outlines = [
+  'ring',
+  'cushion',
+  'bloom',
+  'star',
+  'jellyfish',
+  'heart',
+  'droplet',
+  'cat',
+  'classic',
+  'bunny',
+  'bear',
+  'sprout',
+  'cloud',
+  'ghost',
+  'butterfly',
+  'planet',
+]
+export const inks = [
+  'graphite',
+  'blue',
+  'violet',
+  'rose',
+  'amber',
+  'teal',
+  'lagoon',
+  'aurora',
+  'sunset',
+  'meadow',
+  'iris',
+  'ember',
+]
 
 export function appearance(styles = [], target = 'default') {
   const value =
     styles.find((row) => row.target === target)?.value ||
     styles.find((row) => row.target === 'default')?.value
-  const [shape, ink, extra] = value?.split('/') ?? []
+  const [shape, ink, extra] = typeof value === 'string' ? value.split('/') : []
   return outlines.includes(shape) && inks.includes(ink) && extra === undefined ? value : 'ring/graphite'
 }
 

@@ -61,7 +61,11 @@ async function request(token, body, progress, session) {
     response.headers.get('content-type')?.split(';')[0].trim() === 'application/x-ndjson'
   )
     return consumeTurn(response.body, body, progress)
-  if (response.ok) return response.json()
+  if (response.ok) {
+    if (['offerStudio', 'claimStudio'].includes(body.op) && response.status !== 200)
+      throw Error('Studio is unavailable.')
+    return response.json()
+  }
   const data = await response.json().catch(() => null)
   throw Object.assign(Error(data?.error?.message || 'Could not sync account chats.'), {
     status: response.status,
@@ -71,8 +75,9 @@ async function request(token, body, progress, session) {
 // Electron's main process owns the session. Remote text is never dispatched
 // to the local tool runner, even when a synced agent shares a local name.
 class AccountWorkspace {
-  constructor(dir, recheck) {
+  constructor(dir, recheck, platform = process.platform) {
     this.dir = dir
+    this.platform = platform
     this.recheck = recheck
     this.epoch = 0
     this.streams = new Set()
@@ -130,16 +135,45 @@ class AccountWorkspace {
       if (this.epoch !== epoch) throw Error('OpenKey account changed.')
       if (stream?.stopped) return stream.stopped
       if (body.op === 'read' && this.snapshot === snapshot) this.snapshot = undefined
-      if ([401, 403].includes(error.status)) this.recheck?.()
+      if ([401, 403].includes(error.status)) {
+        if (error.status === 401 || ['presence', 'offerStudio', 'claimStudio'].includes(body.op))
+          this.studio?.disconnect()
+        this.recheck?.()
+      }
       throw error
     } finally {
       if (stream) this.streams.delete(stream)
     }
   }
+  // Deliberately not part of action(). Only main-process Phone can make
+  // or consume a Studio offer. A profile or computer name is not a grant.
+  bindStudio(studio) {
+    this.studio = studio
+    if (studio && this.token) this.connectStudio()
+  }
+  connectStudio() {
+    if (!this.studio || this.platform !== 'darwin') return
+    const { owner, token, epoch } = this
+    const post = (body) => {
+      if (this.epoch !== epoch) throw Error('OpenKey account changed.')
+      return this.perform(owner, body)
+    }
+    this.studio.connect({
+      scope: createHash('sha256')
+        .update(JSON.stringify(['studio-phone', owner, token]))
+        .digest('hex'),
+      renew: () => this.epoch === epoch && this.announce(),
+      offer: (service, fingerprint) => post({ op: 'offerStudio', service, fingerprint }),
+      claim: (service, challenge) => post({ op: 'claimStudio', service, challenge }),
+      // Disable also runs during disconnect, when the session signal aborts.
+      hide: () => request(token, { op: 'hideStudio' }),
+    })
+  }
   announce() {
     if (!this.token) return
     this.installation ??= installation(this.dir)
-    const platform = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }[process.platform]
+    const platform = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }[this.platform]
+    const epoch = this.epoch
     const label = Array.from(
       os
         .hostname()
@@ -154,22 +188,41 @@ class AccountWorkspace {
       op: 'presence',
       name: label.join(''),
       ...(this.installation && { installation: this.installation, platform }),
-    }).catch(() => {})
+    })
+      .then((result) => {
+        if (
+          epoch === this.epoch &&
+          platform === 'macOS' &&
+          this.installation &&
+          result &&
+          typeof result === 'object' &&
+          !Array.isArray(result) &&
+          !Object.keys(result).length
+        )
+          return this.studio?.heartbeat()
+      })
+      .catch(() => {})
   }
   connect(owner, token) {
-    if (this.token === token && this.owner === owner) return
+    if (this.token === token && this.owner === owner) {
+      if (!token) this.studio?.disconnect()
+      else if (this.studio && !this.studio.session) this.connectStudio()
+      return
+    }
     if (this.token && this.token !== token) this.logout()
     else this.disconnect()
     if (!token || !owner) return
     this.session = new AbortController()
     this.token = token
     this.owner = owner
+    this.connectStudio()
     this.announce()
     this.timer = setInterval(() => this.announce(), 45000)
     this.timer.unref()
   }
   disconnect() {
     clearInterval(this.timer)
+    if (this.token) this.studio?.disconnect()
     this.epoch++
     this.streams.clear()
     this.session?.abort()
@@ -180,6 +233,7 @@ class AccountWorkspace {
   }
   logout() {
     if (this.token) request(this.token, { op: 'logout' }).catch(() => {})
+    else this.studio?.disconnect()
     this.disconnect()
   }
   async action(owner, body, vault, progress) {

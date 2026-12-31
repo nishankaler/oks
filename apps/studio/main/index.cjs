@@ -115,6 +115,7 @@ function setScreenLocked(locked) {
   screenLocked = locked
   predict.locked = locked
   if (locked) {
+    phone?.account.cancel()
     predict.controller?.abort()
     predict.stop()
   }
@@ -2391,6 +2392,23 @@ else {
           require('./phone.cjs').phoneUsage(chatgpt.status(), accountSync.status().profile),
         version: app.getVersion(),
         storage: require('./credentials.cjs').quietStorage(safeStorage),
+        workspace: accountSync.workspace,
+        // Never delegate trust to ask(), which supports unattended tasks.
+        approveAccount: async (code, signal) => {
+          const owner = window
+          if (screenLocked || signal.aborted || !owner || owner.isDestroyed()) return false
+          owner.show()
+          const { response } = await dialog.showMessageBox(owner, {
+            type: 'question',
+            message: 'Allow this iPhone to use Studio?',
+            detail: `Only allow if the code ${code} matches your iPhone.\n\nPhone access lets it read and edit Studio chats, run agents and computer tools, approve actions and use paid models. You can revoke access in Phone settings.`,
+            buttons: ['Cancel', 'Allow'],
+            defaultId: 0,
+            cancelId: 0,
+            signal,
+          })
+          return response === 1 && !screenLocked && !signal.aborted && !owner.isDestroyed()
+        },
         grantFullAccess: async (scope) => {
           const granted = await agent.enableFullAccess(scope, async () => true)
           if (!granted) return null
@@ -2798,6 +2816,7 @@ else {
     require('./narrator.cjs').stopReading()
     clearInterval(scheduleTimer)
     accountSync?.cancel()
+    phone?.dispose()
     accountSync?.workspace.disconnect()
     agent?.engine.close()
     running.clear()
@@ -2815,7 +2834,6 @@ else {
     models?.cli?.clear()
     watches.close()
     companion.stop()
-    phone?.dispose()
     guests.close()
     shares.close()
     bundleShares.close()

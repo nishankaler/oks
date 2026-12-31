@@ -1,0 +1,211 @@
+const { randomInt, randomUUID } = require('node:crypto')
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const confirmed = (value, key) => value?.[key] === true && Object.keys(value).length === 1
+
+// Account discovery is only a way to request the ordinary Phone permission.
+// Never send local addresses, device credentials or the LAN verifier to sync.
+class PhoneAccount {
+  constructor(phone, workspace, approve) {
+    this.phone = phone
+    this.workspace = workspace
+    this.approve = approve
+    this.directory = Promise.resolve()
+    this.attempts = []
+  }
+
+  connect(session) {
+    if (this.phone.platform !== 'darwin' || !this.approve) return
+    if (this.phone.settings.accountScope !== session.scope) this.disable()
+    this.session = session
+    this.nonce = randomUUID()
+    this.activate()
+    this.phone.changed()
+  }
+
+  disconnect() {
+    this.disable()
+    this.session = undefined
+    this.phone.changed()
+  }
+
+  status() {
+    if (!this.session) return
+    return { session: this.nonce, enabled: !!this.service, ready: this.live() }
+  }
+
+  configure(value) {
+    const { phone, session } = this
+    if (
+      !session ||
+      value?.session !== this.nonce ||
+      !phone.servers?.length ||
+      typeof value.enabled !== 'boolean'
+    )
+      throw Error('Check your OpenKey account and Phone settings.')
+    if (value.enabled === !!this.service) return
+    if (value.enabled) {
+      const settings = { ...phone.settings, accountScope: session.scope }
+      phone.save(phone.settingsFile, settings)
+      phone.settings = settings
+      this.activate()
+      session.renew()
+    } else {
+      this.disable()
+    }
+    phone.changed()
+  }
+
+  activate() {
+    const { phone, session } = this
+    if (!session || !phone.servers?.length || phone.settings.accountScope !== session.scope) return
+    this.service = { id: randomUUID(), session, until: 0 }
+    phone.stopAdvertiser()
+    phone.advertise()
+  }
+
+  // Serialize offer/hide so that a slow publish cannot re-open a disabled
+  // directory entry or an old hide remove a new one after rapid toggles.
+  heartbeat() {
+    const { phone, service } = this
+    if (!service) return
+    this.directory = this.directory
+      .then(async () => {
+        if (service !== this.service) return
+        phone.advertise()
+        if (!phone.advertiser) return
+        const until = phone.now() + 90000
+        const result = await service.session.offer(service.id, phone.fingerprint)
+        if (service !== this.service || !confirmed(result, 'available') || until <= phone.now()) return
+        const wasReady = this.live()
+        if (service.until && !wasReady) this.pause()
+        service.until = until
+        clearTimeout(this.timer)
+        this.timer = setTimeout(() => this.pause(), until - phone.now())
+        this.timer.unref()
+        if (!wasReady) phone.changed()
+      })
+      .catch(() => {})
+    return this.directory
+  }
+
+  live(service = this.service) {
+    return !!service && service === this.service && service.until > this.phone.now()
+  }
+
+  denial(device) {
+    if (!Object.hasOwn(device, 'accountScope')) return
+    if (
+      !device.accountScope ||
+      device.accountScope !== this.phone.settings.accountScope ||
+      (this.session && this.session.scope !== device.accountScope) ||
+      !this.phone.devices.includes(device)
+    )
+      return 401
+    // A cold start or missed heartbeat must not make iOS forget a saved approval.
+    if (!this.session || !this.live()) return 503
+  }
+
+  pause() {
+    clearTimeout(this.timer)
+    if (this.service) this.service.until = 0
+    this.cancel()
+    for (const device of this.phone.devices)
+      if (Object.hasOwn(device, 'accountScope')) this.phone.closeDevice(device.id)
+    this.phone.changed()
+  }
+
+  disable(preserve = false) {
+    const { phone, service } = this
+    if (service) {
+      this.service = undefined
+      this.pause()
+      this.directory = this.directory.then(() => service.session.hide()).catch(() => {})
+      phone.stopAdvertiser()
+      if (phone.servers?.length) phone.advertise()
+    }
+    if (
+      preserve ||
+      (!phone.settings.accountScope &&
+        !phone.devices.some((device) => Object.hasOwn(device, 'accountScope')))
+    )
+      return
+    delete phone.settings.accountScope
+    phone.devices = phone.devices.filter((device) => !Object.hasOwn(device, 'accountScope'))
+    // A storage failure cannot leave a live listener authorized.
+    try {
+      phone.save(phone.settingsFile, phone.settings)
+    } catch {}
+    try {
+      phone.save(phone.devicesFile, phone.devices)
+    } catch {}
+  }
+
+  // Ordinary quit retains only grant-bound device digests. They cannot be
+  // used until the same login has a fresh, successful presence and offer.
+  dispose() {
+    this.workspace?.bindStudio(undefined)
+    this.disable(true)
+    this.session = undefined
+  }
+
+  cancel(pending = this.pending) {
+    if (!pending || pending !== this.pending) return false
+    this.pending = undefined
+    clearTimeout(pending.timer)
+    pending.controller.abort()
+    this.phone.pending.delete(pending.key)
+    return true
+  }
+
+  async begin(service, challenge, body, send) {
+    const { phone } = this
+    if (!this.live(service)) return send(401)
+    if (
+      body.name !== 'iPhone' ||
+      typeof body.deviceId !== 'string' ||
+      !uuid.test(body.deviceId) ||
+      Object.keys(body).length !== 2
+    )
+      return send(400)
+    if (phone.devices.some((row) => row.id === body.deviceId)) return send(401)
+    const now = phone.now()
+    this.attempts = this.attempts.filter((time) => now - time < 60000)
+    if (this.checking || this.pending || this.attempts.length >= 6) return send(429)
+    this.attempts.push(now)
+    this.checking = true
+    try {
+      const result = await service.session.claim(service.id, challenge)
+      if (!this.live(service) || !confirmed(result, 'accepted')) return send(401)
+    } catch {
+      return send(401)
+    } finally {
+      this.checking = false
+    }
+    const pending = {
+      key: 'account:' + challenge,
+      account: service,
+      deviceId: body.deviceId,
+      name: 'iPhone',
+      code: String(randomInt(100000, 1000000)),
+      expires: Date.now() + 60000,
+      controller: new AbortController(),
+    }
+    this.pending = pending
+    phone.pending.set(pending.key, pending)
+    pending.timer = setTimeout(() => this.cancel(pending), 60000)
+    pending.timer.unref()
+    send(202, { code: pending.code })
+    try {
+      const allowed = await this.approve(pending.code, pending.controller.signal)
+      if (pending !== this.pending) return
+      if (allowed === true && this.live(service) && pending.expires > Date.now()) {
+        pending.approved = true
+        return
+      }
+    } catch {}
+    this.cancel(pending)
+  }
+}
+
+module.exports = { PhoneAccount }

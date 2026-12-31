@@ -1,6 +1,6 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { accountDrafts, appearance, draftKey } = require('../src/account-records.mjs')
+const { accountDrafts, appearance, draftKey, inks, outlines } = require('../src/account-records.mjs')
 
 test('each account retains independent drafts for threads and new project items in memory', () => {
   const first = accountDrafts()
@@ -141,4 +141,27 @@ test('only a verified project list exposes orphaned drafts without merging them 
   assert.equal(drafts.removedProjects(active).length, 1)
   drafts.edit('agent/gone', { title: '' })
   assert.deepEqual(drafts.removedProjects(active), [])
+})
+
+test('all 16 silhouettes and 12 color names preserve saved, inherited and explicit choices', () => {
+  assert.equal(new Set(outlines).size, 16)
+  assert.equal(new Set(inks).size, 12)
+  for (const shape of outlines)
+    for (const ink of inks) {
+      const value = shape + '/' + ink
+      assert.equal(appearance([{ target: 'default', value }], 'one'), value)
+      assert.equal(
+        appearance(
+          [
+            { target: 'default', value: 'ring/blue' },
+            { target: 'one', value },
+          ],
+          'one'
+        ),
+        value
+      )
+    }
+  assert.equal(appearance([{ target: 'default', value: {} }]), 'ring/graphite')
+  assert.equal(appearance([{ target: 'default', value: 'classic/iris/' }]), 'ring/graphite')
+  assert.equal(appearance([{ target: 'default', value: 'unknown/aurora' }]), 'ring/graphite')
 })

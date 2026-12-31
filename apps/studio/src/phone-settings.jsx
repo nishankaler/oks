@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import qrcode from 'qrcode-generator'
+import { SwitchRow } from './studio'
 import { call } from './ui'
 
 export function PhoneSettings() {
@@ -64,6 +65,16 @@ export function PhoneSettings() {
         <span>{status.enabled ? 'On' : 'Off'}</span>
       </div>
       {status.enabled && <>
+        {status.account && (
+          <SwitchRow
+            label="Studio agents on iPhone"
+            description={status.account.enabled && !status.account.ready
+              ? 'Waiting for account sync…'
+              : 'Let nearby iPhones on your account request Phone access. Approve each one on this Mac.'}
+            checked={status.account.enabled}
+            change={(enabled) => run('account-access', { session: status.account.session, enabled })}
+          />
+        )}
         <p>Addresses: {status.hosts.join(', ') || 'No available IPv4 interfaces'}</p>
         <p>Certificate fingerprint: <code>{status.fingerprint}</code></p>
         <button className="button" onClick={() => run('pair')}>Pair iPhone</button>
