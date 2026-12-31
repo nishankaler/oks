@@ -7,7 +7,7 @@ import { accessWarning, fps, opening, plan, prepareWarning, resting, settle } fr
 function animate(svg, transient) {
   const dots = Array.from(svg.children)
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-  let idle, shown, current, next, work, warningDone, morphing
+  let idle, shown, current, next, work, warningDone
   let warmup = prepareWarning()
   let index = -1,
     position = 0,
@@ -17,7 +17,13 @@ function animate(svg, transient) {
     paused = false,
     returning = false,
     animation = 0,
-    preparation = 0
+    preparation = 0,
+    skullFrame = 0,
+    skullLast = null,
+    skullMotion = null,
+    idleTime = 0,
+    nextChatterAt = 0,
+    chatterStart = null
   let limitlessMode = false
 
   const skull = Object.freeze(
@@ -59,7 +65,15 @@ function animate(svg, transient) {
       dot.cy.baseVal.value = p.y
       dot.r.baseVal.value = p.r
       dot.style.opacity = p.opacity
-      if (p.fill || p.red || dot.style.fill) {
+      if (p.limitlessTint !== undefined) {
+        const tint = Math.max(0, Math.min(1, p.limitlessTint))
+        dot.style.fill =
+          tint === 0
+            ? ''
+            : tint === 1
+              ? 'var(--limitless-red)'
+              : `color-mix(in oklab, currentColor, var(--limitless-red) ${(100 * tint).toFixed(2)}%)`
+      } else if (p.fill || p.red || dot.style.fill) {
         dot.style.fill = p.fill || (!p.red
           ? ''
           : p.red === 1
@@ -69,31 +83,136 @@ function animate(svg, transient) {
     }
   }
 
-  function morph(to, done) {
-    cancelAnimationFrame(morphing)
-    const from = shown || resting
-    if (reduced.matches) {
-      paint(to)
-      done?.()
+  const clamp = (value) => Math.max(0, Math.min(1, value))
+  const easeOut = (value) => 1 - (1 - clamp(value)) ** 3
+  const easeOutBack = (value) => {
+    const t = clamp(value)
+    const c1 = 1.25
+    return 1 + (c1 + 1) * (t - 1) ** 3 + c1 * (t - 1) ** 2
+  }
+  const pose = () => (shown || resting).map((point) => ({ ...point }))
+  const distance = (point) => Math.hypot(point.x, point.y)
+  const entranceDelay = (i) =>
+    (i >= 38 ? 360 : 0) + (distance(skull[i]) / 360) * 120
+  const exitDelay = (i) =>
+    i >= 38 ? (distance(skull[i]) / 360) * 80 : 250 + (distance(skull[i]) / 300) * 100
+
+  function entranceFrame(motion) {
+    const elapsed = motion.elapsed
+    if (elapsed < 220) {
+      const burst = easeOut(elapsed / 220)
+      paint(
+        motion.from.map((point) => ({
+          ...point,
+          x: point.x * (1 + burst * 0.15),
+          y: point.y * (1 + burst * 0.15),
+          opacity: point.opacity ?? 1,
+          limitlessTint: burst * 0.52,
+        }))
+      )
       return
     }
-    const start = performance.now()
-    const frame = (now) => {
-      const t = Math.min(1, (now - start) / 650)
-      const eased = t * t * (3 - 2 * t)
-      paint(to.map((p, i) => ({
-        ...p,
-        x: from[i].x + (p.x - from[i].x) * eased,
-        y: from[i].y + (p.y - from[i].y) * eased,
-        r: from[i].r + (p.r - from[i].r) * eased,
-      })))
-      if (t < 1) morphing = requestAnimationFrame(frame)
-      else {
-        morphing = 0
-        done?.()
-      }
+    if (elapsed < 1100) {
+      paint(
+        skull.map((target, i) => {
+          const delay = entranceDelay(i)
+          const progress = clamp((elapsed - 220 - delay) / (880 - delay))
+          const eased = easeOutBack(progress)
+          const from = motion.from[i]
+          const startX = from.x * 1.15
+          const startY = from.y * 1.15
+          return {
+            ...target,
+            x: startX + (target.x - startX) * eased,
+            y: startY + (target.y - startY) * eased,
+            r: from.r + (target.r - from.r) * eased,
+            limitlessTint: 0.52 + 0.48 * clamp(eased),
+          }
+        })
+      )
+      return
     }
-    morphing = requestAnimationFrame(frame)
+    if (!motion.flashing) {
+      motion.flashing = true
+      paint(skull.map((point) => ({ ...point, fill: '#ff3b3b' })))
+      return
+    }
+    paint(skull)
+    skullMotion = null
+    idleTime = 0
+    nextChatterAt = 5000 + Math.random() * 2000
+    chatterStart = null
+  }
+
+  function exitFrame(motion) {
+    if (motion.elapsed >= 1050) {
+      paint(resting)
+      svg.style.opacity = transient ? '0' : ''
+      skullMotion = null
+      update()
+      return
+    }
+    paint(
+      motion.from.map((from, i) => {
+        const delay = exitDelay(i)
+        const progress = clamp((motion.elapsed - delay) / (1050 - delay))
+        const eased = easeOutBack(progress)
+        const target = resting[i]
+        const bones = i >= 38
+        return {
+          ...target,
+          x: from.x + (target.x - from.x) * eased,
+          y: from.y + (target.y - from.y) * eased,
+          r: from.r + (target.r - from.r) * eased,
+          opacity: (from.opacity ?? 1) * (1 - (bones ? 0.72 : 0.34) * Math.sin(Math.PI * progress)),
+          limitlessTint: 1 - clamp(eased),
+        }
+      })
+    )
+  }
+
+  function idleFrame() {
+    const phase = idleTime % 1600
+    const first = phase < 180 ? Math.sin((Math.PI * phase) / 180) : 0
+    const second = phase >= 300 && phase < 450 ? Math.sin((Math.PI * (phase - 300)) / 150) : 0
+    if (chatterStart === null && idleTime >= nextChatterAt) {
+      chatterStart = idleTime
+      nextChatterAt = idleTime + 5000 + Math.random() * 2000
+    }
+    let jaw = 0
+    if (chatterStart !== null) {
+      const step = Math.floor((idleTime - chatterStart) / 60)
+      if (step >= 6) chatterStart = null
+      else jaw = step % 2 === 0 ? 6 : 0
+    }
+    const scale = 1 + 0.025 * Math.max(first, second)
+    paint(
+      skull.map((point, i) => ({
+        ...point,
+        x: point.x * scale,
+        y: point.y * scale + (i >= 20 && i <= 33 ? jaw : 0),
+        r: point.r * scale * (i === 34 || i === 35 ? 1 + 0.12 * first + 0.06 * second : 1),
+      }))
+    )
+  }
+
+  function tickSkull(now) {
+    skullFrame = 0
+    if (!visible || paused || reduced.matches) {
+      skullLast = null
+      return
+    }
+    const delta = skullLast === null ? 0 : Math.min(50, Math.max(0, now - skullLast))
+    skullLast = now
+    if (skullMotion) {
+      skullMotion.elapsed += delta
+      if (skullMotion.kind === 'enter') entranceFrame(skullMotion)
+      else exitFrame(skullMotion)
+    } else if (limitlessMode) {
+      idleTime += delta
+      idleFrame()
+    }
+    if (limitlessMode || skullMotion) skullFrame = requestAnimationFrame(tickSkull)
   }
 
   // Build only one effect ahead, using spare time between paints. If the
@@ -120,17 +239,23 @@ function animate(svg, transient) {
   }
 
   function schedule() {
-    if (limitlessMode || !visible || paused || reduced.matches) return
+    if (!visible || paused) return
+    if (limitlessMode || skullMotion) {
+      if (!reduced.matches && !skullFrame) skullFrame = requestAnimationFrame(tickSkull)
+      return
+    }
+    if (reduced.matches) return
     if ((work || warmup) && !preparation) preparation = requestIdleCallback(prepare, { timeout: 50 })
     if ((current || next) && !animation) animation = requestAnimationFrame(tick)
   }
 
   function stop() {
     cancelAnimationFrame(animation)
-    cancelAnimationFrame(morphing)
+    cancelAnimationFrame(skullFrame)
     cancelIdleCallback(preparation)
-    animation = preparation = morphing = 0
+    animation = preparation = skullFrame = 0
     last = null
+    skullLast = null
   }
 
   function tick(now) {
@@ -166,12 +291,23 @@ function animate(svg, transient) {
   }
 
   function update() {
+    if (limitlessMode || skullMotion) {
+      if (!reduced.matches) {
+        schedule()
+        return
+      }
+      stop()
+      const exiting = skullMotion?.kind === 'exit'
+      skullMotion = null
+      svg.style.opacity = transient ? '0' : ''
+      if (limitlessMode) {
+        paint(skull)
+        return
+      }
+      if (exiting) paint(resting)
+    }
     stop()
     next = work = null
-    if (limitlessMode) {
-      paint(skull)
-      return
-    }
     if (reduced.matches || (!idle && !shown)) {
       warningDone?.(false)
       warningDone = null
@@ -221,7 +357,7 @@ function animate(svg, transient) {
   reduced.addEventListener('change', update)
   return {
     warn(done) {
-      if (limitlessMode || reduced.matches) return done(false)
+      if (limitlessMode || skullMotion || reduced.matches) return done(false)
       stop()
       current = accessWarning(shown || resting)
       warmup = null
@@ -259,15 +395,27 @@ function animate(svg, transient) {
       if (limitlessMode === value) return
       stop()
       next = work = current = null
+      const from = value ? resting : pose()
       if (value) warningDone?.(false)
       warningDone = null
       limitlessMode = value
-      if (value) morph(skull)
-      else morph(resting, update)
+      svg.style.opacity = transient ? '0' : ''
+      idleTime = 0
+      chatterStart = null
+      if (reduced.matches) {
+        skullMotion = null
+        paint(value ? skull : resting)
+        if (!value) update()
+        return
+      }
+      skullMotion = { kind: value ? 'enter' : 'exit', elapsed: 0, from }
+      if (value) nextChatterAt = 0
+      schedule()
     },
     dispose() {
       stop()
       current = next = work = null
+      skullMotion = null
       observer.disconnect()
       window.removeEventListener('blur', visibility)
       window.removeEventListener('focus', resume)

@@ -184,6 +184,9 @@ button.icon:disabled {
 .brandMark {
   --warning-red: light-dark(#dc2c37, #ff5058);
 }
+.brandMark[data-limitless] {
+  filter: drop-shadow(0 0 18px color-mix(in oklab, var(--limitless-red) 45%, transparent));
+}
 .composer .accessAnimation {
   position: absolute;
   bottom: calc(100% + 4px);
