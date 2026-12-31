@@ -166,6 +166,25 @@ test('queue enqueue exposes a queued follow-up before dispatch', async (t) => {
   assert.equal(queue.rows.has(chat.id), false)
   agent.active.delete(chat.id)
 })
+test('pending request details omit raw command and path data', async (t) => {
+  const { agent, chat } = fixture(t)
+  const signal = new AbortController().signal
+  const response = agent.interact(chat.id, {
+    command: 'run /private/payload',
+    cwd: '/private/project',
+    reason: 'Run this command?',
+  }, signal)
+  const [[id, details]] = [...agent.requestDetails]
+  assert.equal(details.threadId, chat.id)
+  assert.equal(details.kind, 'tool')
+  assert.equal(details.action, 'command')
+  assert.equal(details.title, 'Review command')
+  assert.equal(Object.hasOwn(details, 'command'), false)
+  assert.equal(Object.hasOwn(details, 'cwd'), false)
+  agent.respond(id, true)
+  assert.equal(await response, true)
+  assert.equal(agent.requestDetails.has(id), false)
+})
 
 const { Models } = require('../main/models.cjs')
 const { batch, symbols, glob, searchHistory } = require('../main/project.cjs')

@@ -153,6 +153,7 @@ class Agent {
     // Session-only grants never enter saved chats, history, forks or model context.
     this.grants = new Map()
     this.requests = new Map()
+    this.requestDetails = new Map()
     this.consults = new Map()
     this.steering = new Map()
     this.research = new Map()
@@ -370,6 +371,7 @@ class Agent {
       const end = (value) => {
         if (review) delete review.accept
         this.requests.delete(id)
+        this.requestDetails.delete(id)
         signal.removeEventListener('abort', cancel)
         this.emit({ method: 'approval/resolved', params: { threadId, requestId: id } })
         resolve(value)
@@ -378,6 +380,23 @@ class Agent {
       signal.addEventListener('abort', cancel, { once: true })
       if (review) review.accept = () => end(true)
       this.requests.set(id, end)
+      this.requestDetails.set(id, {
+        threadId,
+        kind: params.form ? 'studio/question' : 'tool',
+        action: params.form ? 'question' : params.connectApp ? 'connect' : params.patch ? 'edit' : params.command ? 'command' : 'action',
+        title: redacted(
+          params.form
+            ? params.reason
+            : params.connectApp
+              ? 'Connect to ' + params.connectApp
+              : params.patch
+                ? 'Review file changes'
+                : params.command
+                  ? 'Review command'
+                  : 'Review action'
+        ).slice(0, 200),
+        form: params.form || null,
+      })
       this.emit({
         id,
         method: 'approval',

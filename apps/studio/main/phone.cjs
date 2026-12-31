@@ -68,6 +68,7 @@ class Phone {
     crew,
     plugins,
     compare,
+    sequences,
     version,
     grantFullAccess,
     leaveFullAccess,
@@ -84,6 +85,7 @@ class Phone {
       crew,
       plugins,
       compare,
+      sequences,
       version,
       grantFullAccess,
       leaveFullAccess,
@@ -543,7 +545,7 @@ class Phone {
     const route = `${req.method} ${pathName}`
     const pushRoute = route === 'POST /v1/push' && this.pushConfigured()
     const known = [
-      'GET /v1/hello', 'GET /v1/catalog', 'GET /v1/chats', 'GET /v1/events',
+      'GET /v1/hello', 'GET /v1/catalog', 'GET /v1/chats', 'GET /v1/events', 'GET /v1/approvals',
       'POST /v1/pair', 'POST /v1/pair/status', 'POST /v1/photos',
       ...['POST'].flatMap((method) => [
         `${method} /v1/chats`, `${method} /v1/chats/:id/messages`, `${method} /v1/chats/:id/stop`,
@@ -558,8 +560,10 @@ class Phone {
     const chatBranch = req.method === 'POST' && /^\/v1\/chats\/[^/]+\/branches$/.test(pathName)
     const chatRetry = req.method === 'POST' && /^\/v1\/chats\/[^/]+\/retry$/.test(pathName)
     const chatCompare = req.method === 'POST' && /^\/v1\/chats\/[^/]+\/compare$/.test(pathName)
+    const agentRunsRoute = /^\/v1\/agents\/[^/]+\/runs$/.test(pathName)
     if (!known.includes(route) && !detail && !chatAction && !approvalAction && !photoChunk && !pushRoute &&
-      !chatPatch && !chatBranch && !chatRetry && !chatCompare)
+      !chatPatch && !chatBranch && !chatRetry && !chatCompare &&
+      !(agentRunsRoute && ['GET', 'POST'].includes(req.method)))
       return send(404)
     try {
       let pending
@@ -616,13 +620,52 @@ class Phone {
         return send(200, {
           protocol: 1,
           studio: { name: safeText(this.library.data.name || 'OpenKey Studio', 150), version: this.version },
-          capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', 'turnOptions', 'chatOrganization', 'chatBranches', 'followUps', ...(this.pushConfigured() ? ['push'] : [])],
+          capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', 'turnOptions', 'chatOrganization', 'chatBranches', 'followUps', 'pendingApprovals', 'questions', 'agentRuns', ...(this.pushConfigured() ? ['push'] : [])],
         })
       if (route === 'GET /v1/catalog') {
         const catalog = await this.refreshCatalog()
         this.catalogEtag = catalog.etag
         res.setHeader('ETag', `"${catalog.etag}"`)
         return send(200, catalog)
+      }
+      if (route === 'GET /v1/approvals')
+        return send(200, { requests: [...(this.agent.requestDetails || new Map())].map(([id, detail]) => this.approvalInfo(id, detail)) })
+      if (agentRunsRoute) {
+        const agentId = decodeURIComponent(pathName.split('/')[3])
+        const agent = this.crew.list().find((row) => row.id === agentId)
+        if (!agent) return send(404)
+        const sequences = typeof this.sequences === 'function' ? this.sequences() : this.sequences
+        const workflows = sequences?.list(agent.project) || []
+        if (req.method === 'GET') {
+          const runs = workflows.flatMap((workflow) => {
+            const chatId = workflow.steps?.[workflow.index]?.chat || workflow.steps?.findLast((step) => step.chat)?.chat
+            if (workflow.status === 'ready' && !chatId) return []
+            const chat = chatId && this.library.data.chats.find((row) => row.id === chatId)
+            return [{
+              id: workflow.runId || workflow.id,
+              chatId: chatId || '',
+              status: safeText(workflow.status || 'ready', 40),
+              title: safeText(workflow.name, 100),
+              updated: chat?.updated || workflow.updated || 0,
+            }]
+          })
+          return send(200, {
+            runs,
+            workflows: workflows.map((workflow) => ({
+              id: workflow.id,
+              name: safeText(workflow.name, 100),
+              nextRun: workflow.nextRun ?? null,
+            })),
+          })
+        }
+        const workflowId = body.workflowId
+        if (typeof workflowId !== 'string' || !workflows.some((workflow) => workflow.id === workflowId))
+          return send(404)
+        await sequences.change(agent.project, workflowId, 'run')
+        const workflow = sequences.list(agent.project).find((item) => item.id === workflowId)
+        const chatId = workflow?.steps?.[workflow.index]?.chat || workflow?.steps?.findLast((step) => step.chat)?.chat
+        if (!chatId) return send(409, { error: 'Workflow was not started.' })
+        return send(200, { id: workflow.runId || workflow.id, chatId })
       }
       if (route === 'GET /v1/chats') {
         const before = Number(url.searchParams.get('before') || Infinity)
@@ -824,8 +867,20 @@ class Phone {
         return send(200)
       }
       if (parts[1] === 'approvals' && req.method === 'POST') {
-        if (!['allow', 'deny'].includes(body.decision)) return send(400)
-        this.agent.respond(decodeURIComponent(parts[2]), body.decision === 'allow')
+        const requestId = decodeURIComponent(parts[2])
+        const pending = this.agent.requestDetails?.get(requestId)
+        if (body.choiceId !== undefined) {
+          if (!pending?.form || typeof body.choiceId !== 'string') return send(422, { error: 'Choose one of the available options.' })
+          const choices = Object.entries(pending.form.properties || {}).flatMap(([key, field]) =>
+            (field.oneOf || []).map((option) => ({ key, field, value: option.const }))
+          ).filter((choice) => choice.value === body.choiceId)
+          if (choices.length !== 1) return send(422, { error: 'Choose one of the available options.' })
+          const choice = choices[0]
+          this.agent.respond(requestId, { [choice.key]: choice.field.type === 'array' ? [choice.value] : choice.value })
+        } else {
+          if (!['allow', 'deny'].includes(body.decision)) return send(400)
+          this.agent.respond(requestId, body.decision === 'allow')
+        }
         return send(200)
       }
       return send(404)
@@ -982,6 +1037,37 @@ class Phone {
     this.event({ method: 'chat/updated', params: { threadId: chat.id, chat } })
     return chat
   }
+  approvalInfo(requestId, detail = {}) {
+    const threadId = detail.threadId || ''
+    const form = detail.form
+    const question = detail.kind === 'studio/question' || !!form
+    const title = safeText(detail.title || (question ? 'A question needs an answer' : 'Review action'), 200)
+    let summary = 'Review a requested action'
+    if (question) summary = 'Answer a question from the agent'
+    else if (detail.action === 'command') {
+      let projectName = 'No folder'
+      const chat = this.library.data.chats.find((row) => row.id === threadId)
+      if (chat) projectName = this.library.data.projects.find((row) => row.id === chat.project)?.name || projectName
+      summary = 'Run a command in ' + safeText(projectName, 100)
+    } else if (detail.action === 'edit') summary = 'Review project file changes'
+    else if (detail.action === 'connect') summary = title
+    const choices = question
+      ? [...new Map(Object.values(form?.properties || {}).flatMap((field) =>
+          (field.oneOf || []).map((option) => [
+            String(option.const),
+            { id: safeText(option.const, 120), label: safeText(option.title, 160) },
+          ])
+        )).values()]
+      : undefined
+    return {
+      requestId,
+      threadId,
+      kind: question ? 'studio/question' : safeText(detail.kind || 'tool', 80),
+      title,
+      summary: safeText(summary, 200),
+      ...(choices && { choices }),
+    }
+  }
   stream(req, res, deviceId) {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive' })
     const last = Number(req.headers['last-event-id'] || 0)
@@ -1042,9 +1128,11 @@ class Phone {
       if (!item) return
       params = { ...params, item }
     }
-    if (message.method === 'approval') {
-      params = { threadId: params.threadId, requestId: message.id, kind: safeText(message.kind, 80) }
-    }
+    if (message.method === 'approval')
+      params = this.approvalInfo(
+        message.id,
+        this.agent.requestDetails?.get(message.id) || { threadId: params.threadId, kind: message.kind }
+      )
     if (message.method === 'crew/changed') params = { agents: this.catalog().agents }
     if (message.method === 'catalog/changed') params = { etag: this.catalog().etag }
     if (message.method === 'turn/started' || message.method === 'turn/completed') {

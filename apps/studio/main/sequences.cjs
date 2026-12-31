@@ -137,6 +137,8 @@ class Sequences {
     delete row.stopping
     row.status = 'running'
     delete step.chat
+    row.runId ||= randomUUID()
+    row.updated = Date.now()
     this.save()
     try {
       const chat = await agent.send({
@@ -159,6 +161,7 @@ class Sequences {
     }
   }
   record(row, turn) {
+    row.updated = Date.now()
     const step = row.steps[row.index]
     if (turn.status !== 'completed') {
       row.error = redact(turn.error?.message || 'Stopped')

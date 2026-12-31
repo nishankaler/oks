@@ -67,6 +67,19 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   const queueRows = new Map()
   const pluginRows = [{ id: 'plugin-review', name: 'Review', installed: true }]
   const skillRows = [{ id: 'Studio/skills/review.md', name: 'Review' }]
+  const crewRows = []
+  const workflowRows = []
+  const workflowApi = {
+    list: (project) => workflowRows.filter((row) => row.project === project),
+    async change(project, id) {
+      const workflow = workflowRows.find((row) => row.project === project && row.id === id)
+      workflow.status = 'running'
+      workflow.runId = 'run-2'
+      workflow.steps[workflow.index].chat = 'workflow-chat'
+      library.data.chats.push({ id: 'workflow-chat', project, updated: 123 })
+      return [workflow]
+    },
+  }
   const storageKey = randomBytes(32)
   const storage = {
     isEncryptionAvailable: () => true,
@@ -87,12 +100,16 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   const agent = {
     active: new Map(),
     grants: new Map(),
+    requestDetails: new Map(),
     history: (id) => histories.get(id) || [],
     saveHistory: (id, turns) => histories.set(id, turns),
     steer: async (id, text) => { agent.lastSteer = [id, text] },
     disableFullAccess() {},
     stop() {},
-    respond(id, allow) { this.lastApproval = [id, allow] },
+    respond(id, allow) {
+      this.lastApproval = [id, allow]
+      this.requestDetails.delete(id)
+    },
     tools: {
       skills: async () => skillRows,
       context: async () => '',
@@ -135,7 +152,7 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
       },
     ],
     crew: {
-      list: () => [],
+      list: () => crewRows,
       of: () => (agentConversation ? { id: 'agent-1', name: 'Test Agent', model: 'model-1', full: false } : null),
       conversation: () => agentConversation ? library.data.chats.find((chat) => chat.id === 'chat-1') : null,
       phoneSend: (id, input) => {
@@ -143,6 +160,7 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
         return 'chat-1'
       },
     },
+    sequences: () => workflowApi,
     plugins: () => pluginRows,
     compare: async ({ project }) => {
       const results = ['compare-1', 'compare-2'].map((id) => {
@@ -201,6 +219,8 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   assert.ok(hello.capabilities.includes('chatOrganization'))
   assert.ok(hello.capabilities.includes('chatBranches'))
   assert.ok(hello.capabilities.includes('followUps'))
+  for (const capability of ['pendingApprovals', 'questions', 'agentRuns'])
+    assert.ok(hello.capabilities.includes(capability))
   assert.equal(hello.capabilities.includes('push'), false)
   assert.equal(
     (
@@ -750,6 +770,97 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   const approvedRequest = await request(`https://${host}/v1/approvals/request-1`, 'POST', deviceToken, { decision: 'allow' })
   assert.equal(approvedRequest.status, 200)
   assert.deepEqual(phone.agent.lastApproval, ['request-1', true])
+  agent.requestDetails.set('tool-request', {
+    threadId: 'chat-1',
+    kind: 'tool',
+    action: 'command',
+    title: 'Review command',
+    command: 'never expose this command',
+    cwd: '/private/path',
+  })
+  agent.requestDetails.set('question-request', {
+    threadId: 'chat-1',
+    kind: 'studio/question',
+    action: 'question',
+    title: 'Which layout?',
+    form: {
+      properties: {
+        answer: {
+          type: 'string',
+          oneOf: [{ const: 'compact', title: 'Compact' }, { const: 'wide', title: 'Wide' }],
+        },
+      },
+    },
+  })
+  const pendingApprovals = await request(`https://${host}/v1/approvals`, 'GET', deviceToken)
+  const pending = JSON.parse(pendingApprovals.body).requests
+  assert.equal(pendingApprovals.status, 200)
+  assert.deepEqual(pending.find((row) => row.requestId === 'tool-request'), {
+    requestId: 'tool-request',
+    threadId: 'chat-1',
+    kind: 'tool',
+    title: 'Review command',
+    summary: 'Run a command in No folder',
+  })
+  assert.doesNotMatch(pendingApprovals.body, /never expose this command|private\/path/)
+  assert.deepEqual(pending.find((row) => row.requestId === 'question-request'), {
+    requestId: 'question-request',
+    threadId: 'chat-1',
+    kind: 'studio/question',
+    title: 'Which layout?',
+    summary: 'Answer a question from the agent',
+    choices: [
+      { id: 'compact', label: 'Compact' },
+      { id: 'wide', label: 'Wide' },
+    ],
+  })
+  phone.event({
+    id: 'question-request',
+    method: 'approval',
+    params: { threadId: 'chat-1', command: 'never expose this command' },
+  })
+  const approvalEvent = phone.events.findLast((event) => event.method === 'approval')
+  assert.deepEqual(approvalEvent.params, pending.find((row) => row.requestId === 'question-request'))
+  assert.doesNotMatch(JSON.stringify(approvalEvent), /never expose this command/)
+  const answered = await request(`https://${host}/v1/approvals/question-request`, 'POST', deviceToken, {
+    choiceId: 'compact',
+  })
+  assert.equal(answered.status, 200)
+  assert.deepEqual(agent.lastApproval, ['question-request', { answer: 'compact' }])
+  assert.equal((await request(`https://${host}/v1/approvals/question-request`, 'POST', deviceToken, {
+    choiceId: 'compact',
+  })).status, 422)
+  crewRows.push({ id: 'agent-1', name: 'Daily agent', project: 'project-2' })
+  workflowRows.push({
+    id: 'workflow-1',
+    name: 'Daily review',
+    project: 'project-2',
+    status: 'ready',
+    index: 0,
+    steps: [{ profile: 'review', text: 'private workflow instructions' }],
+  })
+  const runs = await request(`https://${host}/v1/agents/agent-1/runs`, 'GET', deviceToken)
+  assert.deepEqual(JSON.parse(runs.body), {
+    runs: [],
+    workflows: [{ id: 'workflow-1', name: 'Daily review', nextRun: null }],
+  })
+  assert.equal((await request(`https://${host}/v1/agents/agent-1/runs`, 'POST', deviceToken, {
+    workflowId: 'unknown',
+  })).status, 404)
+  const startedRun = await request(`https://${host}/v1/agents/agent-1/runs`, 'POST', deviceToken, {
+    workflowId: 'workflow-1',
+  })
+  assert.equal(startedRun.status, 200)
+  assert.deepEqual(JSON.parse(startedRun.body), { id: 'run-2', chatId: 'workflow-chat' })
+  assert.doesNotMatch(runs.body, /private workflow instructions/)
+  const activeRuns = await request(`https://${host}/v1/agents/agent-1/runs`, 'GET', deviceToken)
+  assert.deepEqual(JSON.parse(activeRuns.body).runs, [{
+    id: 'run-2',
+    chatId: 'workflow-chat',
+    status: 'running',
+    title: 'Daily review',
+    updated: 123,
+  }])
   assert.equal((await request(`https://${host}/v1/chats`, 'POST', deviceToken, { text: 'x'.repeat(70000) })).status, 413)
   const expired = phone.pairLink()
   const expiredSecret = new URL(expired.url).searchParams.get('s')

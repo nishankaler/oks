@@ -2237,6 +2237,7 @@ else {
         plugins: () => integrations.plugins(),
         compare: (options) =>
           require('./compare.cjs').compare({ library, models, queue, ask, dir: data }, options),
+        sequences: () => sequences,
         version: app.getVersion(),
         storage: require('./credentials.cjs').quietStorage(safeStorage),
         grantFullAccess: async (scope) => {
