@@ -95,6 +95,7 @@ export function PlanLabel({ plan }) {
 
 function Profile({ account, syncing, notice, updateKeys }) {
   const { profile } = account
+  const identified = profile?.accountId || profile?.workspace
   const [upgrading, setUpgrading] = useState(false)
   async function enableSync() {
     setUpgrading(true)
@@ -143,17 +144,22 @@ function Profile({ account, syncing, notice, updateKeys }) {
                   ? 'Account chats and agents sync automatically across your devices.'
                   : profile.workspace
                     ? 'Account chats and agents sync automatically. Approve sync for earlier account history.'
-                    : 'Sync account chats and agents across your devices. Local files and tools stay private.'}
+                    : identified
+                      ? 'Sync account chats and agents across your devices. Local files and tools stay private.'
+                      : 'Sync models to verify your current account before enabling chat sync.'}
             </small>
           </div>
           {upgrading ? (
             <button className="button" onClick={() => call('cancelSignIn').catch(() => {})}>
               Cancel
             </button>
-          ) : !profile.historySync && (
-            <button className="button" disabled={syncing} onClick={enableSync}>
-              {profile.workspace ? 'Update sync' : 'Enable sync'}
-            </button>
+          ) : (
+            identified &&
+            !profile.historySync && (
+              <button className="button" disabled={syncing} onClick={enableSync}>
+                {profile.workspace ? 'Update sync' : 'Enable sync'}
+              </button>
+            )
           )}
         </div>
       )}

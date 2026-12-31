@@ -500,6 +500,56 @@ test('wallet rejection refreshes the available funds and a confirmed debit survi
   assert.equal(app.busy, false)
 })
 
+test('legacy sync requires a verified owner before opening consent or replacing the session', async (t) => {
+  const fx = fixture(t)
+  const app = fx.reopen()
+  app.store.save(first)
+  for (const accountId of [undefined, 'invalid']) {
+    fx.account = { ...account, accountId }
+    await app.sync()
+    const previous = app.store.read()
+    const keys = app.vault.keys
+    const calls = fx.calls.length
+    assert.equal(app.status().profile.accountId, undefined)
+    await assert.rejects(app.sync({ interactive: true, upgrade: true }), /verify your current account/)
+    assert.equal(fx.calls.length, calls)
+    assert.equal(fx.opens, 0)
+    assert.equal(app.store.read(), previous)
+    assert.equal(app.vault.keys, keys)
+    assert.equal(app.workspace.owner, undefined)
+  }
+
+  const owner = 'fa543c67-8741-4c15-8c63-3d866f4c2832'
+  fx.account = { ...account, accountId: owner }
+  await app.sync()
+  assert.equal(app.status().profile.accountId, owner)
+  assert.equal(app.status().profile.workspace, undefined)
+  const previous = app.store.read()
+  let approved = 'b7996cb6-05f1-489c-8d79-5fd9371eb618'
+  app.login = async () => ({ access_token: 'oks1.next', refresh_token: 'oks1.next' })
+  t.mock.method(global, 'fetch', async (url) => {
+    if (url.endsWith('/hello')) return Response.json({ capabilities: ['accountSync', 'historySync'] })
+    if (url.endsWith('/studio/models'))
+      return Response.json({
+        accountId: approved,
+        workspace: approved,
+        historySync: true,
+        payments: [],
+        proxyKeys: [],
+      })
+    assert.ok(url.endsWith('/workspace'))
+    return Response.json({})
+  })
+  await assert.rejects(app.sync({ interactive: true, upgrade: true }), /current OpenKey account/)
+  assert.equal(app.store.read(), previous)
+  assert.equal(app.workspace.owner, undefined)
+  approved = owner
+  await app.sync({ interactive: true, upgrade: true })
+  assert.equal(app.workspace.owner, owner)
+  assert.equal(app.status().profile.historySync, true)
+  app.forget()
+})
+
 test('chat sync upgrades require consent, keep the current account on failure and only announce authorized Macs', async (t) => {
   const fx = fixture(t)
   const app = fx.reopen()
