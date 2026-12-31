@@ -14,7 +14,7 @@ export function Capture({ project, id, hidden, notice, disabled }) {
       if (await call('savePreviewCapture', bytes, movie))
         notice(movie ? 'Saved preview recording.' : 'Saved preview image.')
     } catch (e) {
-      notice(e.message)
+      notice(e.message, true)
     } finally {
       setSaving(false)
     }
@@ -24,7 +24,7 @@ export function Capture({ project, id, hidden, notice, disabled }) {
       const image = await call('previewPane', project, 'frame', { key: id, png: true })
       if (image?.length) await save(image, false)
     } catch (e) {
-      notice(e.message)
+      notice(e.message, true)
     }
   }
   function stop() {
@@ -101,7 +101,7 @@ export function Capture({ project, id, hidden, notice, disabled }) {
       } catch (e) {
         if (current.current === job) {
           stop()
-          notice(e.message)
+          notice(e.message, true)
         }
       }
     }

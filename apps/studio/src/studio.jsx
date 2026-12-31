@@ -268,7 +268,7 @@ export function Share({ active, close, notice }) {
   const update = (action) =>
     call('share', active.id, action)
       .then(state.refresh)
-      .catch((e) => notice(e.message))
+      .catch((e) => notice(e.message, true))
   return (
     <Modal title="Share a copy on this Mac" close={close}>
       <p>
@@ -324,7 +324,7 @@ export function Outputs({ active, session, close, notice, selected }) {
         notice('Local link copied. Expires in one hour.')
       }
     } catch (e) {
-      notice(e.message)
+      notice(e.message, true)
     }
   }
   return (
@@ -351,7 +351,7 @@ export function Outputs({ active, session, close, notice, selected }) {
             <Icon
               title="Save files"
               disabled={session.busy}
-              onClick={() => call('saveArtifact', active.id, row.id).catch((e) => notice(e.message))}
+              onClick={() => call('saveArtifact', active.id, row.id).catch((e) => notice(e.message, true))}
             >
               <Download />
             </Icon>
@@ -365,7 +365,7 @@ export function Outputs({ active, session, close, notice, selected }) {
                     open(null)
                   }
                 } catch (e) {
-                  notice(e.message)
+                  notice(e.message, true)
                 }
               }}
             >
@@ -592,7 +592,7 @@ export function Diagnostics({ close, notice, triage }) {
       if (data && key === 'save') notice('Saved diagnostic capture.')
       else if (data) open(data)
     } catch (e) {
-      notice(e.message)
+      notice(e.message, true)
     }
   }
   return (
@@ -843,7 +843,7 @@ export function PreferenceSwitch({ name, prefs, set, notice }) {
         change={(value) => set({ ...prefs, [name]: value })}
       />
       {name === 'cli' && prefs.cli && (
-        <button className="button" onClick={() => call('saveClient').catch((e) => notice(e.message))}>
+        <button className="button" onClick={() => call('saveClient').catch((e) => notice(e.message, true))}>
           Save command-line client · Node.js
         </button>
       )}

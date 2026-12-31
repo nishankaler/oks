@@ -23,7 +23,7 @@ export function AllowedApps({ notice }) {
       await call('removeComputerApp', app)
       apps.refresh()
     } catch (error) {
-      notice(error.message)
+      notice(error.message, true)
     }
   }
   return (
@@ -64,7 +64,7 @@ export function ControlStatus({ notice }) {
       await call('computerStatus', request)
       status.refresh()
     } catch (error) {
-      notice(error.message)
+      notice(error.message, true)
     } finally {
       setRequesting('')
     }
@@ -173,7 +173,7 @@ export function Services({ data, query, usePlugin, connect, refresh, notice, ser
       refresh()
     } catch (e) {
       if (row.chatgpt) refresh()
-      notice(e.message)
+      notice(e.message, true)
     } finally {
       wait(null)
     }
@@ -254,7 +254,7 @@ export function Services({ data, query, usePlugin, connect, refresh, notice, ser
                               await call('openApp', r.id, tool)
                               refresh()
                             } catch (e) {
-                              notice(e.message)
+                              notice(e.message, true)
                             } finally {
                               wait(null)
                             }
@@ -276,7 +276,7 @@ export function Services({ data, query, usePlugin, connect, refresh, notice, ser
                             await call('watchService', r.id)
                             refresh()
                           } catch (e) {
-                            notice(e.message)
+                            notice(e.message, true)
                           }
                         }}
                       >
@@ -291,7 +291,7 @@ export function Services({ data, query, usePlugin, connect, refresh, notice, ser
                           await call('renameService', r.id, e.currentTarget.elements.name.value)
                           refresh()
                         } catch (e) {
-                          notice(e.message)
+                          notice(e.message, true)
                         }
                       }}
                     >

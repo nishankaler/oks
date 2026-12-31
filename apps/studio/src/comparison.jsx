@@ -37,7 +37,7 @@ export function Companion({ chat, choices, session, pick, swap, close, insert, n
         <Icon title="Swap chats" onClick={swap}>
           <ArrowLeftRight />
         </Icon>
-        <Icon title="Pop out chat" onClick={() => call('popChat', chat.id).catch((e) => notice(e.message))}>
+        <Icon title="Pop out chat" onClick={() => call('popChat', chat.id).catch((e) => notice(e.message, true))}>
           <AppWindow />
         </Icon>
         <Icon title="Close side chat" onClick={close}>
@@ -71,7 +71,7 @@ export function Companion({ chat, choices, session, pick, swap, close, insert, n
             {session.progress || 'Working'}
             <Icon
               title="Stop side chat"
-              onClick={() => call('stop', chat.id).catch((e) => notice(e.message))}
+              onClick={() => call('stop', chat.id).catch((e) => notice(e.message, true))}
             >
               <Square />
             </Icon>

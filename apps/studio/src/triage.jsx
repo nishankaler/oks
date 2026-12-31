@@ -92,7 +92,7 @@ export function Triage({ close, insert, notice }) {
               await navigator.clipboard.writeText(report)
               notice('Issue report copied.')
             } catch (e) {
-              notice(e.message)
+              notice(e.message, true)
             }
           }}
         >

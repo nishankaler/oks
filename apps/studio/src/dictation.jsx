@@ -131,7 +131,7 @@ export function Dictation({ textarea, setDraft, notice, shortcut = shortcuts.dic
         input.setSelectionRange(head.length, head.length)
       })
     },
-    (error) => notice(error.message)
+    (error) => notice(error.message, true)
   )
   const active = recording.phase === 'Recording'
   function toggle() {

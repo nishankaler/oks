@@ -536,7 +536,7 @@ function BackgroundSettings({ notice }) {
   const change = (action) => (on) =>
     call('hostState', action, on)
       .then(host.refresh)
-      .catch((e) => notice(e.message))
+      .catch((e) => notice(e.message, true))
   return (
     <>
       <h3>Background</h3>
@@ -1054,7 +1054,7 @@ function SettingsContent({
             <Action
               key={folder}
               {...{ title, hint }}
-              onClick={() => call('revealFolder', folder).catch((e) => notice(e.message))}
+              onClick={() => call('revealFolder', folder).catch((e) => notice(e.message, true))}
             />
           ))}
         </>

@@ -74,7 +74,7 @@ export function openOnWeb(url, notice) {
   window.addEventListener('focus', syncOnReturn, { once: true })
   call('external', url).catch((error) => {
     window.removeEventListener('focus', syncOnReturn)
-    notice(error.message)
+    notice(error.message, true)
   })
 }
 function syncOnReturn() {
@@ -240,7 +240,7 @@ function PrepaidBalance({ models, useAccountModel, notice, sync, syncing }) {
       setCredit(await call('paygBalance', first.id))
     } catch (e) {
       setCredit(null)
-      notice(e.message)
+      notice(e.message, true)
     } finally {
       setReading(false)
     }
@@ -307,7 +307,7 @@ export function Keys({
         id.startsWith('cli-') ? 'OpenKey CLI connection verified.' : 'Model unlocked for this session.'
       )
     } catch (e) {
-      notice(e.message)
+      notice(e.message, true)
     } finally {
       setUnlocking(null)
     }
@@ -427,7 +427,7 @@ export function Keys({
               onClick={() =>
                 call('signOut')
                   .then(updateKeys)
-                  .catch((e) => notice(e.message))
+                  .catch((e) => notice(e.message, true))
               }
             >
               <LogOut /> Sign out

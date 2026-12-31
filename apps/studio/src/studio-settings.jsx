@@ -83,7 +83,7 @@ export function Personalization({ prefs, set, notice }) {
       edit(undefined)
       notice('Personal instructions saved.')
     } catch (error) {
-      notice(error.message)
+      notice(error.message, true)
     } finally {
       save(false)
     }

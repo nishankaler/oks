@@ -50,7 +50,7 @@ export function GitHub({ open, notice }) {
       const next = await call('clone', name)
       if (next) open(next)
     } catch (e) {
-      notice(e.message)
+      notice(e.message, true)
     } finally {
       working('')
     }
@@ -147,7 +147,7 @@ function PluginDetail({ p, close, refresh, usePlugin, notice, services, connect 
         close()
       }
     } catch (e) {
-      notice(e.message)
+      notice(e.message, true)
     } finally {
       setBusy(false)
     }
@@ -163,7 +163,7 @@ function PluginDetail({ p, close, refresh, usePlugin, notice, services, connect 
           <button
             className="button pluginSite"
             title={'Open ' + website}
-            onClick={() => call('external', website).catch((e) => notice(e.message))}
+            onClick={() => call('external', website).catch((e) => notice(e.message, true))}
           >
             {new URL(website).hostname.replace(/^www\./, '')} <ArrowUpRight />
           </button>
@@ -260,7 +260,7 @@ export function Plugins({ extensions, usePlugin, insert, notice, projectTools })
         if (active) services.refresh()
       },
       (error) => {
-        if (active) notice(error.message)
+        if (active) notice(error.message, true)
       }
     )
     return () => {

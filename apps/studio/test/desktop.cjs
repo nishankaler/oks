@@ -221,7 +221,12 @@ async function test() {
   await wait('!document.querySelector(".modelPanel[data-open]")')
   key('Home')
   await wait(level + ' === "Default"')
-  if (process.env.STUDIO_TEST_PREVIEWS) await screenshot('s12-default')
+  if (process.env.STUDIO_TEST_PREVIEWS) {
+    await screenshot('s12-default')
+    await screenshot('q-slider-closed')
+    await screenshot('q-sidebar')
+    await screenshot('q-header')
+  }
   for (let i = 0; i < 7; i++) key('Right')
   await wait(level + ' === "Max"')
   await wait('document.querySelector(".effortTrack").dataset.tier === "max"')
@@ -534,6 +539,7 @@ async function test() {
       path.join(process.env.STUDIO_TEST_PREVIEWS, 'Hold.png'),
       shot.resize({ width: 1100 }).toPNG()
     )
+    await screenshot('q-full-hold')
   }
   await wait(mode + ' === "full"')
   await mouse('mouseReleased', current)
@@ -546,6 +552,13 @@ async function test() {
   await wait(input + '.getAttribute("aria-label") === "Permissions: Limitless"')
   await mouse('mouseReleased', limitlessPoint)
   await screenshot('s13-limitless')
+  await screenshot('q-limitless')
+  await screenshot('q-welcome')
+  await evaluate(
+    `window.dispatchEvent(new CustomEvent('notice',{detail:'Studio notice preview'}))`
+  )
+  await wait('document.querySelector(".toast")?.textContent.includes("Studio notice preview")')
+  await screenshot('q-notice')
   assert.equal(await evaluate(input + '.title.includes("Limitless")'), true)
   await click('.modelLabel')
   await click('.modelRow[data-model="model-0"]')

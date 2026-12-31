@@ -140,7 +140,7 @@ function SearchChats({ library, rows, describe, close, select }) {
     </Modal>
   )
 }
-function ChatRow({ chat, select, active, session, manage, unread, label }) {
+function ChatRow({ chat, select, active, session, manage, unread, label, peek, leave }) {
   const d = new Date(chat.updated)
   return (
     <div className={'row chatRow ' + (active ? 'chosen' : '')}>
@@ -149,11 +149,9 @@ function ChatRow({ chat, select, active, session, manage, unread, label }) {
         aria-label={chat.title}
         aria-description={label || undefined}
         aria-current={active ? 'page' : undefined}
-        onMouseEnter={({ currentTarget }) => {
-          if (label) currentTarget.title = chat.title + '\nOn this Mac · ' + label
-          else if (currentTarget.scrollWidth > currentTarget.clientWidth) currentTarget.title = chat.title
-        }}
-        onMouseLeave={({ currentTarget }) => currentTarget.removeAttribute('title')}
+        onMouseEnter={(event) => peek(event, chat)}
+        onMouseLeave={leave}
+        onMouseDown={leave}
         onClick={() => select(chat)}
       >
         {chat.pinned ? '◆ ' : ''}
@@ -212,7 +210,7 @@ function App() {
       const drawerWidth = covered
         ? document.querySelector('.shell > .side').getBoundingClientRect().width
         : 0
-      call('openBot', 'layout', bounds.x, bounds.y, drawerWidth).catch((error) => notice(error.message))
+      call('openBot', 'layout', bounds.x, bounds.y, drawerWidth).catch((error) => notice(error.message, true))
     })
     resize.observe(surface)
     return () => resize.disconnect()
@@ -224,10 +222,18 @@ function App() {
   }
   const back = () => setPages((path) => (path.length > 1 ? path.slice(0, -1) : path))
   const browse = () => go('Marketplace')
-  const [toast, notice] = useState(''),
+  const [toast, showToast] = useState(''),
+    [toastError, showToastError] = useState(false),
     [dialog, modal] = useState(''),
     [collapsed, fold] = useState([]),
     [adding, menu] = useState(false)
+  const toastTimer = useRef()
+  function notice(message, error = false) {
+    clearTimeout(toastTimer.current)
+    showToast(message)
+    showToastError(!!error)
+    if (message && !error) toastTimer.current = setTimeout(() => showToast(''), 3000)
+  }
   const [dock, showDock] = useState(false),
     launch = useRef()
   const terminalPicker = useRef()
@@ -300,7 +306,7 @@ function App() {
       scale: Number(style.zoom),
       pointer: prefs.noPointer ? 'default' : 'pointer',
       accent: style.getPropertyValue('--studio-accent'),
-    }).catch((error) => notice(error.message))
+    }).catch((error) => notice(error.message, true))
   }, [
     inOpenBot,
     appearance.color,
@@ -319,21 +325,23 @@ function App() {
       browsing: prefs.browsing,
       blockedSites: prefs.blockedSites,
       memoryOff: prefs.memoryOff,
-    }).catch((e) => notice(e.message))
+    }).catch((e) => notice(e.message, true))
   }, [prefs.awake, prefs.browsing, prefs.blockedSites, prefs.memoryOff])
   const [card, previewTab] = useState(null)
-  const hover = useRef({ last: 0 })
+  const hover = useRef({})
   function leaveTab() {
     clearTimeout(hover.current.timer)
-    if (card) hover.current.last = Date.now()
     previewTab(null)
   }
   function peekTab(e, chat) {
     leaveTab()
     const { left, bottom } = e.currentTarget.getBoundingClientRect()
+    const composerTop = document.querySelector('.composer')?.getBoundingClientRect().top ?? innerHeight
+    const room = Math.max(0, composerTop - 16)
+    const top = Math.max(8, Math.min(bottom + 6, composerTop - Math.min(120, room) - 8))
     hover.current.timer = setTimeout(
-      () => previewTab({ chat, left: Math.min(left, innerWidth - 320), top: bottom + 6 }),
-      Date.now() - hover.current.last < 500 ? 0 : 750
+      () => previewTab({ chat, left: Math.max(8, Math.min(left, innerWidth - 320)), top }),
+      700
     )
   }
   useEffect(() => {
@@ -399,12 +407,12 @@ function App() {
   const [unread, mark] = useState([])
   useEffect(() => {
     call('localCommands', !!prefs.cli).catch((e) => {
-      notice(e.message)
+      notice(e.message, true)
       setPrefs((old) => ({ ...old, cli: false }))
     })
   }, [prefs.cli])
   useEffect(() => {
-    call('notifications', !!prefs.notifications, prefs.alerts).catch((e) => notice(e.message))
+    call('notifications', !!prefs.notifications, prefs.alerts).catch((e) => notice(e.message, true))
   }, [prefs.notifications, prefs.alerts])
   useEffect(() => {
     if (!ready) return
@@ -474,14 +482,14 @@ function App() {
   useEffect(() => {
     call('companion', 'status')
       .then(setRemote)
-      .catch((e) => notice(e.message))
+      .catch((e) => notice(e.message, true))
   }, [])
   const [rooms, guests] = useState([])
   const guest = rooms.find((r) => r.id === id)
   useEffect(() => {
     call('guestRooms')
       .then(guests)
-      .catch((e) => notice(e.message))
+      .catch((e) => notice(e.message, true))
   }, [])
   const [loading, load] = useState(false),
     [pending, sendPending] = useState({}),
@@ -556,7 +564,7 @@ function App() {
         persisted.current.set(key, value)
         write((prev) => (Object.hasOwn(prev, key) ? prev : { ...prev, [key]: value }))
       })
-      .catch((e) => notice(e.message))
+      .catch((e) => notice(e.message, true))
   }, [ready, current, prefs.restoreDrafts])
   useEffect(() => {
     if (!prefs.restoreDrafts || !ready) return
@@ -573,7 +581,7 @@ function App() {
           .catch((e) => {
             if (draftWarning.current) return
             draftWarning.current = true
-            notice('Drafts aren’t being saved. ' + e.message)
+            notice('Drafts aren’t being saved. ' + e.message, true)
           })
       }
     }
@@ -620,7 +628,7 @@ function App() {
   useEffect(() => {
     if (id || !project || page !== 'Chat' || !session.grant) return
     return () => {
-      call('disableFullAccess', current).catch((e) => notice(e.message))
+      call('disableFullAccess', current).catch((e) => notice(e.message, true))
     }
   }, [current, page, session.grant])
   useEffect(() => {
@@ -709,7 +717,7 @@ function App() {
   function fresh() {
     showComposer()
     if (!id) {
-      if (session.grant) call('disableFullAccess', current).catch((e) => notice(e.message))
+      if (session.grant) call('disableFullAccess', current).catch((e) => notice(e.message, true))
       addImages([])
       setDraft('')
       setMention([])
@@ -732,7 +740,7 @@ function App() {
       openLibrary(next)
       return true
     } catch (e) {
-      notice(e.message)
+      notice(e.message, true)
     }
   }
   async function switchTo(pid, chat = null) {
@@ -744,7 +752,7 @@ function App() {
       modal('')
       bump((n) => n + 1)
     } catch (e) {
-      notice(e.message)
+      notice(e.message, true)
     }
   }
   function forget(pid) {
@@ -753,7 +761,7 @@ function App() {
         setLibrary(next)
         if (!next.chats.some((c) => c.id === id)) select(null)
       })
-      .catch((e) => notice(e.message))
+      .catch((e) => notice(e.message, true))
   }
   function saveKeys(next) {
     updateKeys(next)
@@ -792,18 +800,21 @@ function App() {
         setLibrary(data)
         loaded(true)
       })
-      .catch((e) => notice(e.message))
+      .catch((e) => notice(e.message, true))
     call('keys')
       .then(updateKeys)
-      .catch((e) => notice(e.message))
-    const onNotice = (e) => notice(e.detail)
+      .catch((e) => notice(e.message, true))
+    const onNotice = (e) => {
+      const detail = e.detail
+      notice(typeof detail === 'string' ? detail : detail?.message, !!detail?.error)
+    }
     window.addEventListener('notice', onNotice)
     const receiveLink = () =>
       call('takeLinkedDraft')
         .then((text) => {
           if (text) previewLink(text)
         })
-        .catch((e) => notice(e.message))
+        .catch((e) => notice(e.message, true))
     if (!viewId) receiveLink()
     const stop = window.studio.listen((event) => {
       if (event.method === 'openbot/dismiss') return pull(false)
@@ -869,11 +880,7 @@ function App() {
       window.removeEventListener('notice', onNotice)
     }
   }, [])
-  useEffect(() => {
-    if (!toast) return
-    const timer = setTimeout(() => notice(''), 6500)
-    return () => clearTimeout(timer)
-  }, [toast])
+  useEffect(() => () => clearTimeout(toastTimer.current), [])
   useEffect(() => {
     let live = true
     if (!id || session.loaded) {
@@ -886,7 +893,7 @@ function App() {
         if (live) dispatch({ method: 'history', params: { threadId: id, turns } })
       })
       .catch((e) => {
-        if (live) notice(e.message)
+        if (live) notice(e.message, true)
       })
       .finally(() => {
         if (live) load(false)
@@ -1087,8 +1094,8 @@ function App() {
       addRefs(refs[current] || [])
       if (e.message.startsWith('Sync models to refresh access')) modal('key')
       else if (e.message.startsWith('Saved model locked.') && onLocked) onLocked(options.model)
-      else if (!stash) notice(e.message)
-      if (stash) notice(e.message + ' Your follow-up is in Saved drafts.')
+      else if (!stash) notice(e.message, true)
+      if (stash) notice(e.message + ' Your follow-up is in Saved drafts.', true)
       return false
     } finally {
       sendPending((prev) => {
@@ -1344,7 +1351,7 @@ function App() {
       if (name === 'worktree') suggestActions({ project: result.library.current, kind: 'setup' })
       if (result.message) notice(result.message)
     } catch (e) {
-      notice(e.message)
+      notice(e.message, true)
     }
   }
   const addKey = (changeAccount) => modal(changeAccount === true ? 'switch-account' : 'key')
@@ -1572,6 +1579,8 @@ function App() {
                 select={selectChat}
                 active={!inOpenBot && isChat && id === chat.id}
                 manage={modal}
+                peek={peekTab}
+                leave={leaveTab}
               />
             )}
           />
@@ -2082,7 +2091,7 @@ function App() {
                   modal('')
                   bump((n) => n + 1)
                 } catch (e) {
-                  notice(e.message)
+                  notice(e.message, true)
                 }
               }}
             >
@@ -2235,7 +2244,7 @@ function App() {
                           modal('')
                         }
                       } catch (e) {
-                        notice(e.message)
+                        notice(e.message, true)
                       }
                     }}
                   >
@@ -2263,7 +2272,7 @@ function App() {
                     const chat = await call('transfer', active.id, p.id)
                     if (chat) selectChat(chat)
                   } catch (e) {
-                    notice(e.message)
+                    notice(e.message, true)
                   }
                 }}
               >
@@ -2538,7 +2547,7 @@ function App() {
                     if (!next.chats.find((c) => c.id === id)) select(null)
                     modal('')
                   } catch (e) {
-                    notice(e.message)
+                    notice(e.message, true)
                   }
                 }}
               >
@@ -2582,7 +2591,7 @@ function App() {
         </div>
       )}
       {toast && (
-        <div className="toast row" role="alert">
+        <div className="toast row" role={toastError ? 'alert' : 'status'} data-error={toastError || undefined}>
           {toast}
           <Icon title="Dismiss" onClick={() => notice('')}>
             <X />

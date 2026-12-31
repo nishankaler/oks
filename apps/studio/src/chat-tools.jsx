@@ -251,7 +251,7 @@ export function Pending({ id, session, restore, notice, hasDraft }) {
       const item = await call('queued', id, key, action)
       if (item) restore(item)
     } catch (e) {
-      notice(e.message)
+      notice(e.message, true)
     }
   }
   if (!session.queue?.length) return null

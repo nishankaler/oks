@@ -129,7 +129,9 @@
   position: fixed;
   pointer-events: none;
   z-index: 6;
-  max-width: 304px;
+  width: min(304px, calc(100vw - 16px));
+  max-height: 120px;
+  overflow-y: auto;
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 12px;

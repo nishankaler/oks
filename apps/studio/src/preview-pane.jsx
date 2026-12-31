@@ -134,7 +134,7 @@ export function usePreview(source, thread, launch, picker, notice, reveal, lastB
           open({ folder }, false)
         }
       } catch (error) {
-        if (change && current.current === state) notice(error.message)
+        if (change && current.current === state) notice(error.message, true)
       }
     }
     const off = window.studio.listen(({ method, params }) => {
@@ -300,7 +300,7 @@ export function PreviewPane({ page, hidden: covered, close, options, notice, liv
     return call('previewPane', project, action, { key, ...args }).catch((e) => {
       if (['inspect', 'acceptElement', 'captureLogs', 'clearLogs'].includes(action)) {
         chooseTool('')
-        notice(e.message)
+        notice(e.message, true)
       } else if (action !== 'close')
         update({ loading: false, error: e.message, retryOpen: action === 'open' })
     })

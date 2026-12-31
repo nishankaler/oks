@@ -717,7 +717,7 @@ export function Chat({
     try {
       await restoreRows(pageStart(session.items, first - 70))
     } catch (e) {
-      notice(e.message)
+      notice(e.message, true)
       return
     } finally {
       loadingPage.current = false
@@ -749,7 +749,7 @@ export function Chat({
   }
   useEffect(() => {
     if (dialog === 'jump' && session.items.some((i) => i.cold))
-      restoreRows(0).catch((e) => notice(e.message))
+      restoreRows(0).catch((e) => notice(e.message, true))
   }, [dialog, session.items])
   useEffect(() => {
     function show() {
@@ -815,7 +815,7 @@ export function Chat({
   })
   function stop() {
     textarea.current?.focus()
-    return call(session.compacting ? 'cancelConsult' : 'stop', active.id).catch((e) => notice(e.message))
+    return call(session.compacting ? 'cancelConsult' : 'stop', active.id).catch((e) => notice(e.message, true))
   }
   async function steer() {
     textarea.current?.focus()
@@ -824,7 +824,7 @@ export function Chat({
       await call('steer', active.id, draft)
       setDraft('')
     } catch (e) {
-      notice(e.message)
+      notice(e.message, true)
     } finally {
       change(false)
     }
@@ -843,7 +843,7 @@ export function Chat({
       const selected = await readTextFiles(files)
       if (textPicker.current && request === textRequest.current) reviewFiles(selected)
     } catch (e) {
-      if (textPicker.current && request === textRequest.current) notice(e.message)
+      if (textPicker.current && request === textRequest.current) notice(e.message, true)
     }
   }
   const [editImage, editPhoto] = useState(null)
@@ -854,7 +854,7 @@ export function Chat({
       const image = await call('selectClip')
       if (image) editPhoto({ image, index: -1 })
     } catch (e) {
-      notice(e.message)
+      notice(e.message, true)
     }
   }
   function saveImage(image) {
@@ -871,7 +871,7 @@ export function Chat({
   const attachImages = (files) =>
     readImages(files, images)
       .then(addImages)
-      .catch((e) => notice(e.message))
+      .catch((e) => notice(e.message, true))
   const [custom, template] = useState(null)
   useEffect(() => {
     function show(event) {
@@ -901,7 +901,7 @@ export function Chat({
     if (!fullAccess) {
       showWarning(false)
       if (grant && !limitless && !downgradeFromLimitless)
-        call('disableFullAccess', threadId).catch((e) => notice(e.message))
+        call('disableFullAccess', threadId).catch((e) => notice(e.message, true))
     }
   }, [grant, fullAccess, threadId, limitless, downgradeFromLimitless])
   useEffect(() => {
@@ -909,7 +909,7 @@ export function Chat({
     setLimitless(false)
     setDowngradeFromLimitless(!!grant && !bot)
     if (bot?.permission === 'limitless')
-      call('crewUpdate', bot.id, { permission: 'full-access' }).catch((e) => notice(e.message))
+      call('crewUpdate', bot.id, { permission: 'full-access' }).catch((e) => notice(e.message, true))
     notice('Limitless needs an abliterated model')
   }, [limitless, selected?.id, abliteratedModel, bot?.id, bot?.permission, grant])
   // Only explicitly saved chat grants restore automatically.
@@ -955,7 +955,7 @@ export function Chat({
         permission(nextMode === 'read' ? 'read' : 'edit')
         if (nextMode === 'full') showWarning(true)
       } catch (e) {
-        notice(e.message)
+        notice(e.message, true)
       } finally {
         change(false)
       }
@@ -963,7 +963,7 @@ export function Chat({
     }
     if (!['full', 'limitless'].includes(nextMode) && !grant) {
       if (nextMode === 'read') allow(false)
-      call('leaveFullAccess', threadId).catch((e) => notice(e.message))
+      call('leaveFullAccess', threadId).catch((e) => notice(e.message, true))
       setLimitless(false)
       return permission(nextMode)
     }
@@ -989,7 +989,7 @@ export function Chat({
         showWarning(nextMode === 'full')
       }
     } catch (e) {
-      notice(e.message)
+      notice(e.message, true)
     } finally {
       change(false)
       textarea.current?.focus()
@@ -1109,7 +1109,7 @@ export function Chat({
       textarea.current?.focus()
       notice('Model unlocked. Send when you’re ready.')
     } catch (e) {
-      notice(e.message)
+      notice(e.message, true)
     } finally {
       setUnlocking(false)
     }
@@ -1221,7 +1221,7 @@ export function Chat({
   function attach() {
     call('attach', project.id)
       .then((paths) => addRefs([...new Set([...refs, ...paths])]))
-      .catch((e) => notice(e.message))
+      .catch((e) => notice(e.message, true))
   }
   function choose(row) {
     const before = draft.slice(0, match.start),
@@ -1249,7 +1249,7 @@ export function Chat({
           if (textarea.current?.value !== draft) return notice('The draft changed. Choose the chat again.')
           replace((before ? '\n' : '') + quoteMessage(row.name + '\n' + text))
         })
-        .catch((e) => notice(e.message))
+        .catch((e) => notice(e.message, true))
     }
     if (row.kind === 'github') return replace(row.name + ' ' + row.url + ' ')
     if (!match.global) replace()
@@ -1264,7 +1264,7 @@ export function Chat({
     if (row.kind === 'prompt')
       return call('prompt', row.id)
         .then(replace)
-        .catch((e) => notice(e.message))
+        .catch((e) => notice(e.message, true))
     if (row.kind !== 'command') return addTag(row)
     switch (row.id) {
       case 'screenshot':
@@ -1441,7 +1441,7 @@ export function Chat({
       await call('respond', request.id, allow)
       dispatch({ method: 'approval/resolved', params: { threadId: active.id, requestId: request.id } })
     } catch (e) {
-      notice(e.message)
+      notice(e.message, true)
     }
   }
   function renderRow(item) {
@@ -2366,7 +2366,7 @@ export function Chat({
                   try {
                     setFilesOn(await call('preemptive', 'files', { ...message, enable }))
                   } catch (error) {
-                    notice(error.message)
+                    notice(error.message, true)
                   }
                 }}
               />
@@ -2610,7 +2610,7 @@ export function Chat({
                     await call('external', 'https://github.com/nishankaler/openkey-studio/issues/new')
                     notice('Review and submit your feedback in the browser.')
                   } catch (e) {
-                    notice(e.message)
+                    notice(e.message, true)
                   }
                 }}
               >

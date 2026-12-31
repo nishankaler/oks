@@ -111,10 +111,10 @@ function Shell({ title, update, reviewed, tab, active, visible, notice, theme, o
     })
     terminal.onTitleChange((text) => title(text.replace(/[\x00-\x1f]/g, '').slice(0, 60)))
     terminal.onData((data) => {
-      if (started) call('terminalInput', id, data).catch((e) => notice(e.message))
+      if (started) call('terminalInput', id, data).catch((e) => notice(e.message, true))
     })
     terminal.onResize(({ cols, rows }) => {
-      if (started) call('terminalSize', id, cols, rows).catch((e) => notice(e.message))
+      if (started) call('terminalSize', id, cols, rows).catch((e) => notice(e.message, true))
     })
     call('terminal', id, project, terminal.cols, terminal.rows, tab.action, tab.shell)
       .then((ok) => {
@@ -130,7 +130,7 @@ function Shell({ title, update, reviewed, tab, active, visible, notice, theme, o
           terminal.writeln(e.message)
           if (tab.action) {
             reviewed(false)
-            notice(e.message)
+            notice(e.message, true)
           }
         }
       })
@@ -197,7 +197,7 @@ export function Dock({
       if (!active || !visible) return
       call('terminalInput', active.id, '\x1a')
         .then(() => notice('Sent Ctrl+Z. Use fg in the shell to resume.'))
-        .catch((e) => notice(e.message))
+        .catch((e) => notice(e.message, true))
     }
     window.addEventListener('terminalSuspend', suspend)
     return () => window.removeEventListener('terminalSuspend', suspend)
@@ -328,7 +328,7 @@ export function Dock({
                 title="Run again"
                 onClick={() => {
                   if (active.watching)
-                    return call('terminalRebuild', active.id).catch((e) => notice(e.message))
+                    return call('terminalRebuild', active.id).catch((e) => notice(e.message, true))
                   add(active.action, active.id)
                 }}
               >

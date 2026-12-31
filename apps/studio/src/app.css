@@ -1134,21 +1134,21 @@ form select:focus {
   justify-content: flex-end;
 }
 .toast {
-  position: absolute;
-  bottom: 28px;
+  position: fixed;
+  bottom: 12px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 12;
-  max-width: min(560px, 80vw);
-  padding: 8px 12px 8px 17px;
-  border-radius: 15px;
+  max-width: min(440px, calc(100vw - 24px));
+  padding: 6px 9px 6px 12px;
+  border-radius: 12px;
   background: light-dark(var(--fg), var(--soft));
   color: light-dark(var(--bg), var(--fg));
   box-shadow:
     0 0 0 1px light-dark(transparent, var(--line)),
     var(--shade);
   user-select: text;
-  font-size: 13px;
+  font-size: 12px;
   overflow-wrap: anywhere;
 }
 .toast .icon {

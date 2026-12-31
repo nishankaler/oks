@@ -17,7 +17,7 @@ export function GuestsDialog({ active, rooms, library, close, insert, select, no
         close()
       } else state.refresh()
     } catch (e) {
-      notice(e.message)
+      notice(e.message, true)
     } finally {
       set(false)
     }
