@@ -13,6 +13,61 @@ export function draftKey(id, kind, project) {
   return id || kind + '/' + project
 }
 
+// The subscription outlives an open panel so a pending turn is still visible
+// if the same account reopens it. Never attach this listener to a local tool.
+export async function sendTurn(studio, owner, body, preview) {
+  if (body.op !== 'send' || !studio.accountProgress) return studio.call('accountChat', owner, body)
+  const request = crypto.randomUUID()
+  const stop = studio.accountProgress((event) => {
+    if (event?.owner !== owner || event.request !== request || event.preview?.id !== body.id) return
+    preview(event.preview)
+  })
+  try {
+    return await studio.call('accountChat', owner, body, request)
+  } finally {
+    stop()
+  }
+}
+
+export function visibleTurn(row, draft) {
+  const turn = draft.turn
+  if (
+    !turn ||
+    !draft.pending ||
+    draft.running !== turn.id ||
+    (row &&
+      (row.id !== turn.id ||
+        row.version > turn.version ||
+        (row.version === turn.version && row.running !== turn.running)))
+  )
+    return row
+  // A poll can see the accepted user message first. Replace just this
+  // turn's partial text instead of appending it twice.
+  const items = row?.items ?? []
+  const index = items.findIndex((item) => item.id === turn.running)
+  const previous = index < 0 ? items : items.slice(0, index)
+  const addition = [{ type: 'user', id: turn.running, text: draft.text.trim() }]
+  if (turn.answer && turn.text) addition.push({ type: 'assistant', id: turn.answer, text: turn.text })
+  return { ...row, id: turn.id, running: turn.running, busy: true, items: [...previous, ...addition] }
+}
+
+export function branchRequest(row, through) {
+  if (
+    !row ||
+    row.busy ||
+    !row.version ||
+    !row.id ||
+    !through ||
+    !['chat', 'agent'].includes(row.kind) ||
+    row.items?.[0]?.type !== 'user'
+  )
+    return
+  const index = row.items.findIndex((item) => item.id === through)
+  if (index < 1 || row.items[index].type !== 'assistant' || row.items[index + 1]?.status === 'failed')
+    return
+  return { op: 'branch', id: crypto.randomUUID(), from: row.id, version: row.version, through }
+}
+
 // One store per continuous sign-in, never persisted in the local project library.
 // A send may finish after the window closes and reopens on the same thread.
 export function accountDrafts() {
@@ -37,9 +92,13 @@ export function accountDrafts() {
     async send(id, submit, running) {
       const draft = read(id)
       if (draft.pending) throw Error('A request is pending.')
-      change(id, { ...draft, pending: true, running })
+      const pending = { ...draft, pending: true, running }
+      change(id, pending)
       try {
-        const result = await submit()
+        const result = await submit((turn) => {
+          if (!running || turn?.id !== running || read(id).running !== running) return
+          change(id, { ...pending, turn })
+        })
         change(id)
         return result
       } catch (error) {

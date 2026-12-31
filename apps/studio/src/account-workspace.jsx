@@ -1,24 +1,27 @@
 import { useEffect, useState, useRef, useSyncExternalStore } from 'react'
-import { MessageCircle, Palette } from 'lucide-react'
+import { GitFork, MessageCircle, Palette } from 'lucide-react'
 import { Modal, call } from './ui'
 import { AccountAvatar, AppearanceEditor } from './account-avatar'
-import { appearance, draftKey } from './account-records.mjs'
+import { appearance, branchRequest, draftKey, sendTurn, visibleTurn } from './account-records.mjs'
 import './account-workspace.css'
 
 const key = (row) => row.source + '/' + row.model
 
 // The sidebar yields polling to the open workspace. Only the selected thread's
 // messages are read, and neither surface sends messages to the local runner.
-function useRecords(owner, { paused = false, selected = '', pending = false }) {
+function useRecords(owner, { paused = false, selected = '', pending = false, live = false }) {
   const [data, setData] = useState({ records: [], models: [], computers: [] })
   const [chat, setChat] = useState()
   const [offline, setOffline] = useState(false)
   const [revision, bump] = useState(0)
   const record = data.records.find((row) => row.id === selected)
-  const current = record && chat?.id === selected ? chat : null
+  const current = record && chat?.id === selected && (chat.version >= record.version || live) ? chat : null
+  // A panel reopened mid-turn still needs its first snapshot. A mounted
+  // panel with the selected transcript doesn't need to poll during a stream.
+  const suspended = paused || (live && !!current)
 
   useEffect(() => {
-    if (paused) return
+    if (suspended) return
     let generation = 0
     let timer
     let known = current
@@ -39,6 +42,8 @@ function useRecords(owner, { paused = false, selected = '', pending = false }) {
         } else if (item.version !== known?.version || item.busy !== known?.busy) {
           const detail = await call('accountChat', owner, { op: 'read', id: item.id })
           if (run !== generation) return
+          if (detail.id !== item.id || detail.version < item.version || !Array.isArray(detail.items))
+            throw Error('Conversation changed. Refreshing…')
           known = detail
           setChat(detail)
         }
@@ -63,8 +68,17 @@ function useRecords(owner, { paused = false, selected = '', pending = false }) {
       window.removeEventListener('focus', sync)
       window.removeEventListener('blur', pause)
     }
-  }, [owner, paused, selected, pending, revision])
-  return { data, record, current, offline, refresh: () => bump((n) => n + 1) }
+  }, [owner, suspended, selected, pending, revision])
+  function accept(row) {
+    if (!Array.isArray(row?.items) || !row.id || row.kind === 'project') return
+    const { items, instructions, ...summary } = row
+    setChat(row)
+    setData((latest) => ({
+      ...latest,
+      records: [summary, ...latest.records.filter((item) => item.id !== row.id)],
+    }))
+  }
+  return { data, record, current, offline, accept, refresh: () => bump((n) => n + 1) }
 }
 
 function RecordList({ data, project, selected, pending, open, compact, editDefault }) {
@@ -141,11 +155,14 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.read(slot))
   const { title, text } = draft
   const pending = draft.pending || saving
-  const { data, current, record, offline, refresh } = useRecords(owner, {
+  const { data, current, record, offline, accept, refresh } = useRecords(owner, {
     selected: selected || draft.running,
     pending,
+    live: !!draft.turn,
   })
+  const visible = visibleTurn(current, draft)
   const list = useRef()
+  const following = useRef(true)
   const action = (body) => call('accountChat', owner, body)
   const projects = data.records.filter((row) => row.kind === 'project')
   const choice = data.models.find(
@@ -153,10 +170,11 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
   )
 
   useEffect(() => {
-    if (list.current) list.current.scrollTop = list.current.scrollHeight
-  }, [current?.version, selected])
+    if (list.current && following.current) list.current.scrollTop = list.current.scrollHeight
+  }, [current?.version, draft.turn, selected])
 
   function open(id, type = 'chat') {
+    if (id !== selected) following.current = true
     setKind(type)
     edit('')
     fail('')
@@ -189,10 +207,31 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
     }
   }
 
+  async function branch(through) {
+    if (!data.chatBranches || pending || editing || offline) return
+    const body = branchRequest(current, through)
+    if (!body) return
+    setSaving(true)
+    fail('')
+    try {
+      const result = await action(body)
+      if (result.id !== body.id || result.kind !== 'chat')
+        throw Error('Check the chat list before retrying.')
+      accept(result)
+      open(result.id)
+    } catch (error) {
+      fail(error.message)
+    } finally {
+      setSaving(false)
+      refresh()
+    }
+  }
+
   async function stop() {
+    if (!visible?.running || saving) return
     setSaving(true)
     try {
-      await action({ op: 'stop', id: current.id, running: current.running })
+      await action({ op: 'stop', id: visible.id, running: visible.running })
     } catch (error) {
       fail(error.message)
     } finally {
@@ -203,7 +242,17 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
 
   async function submit(event) {
     event.preventDefault()
-    if (pending || editing || (selected && !current)) return
+    if (
+      pending ||
+      editing ||
+      offline ||
+      (selected && !current) ||
+      current?.busy ||
+      (kind !== 'project' && !choice) ||
+      (kind === 'chat' && !text.trim())
+    )
+      return
+    following.current = true
     const id = selected || crypto.randomUUID()
     const body = {
       id,
@@ -218,7 +267,12 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
     }
     fail('')
     try {
-      const result = await drafts.send(slot, () => action(body), kind === 'chat' ? id : undefined)
+      const result = await drafts.send(
+        slot,
+        (preview) => sendTurn(window.studio, owner, body, preview),
+        kind === 'chat' ? id : undefined
+      )
+      accept(result)
       if (kind === 'project') {
         setProject(result.id)
         open('')
@@ -333,13 +387,35 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
               Copy local chat “{localChat.title || 'New chat'}”
             </button>
           )}
-          <div className="accountMessages" ref={list}>
-            {current?.items.map((item) => (
+          <div
+            className="accountMessages"
+            ref={list}
+            onScroll={({ currentTarget: el }) => {
+              following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60
+            }}
+          >
+            {visible?.items.map((item, index) => (
               <div key={item.id} data-role={item.type}>
                 {item.text || item.title}
+                {data.chatBranches &&
+                  item.type === 'assistant' &&
+                  !visible.busy &&
+                  index > 0 &&
+                  visible.items[index + 1]?.status !== 'failed' && (
+                    <button
+                      type="button"
+                      className="accountBranch"
+                      disabled={pending || offline || !!editing}
+                      onClick={() => branch(item.id)}
+                      title="Start a separate chat through this reply"
+                    >
+                      <GitFork aria-hidden="true" />
+                      Branch from this reply
+                    </button>
+                  )}
               </div>
             ))}
-            {!current?.items.length && (
+            {!visible?.items.length && (
               <p>
                 {selected && !current
                   ? data.loaded && !record
@@ -355,21 +431,31 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
             <textarea
               disabled={pending}
               rows={3}
-              value={text}
-              required={kind === 'chat'}
-              placeholder={kind === 'agent' ? 'Agent instructions' : 'Ask OpenKey'}
+              value={draft.turn ? '' : text}
+              aria-label={kind === 'agent' ? 'Agent instructions' : 'Message'}
+              required={kind === 'chat' && !draft.turn}
+              placeholder={
+                draft.turn ? 'Replying…' : kind === 'agent' ? 'Agent instructions' : 'Ask OpenKey'
+              }
               onChange={(e) => drafts.edit(slot, { text: e.target.value })}
             />
           )}
-          {current?.busy ? (
-            <button type="button" disabled={saving} onClick={stop}>
+          {visible?.busy ? (
+            <button type="button" className="button" disabled={saving || !visible.running} onClick={stop}>
               Stop
             </button>
           ) : (
             <button
               type="submit"
               className="button primary"
-              disabled={pending || (selected && !current) || (kind !== 'project' && !choice) || !!editing}
+              disabled={
+                pending ||
+                offline ||
+                (selected && !current) ||
+                (kind !== 'project' && !choice) ||
+                (kind === 'chat' && !text.trim()) ||
+                !!editing
+              }
             >
               {kind === 'chat' ? 'Send' : 'Create'}
             </button>

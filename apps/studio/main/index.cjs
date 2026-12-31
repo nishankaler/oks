@@ -1421,7 +1421,7 @@ const handlers = {
       title: detail.chat.title, items, model, source, project,
     }, vault)
   },
-  accountChat: (owner, body) => accountSync.workspace.action(owner, body, vault),
+  accountChat: (owner, body, progress) => accountSync.workspace.action(owner, body, vault, progress),
   paygBalance: (id) => vault.balance(id),
   async marketplace(model) {
     const data = await accountSync.marketplace(model)
@@ -2499,6 +2499,21 @@ else {
         )
           return { error: 'Unknown operation' }
         try {
+          if (key === 'accountChat') {
+            const [owner, body, request] = args
+            const web = source.webContents
+            const frame = event.senderFrame
+            // Progress belongs to this requester alone. Never broadcast
+            // private account text to other Studio windows or local tools.
+            const progress =
+              body?.op === 'send' && typeof request === 'string' && request.length === 36
+                ? (preview) => {
+                    if (web.isDestroyed() || web.mainFrame !== frame) return
+                    web.send('studio:account-progress', { owner, request, preview })
+                  }
+                : undefined
+            return { value: await handlers.accountChat(owner, body, progress) }
+          }
           if (key === 'preemptive') {
             const [action, options] = args
             if (action === 'discard') {

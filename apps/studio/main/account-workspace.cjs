@@ -1,6 +1,7 @@
 const { createHash, randomUUID } = require('node:crypto')
 const fs = require('node:fs')
 const os = require('node:os')
+const { consumeTurn } = require('./account-stream.cjs')
 const path = require('node:path')
 const endpoint = 'https://openkey.site/api/openkey/workspace'
 
@@ -12,8 +13,11 @@ async function available(signal, history = false) {
   })
   if (!response.ok) return false
   const { capabilities } = await response.json()
-  return Array.isArray(capabilities) && capabilities.includes('accountSync') &&
+  return (
+    Array.isArray(capabilities) &&
+    capabilities.includes('accountSync') &&
     (!history || capabilities.includes('historySync'))
+  )
 }
 
 // An installation is independent of the login, computer name and hardware.
@@ -36,18 +40,31 @@ function installation(dir) {
   }
 }
 
-async function request(token, body) {
+async function request(token, body, progress) {
+  const live = body.op === 'send' && typeof progress === 'function'
   const response = await fetch(endpoint, {
     method: 'POST',
     redirect: 'error',
     cache: 'no-store',
     signal: AbortSignal.timeout(body.op === 'send' ? 180000 : 12000),
-    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    headers: {
+      Authorization: 'Bearer ' + token,
+      'Content-Type': 'application/json',
+      ...(live && { Accept: 'application/x-ndjson' }),
+    },
     body: JSON.stringify(body),
   })
+  if (
+    live &&
+    response.ok &&
+    response.headers.get('content-type')?.split(';')[0].trim() === 'application/x-ndjson'
+  )
+    return consumeTurn(response.body, body, progress)
   if (response.ok) return response.json()
   const data = await response.json().catch(() => null)
-  throw Object.assign(Error(data?.error?.message || 'Could not sync account chats.'), { status: response.status })
+  throw Object.assign(Error(data?.error?.message || 'Could not sync account chats.'), {
+    status: response.status,
+  })
 }
 
 // Electron's main process owns the session. Remote text is never dispatched
@@ -58,15 +75,33 @@ class AccountWorkspace {
     this.recheck = recheck
     this.epoch = 0
   }
-  async perform(owner, body) {
+  async perform(owner, body, progress) {
     const { token, epoch } = this
     if (!token || owner !== this.owner) throw Error('Sign in again to sync chats.')
     try {
-      const data = await request(token, body)
-      if (this.epoch !== epoch || this.token !== token || this.owner !== owner) throw Error('OpenKey account changed.')
+      const check = () => {
+        if (this.epoch !== epoch || this.token !== token || this.owner !== owner)
+          throw Error('OpenKey account changed.')
+      }
+      const data = await request(
+        token,
+        body,
+        progress &&
+          ((preview) => {
+            check()
+            progress(preview)
+          })
+      )
+      check()
       return data
     } catch (error) {
-      if (this.epoch === epoch && this.token === token && this.owner === owner && [401, 403].includes(error.status)) this.recheck?.()
+      if (
+        this.epoch === epoch &&
+        this.token === token &&
+        this.owner === owner &&
+        [401, 403].includes(error.status)
+      )
+        this.recheck?.()
       throw error
     }
   }
@@ -74,7 +109,15 @@ class AccountWorkspace {
     if (!this.token) return
     this.installation ??= installation(this.dir)
     const platform = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }[process.platform]
-    const label = Array.from(os.hostname().split('.')[0].replace(/[\x00-\x1f\x7f]/g, '').trim() || platform || 'Computer')
+    const label = Array.from(
+      os
+        .hostname()
+        .split('.')[0]
+        .replace(/[\x00-\x1f\x7f]/g, '')
+        .trim() ||
+        platform ||
+        'Computer'
+    )
     while (Buffer.byteLength(label.join('')) > 80) label.pop()
     return this.perform(this.owner, {
       op: 'presence',
@@ -104,10 +147,24 @@ class AccountWorkspace {
     if (this.token) request(this.token, { op: 'logout' }).catch(() => {})
     this.disconnect()
   }
-  async action(owner, body, vault) {
-    if (!['list', 'read', 'send', 'agent', 'project', 'stop', 'edit', 'delete', 'import', 'style'].includes(body?.op))
+  async action(owner, body, vault, progress) {
+    if (
+      ![
+        'list',
+        'read',
+        'send',
+        'agent',
+        'project',
+        'stop',
+        'edit',
+        'delete',
+        'import',
+        'style',
+        'branch',
+      ].includes(body?.op)
+    )
       throw Error('Unknown account chat action.')
-    if (body.op !== 'list') return this.perform(owner, body)
+    if (body.op !== 'list') return this.perform(owner, body, progress)
     // A revision belongs to one continuous sign-in. Always ask the authenticated
     // service before reusing a snapshot, even when the workspace looks idle.
     const { epoch, snapshot } = this

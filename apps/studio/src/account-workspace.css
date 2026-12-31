@@ -173,3 +173,22 @@
     transform: translateY(-1px) scale(0.94, 1.04);
   }
 }
+
+.accountWorkspace .accountBranch {
+  display: flex;
+  align-items: center;
+  padding: 5px 8px;
+  border-radius: 8px;
+  gap: 6px;
+  margin: 5px 0 0 -8px;
+  font-size: 12px;
+  color: var(--faint);
+}
+.accountWorkspace .accountBranch svg {
+  width: 14px;
+  height: 14px;
+}
+.accountWorkspace .accountBranch:is(:focus-visible, :hover) {
+  background: var(--soft);
+  color: inherit;
+}
