@@ -256,6 +256,8 @@ class AccountSync {
     if (interactive && this.needsSignIn && !wallet) switchAccount = true
     const browser = interactive && (upgrade || wallet || switchAccount || !this.store.exists())
     const owner = this.profile?.accountId ?? this.profile?.workspace
+    // Enable sync needs a workspace. Only Update sync requests earlier history.
+    const requireHistory = upgrade && !!this.profile?.workspace
     // Some legacy model sessions have no account ID until their next refresh.
     // An upgrade must never substitute the browser's account for that owner.
     if (upgrade && !owner)
@@ -267,7 +269,7 @@ class AccountSync {
       let session
       if (browser) {
         const workspace = (this.login === browserLogin || upgrade || this.profile?.workspace) &&
-          await available(signal, upgrade).catch(() => false)
+          await available(signal, requireHistory).catch(() => false)
         signal.throwIfAborted()
         if (!workspace && (upgrade || this.profile?.workspace)) {
           problem = 'Chat sync is unavailable. Your current sign-in is unchanged.'
@@ -310,7 +312,10 @@ class AccountSync {
       }
       const result = await syncPurchases(this.vault, session.access_token, signal, this.canApply, {
         validate: (profile) => {
-          if (upgrade && (!profile.historySync || owner !== profile.workspace)) {
+          if (
+            upgrade &&
+            (owner !== profile.accountId || owner !== profile.workspace || (requireHistory && !profile.historySync))
+          ) {
             problem = 'Approve sync for your current OpenKey account. Your sign-in is unchanged.'
             throw Error(problem)
           }

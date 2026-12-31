@@ -631,6 +631,54 @@ test('chat sync upgrades require consent, keep the current account on failure an
   assert.doesNotMatch(JSON.stringify(fx.events), /oks1\./)
 })
 
+test('enabling chat sync accepts a verified new-chat grant without requiring earlier history', async (t) => {
+  const fx = fixture(t)
+  const app = fx.reopen()
+  const owner = 'af4b904e-abcd-4581-b7be-25357ee81dae'
+  const original = 'oks1.models-only'
+  const approved = 'oks1.new-chats'
+  const ops = []
+  let incoming = approved
+  let capabilities = ['accountSync']
+  let grant = { accountId: owner }
+  app.store.save(original)
+  app.login = async (_open, _signal, options) => {
+    assert.equal(options.workspace, true)
+    return { access_token: incoming, refresh_token: incoming }
+  }
+  t.mock.method(global, 'fetch', async (url, options) => {
+    if (url.endsWith('/hello')) return Response.json({ capabilities })
+    if (url.endsWith('/studio/models')) return Response.json({ payments: [], proxyKeys: [], ...grant })
+    assert.ok(url.endsWith('/workspace'))
+    ops.push(JSON.parse(options.body).op)
+    return Response.json({})
+  })
+  await app.sync()
+  const enable = () => app.sync({ interactive: true, upgrade: true })
+  // A model-only response or a missing account ID cannot authorize an upgrade.
+  await assert.rejects(enable(), /current OpenKey account/)
+  grant = { workspace: owner }
+  await assert.rejects(enable(), /current OpenKey account/)
+  assert.equal(app.store.read(), original)
+  assert.deepEqual(ops, [])
+
+  grant = { accountId: owner, workspace: owner, historySync: false }
+  await enable()
+  assert.equal(app.store.read(), approved)
+  assert.equal(app.workspace.owner, owner)
+  assert.equal(app.status().profile.historySync, undefined)
+  assert.deepEqual(ops, ['presence'])
+
+  // Once a workspace exists, Update sync requires explicit history consent.
+  incoming = 'oks1.replacement'
+  capabilities = ['accountSync', 'historySync']
+  await assert.rejects(enable(), /current OpenKey account/)
+  assert.equal(app.store.read(), approved)
+  assert.equal(app.workspace.owner, owner)
+  assert.deepEqual(ops, ['presence'])
+  app.forget()
+})
+
 test('earlier workspace grants announce without history, require approval and stop on expiry', async (t) => {
   const fx = fixture(t)
   const app = fx.reopen()
