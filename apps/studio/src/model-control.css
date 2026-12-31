@@ -8,92 +8,81 @@
   inherits: false;
   initial-value: 0deg;
 }
+:root {
+  --composer-control-width: 184px;
+  --composer-menu-inset: 8px;
+  --composer-menu-gap: 8px;
+}
 .modelControlWrap {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--composer-menu-gap);
   min-width: 0;
 }
 .modelPill {
-  interpolate-size: allow-keywords;
   anchor-name: --model-control;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  padding: 4px 6px 4px 9px;
-  border-radius: 99px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  width: var(--composer-control-width);
+  height: 46px;
+  min-width: var(--composer-control-width);
+  padding: 3px var(--composer-menu-inset);
+  border-radius: 17px;
   background: var(--soft);
-  white-space: nowrap;
-  transition:
-    width 0.2s ease,
-    background-color 0.2s ease;
-}
-.modelPill.sliderOpen {
-  width: min(290px, 60vw);
-}
-.modelPill.sliderOpen .modelLabel {
-  max-width: 100px;
 }
 .modelPill:hover {
   background: var(--hover);
 }
 .modelLabel {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 7px;
+  justify-content: center;
+  width: 100%;
   min-width: 0;
-  max-width: 190px;
-  padding: 2px 0;
-  text-align: left;
+  height: 16px;
+  padding: 0;
+  text-align: center;
 }
 .modelLabel .appIcon {
   width: 18px;
   height: 18px;
   flex: none;
 }
-.modelChevron {
-  display: grid;
-  place-items: center;
-  width: 23px;
-  height: 23px;
-  flex: none;
-  padding: 0;
-  border-radius: 50%;
-}
-.modelChevron:hover {
-  background: color-mix(in srgb, var(--fg) 9%, transparent);
-}
-.modelChevron svg {
-  width: 12px;
-  height: 12px;
-  flex: none;
-}
-.permissionButton {
+.contextRingButton {
   position: relative;
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 34px;
+  height: 34px;
   flex: none;
   padding: 0;
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: 50%;
   color: var(--secondary);
-  background: var(--soft);
+  background: transparent;
+  isolation: isolate;
 }
-.permissionButton > svg {
-  width: 16px;
-  height: 16px;
+.contextUsageArc {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(var(--studio-accent, #3284f7) var(--context-used), var(--line) 0);
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+  pointer-events: none;
 }
-.permissionButton:hover {
+.contextRingButton > svg {
+  width: 15px;
+  height: 15px;
+}
+.contextRingButton:hover {
   background: var(--hover);
 }
-.permissionButton[aria-label='Permissions: Full Access'] {
+.contextRingButton[aria-label='Permissions: Full Access'] {
   color: var(--red);
-  background: color-mix(in srgb, var(--red) 14%, var(--surface));
 }
-.permissionButton[data-holding]::after {
+.contextRingButton[data-holding]::after {
   content: '';
   position: absolute;
   inset: -4px;
@@ -104,11 +93,13 @@
   pointer-events: none;
 }
 .modelLabel .modelName {
-  flex: 0 1 160px;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 150px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 12px;
 }
 .effortName {
   color: var(--secondary);
@@ -116,19 +107,21 @@
 .effortInline {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex: 1;
+  gap: 6px;
+  flex: none;
   min-width: 0;
 }
 .effortValue {
-  min-width: 62px;
+  min-width: 68px;
   color: var(--secondary);
-  font-size: 12px;
+  font-size: 11px;
+  text-align: left;
 }
 .effortInline .effortTrack {
   flex: 1;
   min-width: 70px;
-  margin: 2px 0;
+  margin: 0;
+  --size: 18px;
 }
 .modelPanel {
   position-anchor: --model-control;
@@ -136,8 +129,10 @@
   bottom: calc(anchor(top) + 8px);
   right: anchor(right);
   position-try-fallbacks: flip-block;
-  width: min(340px, 92vw);
-  padding: 8px;
+  width: var(--composer-control-width);
+  max-width: 92vw;
+  margin: var(--composer-menu-inset);
+  padding: var(--composer-menu-inset);
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 22px;
@@ -289,7 +284,7 @@
   .effortTrack {
     transition: none;
   }
-  .permissionButton[data-holding]::after {
+  .contextRingButton[data-holding]::after {
     background: conic-gradient(var(--red) 1turn, transparent 1turn);
     animation: none;
   }

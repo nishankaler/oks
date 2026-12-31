@@ -17,9 +17,19 @@ const { Vault } = require(path.join(source, 'main/openkey.cjs'))
 Vault.prototype.list = () => [
   { id: 'key-test', model: 'studio-test', label: 'Test' },
   { id: 'alternate', model: 'studio-alt', label: 'Alternate' },
+  {
+    id: 'long-model',
+    model: 'studio-a-very-long-model-name-that-must-be-ellipsized',
+    label: 'Long fixture key',
+  },
 ]
 Vault.prototype.read = (id) => ({
-  model: id === 'alternate' ? 'studio-alt' : 'studio-test',
+  model:
+    id === 'alternate'
+      ? 'studio-alt'
+      : id === 'long-model'
+        ? 'studio-a-very-long-model-name-that-must-be-ellipsized'
+        : 'studio-test',
   key: 'openkey_p1.' + 'x'.repeat(80),
 })
 Vault.prototype.verify = async function (id) {
@@ -138,7 +148,7 @@ async function test() {
   await wait(has('Studio Test'))
   await wait(el('textarea[aria-label=Message]'))
   await wait(has('No folder · Open folder'))
-  await wait(el('.modelControl'))
+  await wait(el('.modelLabel'))
   await click('header [aria-label="Dark"]')
   await wait(
     'localStorage.getItem("appearance")==="dark" && document.documentElement.dataset.theme==="dark" && !matchMedia("(prefers-color-scheme: dark)").matches'
@@ -192,17 +202,26 @@ async function test() {
     await assert.rejects(studio('send', { ...input, ...bad }), /Open a project folder/)
   const panel = el('.modelPanel')
   await screenshot('s5-pill')
+  await screenshot('s9-short')
   await click('.modelLabel')
   await wait(el('.effortInline'))
   await screenshot('s5-pill-slider')
-  await click('.modelLabel')
-  await run(el('.modelControl') + '.click()')
   await wait(panel + '.matches(":popover-open")')
   await screenshot('s5-models')
-  const permission = el('.permissionButton')
+  await screenshot('s9-dropdown')
+  const shortWidth = await run(el('.modelPill') + '.getBoundingClientRect().width')
+  await click('.modelRow[data-model="long-model"]')
+  await wait(el('.modelLabel') + '.textContent.includes("A Very Long Model")')
+  const longWidth = await run(el('.modelPill') + '.getBoundingClientRect().width')
+  assert.equal(longWidth, shortWidth)
+  await screenshot('s9-long')
+  await click('.modelLabel')
+  await wait(panel + '.matches(":popover-open")')
+  await click('.modelRow[data-model="key-test"]')
+  const permission = el('.contextRingButton')
   const holding = permission + '.hasAttribute("data-holding")'
   const position = await run(`(() => {
-    const rect = document.querySelector('.permissionButton').getBoundingClientRect()
+    const rect = document.querySelector('.contextRingButton').getBoundingClientRect()
     return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) }
   })()`)
   await mouse('mouseMoved', position)
@@ -211,6 +230,7 @@ async function test() {
   await wait('!' + panel + '.matches(":popover-open")')
   await delay(600)
   await screenshot('s5-perm-hold')
+  await screenshot('s9-hold')
   await mouse('mouseReleased', position)
   await wait('!' + holding)
   assert.notEqual(await run(permission + '.getAttribute("aria-label")'), 'Permissions: Full Access')
@@ -222,7 +242,7 @@ async function test() {
   await mouse('mouseReleased', position)
   await wait('!' + holding)
   await screenshot('s5-perm-full')
-  await click('.permissionButton')
+  await click('.contextRingButton')
   await wait(permission + '.getAttribute("aria-label") === "Permissions: Default"')
   for (const op of ['branch', 'repoGroup', 'launchers', 'previewOptions', 'projectTools', 'projectDebug'])
     await assert.rejects(studio(op, group.id, 'list'), /Open a project folder/)
@@ -311,9 +331,9 @@ async function test() {
   await wait(el('[title="Fork after this turn"]'))
   assert.equal(await run(el('[title="Undo from this prompt"]') + ' != null'), false)
   assert.ok((await studio('plugins')).some((p) => p.id === 'review' && p.installed))
-  if (!(await run('!!document.querySelector(".modelPanel:popover-open")'))) await click('.modelControl')
+  if (!(await run('!!document.querySelector(".modelPanel:popover-open")'))) await click('.modelLabel')
   await click('.modelRow[data-model="alternate"]')
-  await click('.permissionButton')
+  await click('.contextRingButton')
   await command('plan')
   await command('plugins', 'Tell me more ')
   await click('.marketRow[data-instruction="review"] .instructionDetail')
@@ -321,8 +341,8 @@ async function test() {
   await wait(el('.selectedTags') + '?.textContent.includes("Code review")')
   await wait(has('Plan only'))
   assert.equal(await run(message + '.value'), 'Tell me more ')
-  assert.equal(await run(el('.modelControl') + '.dataset.value'), 'alternate')
-  assert.equal(await run(el('.permissionButton') + '.getAttribute("aria-label")'), 'Permissions: Read Only')
+  assert.equal(await run(el('.modelLabel') + '.dataset.value'), 'alternate')
+  assert.equal(await run(el('.contextRingButton') + '.getAttribute("aria-label")'), 'Permissions: Read Only')
   await click('[aria-label="Send message"]')
   await wait(el('button[title="Stop"]'))
   await set('Keep this queued text')

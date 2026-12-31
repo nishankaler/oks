@@ -560,7 +560,6 @@ export function Chat({
         <OpenKeyMark />,
       ],
       ['provider', 'Connect model…', <Plus />],
-      ['market', 'Get more models', <Store />],
     ],
     [options, missing, account.connected, account.needsSignIn]
   )
@@ -2161,6 +2160,7 @@ export function Chat({
                   }}
                   options={modelOptions}
                   fullAccess={fullAccess}
+                  context={session.context}
                   permission={
                     !shell
                       ? {

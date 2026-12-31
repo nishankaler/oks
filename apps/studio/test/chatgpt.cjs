@@ -147,7 +147,7 @@ const has = (s) => 'document.body.innerText.includes(' + JSON.stringify(s) + ')'
 const studio = (name, ...args) => run('window.studio.call(...' + JSON.stringify([name, ...args]) + ')')
 const input = 'textarea[aria-label=Message]'
 const plan = '.gptPanel'
-const model = '.modelControl'
+const model = '.modelLabel'
 const send = async (text) => {
   await set(text)
   await click('[aria-label="Send message"]')
@@ -213,7 +213,7 @@ async function test() {
   assert.equal(fs.existsSync(path.join(dir, 'chatgpt-profile')), false)
   await set('What is a loop?')
   assert.equal(await run('!!document.querySelector(".gptOpen, .gptSignIn, .claudeConnect")'), false)
-  if (!(await run('!!document.querySelector(".modelPanel:popover-open")'))) await click('.modelControl')
+  if (!(await run('!!document.querySelector(".modelPanel:popover-open")'))) await click('.modelLabel')
   await wait(el('.modelPanel:popover-open'))
   await wait(el('.modelRow[data-action=add]'))
   assert.equal(await run(el('.modelRow[data-action=add]') + '.innerText.trim()'), 'Sign in')
@@ -228,7 +228,7 @@ async function test() {
   assert.ok(await run(has('Settings → Account')))
   await click('.modal .footer button:last-child')
   await wait('!' + el('.modal'))
-  if (!(await run('!!document.querySelector(".modelPanel:popover-open")'))) await click('.modelControl')
+  if (!(await run('!!document.querySelector(".modelPanel:popover-open")'))) await click('.modelLabel')
   assert.equal(await run(el('.modelRow[data-action=provider]') + '.innerText.trim()'), 'Add model')
   await click('.modelRow[data-action=provider]')
   await wait(el('.modal[aria-label="Model providers"]'))

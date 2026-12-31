@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Check, ChevronDown, Eye, Plus, RefreshCw, Shield, Store, TriangleAlert } from 'lucide-react'
+import { Check, Eye, Plus, RefreshCw, Shield, TriangleAlert } from 'lucide-react'
 import { effortLabel } from '../main/shared/effort.cjs'
 import { SpecLine } from './model-specs'
 import './model-control.css'
@@ -54,14 +54,12 @@ function EffortSlider({ levels, model, value, change }) {
   )
 }
 
-export function ModelControl({ options, value, choose, children, effort, permission, fullAccess }) {
+export function ModelControl({ options, value, choose, children, effort, permission, fullAccess, context }) {
   const id = useId()
   const panel = useRef(null)
   const permissionButton = useRef(null)
   const holdStarted = useRef(null)
-  const [expanded, expand] = useState(false)
   const closeControls = () => {
-    expand(false)
     if (panel.current?.matches(':popover-open')) panel.current.hidePopover()
   }
   useEffect(() => {
@@ -73,27 +71,11 @@ export function ModelControl({ options, value, choose, children, effort, permiss
   }, [permission])
   useEffect(() => {
     const open = () => {
-      expand(false)
       if (!panel.current?.matches(':popover-open')) panel.current?.showPopover()
     }
     window.addEventListener('openModelMenu', open)
     return () => window.removeEventListener('openModelMenu', open)
   }, [])
-  useEffect(() => {
-    if (!expanded) return
-    const outside = (event) => {
-      if (!event.target.closest?.('.modelControlWrap')) expand(false)
-    }
-    const escape = (event) => {
-      if (event.key === 'Escape') expand(false)
-    }
-    document.addEventListener('pointerdown', outside, true)
-    window.addEventListener('keydown', escape, true)
-    return () => {
-      document.removeEventListener('pointerdown', outside, true)
-      window.removeEventListener('keydown', escape, true)
-    }
-  }, [expanded])
   const models = options.filter((row) => row[4])
   const actions = options
     .filter((row) => row[0] && !row[4])
@@ -109,10 +91,8 @@ export function ModelControl({ options, value, choose, children, effort, permiss
               : name.startsWith('Sign in')
                 ? 'Sign in'
                 : name
-        : key === 'provider'
-          ? 'Add model'
-          : 'Get more',
-      key === 'add' ? <RefreshCw /> : key === 'provider' ? <Plus /> : <Store />,
+        : 'Add model',
+      key === 'add' ? <RefreshCw /> : <Plus />,
     ])
   const selected = models.find((option) => option[0] === value)
   const row = ([key, name, icon, detail, model]) => (
@@ -141,22 +121,27 @@ export function ModelControl({ options, value, choose, children, effort, permiss
     </button>
   )
   const state = fullAccess ? 'Full Access' : permission?.value === 'read' ? 'Read Only' : 'Default'
+  const contextLimit = context?.limit ?? context?.size ?? 0
+  const contextHint = context?.used != null && contextLimit
+    ? `Context · ${context.used.toLocaleString()} of ${contextLimit.toLocaleString()} tokens used`
+    : 'Context usage not reported'
   const permissionTitle = fullAccess
-    ? 'Permissions: Full Access · Click to return to Default'
-    : 'Permissions: ' + state + ' · ' + (permission?.hint || 'Hold for 1.5 seconds to enable Full Access')
+    ? `Permissions: Full Access · ${contextHint} · Click to return to Default`
+    : `Permissions: ${state} · ${contextHint} · ${permission?.hint || 'Hold for 1.5 seconds to enable Full Access'}`
   return (
     <>
       {permission && (
         <button
           ref={permissionButton}
           type="button"
-          className="permissionButton"
+          className="contextRingButton"
           data-full-hold=""
           aria-label={'Permissions: ' + state}
           aria-pressed={fullAccess || undefined}
           aria-disabled={permission.holdDisabled || undefined}
           title={permissionTitle}
-          disabled={permission.disabled || permission.holdDisabled}
+          style={{ '--context-used': `${(context?.limit ?? context?.size) ? Math.min(100, (context.used / (context.limit ?? context.size)) * 100) : 0}%` }}
+          disabled={permission.disabled}
           onPointerDown={() => {
             holdStarted.current = performance.now()
             closeControls()
@@ -178,32 +163,21 @@ export function ModelControl({ options, value, choose, children, effort, permiss
             permission.choose(fullAccess ? 'edit' : permission.value === 'read' ? 'edit' : 'read')
           }}
         >
+          <span className="contextUsageArc" aria-hidden="true" />
           {fullAccess ? <TriangleAlert /> : permission.value === 'read' ? <Eye /> : <Shield />}
         </button>
       )}
       <div className="modelControlWrap">
-        <div className={'modelPill' + (expanded ? ' sliderOpen' : '')}>
+        <div className="modelPill">
+          {effort && <EffortSlider {...effort} />}
           <button
             type="button"
             className="modelLabel"
+            data-value={value}
             aria-label={'Model: ' + (selected?.[1] || 'Choose model')}
-            onClick={() => expand((open) => !open)}
+            popoverTarget={id}
           >
             {children}
-            {effort && !expanded && (
-              <span className="effortName">{effortLabel(effort.model, effort.value)}</span>
-            )}
-          </button>
-          {expanded && effort && <EffortSlider {...effort} />}
-          <button
-            type="button"
-            className="modelControl modelChevron"
-            data-value={value}
-            popoverTarget={id}
-            aria-label="Choose model"
-            onClick={() => expand(false)}
-          >
-            <ChevronDown />
           </button>
         </div>
       </div>

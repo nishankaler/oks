@@ -9,13 +9,13 @@ ipcRenderer.on('studio:screen-locked', (_, locked) => {
   document.dispatchEvent(new Event('studio:lockchange'))
 })
 
-// Full Access requires one continuous, trusted hold on the permission button.
+// Full Access requires one continuous, trusted hold on the context ring.
 // Only its synchronous event can request a grant through the bridge.
 const accessHoldMs = 1500
 let confirmed = false
 let holdingEnter = false
 const fullHoldTarget = (event) =>
-  event.target.closest?.('.permissionButton[data-full-hold]:not([aria-disabled="true"])')
+  event.target.closest?.('.contextRingButton[data-full-hold]:not([aria-disabled="true"])')
 
 function hold(event) {
   const keyboard = event.type === 'keydown'

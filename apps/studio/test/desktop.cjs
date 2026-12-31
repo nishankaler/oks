@@ -113,7 +113,7 @@ async function test() {
   const key = (keyCode) => {
     for (const type of ['keyDown', 'keyUp']) main.webContents.sendInputEvent({ type, keyCode })
   }
-  const control = 'document.querySelector(".modelControl")'
+  const control = 'document.querySelector(".modelLabel")'
   const rows = 'Array.from(document.querySelectorAll(".modelRow[data-model]"))'
   const openModels = async () => {
     if (!(await evaluate('!!document.querySelector(".modelPanel:popover-open")')))
@@ -317,7 +317,7 @@ async function test() {
   await wait('document.documentElement.dataset.theme==="system"')
   await click('button[title="New chat in fixture"]')
   await wait('!!document.querySelector(".location [aria-label=Project]")')
-  const permission = 'document.querySelector(".permissionButton")'
+  const permission = 'document.querySelector(".contextRingButton")'
   const mode =
     permission +
     '.getAttribute("aria-label") === "Permissions: Full Access" ? "full" : ' +
@@ -325,13 +325,13 @@ async function test() {
     '.getAttribute("aria-label") === "Permissions: Read Only" ? "read" : "edit"'
   const permissionDisabled = permission + '.disabled'
   const restoreDefault = async () => {
-    if ((await evaluate(mode)) !== 'edit') await click('.permissionButton')
+    if ((await evaluate(mode)) !== 'edit') await click('.contextRingButton')
     await wait(mode + ' === "edit"')
   }
   const openPermissions = async () => {
     if (!(await evaluate('!!document.querySelector(".modelPanel:popover-open")')))
-      await click('.modelControl')
-    await wait('!!document.querySelector(".permissionButton")')
+      await click('.modelLabel')
+    await wait('!!document.querySelector(".contextRingButton")')
   }
   const input = permission
   const holding = input + '.hasAttribute("data-holding")'
@@ -353,7 +353,7 @@ async function test() {
     })
   const buttonPosition = () =>
     evaluate(`(() => {
-    const rect = document.querySelector('.permissionButton').getBoundingClientRect()
+    const rect = document.querySelector('.contextRingButton').getBoundingClientRect()
     return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) }
   })()`)
   const position = await buttonPosition()
@@ -401,7 +401,7 @@ async function test() {
   await mouse('mouseReleased', current)
   assert.ok(Date.now() - start >= 1500)
   assert.equal(await evaluate('window.studio.call("enableFullAccess", {})'), false)
-  await click('.permissionButton')
+  await click('.contextRingButton')
   await wait(mode + ' === "edit"')
   if (!reduced) {
     const red =
@@ -457,7 +457,7 @@ async function test() {
   await click('.chatRow button.grow')
   await wait(mode + ' === "full"')
   await openPermissions()
-  await click('.permissionButton')
+  await click('.contextRingButton')
   await wait(mode + ' === "edit"')
   assert.equal(warnings.length, 0)
   assert.equal(

@@ -80,9 +80,9 @@ module.exports = async ({
       'editor.foreground': '#eeeeee',
     },
   })
-  if (!(await run('!!document.querySelector(".modelPanel:popover-open")'))) await click('.modelControl')
-  if ((await run(el('.permissionButton') + '.getAttribute("aria-label")')) !== 'Permissions: Read Only')
-    await click('.permissionButton')
+  if (!(await run('!!document.querySelector(".modelPanel:popover-open")'))) await click('.modelLabel')
+  if ((await run(el('.contextRingButton') + '.getAttribute("aria-label")')) !== 'Permissions: Read Only')
+    await click('.contextRingButton')
   const localApps = (await studio('connections')).rows
   await press('Plugins', '.side')
   await press('Scan this Mac', '.packLibrary')
@@ -108,8 +108,8 @@ module.exports = async ({
   await press('Use in chat')
   await wait(el('textarea[aria-label=Message]'))
   await wait(el('.selectedTags button') + '?.textContent.trim()==="explain"')
-  assert.equal(await run(el('.permissionButton') + '.getAttribute("aria-label")'), 'Permissions: Read Only')
-  await click('.permissionButton')
+  assert.equal(await run(el('.contextRingButton') + '.getAttribute("aria-label")'), 'Permissions: Read Only')
+  await click('.contextRingButton')
   await press('Plugins', '.side')
   await press('Scan this Mac', '.packLibrary')
   await press('Review all local (1)', '.packLibrary')

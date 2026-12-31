@@ -598,7 +598,7 @@ async function test() {
   await set('native-test', 'input[name=model]')
   await click('.modal .primary')
   await wait('document.querySelectorAll(".modelRow").length>=4')
-  await wait(el('.modelControl') + '.dataset.value.startsWith("provider-")')
+  await wait(el('.modelLabel') + '.dataset.value.startsWith("provider-")')
   await wait(has('Native Test'))
   await command('generate')
   await wait(has('Model ID'))

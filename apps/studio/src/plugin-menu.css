@@ -10,8 +10,10 @@
   bottom: calc(anchor(top) + 8px);
   left: anchor(left);
   position-try-fallbacks: flip-block;
-  width: min(330px, 92vw);
-  padding: 8px;
+  width: var(--composer-control-width);
+  max-width: 92vw;
+  margin: var(--composer-menu-inset);
+  padding: var(--composer-menu-inset);
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 22px;
