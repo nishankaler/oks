@@ -62,7 +62,8 @@ async function forward(run, body, res) {
   }
   if (protocol !== 'gemini') body.model = pair.model
   if (protocol === 'chat' || protocol === 'responses' || protocol === 'chatgpt') {
-    if (chat.fast) body.service_tier = 'priority'
+    if (chat.ultrafast) body.service_tier = 'ultrafast'
+    else if (chat.fast) body.service_tier = 'priority'
     if (chat.effort && chat.effort !== 'default') {
       if (protocol === 'responses') body.reasoning = { ...body.reasoning, effort: chat.effort }
       else body.reasoning_effort = chat.effort

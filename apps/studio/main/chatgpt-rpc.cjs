@@ -341,6 +341,7 @@ class ChatGPTServer extends EventEmitter {
       result.thread.ephemeral !== true ||
       result.modelProvider !== 'openai' ||
       (serviceTier === 'priority' && result.serviceTier !== serviceTier) ||
+      (serviceTier === 'ultrafast' && result.serviceTier !== serviceTier) ||
       (serviceTier === 'default' && result.serviceTier && result.serviceTier !== serviceTier) ||
       result.approvalPolicy !== 'never' ||
       result.sandbox?.type !== 'readOnly' ||

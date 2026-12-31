@@ -131,6 +131,12 @@ const writable = [
     'id',
     'action',
   ]),
+  tool(
+    'codex_cloud',
+    'Start, follow up on, or check a Codex Cloud coding task on this project’s GitHub repository.',
+    { action: choice('start', 'follow_up', 'status'), prompt: str, threadId: str, id: str },
+    ['action']
+  ),
   tool('message', 'Send a prompt to another project chat.', { ...id, text: str }, ['id', 'text']),
   tool('interrupt', 'Stop another running project chat.', id, ['id']),
   tool(

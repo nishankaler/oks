@@ -291,6 +291,7 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
     now: () => now,
     storage,
   })
+  agent.codexCloud = { available: () => true }
   phone.addresses = () => ['127.0.0.1']
   await phone.start(0)
   t.after(() => phone.stop())
@@ -331,6 +332,13 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   assert.ok(hello.capabilities.includes('chatOrganization'))
   assert.ok(hello.capabilities.includes('chatBranches'))
   assert.ok(hello.capabilities.includes('followUps'))
+  assert.ok(hello.capabilities.includes('codexCloud'))
+  delete agent.codexCloud
+  const helloWithoutCodexCloud = JSON.parse(
+    (await request(`https://${host}/v1/hello`, 'GET', deviceToken)).body
+  )
+  assert.equal(helloWithoutCodexCloud.capabilities.includes('codexCloud'), false)
+  agent.codexCloud = { available: () => true }
   for (const capability of ['pendingApprovals', 'questions', 'agentRuns', 'usage', 'modelDetails', 'turnUsage'])
     assert.ok(hello.capabilities.includes(capability))
   assert.equal(hello.capabilities.includes('push'), false)

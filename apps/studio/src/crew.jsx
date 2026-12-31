@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Activity, Bot, Pencil, Plus } from 'lucide-react'
+import { Activity, Bot, Cloud, Pencil, Plus } from 'lucide-react'
 import { ModelIcon } from './model-icon'
 import { elapsed } from './chat-activity'
 import { call, Icon, Modal, useLoad } from './ui'
@@ -47,9 +47,22 @@ function CrewFiles({ agent, working }) {
 
 export function CrewActivity({ agents, chats, sessions, open, edit, close }) {
   const [now, setNow] = useState(Date.now())
+  const [cloudRuns, setCloudRuns] = useState([])
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
+  }, [])
+  useEffect(() => {
+    let alive = true
+    const refresh = () => call('codexCloudRuns').then((runs) => alive && setCloudRuns(runs)).catch(() => {})
+    refresh()
+    const stop = window.studio.listen((event) => {
+      if (event.method === 'codexCloud/changed') refresh()
+    })
+    return () => {
+      alive = false
+      stop()
+    }
   }, [])
   const messages = chats.flatMap((chat) => {
     const recipient = agents.find((agent) => agent.project === chat.project)
@@ -153,6 +166,33 @@ export function CrewActivity({ agents, chats, sessions, open, edit, close }) {
             </section>
           )
         })}
+        {cloudRuns.map((run) => (
+          <section className="crewCard codexCloudCard" key={run.id} aria-label="Codex Cloud activity">
+            <div className="row crewCardHeader">
+              <span className="crewAvatar"><Cloud /></span>
+              <b className="grow">Codex Cloud</b>
+              <span className={'crewState ' + run.status}>{run.status}</span>
+            </div>
+            <p className="crewCurrent" aria-live="polite">{run.currentStep || run.status}</p>
+            {run.error && <p className="error">{run.error}</p>}
+            {run.finalText && <p className="codexCloudFinal">{run.finalText}</p>}
+            {!!run.steps?.length && (
+              <ol className="crewTimeline">
+                {run.steps.slice(-3).map((step, index) => <li key={index}>{step}</li>)}
+              </ol>
+            )}
+            <div className="row crewActions">
+              {run.status === 'running' && (
+                <button className="button" onClick={() => call('codexCloudStop', run.id)}>Stop</button>
+              )}
+              {run.url && (
+                <button className="button primary" onClick={() => call('openCodexCloudUrl', run.url)}>
+                  Open in ChatGPT
+                </button>
+              )}
+            </div>
+          </section>
+        ))}
         {message && <div className="crewMessage" aria-live="polite">
           <span>{message.from} <b>→</b> {message.to}</span>
           <small>{message.preview || 'Agent message'}</small>

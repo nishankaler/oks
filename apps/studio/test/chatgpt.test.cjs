@@ -498,6 +498,22 @@ test('Model pagination hides unavailable entries, deduplicates ids and rejects c
     /incomplete model list/
   )
 })
+test('Ultrafast is read from service-tier catalog objects by id', async () => {
+  const rows = await modelsFor(
+    {
+      request: async () => ({
+        data: [
+          {
+            model: 'tiered-model',
+            serviceTiers: [{ id: 'ultrafast', name: 'Ultra Fast', description: 'Available tier' }],
+          },
+        ],
+      }),
+    },
+    identify(auth)
+  )
+  assert.equal(rows[0].ultrafast, true)
+})
 test('Only inline images and valid effort reach a text turn, history preserves roles', () => {
   const url = 'data:image/png;base64,aW1hZ2U='
   const image = {

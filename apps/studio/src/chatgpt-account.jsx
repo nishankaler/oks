@@ -423,6 +423,7 @@ export function ChatGPTPanel({
               · Account-wide usage
             </small>
           )}
+          {!usageOnly && connected && <CodexCloudEnvironment />}
           {!usageOnly && choice && onChoose && (
             <div>
               <div className="row gptPick">
@@ -456,5 +457,51 @@ export function ChatGPTPanel({
         </div>
       )}
     </section>
+  )
+}
+
+function CodexCloudEnvironment() {
+  const [value, setValue] = useState('')
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let alive = true
+    call('codexCloudEnvironment')
+      .then((saved) => alive && setValue(saved || ''))
+      .catch((e) => alive && setError(e.message))
+    return () => {
+      alive = false
+    }
+  }, [])
+  async function save() {
+    setPending(true)
+    setError('')
+    try {
+      const saved = await call('setCodexCloudEnvironment', value.trim())
+      setValue(saved || '')
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setPending(false)
+    }
+  }
+  return (
+    <div className="gptCloudEnvironment">
+      <label>
+        <strong>Codex Cloud environment</strong>
+        <input
+          aria-label="Codex Cloud environment"
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+          placeholder="Optional · use the project’s GitHub repository"
+          maxLength={128}
+        />
+      </label>
+      <small>Tasks run in OpenAI's cloud on your GitHub repo and use your ChatGPT plan.</small>
+      {error && <small className="gptAlert" role="alert">{error}</small>}
+      <button className="button" disabled={pending} onClick={save}>
+        {pending ? 'Saving…' : 'Save environment'}
+      </button>
+    </div>
   )
 }

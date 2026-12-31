@@ -729,7 +729,7 @@ class Phone {
         return send(200, {
           protocol: 1,
           studio: { name: safeText(this.library.data.name || 'OpenKey Studio', 150), version: this.version },
-          capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', 'turnOptions', 'chatOrganization', 'chatBranches', 'followUps', 'pendingApprovals', 'questions', 'agentRuns', 'agentPermissions', 'usage', 'modelDetails', 'turnUsage', ...(this.pushConfigured() ? ['push'] : [])],
+          capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', 'turnOptions', 'chatOrganization', 'chatBranches', 'followUps', 'pendingApprovals', 'questions', 'agentRuns', 'agentPermissions', 'usage', 'modelDetails', 'turnUsage', ...(this.agent.codexCloud?.available() ? ['codexCloud'] : []), ...(this.pushConfigured() ? ['push'] : [])],
         })
       if (route === 'GET /v1/catalog') {
         const catalog = await this.refreshCatalog()

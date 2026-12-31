@@ -51,10 +51,14 @@
 .crewAvatar svg { width: 17px; height: 17px; }
 .crewState { font-size: 11px; padding: 3px 7px; border-radius: 999px; background: var(--selected); }
 .crewState.working { animation: crewPulse 1.3s ease-in-out infinite; }
+.crewState.running { animation: crewPulse 1.3s ease-in-out infinite; }
 .crewState.waiting-for-approval { color: #946000; background: #f4ce70; }
 .crewState.error { color: #fff; background: #b00020; }
+.crewState.failed { color: #fff; background: #b00020; }
 .crewState.done { color: #175c36; background: #b7e3c5; }
+.crewState.completed { color: #175c36; background: #b7e3c5; }
 .crewCurrent { font-size: 13px; }
+.codexCloudFinal { max-height: 160px; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; font-size: 12px; }
 .crewTimeline { margin: 0; padding-left: 20px; color: var(--secondary); font-size: 11px; }
 .crewMessage { display: grid; gap: 4px; padding: 8px 12px; border-radius: 10px; background: var(--selected); animation: crewMessageIn 500ms ease-out; }
 .crewMessage small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -63,7 +67,7 @@
 @keyframes crewPulse { 50% { opacity: .55; } }
 @keyframes crewMessageIn { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: translateX(0); } }
 @media (prefers-reduced-motion: reduce) {
-  .crewState.working, .crewMessage { animation: none; }
+  .crewState.working, .crewState.running, .crewMessage { animation: none; }
 }
 .crewFiles {
   display: flex;

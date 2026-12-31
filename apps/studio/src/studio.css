@@ -183,9 +183,19 @@ button.icon:disabled {
 }
 .brandMark {
   --warning-red: light-dark(#dc2c37, #ff5058);
+  transition: filter 600ms ease;
 }
 .brandMark[data-limitless] {
-  filter: drop-shadow(0 0 18px color-mix(in oklab, var(--limitless-red) 45%, transparent));
+  filter: drop-shadow(
+    0 0 var(--limitless-glow-radius, 18px)
+      color-mix(in oklab, var(--limitless-red) var(--limitless-glow-alpha, 45%), transparent)
+  );
+  transition-delay: 900ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .brandMark {
+    transition: none;
+  }
 }
 .composer .accessAnimation {
   position: absolute;

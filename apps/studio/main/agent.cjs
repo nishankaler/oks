@@ -576,6 +576,7 @@ class Agent {
       effort = 'default',
       goal = false,
       fast = false,
+      ultrafast = false,
       progressUpdates = true,
       reasoningSummary,
       commandAllow = '',
@@ -666,6 +667,8 @@ class Agent {
     } else {
       if (fast && access?.base && !supportsPriority(access))
         throw Error('Priority speed requires a compatible direct model.')
+      if (ultrafast && access?.ultrafast !== true)
+        throw Error('Ultrafast speed requires a compatible ChatGPT model.')
     }
     const grant = this.grants.get(id || project)
     // An agent's own setting decides. The renderer cannot grant it with a chat message.
@@ -720,7 +723,8 @@ class Agent {
       profile: profile.id,
       effort,
       reasoningSummary: access?.protocol === 'chatgpt' ? reasoningSummary || 'auto' : undefined,
-      fast: !!fast && !shell,
+      fast: (!!fast || !!ultrafast) && !shell,
+      ultrafast: !!ultrafast && !shell,
       limitless,
       updated: Date.now(),
     })
@@ -915,6 +919,8 @@ class Agent {
       const pair = await this.vault.forRequest(chat.model, signal, access)
       if (chat.fast && pair.base && !supportsPriority(pair))
         throw Error('Select a compatible priority model.')
+      if (chat.ultrafast && pair.ultrafast !== true)
+        throw Error('Select a ChatGPT model that supports Ultrafast.')
       signal.throwIfAborted()
       const textOnly = /^text only:\s/i.test(text)
       const writing =
@@ -1061,6 +1067,7 @@ class Agent {
           model: modelLabel(pair.model),
           effort: chat.effort === 'default' ? pair.defaultEffort || 'default' : chat.effort,
           fast: !!chat.fast,
+          ultrafast: !!chat.ultrafast,
           startedEarly: !!candidate?.response,
           reusedEarly: false,
           earlyLeadMs: candidate?.response ? Math.round(candidate.sent - candidate.started) : 0,
@@ -1558,6 +1565,32 @@ class Agent {
                 name + ' connected. ' + (await this.tools.context([tag], projectRoot, mode, false, true))
               break
             }
+            case 'codex_cloud': {
+              if (!this.codexCloud?.available()) throw Error('Connect ChatGPT in Settings → Account.')
+              const approvalRequired = require('./codex-cloud.cjs').needsApproval(mode, fullAccess)
+              if (op.action !== 'status' && approvalRequired)
+                await approve(
+                  'Run a chargeable coding task on OpenAI Codex Cloud using your GitHub repository and ChatGPT plan?'
+                )
+              const project = this.library.project(chat.project)
+              const task = {
+                prompt: op.prompt,
+                threadId: op.threadId,
+                signal,
+              }
+              result = JSON.stringify(
+                op.action === 'start'
+                  ? await this.codexCloud.start({
+                      ...task,
+                      cwd: root,
+                      env: project.codexCloudEnvironment,
+                    })
+                  : op.action === 'follow_up'
+                    ? await this.codexCloud.followUp(task)
+                    : this.codexCloud.status(op.id || op.threadId)
+              )
+              break
+            }
             case 'tools':
               result = await this.tools.list(String(op.query || ''), offered(), mode, signal, approve, op)
               if (!cloudOnly && result === '[]' && /\b(computer|desktop|mac|browser)\b/i.test(op.query)) {
@@ -1670,6 +1703,7 @@ class Agent {
                 !fileOnly ||
                 ['diff', 'symbols', 'locate', 'compute', 'tasks', 'question'].includes(tool.name)
             )
+            .filter((tool) => tool.name !== 'codex_cloud' || this.codexCloud?.available())
             .filter((tool) => tool.name !== 'locate' || (locate && (!excerpts || preload.partial)))
             .filter((tool) =>
               noFolder ? chatTools.has(tool.name) : allowDelegation || !researchTools.has(tool.name)

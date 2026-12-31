@@ -497,12 +497,14 @@ export function Chat({
       ''
   )
   const [fast, setFast] = useState(choices?.fast ?? !!active?.fast),
+    [ultrafast, setUltrafast] = useState(choices?.ultrafast ?? !!active?.ultrafast),
     [autoEdit, allow] = useState(false)
   const [presets, savePresets] = useStored('presets', {})
   const [recentModels, setRecent] = useStored('recentModels', [])
   function model(id, track = true) {
     if (id !== modelId) {
       setFast(false)
+      setUltrafast(false)
       allow(false)
     }
     pickModel(id)
@@ -526,6 +528,38 @@ export function Chat({
       : 'edit'
   )
   const [limitless, setLimitless] = useState(choices?.limitless ?? !!active?.limitless)
+  const [limitlessPhase, setLimitlessPhase] = useState()
+  const [limitlessDirection, setLimitlessDirection] = useState()
+  const [limitlessStart, setLimitlessStart] = useState(0)
+  const previousLimitless = useRef(null)
+  useLayoutEffect(() => {
+    const entering = limitless
+    if (previousLimitless.current === null && !entering) {
+      previousLimitless.current = false
+      return
+    }
+    if (previousLimitless.current === entering) return
+    previousLimitless.current = entering
+    const start = performance.now()
+    setLimitlessStart(start)
+    setLimitlessDirection(entering ? 'enter' : 'exit')
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setLimitlessPhase(entering ? 'idle' : undefined)
+      return
+    }
+    setLimitlessPhase(entering ? 'arrange' : 'ignite')
+    const timers = entering
+      ? [
+          setTimeout(() => setLimitlessPhase('ignite'), 900),
+          setTimeout(() => setLimitlessPhase('idle'), 1500),
+        ]
+      : [
+          setTimeout(() => setLimitlessPhase('arrange'), 600),
+          setTimeout(() => setLimitlessPhase(undefined), 1500),
+        ]
+    return () => timers.forEach(clearTimeout)
+  }, [limitless])
+  const showLimitless = limitless || (limitlessDirection === 'exit' && !!limitlessPhase)
   const [downgradeFromLimitless, setDowngradeFromLimitless] = useState(false)
   const [plan, setPlan] = useState(choices?.plan ?? !!(active?.plan || active?.profile === 'plan'))
   const [menu, toggle] = useState(false)
@@ -1022,6 +1056,7 @@ export function Chat({
     model: selected?.id,
     effort,
     fast,
+    ultrafast,
     reasoningSummary: prefs.reasoningSummary || 'auto',
     progressUpdates: updates,
     mode,
@@ -1125,6 +1160,22 @@ export function Chat({
       linkApp({ name: directApp, request: draft })
       return
     }
+    const cloudTask = draft.trim().match(/^\/cloud(?:\s+([\s\S]+))?$/i)
+    if (cloudTask) {
+      if (mode === 'read') return notice('Codex Cloud is unavailable in Read Only.', true)
+      if (!cloudTask[1]?.trim()) return notice('Use /cloud followed by a coding task.')
+      if (pending || session.compacting || historyLoading || changing) return
+      try {
+        const result = await call('codexCloudStart', cloudTask[1].trim(), active?.id)
+        setDraft('')
+        if (result.status === 'failed') notice(result.error || 'Codex Cloud task failed.', true)
+        else if (result.status === 'stopped') notice('Codex Cloud task stopped.')
+        else notice(result.finalText || 'Codex Cloud task finished.')
+      } catch (error) {
+        notice(error.message, true)
+      }
+      return
+    }
     if (draft.trim() && !selected && !shell && !historyLoading && !changing)
       return notice(
         options.length ? 'Choose a model to send.' : 'Connect a model to send. Your draft stays here.'
@@ -1191,11 +1242,12 @@ export function Chat({
       plan,
       effort,
       fast,
+      ultrafast,
       goal,
       mode: mode === 'read' ? 'read' : 'edit',
       limitless,
     })
-  }, [threadId, project?.id, selected?.id, modelId, plan, effort, fast, goal, mode, limitless])
+  }, [threadId, project?.id, selected?.id, modelId, plan, effort, fast, ultrafast, goal, mode, limitless])
   const available = commands({ active, plan, noFolder: project?.noFolder, canRename: !agentProject })
   function restore(options) {
     setDraft(options.text)
@@ -1291,8 +1343,9 @@ export function Chat({
         if (accessUnavailable) return notice(accessUnavailable)
         return notice('Hold the context ring for 1.5 seconds to enable Full Access.')
       case 'speed':
-        if (fast) {
+        if (fast || ultrafast) {
           setFast(false)
+          setUltrafast(false)
           return notice('Default model speed.')
         }
         return modal('speed')
@@ -1517,7 +1570,11 @@ export function Chat({
     )
   }
   const chat = (
-    <div className={'chat ' + (home ? 'home' : 'conversation')}>
+    <div
+      className={'chat ' + (home ? 'home' : 'conversation')}
+      data-limitless-phase={limitlessPhase || undefined}
+      data-limitless-direction={limitlessDirection || undefined}
+    >
       {home ? (
         <div className="welcome">
           <WelcomeMark
@@ -1525,6 +1582,8 @@ export function Chat({
             warning={warning}
             onWarningEnd={showWarning}
             limitless={limitless}
+            limitlessVisible={showLimitless}
+            limitlessStart={limitlessStart}
           />
           {greetingKey !== null && <h1>{bot ? bot.name : <Greeting key={greetingKey} idle={!draft} />}</h1>}
           {bot?.instructions && <p className="agentJob">{bot.instructions}</p>}
@@ -1813,9 +1872,15 @@ export function Chat({
                     Edits allowed · Next reply <X />
                   </button>
                 )}
-                {fast && (
-                  <button className="modeChip" onClick={() => setFast(false)}>
-                    Priority speed <X />
+                {(fast || ultrafast) && (
+                  <button
+                    className="modeChip"
+                    onClick={() => {
+                      setFast(false)
+                      setUltrafast(false)
+                    }}
+                  >
+                    {ultrafast ? 'Ultrafast' : 'Priority speed'} <X />
                   </button>
                 )}
                 {shareFile && (
@@ -2212,6 +2277,9 @@ export function Chat({
                           fast,
                           setFast,
                           canFast: supportsPriority(selected),
+                          ultrafast,
+                          setUltrafast,
+                          canUltrafast: selected?.ultrafast === true,
                         }
                       : undefined
                   }
@@ -2235,6 +2303,7 @@ export function Chat({
                   model={selected}
                   {...{ session, active, running, prefs }}
                   fullAccess={fullAccess}
+                  limitlessVisible={showLimitless}
                   permission={
                     !shell
                       ? {
@@ -2528,6 +2597,7 @@ export function Chat({
               className="button"
               onClick={() => {
                 setFast(false)
+                setUltrafast(false)
                 modal('')
               }}
             >
@@ -2538,6 +2608,7 @@ export function Chat({
               disabled={!supportsPriority(selected)}
               onClick={() => {
                 setFast(true)
+                setUltrafast(false)
                 modal('')
               }}
             >

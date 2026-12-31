@@ -16,10 +16,15 @@ function EffortSlider({
   fast = false,
   setFast = () => {},
   canFast = false,
+  ultrafast = false,
+  setUltrafast = () => {},
+  canUltrafast = false,
 }) {
   const last = Math.max(1, levels.length - 1)
   const index = Math.max(0, levels.indexOf(value))
-  const activeFast = fast && canFast
+  const activeUltrafast = ultrafast && canUltrafast
+  const activeFast = (fast || ultrafast) && (canFast || canUltrafast)
+  const activeSpeed = activeUltrafast ? 'ultrafast' : activeFast ? 'fast' : ''
   const slider = useRef(null)
   const track = useRef(null)
   const knob = useRef(null)
@@ -30,19 +35,9 @@ function EffortSlider({
   const [dragging, setDragging] = useState(false)
   const pick = (i) => change(levels[Math.max(0, Math.min(levels.length - 1, i))])
   const labelFor = (i) => effortLabel(model, levels[i])
-  const label = activeFast ? 'Fast' : labelFor(index)
-  const positionFor = (i, useFast = activeFast) =>
-    useFast ? 0 : canFast ? (i + 0.5) / (last + 0.5) : i / last
-  const selectionAt = (position) => {
-    if (canFast) {
-      const level = position * (last + 0.5) - 0.5
-      return {
-        fast: level < -0.25,
-        index: Math.max(0, Math.min(last, Math.round(level))),
-      }
-    }
-    return { fast: false, index: Math.max(0, Math.min(last, Math.round(position * last))) }
-  }
+  const label = labelFor(index) + (activeSpeed ? ' · ' + (activeUltrafast ? 'Ultrafast' : 'Fast') : '')
+  const positionFor = (i) => i / last
+  const selectionAt = (position) => Math.max(0, Math.min(last, Math.round(position * last)))
   const steps = {
     ArrowRight: 1,
     ArrowLeft: -1,
@@ -55,12 +50,17 @@ function EffortSlider({
   const resetPointer = () => {
     const active = pointer.current
     if (!active) return
-    active.detent?.cancel()
     if (frame.current) cancelAnimationFrame(frame.current)
+    clearTimeout(active.dipTimer)
+    active.detent?.cancel()
+    if (knob.current) knob.current.style.translate = '0 0'
     frame.current = 0
     pointer.current = null
-    if (canFast && active.fast !== active.initialFast) setFast(active.initialFast)
-    snap.current = { index, fast: active.initialFast }
+    if (active.speed !== active.initialSpeed) {
+      setFast(active.initialSpeed !== '')
+      setUltrafast(active.initialSpeed === 'ultrafast')
+    }
+    snap.current = { index, speed: active.initialSpeed }
     setDragging(false)
   }
 
@@ -76,26 +76,72 @@ function EffortSlider({
       0,
       Math.min(1, (active.clientX - rect.left - knobNode.offsetWidth / 2) / Math.max(1, travel))
     )
-    const { fast: nextFast, index: next } = selectionAt(position)
-    const crossed = active.lastIndex !== next || active.fast !== nextFast
+    const next = active.axis === 'horizontal' ? selectionAt(position) : active.lastIndex
+    if (active.axis === 'horizontal') {
+      trackNode.style.setProperty('--at', String(position))
+      knobNode.style.transform = `translateX(${position * travel}px)`
+    }
+    const deltaY = active.clientY - active.y
+    let nextSpeed = active.speed
+    if ((canFast || canUltrafast) && active.axis === 'vertical') {
+      if (active.initialSpeed === 'ultrafast')
+        nextSpeed =
+          canUltrafast && deltaY > -18
+            ? 'ultrafast'
+            : canFast && canUltrafast && deltaY > -36
+              ? 'fast'
+              : ''
+      else if (active.initialSpeed === 'fast')
+        nextSpeed = canUltrafast && deltaY >= 18 ? 'ultrafast' : deltaY <= -18 ? '' : 'fast'
+      else
+        nextSpeed =
+          canUltrafast && deltaY >= 36
+            ? 'ultrafast'
+            : canFast && deltaY >= 18
+              ? 'fast'
+              : ''
+    }
+    const crossedLevel = active.axis === 'horizontal' && active.lastIndex !== next
+    const crossedFast = active.speed !== nextSpeed
+    const nextFast = nextSpeed !== ''
     active.lastIndex = next
-    trackNode.style.setProperty('--at', String(position))
     trackNode.dataset.tier = levels[next]
     trackNode.toggleAttribute('data-fast', nextFast)
-    for (const [i, stop] of trackNode.querySelectorAll(':scope > i').entries()) {
-      stop.toggleAttribute('data-on', !nextFast && i <= next)
-    }
-    knobNode.style.transform = `translateX(${position * travel}px)`
-    const nextLabel = nextFast ? 'Fast' : labelFor(next)
+    for (const [i, stop] of trackNode.querySelectorAll(':scope > i').entries())
+      stop.toggleAttribute('data-on', i <= next)
+    const nextLabel = labelFor(next) + (nextSpeed ? ' · ' + (nextSpeed === 'ultrafast' ? 'Ultrafast' : 'Fast') : '')
     slider.current?.setAttribute('aria-valuenow', String(next))
     slider.current?.setAttribute('aria-valuetext', nextLabel)
     slider.current?.setAttribute('title', nextLabel)
     if (hint.current) hint.current.textContent = nextLabel
-    if (canFast && active.fast !== nextFast) {
+    if (crossedFast) {
+      active.speed = nextSpeed
       active.fast = nextFast
       setFast(nextFast)
+      setUltrafast(nextSpeed === 'ultrafast')
+      if (
+        !active.fastBumped &&
+        !matchMedia('(prefers-reduced-motion: reduce)').matches
+      ) {
+        active.fastBumped = true
+        knobNode.style.translate = '0 4px'
+        clearTimeout(active.dipTimer)
+        active.dipTimer = setTimeout(() => {
+          if (knobNode.isConnected) knobNode.style.translate = '0 0'
+        }, 120)
+        active.detent?.cancel()
+        active.detent = knobNode.animate(
+          [
+            { scale: '1' },
+            { scale: '1.06', offset: 0.18 },
+            { scale: '1.06', offset: 0.78 },
+            { scale: '1' },
+          ],
+          { duration: 120, easing: 'ease-out' }
+        )
+      }
     }
-    if (crossed && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (crossedLevel && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       active.detent?.cancel()
       active.detent = knobNode.animate(
         [
@@ -115,10 +161,11 @@ function EffortSlider({
 
   useLayoutEffect(() => {
     if (dragging || !track.current || !knob.current) return
-    const target = snap.current ?? { index, fast: activeFast }
+    const target = snap.current ?? { index, speed: activeSpeed }
     const targetIndex = Math.max(0, Math.min(last, target.index))
-    const targetFast = canFast && target.fast
-    const fraction = positionFor(targetIndex, targetFast)
+    const targetSpeed = canFast || canUltrafast ? target.speed : ''
+    const targetFast = targetSpeed !== ''
+    const fraction = positionFor(targetIndex)
     const trackNode = track.current
     const knobNode = knob.current
     const travel = Math.max(0, trackNode.clientWidth - knobNode.offsetWidth)
@@ -126,19 +173,22 @@ function EffortSlider({
     trackNode.dataset.tier = levels[targetIndex]
     trackNode.toggleAttribute('data-fast', targetFast)
     for (const [i, stop] of trackNode.querySelectorAll(':scope > i').entries()) {
-      stop.toggleAttribute('data-on', !targetFast && i <= targetIndex)
+      stop.toggleAttribute('data-on', i <= targetIndex)
     }
     knobNode.style.transform = `translateX(${fraction * travel}px)`
-    const targetLabel = targetFast ? 'Fast' : labelFor(targetIndex)
+    const targetLabel =
+      labelFor(targetIndex) +
+      (targetSpeed ? ' · ' + (targetSpeed === 'ultrafast' ? 'Ultrafast' : 'Fast') : '')
     slider.current?.setAttribute('aria-valuenow', String(targetIndex))
     slider.current?.setAttribute('aria-valuetext', targetLabel)
     slider.current?.setAttribute('title', targetLabel)
     snap.current = null
-  }, [activeFast, canFast, dragging, index, last, levels])
+  }, [activeFast, activeSpeed, canFast, canUltrafast, dragging, index, last, levels])
 
   useEffect(
     () => () => {
       if (frame.current) cancelAnimationFrame(frame.current)
+      clearTimeout(pointer.current?.dipTimer)
       pointer.current?.detent?.cancel()
     },
     []
@@ -155,9 +205,14 @@ function EffortSlider({
       moved: false,
       dragging: false,
       lastIndex: index,
+      speed: activeSpeed,
+      initialSpeed: activeSpeed,
       fast: activeFast,
       initialFast: activeFast,
       detent: null,
+      axis: null,
+      fastBumped: false,
+      dipTimer: null,
     }
     event.currentTarget.setPointerCapture(event.pointerId)
   }
@@ -168,6 +223,12 @@ function EffortSlider({
     if (!active.moved && Math.hypot(event.clientX - active.x, event.clientY - active.y) <= 3) return
     active.moved = true
     active.clientX = event.clientX
+    active.clientY = event.clientY
+    if (!active.axis && Math.hypot(event.clientX - active.x, event.clientY - active.y) >= 6)
+      active.axis =
+        Math.abs(event.clientX - active.x) >= Math.abs(event.clientY - active.y)
+          ? 'horizontal'
+          : 'vertical'
     if (!active.dragging) {
       active.dragging = true
       setDragging(true)
@@ -180,8 +241,36 @@ function EffortSlider({
     if (!active || active.id !== event.pointerId) return
     if (frame.current) cancelAnimationFrame(frame.current)
     frame.current = 0
-    let selection = { index, fast: active.fast }
-    if (active.moved && !canceled) {
+    active.clientX = event.clientX
+    active.clientY = event.clientY
+    if (!active.axis && Math.hypot(event.clientX - active.x, event.clientY - active.y) >= 6)
+      active.axis =
+        Math.abs(event.clientX - active.x) >= Math.abs(event.clientY - active.y)
+          ? 'horizontal'
+          : 'vertical'
+    if (active.axis === 'vertical' && (canFast || canUltrafast)) {
+      const deltaY = active.clientY - active.y
+      active.speed =
+        active.initialSpeed === 'ultrafast'
+          ? canUltrafast && deltaY > -18
+            ? 'ultrafast'
+            : canFast && canUltrafast && deltaY > -36
+              ? 'fast'
+              : ''
+          : active.initialSpeed === 'fast'
+            ? canUltrafast && deltaY >= 18
+              ? 'ultrafast'
+              : deltaY <= -18
+                ? ''
+                : 'fast'
+            : canUltrafast && deltaY >= 36
+              ? 'ultrafast'
+              : canFast && deltaY >= 18
+                ? 'fast'
+                : ''
+    }
+    let selection = { index: active.lastIndex, speed: active.speed }
+    if (active.axis === 'horizontal' && !canceled) {
       const rect = track.current?.getBoundingClientRect()
       if (rect && knob.current) {
         const travel = Math.max(1, rect.width - knob.current.offsetWidth)
@@ -189,15 +278,21 @@ function EffortSlider({
           0,
           Math.min(1, (event.clientX - rect.left - knob.current.offsetWidth / 2) / travel)
         )
-        selection = selectionAt(position)
+        selection = { index: selectionAt(position), speed: active.initialSpeed }
       }
     }
     pointer.current = null
     if (canceled) {
-      if (canFast && active.fast !== active.initialFast) setFast(active.initialFast)
-      selection = { index, fast: active.initialFast }
-    } else if (active.moved && canFast && active.fast !== selection.fast) {
-      setFast(selection.fast)
+      clearTimeout(active.dipTimer)
+      if (knob.current) knob.current.style.translate = '0 0'
+      if (active.speed !== active.initialSpeed) {
+        setFast(active.initialSpeed !== '')
+        setUltrafast(active.initialSpeed === 'ultrafast')
+      }
+      selection = { index, speed: active.initialSpeed }
+    } else if (active.moved && active.speed !== active.initialSpeed) {
+      setFast(selection.speed !== '')
+      setUltrafast(selection.speed === 'ultrafast')
     }
     snap.current = selection
     setDragging(false)
@@ -214,7 +309,7 @@ function EffortSlider({
       aria-label="Effort"
       aria-valuemin={0}
       aria-valuemax={last}
-      aria-valuenow={activeFast ? 0 : index}
+      aria-valuenow={index}
       aria-valuetext={label}
       aria-haspopup="dialog"
       aria-controls={ariaControls}
@@ -242,21 +337,27 @@ function EffortSlider({
           return
         }
         event.preventDefault()
-        if (event.key === 'Home' || event.key === 'End') {
-          if (activeFast) setFast(false)
-          pick(event.key === 'Home' ? 0 : last)
-        } else if (activeFast) {
-          if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
-            setFast(false)
-            pick(0)
+        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+          if (canFast || canUltrafast) {
+            setFast(event.key === 'ArrowUp' && canFast)
+            setUltrafast(false)
           }
-        } else if (canFast && index === 0 && (event.key === 'ArrowLeft' || event.key === 'ArrowDown')) {
-          setFast(true)
-        } else {
-          pick(index + steps[event.key])
-        }
+        } else if (event.key === 'Home' || event.key === 'End') {
+          pick(event.key === 'Home' ? 0 : last)
+        } else pick(index + steps[event.key])
       }}
     >
+      <span className="effortSpeedMarker" aria-hidden="true">
+        {activeUltrafast ? (
+          <span className="effortSpeedMarkerTriple">
+            {[0, 1, 2].map((key) => (
+              <Zap key={key} size={9} strokeWidth={1.5} />
+            ))}
+          </span>
+        ) : (
+          activeFast && <Zap size={12} strokeWidth={1.5} />
+        )}
+      </span>
       <div
         ref={track}
         className="effortTrack"
@@ -269,12 +370,12 @@ function EffortSlider({
         {levels.map((level, i) => (
           <i
             key={level}
-            style={{ '--stop': positionFor(i, false) }}
-            data-on={!activeFast && i <= index ? '' : undefined}
+            style={{ '--stop': positionFor(i) }}
+            data-on={i <= index ? '' : undefined}
           />
         ))}
         <div ref={knob} className="effortKnob">
-          {activeFast ? <Zap className="effortFastIcon" size={14} /> : icon}
+          {icon}
         </div>
         {dragging && canFast && (
           <span ref={hint} className="effortHint">

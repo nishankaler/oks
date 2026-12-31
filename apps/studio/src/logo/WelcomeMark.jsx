@@ -19,11 +19,12 @@ function animate(svg, transient) {
     animation = 0,
     preparation = 0,
     skullFrame = 0,
-    skullLast = null,
     skullMotion = null,
+    idleStart = 0,
     idleTime = 0,
     nextChatterAt = 0,
-    chatterStart = null
+    chatterStart = null,
+    pauseStarted = null
   let limitlessMode = false
 
   const skull = Object.freeze(
@@ -84,88 +85,107 @@ function animate(svg, transient) {
   }
 
   const clamp = (value) => Math.max(0, Math.min(1, value))
-  const easeOut = (value) => 1 - (1 - clamp(value)) ** 3
-  const easeOutBack = (value) => {
-    const t = clamp(value)
-    const c1 = 1.25
-    return 1 + (c1 + 1) * (t - 1) ** 3 + c1 * (t - 1) ** 2
+  const easeInOut = (value) => {
+    const x = clamp(value)
+    let low = 0
+    let high = 1
+    let t = x
+    for (let i = 0; i < 10; i++) {
+      const inverse = 1 - t
+      const at = 3 * inverse * inverse * t * 0.65 + 3 * inverse * t * t * 0.35 + t * t * t
+      if (at < x) low = t
+      else high = t
+      t = (low + high) / 2
+    }
+    return 3 * (1 - t) * t * t + t * t * t
   }
   const pose = () => (shown || resting).map((point) => ({ ...point }))
   const distance = (point) => Math.hypot(point.x, point.y)
-  const entranceDelay = (i) =>
-    (i >= 38 ? 360 : 0) + (distance(skull[i]) / 360) * 120
+  const entranceDelay = (i) => (distance(skull[i]) / 360) * 180
+  const igniteDelay = (i) =>
+    i === 34 || i === 35
+      ? 0
+      : i === 36 || i === 37
+        ? 40
+        : i >= 38
+          ? 150 + ((i - 38) / 33) * 100
+          : 40 + (distance(skull[i]) / 360) * 110
   const exitDelay = (i) =>
-    i >= 38 ? (distance(skull[i]) / 360) * 80 : 250 + (distance(skull[i]) / 300) * 100
+    i >= 38 ? ((i - 38) / 33) * 80 : 180 + (distance(skull[i]) / 360) * 80
 
   function entranceFrame(motion) {
     const elapsed = motion.elapsed
-    if (elapsed < 220) {
-      const burst = easeOut(elapsed / 220)
-      paint(
-        motion.from.map((point) => ({
-          ...point,
-          x: point.x * (1 + burst * 0.15),
-          y: point.y * (1 + burst * 0.15),
-          opacity: point.opacity ?? 1,
-          limitlessTint: burst * 0.52,
-        }))
-      )
-      return
-    }
-    if (elapsed < 1100) {
+    if (elapsed < 900) {
       paint(
         skull.map((target, i) => {
           const delay = entranceDelay(i)
-          const progress = clamp((elapsed - 220 - delay) / (880 - delay))
-          const eased = easeOutBack(progress)
+          const eased = easeInOut((elapsed - delay) / (900 - delay))
           const from = motion.from[i]
-          const startX = from.x * 1.15
-          const startY = from.y * 1.15
           return {
             ...target,
-            x: startX + (target.x - startX) * eased,
-            y: startY + (target.y - startY) * eased,
+            x: from.x + (target.x - from.x) * eased,
+            y: from.y + (target.y - from.y) * eased,
             r: from.r + (target.r - from.r) * eased,
-            limitlessTint: 0.52 + 0.48 * clamp(eased),
+            opacity: (from.opacity ?? 1) + ((target.opacity ?? 1) - (from.opacity ?? 1)) * eased,
+            limitlessTint: from.limitlessTint ?? 0,
           }
         })
       )
       return
     }
-    if (!motion.flashing) {
-      motion.flashing = true
-      paint(skull.map((point) => ({ ...point, fill: '#ff3b3b' })))
+    if (elapsed < 1500) {
+      paint(
+        skull.map((target, i) => {
+          const delay = igniteDelay(i)
+          const progress = easeInOut((elapsed - 900 - delay) / (600 - delay))
+          const from = motion.from[i]
+          return {
+            ...target,
+            r: target.r,
+            opacity: target.opacity ?? 1,
+            limitlessTint: progress,
+          }
+        })
+      )
       return
     }
     paint(skull)
     skullMotion = null
-    idleTime = 0
-    nextChatterAt = 5000 + Math.random() * 2000
+    idleTime = Math.max(0, motion.elapsed - 1500)
+    nextChatterAt = idleTime + 5000 + Math.random() * 2000
     chatterStart = null
   }
 
   function exitFrame(motion) {
-    if (motion.elapsed >= 1050) {
+    if (motion.elapsed >= 1500) {
       paint(resting)
       svg.style.opacity = transient ? '0' : ''
       skullMotion = null
       update()
       return
     }
+    if (motion.elapsed < 600) {
+      paint(
+        motion.from.map((from, i) => {
+          const delay = exitDelay(i)
+          const progress = easeInOut((motion.elapsed - delay) / (600 - delay))
+          return { ...from, limitlessTint: 1 - progress }
+        })
+      )
+      return
+    }
     paint(
       motion.from.map((from, i) => {
-        const delay = exitDelay(i)
-        const progress = clamp((motion.elapsed - delay) / (1050 - delay))
-        const eased = easeOutBack(progress)
         const target = resting[i]
-        const bones = i >= 38
+        const delay = i >= 38 ? 0 : (distance(skull[i]) / 360) * 100
+        const progress = easeInOut((motion.elapsed - 600 - delay) / (900 - delay))
         return {
           ...target,
-          x: from.x + (target.x - from.x) * eased,
-          y: from.y + (target.y - from.y) * eased,
-          r: from.r + (target.r - from.r) * eased,
-          opacity: (from.opacity ?? 1) * (1 - (bones ? 0.72 : 0.34) * Math.sin(Math.PI * progress)),
-          limitlessTint: 1 - clamp(eased),
+          x: from.x + (target.x - from.x) * progress,
+          y: from.y + (target.y - from.y) * progress,
+          r: from.r + (target.r - from.r) * progress,
+          opacity: from.opacity ?? 1,
+          limitlessTint: 0,
         }
       })
     )
@@ -183,15 +203,18 @@ function animate(svg, transient) {
     if (chatterStart !== null) {
       const step = Math.floor((idleTime - chatterStart) / 60)
       if (step >= 6) chatterStart = null
-      else jaw = step % 2 === 0 ? 6 : 0
+      else jaw = step % 2 === 0 ? 8 : 0
     }
     const scale = 1 + 0.025 * Math.max(first, second)
+    const glow = Math.max(first, second)
+    svg.style.setProperty('--limitless-glow-radius', `${8 + 10 * glow}px`)
+    svg.style.setProperty('--limitless-glow-alpha', `${35 + 25 * glow}%`)
     paint(
       skull.map((point, i) => ({
         ...point,
         x: point.x * scale,
         y: point.y * scale + (i >= 20 && i <= 33 ? jaw : 0),
-        r: point.r * scale * (i === 34 || i === 35 ? 1 + 0.12 * first + 0.06 * second : 1),
+        r: point.r * scale * (i === 34 || i === 35 ? 1 + 0.2 * first + 0.1 * second : 1),
       }))
     )
   }
@@ -199,17 +222,14 @@ function animate(svg, transient) {
   function tickSkull(now) {
     skullFrame = 0
     if (!visible || paused || reduced.matches) {
-      skullLast = null
       return
     }
-    const delta = skullLast === null ? 0 : Math.min(50, Math.max(0, now - skullLast))
-    skullLast = now
     if (skullMotion) {
-      skullMotion.elapsed += delta
+      skullMotion.elapsed = Math.max(0, now - skullMotion.start)
       if (skullMotion.kind === 'enter') entranceFrame(skullMotion)
       else exitFrame(skullMotion)
     } else if (limitlessMode) {
-      idleTime += delta
+      idleTime = Math.max(0, now - idleStart)
       idleFrame()
     }
     if (limitlessMode || skullMotion) skullFrame = requestAnimationFrame(tickSkull)
@@ -255,7 +275,6 @@ function animate(svg, transient) {
     cancelIdleCallback(preparation)
     animation = preparation = skullFrame = 0
     last = null
-    skullLast = null
   }
 
   function tick(now) {
@@ -337,7 +356,16 @@ function animate(svg, transient) {
     // An unfocused window can remain fully visible on a second display.
     // Freeze its current pose and resume from the same frame on return.
     if (event?.type === 'blur') background = true
-    paused = background || document.hidden || document.documentElement.hasAttribute('data-screen-locked')
+    const nextPaused =
+      background || document.hidden || document.documentElement.hasAttribute('data-screen-locked')
+    if (!paused && nextPaused) pauseStarted = performance.now()
+    if (paused && !nextPaused && pauseStarted !== null) {
+      const duration = performance.now() - pauseStarted
+      if (skullMotion) skullMotion.start += duration
+      if (idleStart) idleStart += duration
+      pauseStarted = null
+    }
+    paused = nextPaused
     if (paused) stop()
     else schedule()
   }
@@ -391,7 +419,7 @@ function animate(svg, transient) {
       idle = value
       update()
     },
-    setLimitless(value) {
+    setLimitless(value, start = performance.now()) {
       if (limitlessMode === value) return
       stop()
       next = work = current = null
@@ -400,6 +428,7 @@ function animate(svg, transient) {
       warningDone = null
       limitlessMode = value
       svg.style.opacity = transient ? '0' : ''
+      idleStart = value ? start + 1500 : 0
       idleTime = 0
       chatterStart = null
       if (reduced.matches) {
@@ -408,7 +437,8 @@ function animate(svg, transient) {
         if (!value) update()
         return
       }
-      skullMotion = { kind: value ? 'enter' : 'exit', elapsed: 0, from }
+      skullMotion = { kind: value ? 'enter' : 'exit', start, elapsed: 0, from }
+      paint(from)
       if (value) nextChatterAt = 0
       schedule()
     },
@@ -433,6 +463,8 @@ export const WelcomeMark = memo(function WelcomeMark({
   warning,
   onWarningEnd,
   limitless = false,
+  limitlessVisible = limitless,
+  limitlessStart = 0,
   transient = false,
 }) {
   const svg = useRef(null)
@@ -443,7 +475,9 @@ export const WelcomeMark = memo(function WelcomeMark({
     return () => logo.dispose()
   }, [transient])
   useLayoutEffect(() => player.current.setIdle(idle), [idle])
-  useLayoutEffect(() => player.current.setLimitless(limitless), [limitless])
+  useLayoutEffect(() => {
+    if (limitlessStart) player.current.setLimitless(limitless, limitlessStart)
+  }, [limitless, limitlessStart])
   useLayoutEffect(() => {
     if (warning) player.current.warn(onWarningEnd)
     else player.current.cancelWarning()
@@ -453,7 +487,7 @@ export const WelcomeMark = memo(function WelcomeMark({
       ref={svg}
       className={transient ? 'brandMark accessAnimation' : 'brandMark'}
       style={transient ? { opacity: 0 } : undefined}
-      data-limitless={limitless || undefined}
+      data-limitless={limitlessVisible || undefined}
       role="img"
       aria-label="OpenKey Studio"
       viewBox="-312 -312 624 624"

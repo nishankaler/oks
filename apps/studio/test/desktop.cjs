@@ -33,6 +33,7 @@ const fakeModel = {
   upstreamModel: 'abliterated-fixture',
   protocol: 'chatgpt',
   priority: true,
+  ultrafast: true,
   efforts: ['default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
 }
 const modelIds = ['claude-sonnet-4', 'google/gemini-2.5-pro', 'deepseek-r1', 'ollama/llama3.2', 'custom']
@@ -93,7 +94,7 @@ app.on('browser-window-created', (_event, win) => {
 const timeout = setTimeout(() => {
   console.error('Desktop check timed out')
   app.exit(1)
-}, 75000)
+}, process.env.STUDIO_TEST_PREVIEWS ? 120000 : 75000)
 app.on('quit', () => {
   clearTimeout(timeout)
   fs.rmSync(data, { recursive: true, force: true, maxRetries: 3 })
@@ -146,6 +147,8 @@ async function test() {
     if (!process.env.STUDIO_TEST_PREVIEWS) return
     main.webContents.invalidate()
     if (settle) await delay(settle)
+    if (name.startsWith('sk-slider-'))
+      await evaluate('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
     let shot
     if (selector) {
       const bounds = await evaluate(`(() => {
@@ -214,17 +217,25 @@ async function test() {
   key('Right')
   await wait(level + ' === "None"')
   key('Up')
-  await wait(level + ' === "Minimal"')
+  await wait(level + ' === "None · Fast"')
   key('Down')
   await wait(level + ' === "None"')
+  key('Right')
+  await wait(level + ' === "Minimal"')
+  key('Up')
+  await wait(level + ' === "Minimal · Fast"')
+  key('Right')
+  await wait(level + ' === "Low · Fast"')
+  key('Down')
+  await wait(level + ' === "Low"')
   key('End')
   await wait(level + ' === "Persistent"')
   key('Home')
   await wait(level + ' === "Default"')
-  key('Left')
-  await wait(level + ' === "Fast"')
+  key('Up')
+  await wait(level + ' === "Default · Fast"')
   assert.equal(await evaluate('document.querySelector(".effortTrack").hasAttribute("data-fast")'), true)
-  key('Right')
+  key('Down')
   await wait(level + ' === "Default"')
   assert.equal(await evaluate('document.querySelector(".effortTrack").hasAttribute("data-fast")'), false)
   await wait(level + ' === "Default"')
@@ -270,28 +281,97 @@ async function test() {
   key('Home')
   await wait(level + ' === "Default"')
   const sliderStart = modelPoint
-  const sliderFast = await evaluate(`(() => {
-    const rect = document.querySelector('.effortTrack').getBoundingClientRect()
-    return { x: Math.round(rect.left + 11), y: Math.round(rect.top + rect.height / 2) }
-  })()`)
+  const assertSliderPosition = async (expectedIndex, expectedEffort) => {
+    await delay(240)
+    const state = await evaluate(`(() => {
+      const slider = document.querySelector('.effortInline')
+      const track = slider.querySelector('.effortTrack')
+      const knob = track.querySelector('.effortKnob')
+      const fraction = Number(slider.getAttribute('aria-valuenow')) / Number(slider.getAttribute('aria-valuemax'))
+      const actual = new DOMMatrixReadOnly(getComputedStyle(knob).transform).m41
+      return {
+        fraction,
+        at: Number(track.style.getPropertyValue('--at')),
+        actual,
+        expected: fraction * (track.clientWidth - knob.offsetWidth),
+        now: Number(slider.getAttribute('aria-valuenow')),
+        effort: slider.dataset.effort,
+        tier: track.dataset.tier,
+      }
+    })()`)
+    assert.equal(state.now, expectedIndex, JSON.stringify(state))
+    assert.equal(state.effort, expectedEffort, JSON.stringify(state))
+    assert.equal(state.tier, expectedEffort, JSON.stringify(state))
+    assert.ok(Math.abs(state.fraction - expectedIndex / 9) < 0.01, JSON.stringify(state))
+    assert.ok(Math.abs(state.at - state.fraction) < 0.01, JSON.stringify(state))
+    assert.ok(Math.abs(state.actual - state.expected) < 2, JSON.stringify(state))
+    console.log(`Effort slider ${expectedEffort}: ${JSON.stringify(state)}`)
+  }
+  for (let i = 0; i < 4; i++) key('Right')
+  await wait(level + ' === "Medium"')
+  await assertSliderPosition(4, 'medium')
+  await wait('document.querySelector(".effortSpeedMarker").querySelectorAll("svg").length === 0')
+  key('Up')
+  await wait(level + ' === "Medium · Fast"')
+  key('Down')
+  await wait(level + ' === "Medium"')
+  await assertSliderPosition(4, 'medium')
+  if (process.env.STUDIO_TEST_PREVIEWS)
+    await screenshot('sk-slider-medium', '.effortInline', 240, 100, 250)
   await modelMouse('mouseMoved', sliderStart)
   await modelMouse('mousePressed', sliderStart, 1)
-  for (let frame = 1; frame <= 5; frame++) {
-    const point = {
-      x: Math.round(sliderStart.x + ((sliderFast.x - sliderStart.x) * frame) / 5),
-      y: sliderStart.y,
-    }
-    await modelMouse('mouseMoved', point, 1)
-    if (process.env.STUDIO_TEST_PREVIEWS)
-      await screenshot('sk-slider-' + frame, '.effortInline', 200, 90, 0)
-  }
-  await modelMouse('mouseReleased', sliderFast)
-  await wait(level + ' === "Fast"')
-  await wait('document.querySelector(".effortTrack").hasAttribute("data-fast")')
+  await modelMouse('mouseMoved', { x: sliderStart.x + 12, y: sliderStart.y + 24 }, 1)
+  await wait(level + ' === "Medium · Fast"')
+  await wait('document.querySelector(".effortSpeedMarker").querySelectorAll("svg").length === 1')
+  assert.equal(await evaluate('document.querySelector(".modelLabel").dataset.effort'), 'medium')
+  await assertSliderPosition(4, 'medium')
   if (process.env.STUDIO_TEST_PREVIEWS)
-    await screenshot('sk-slider-6', '.effortInline', 200, 90, 0)
+    await screenshot('sk-slider-medium-fast', '.effortInline', 240, 100, 250)
+  await modelMouse('mouseMoved', { x: sliderStart.x + 12, y: sliderStart.y }, 1)
+  await wait(level + ' === "Medium"')
+  await modelMouse('mouseReleased', { x: sliderStart.x + 12, y: sliderStart.y })
+  await modelMouse('mouseMoved', sliderStart)
+  await modelMouse('mousePressed', sliderStart, 1)
+  await modelMouse('mouseMoved', { x: sliderStart.x + 80, y: sliderStart.y + 20 }, 1)
+  await modelMouse('mouseReleased', { x: sliderStart.x + 80, y: sliderStart.y + 20 })
+  await wait(level + ' !== "Medium · Fast" && document.querySelector(".modelLabel").dataset.effort !== "medium"')
+  key('Home')
+  for (let i = 0; i < 4; i++) key('Right')
+  await wait(level + ' === "Medium"')
+  await modelMouse('mouseMoved', sliderStart)
+  await modelMouse('mousePressed', sliderStart, 1)
+  await modelMouse('mouseMoved', { x: sliderStart.x + 10, y: sliderStart.y + 24 }, 1)
+  await wait(level + ' === "Medium · Fast"')
+  await modelMouse('mouseReleased', { x: sliderStart.x + 10, y: sliderStart.y + 24 })
   key('Right')
-  await wait(level + ' === "Default"')
+  await wait(level + ' === "High · Fast"')
+  await wait('document.querySelector(".effortTrack").hasAttribute("data-fast")')
+  await wait('document.querySelector(".effortSpeedMarker").querySelectorAll("svg").length === 1')
+  await assertSliderPosition(5, 'high')
+  if (process.env.STUDIO_TEST_PREVIEWS)
+    await screenshot('sk-slider-high-fast', '.effortInline', 240, 100, 250)
+  await modelMouse('mouseMoved', sliderStart)
+  await modelMouse('mousePressed', sliderStart, 1)
+  await modelMouse('mouseMoved', { x: sliderStart.x, y: sliderStart.y + 40 }, 1)
+  await wait(level + ' === "High · Ultrafast"')
+  await wait('document.querySelector(".effortSpeedMarker").querySelectorAll("svg").length === 3')
+  await assertSliderPosition(5, 'high')
+  const speedMarkerBounds = await evaluate(`(() => {
+    const marker = document.querySelector('.effortSpeedMarker').getBoundingClientRect()
+    const icons = Array.from(document.querySelectorAll('.effortSpeedMarker svg'), icon => icon.getBoundingClientRect())
+    return { marker: { left: marker.left, right: marker.right }, icons: icons.map(icon => ({ left: icon.left, right: icon.right })) }
+  })()`)
+  assert.equal(speedMarkerBounds.icons.length, 3, JSON.stringify(speedMarkerBounds))
+  assert.ok(speedMarkerBounds.icons.every((icon) => icon.left >= speedMarkerBounds.marker.left && icon.right <= speedMarkerBounds.marker.right), JSON.stringify(speedMarkerBounds))
+  assert.ok(speedMarkerBounds.icons[0].right <= speedMarkerBounds.icons[1].left, JSON.stringify(speedMarkerBounds))
+  assert.ok(speedMarkerBounds.icons[1].right <= speedMarkerBounds.icons[2].left, JSON.stringify(speedMarkerBounds))
+  if (process.env.STUDIO_TEST_PREVIEWS)
+    await screenshot('sk-slider-ultrafast', '.effortInline', 240, 100, 250)
+  await modelMouse('mouseReleased', { x: sliderStart.x, y: sliderStart.y + 40 })
+  key('Up')
+  await wait(level + ' === "High · Fast"')
+  key('Down')
+  await wait(level + ' === "High"')
   assert.equal(await evaluate('document.querySelector(".effortTrack").hasAttribute("data-fast")'), false)
   if (process.env.STUDIO_TEST_PREVIEWS) {
     await screenshot('s12-default')
@@ -299,6 +379,7 @@ async function test() {
     await screenshot('q-sidebar')
     await screenshot('q-header')
   }
+  key('Home')
   for (let i = 0; i < 7; i++) key('Right')
   await wait(level + ' === "Max"')
   await wait('document.querySelector(".effortTrack").dataset.tier === "max"')
@@ -333,6 +414,17 @@ async function test() {
   await wait(level + ' === "Default"')
   key('Left')
   await wait(level + ' === "Default"')
+  key('Up')
+  await wait(level + ' === "Default"')
+  const unsupportedPoint = await evaluate(`(() => {
+    const rect = document.querySelector('.effortTrack').getBoundingClientRect()
+    return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) }
+  })()`)
+  await modelMouse('mouseMoved', unsupportedPoint)
+  await modelMouse('mousePressed', unsupportedPoint, 1)
+  await modelMouse('mouseMoved', { x: unsupportedPoint.x, y: unsupportedPoint.y + 24 }, 1)
+  await modelMouse('mouseReleased', { x: unsupportedPoint.x, y: unsupportedPoint.y + 24 })
+  assert.equal(await evaluate(level), 'Default')
   assert.equal(await evaluate('document.querySelector(".effortTrack").hasAttribute("data-fast")'), false)
   await wait('!document.querySelector(".modelPanel[data-open]")')
   console.log('Passed the model menu, logo slider, click/drag behavior and tiered efforts.')
@@ -639,27 +731,53 @@ async function test() {
   await mouse('mouseReleased', limitlessPoint)
   if (process.env.STUDIO_TEST_PREVIEWS) {
     await evaluate('window.__skSavedRandom = Math.random; Math.random = () => 0; true')
+    await evaluate(`window.__skullFrames = []; window.__skullLast = performance.now();
+      window.__skullSampling = true;
+      const sampleSkullFrame = now => {
+        if (!window.__skullSampling) return;
+        window.__skullFrames.push(now - window.__skullLast);
+        window.__skullLast = now;
+        requestAnimationFrame(sampleSkullFrame);
+      };
+      requestAnimationFrame(sampleSkullFrame); true`)
     const entranceStart = Date.now()
-    for (const [index, elapsed] of [0, 140, 280, 420, 560, 700, 840, 1050].entries()) {
+    for (const elapsed of [0, 200, 400, 600, 850, 1000, 1250, 1490]) {
       await delay(Math.max(0, elapsed - (Date.now() - entranceStart)))
       await screenshot(
-        'sk-welcome-entrance-' + (index + 1),
+        'sk-welcome-entrance-' + elapsed + 'ms',
         '.welcome .brandMark',
         undefined,
         190,
         0
       )
-      if (index === 0) await screenshot('sk-ring-flash', '.contextRingButton', 160, 160, 0)
-      if (index === 2) await screenshot('sk-ring-shockwave', '.contextRingButton', 160, 160, 0)
-      if (index === 5) await screenshot('sk-ring-idle', '.contextRingButton', 160, 160, 0)
+      await screenshot('sk-welcome-ring-' + elapsed + 'ms', '.contextRingButton', 160, 160, 0)
+      if (elapsed === 1000) await screenshot('sk-ring-flash', '.contextRingButton', 160, 160, 0)
+      if (elapsed === 1250) await screenshot('sk-ring-shockwave', '.contextRingButton', 160, 160, 0)
     }
+    const frameStats = JSON.parse(
+      await evaluate(`window.__skullSampling = false;
+        (() => {
+          const values = window.__skullFrames.slice().sort((a, b) => a - b);
+          return JSON.stringify({
+            count: values.length,
+            p95: values[Math.max(0, Math.ceil(values.length * 0.95) - 1)] || 0,
+            dropped: values.filter(value => value > 16.67).length
+          });
+        })()`)
+    )
+    console.log(
+      `Welcome skull rAF: ${frameStats.count} frames, p95 ${frameStats.p95.toFixed(2)}ms, ${frameStats.dropped} over 16.67ms`
+    )
+    await delay(Math.max(0, 1700 - (Date.now() - entranceStart)))
+    await screenshot('sk-ring-idle', '.contextRingButton', 160, 160, 0)
     await delay(200)
     await evaluate('Math.random = window.__skSavedRandom; delete window.__skSavedRandom; true')
     await delay(4550)
-    for (let index = 0; index < 6; index++) {
-      if (index) await delay(100)
+    const idleStart = Date.now()
+    for (const elapsed of [0, 80, 160, 320, 400, 560, 620, 680]) {
+      await delay(Math.max(0, elapsed - (Date.now() - idleStart)))
       await screenshot(
-        'sk-welcome-idle-' + (index + 1),
+        'sk-welcome-idle-' + elapsed + 'ms',
         '.welcome .brandMark',
         undefined,
         190,
@@ -784,6 +902,16 @@ async function test() {
   }
   await click('.contextRingButton')
   await wait(mode + ' === "edit"')
+  if (!reduced) {
+    await wait(
+      'document.querySelector(".chat")?.dataset.limitlessDirection === "exit" && document.querySelector(".chat")?.dataset.limitlessPhase === "ignite"'
+    )
+    assert.equal(await evaluate('document.querySelector(".contextRingButton")?.dataset.limitless'), 'true')
+    await wait('document.querySelector(".chat")?.dataset.limitlessPhase === "arrange"')
+    assert.equal(await evaluate('document.querySelector(".welcome .brandMark")?.dataset.limitless'), 'true')
+    await wait('!document.querySelector(".chat")?.dataset.limitlessPhase')
+    assert.equal(await evaluate('document.querySelector(".contextRingButton")?.hasAttribute("data-limitless")'), false)
+  }
   const fullAccessPoint = await buttonPosition()
   await mouse('mouseMoved', fullAccessPoint)
   await mouse('mousePressed', fullAccessPoint)
@@ -863,7 +991,11 @@ async function test() {
     'Permissions: Default'
   )
   const command = async (name) => {
+    const message = 'document.querySelector(\'textarea[aria-label="Message"]\')'
+    await wait(message + ' && !' + message + '.disabled && ' + message + '.getAttribute("aria-disabled") !== "true"')
+    await evaluate(message + '.focus()')
     await draft('/' + name)
+    await wait(message + '.value === ' + JSON.stringify('/' + name))
     await wait(
       'document.querySelector(\'.palette [aria-selected="true"] strong\')?.innerText === "/' + name + '"'
     )
@@ -1153,6 +1285,17 @@ async function test() {
     })`)
     assert.equal(scoutActivity.step, 'Sent a message')
     assert.notEqual(scoutActivity.elapsed, '0s')
+    await evaluate("window.studio.call('codexCloudPreview')")
+    await wait('!!document.querySelector(".codexCloudCard")')
+    assert.equal(await evaluate('!!document.querySelector(".codexCloudCard button")'), true)
+    assert.equal(
+      await evaluate(
+        'Array.from(document.querySelectorAll(".codexCloudCard button")).some(button => button.textContent.includes("Open in ChatGPT"))'
+      ),
+      false
+    )
+    await evaluate('document.querySelector(".codexCloudCard").scrollIntoView({ block: "center", inline: "center" })')
+    await screenshot('cc-card', '.codexCloudCard', 440, 240)
     await screenshot('q-activity')
     releaseCrewMessage?.()
     await wait(

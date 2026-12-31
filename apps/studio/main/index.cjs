@@ -39,7 +39,7 @@ const {
 
 const { Vault } = require('./openkey.cjs')
 const { AccountSync, SessionStore } = require('./account-sync.cjs')
-let runtimes, claude, gemini, accountSync, chatgpt, chatgptApps, appDirectoryRequest, appDirectoryError
+let runtimes, claude, gemini, accountSync, chatgpt, chatgptApps, codexCloud, appDirectoryRequest, appDirectoryError
 async function refreshChatGPTApps() {
   if (!chatgpt?.account || chatgpt.local) return []
   if (!appDirectoryRequest) {
@@ -1318,6 +1318,71 @@ const handlers = {
       throw Error('Enter a valid Google Cloud project ID.')
     return gemini.setProject(id)
   },
+  codexCloudRuns: () => codexCloud?.list() || [],
+  codexCloudStop: (id) => codexCloud?.stop(id) || false,
+  codexCloudPreview() {
+    if (!process.env.STUDIO_TEST_PREVIEWS) throw Error('Preview is unavailable.')
+    const run = {
+      id: 'codex-cloud-preview',
+      cwd: library.project(library.data.current).root,
+      threadId: null,
+      status: 'running',
+      currentStep: 'Updating the project files',
+      steps: ['Reviewed the repository'],
+      finalText: 'Codex Cloud is working on the requested change.',
+      started: Date.now(),
+    }
+    codexCloud.runs.set(run.id, run)
+    codexCloud.update(run)
+    return codexCloud.public(run)
+  },
+  codexCloudEnvironment: () =>
+    library.project(library.data.current).codexCloudEnvironment || '',
+  setCodexCloudEnvironment(id) {
+    if (typeof id !== 'string' || (id && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id)))
+      throw Error('Enter a valid Codex Cloud environment ID.')
+    const project = library.project(library.data.current)
+    project.codexCloudEnvironment = id || undefined
+    library.save()
+    return project.codexCloudEnvironment || ''
+  },
+  async codexCloudStart(prompt, threadId) {
+    if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 32000)
+      throw Error('Enter a Codex Cloud task of up to 32,000 characters.')
+    const chat = threadId ? library.chat(threadId) : null
+    if (
+      chat?.mode === 'read' ||
+      (chat?.profile && !['build', 'plan'].includes(chat.profile))
+    )
+      throw Error('Codex Cloud is unavailable in Read Only.')
+    const project = library.project(chat?.project || library.data.current)
+    const fullAccess = !!chat && (chat.limitless || agent.grants.has(chat.id))
+    if (
+      !fullAccess &&
+      !(await ask(
+        'Start a chargeable Codex Cloud task?',
+        "This runs on OpenAI's cloud using the GitHub repository and your ChatGPT plan.",
+        'Start task'
+      ))
+    )
+      throw Error('Action declined.')
+    return codexCloud.start({
+      cwd: project.root,
+      env: project.codexCloudEnvironment,
+      prompt,
+    })
+  },
+  openCodexCloudUrl(url) {
+    let parsed
+    try {
+      parsed = new URL(url)
+    } catch {
+      throw Error('Invalid Codex Cloud URL.')
+    }
+    if (parsed.protocol !== 'https:' || !['chatgpt.com', 'chat.openai.com'].includes(parsed.hostname))
+      throw Error('Invalid Codex Cloud URL.')
+    return shell.openExternal(parsed.href)
+  },
   cancelGemini: () => gemini.cancel(),
   async disconnectGemini() {
     if (agent.active.size || agent.consults.size) throw Error('Finish active chats before signing out.')
@@ -2178,6 +2243,12 @@ else {
           if (changed) broadcast({ method: 'keys/updated', params: {} })
         },
       })
+      codexCloud = new (require('./codex-cloud.cjs').CodexCloud)({
+        dir: data,
+        runtimes,
+        chatgpt,
+        notify: (run) => broadcast({ method: 'codexCloud/changed', params: { run } }),
+      })
       connections.chatgptApps = chatgptApps = new (require('./chatgpt-apps.cjs').ChatGPTApps)({
         server: () => chatgpt.appServer(),
         openExternal: (url) => shell.openExternal(url),
@@ -2191,6 +2262,7 @@ else {
           : null
       models = new Models(data, safeStorage, vault, chatgpt, terminalModels, gemini)
       agent = new Agent(data, library, models, require('./stream.cjs').paceUpdates(emit), tools)
+      agent.codexCloud = codexCloud
       agent.predict = predict
       predict.locked = screenLocked
       crew = agent.crew = new (require('./crew.cjs').Crew)(data, agent)

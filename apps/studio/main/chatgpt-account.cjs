@@ -119,6 +119,8 @@ async function modelsFor(server, account, signal) {
         images: item.inputModalities?.includes('image') === true,
         priority:
           Array.isArray(item.serviceTiers) && item.serviceTiers.some((tier) => tier?.id === 'priority'),
+        ultrafast:
+          Array.isArray(item.serviceTiers) && item.serviceTiers.some((tier) => tier?.id === 'ultrafast'),
         efforts: (Array.isArray(item.supportedReasoningEfforts) ? item.supportedReasoningEfforts : [])
           .map((e) => e.reasoningEffort)
           .filter((s) => s !== 'default' && Object.hasOwn(chatEffortNames, s)),
@@ -258,13 +260,14 @@ class ChatGPTAccount {
       summary: this.summary || null,
       updated: this.updated || null,
       message: this.message || '',
-      models: this.rows.map(({ id, model, protocol, efforts, defaultEffort, priority, specs }) => ({
+      models: this.rows.map(({ id, model, protocol, efforts, defaultEffort, priority, ultrafast, specs }) => ({
         id,
         model,
         protocol,
         efforts,
         defaultEffort,
         priority,
+        ultrafast,
         specs,
       })),
     }

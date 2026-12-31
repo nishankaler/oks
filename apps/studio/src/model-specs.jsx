@@ -69,8 +69,10 @@ function LimitlessIcon() {
           <g mask={'url(#' + maskId + ')'}>
             <circle cx="12" cy="8.4" r="6.6" />
           </g>
-          <g className="limitlessJaw" mask={'url(#' + jawMaskId + ')'}>
-            <rect x="8.6" y="11" width="6.8" height="5.4" rx="1.6" />
+          <g className="limitlessJaw">
+            <g mask={'url(#' + jawMaskId + ')'}>
+              <rect x="8.6" y="11" width="6.8" height="5.4" rx="1.6" />
+            </g>
           </g>
         </g>
       </g>
@@ -95,11 +97,12 @@ export function ContextMeter({
   fresh,
   permission,
   fullAccess,
+  limitlessVisible,
 }) {
   const permissionButton = useRef(null)
   const holdStarted = useRef(null)
-  const previousLimitless = useRef(false)
   const limitless = permission?.value === 'limitless'
+  const showingLimitless = limitlessVisible ?? limitless
   useEffect(() => {
     const target = permissionButton.current
     if (!target || !permission) return
@@ -112,23 +115,6 @@ export function ContextMeter({
       target.removeEventListener('studio:limitless-hold', unlock)
     }
   }, [permission])
-  useEffect(() => {
-    const target = permissionButton.current
-    if (!target) return
-    if (limitless && !previousLimitless.current) {
-      target.setAttribute('data-limitless-activated', '')
-      const timer = setTimeout(() => target.removeAttribute('data-limitless-activated'), 700)
-      const composer = target.closest('.chat')?.querySelector('.composer')
-      composer?.setAttribute('data-limitless-activated', '')
-      const vignette = setTimeout(() => composer?.removeAttribute('data-limitless-activated'), 850)
-      previousLimitless.current = true
-      return () => {
-        clearTimeout(timer)
-        clearTimeout(vignette)
-      }
-    }
-    previousLimitless.current = limitless
-  }, [limitless])
   const usage = session.compacted ? null : current(model, session.context)
   const size = usage?.size || modelSpecs(model).context
   const share = usage && size ? Math.min(1, usage.used / size) : 0
@@ -168,8 +154,10 @@ export function ContextMeter({
         type="button"
         className={'icon usageButton' + (permission ? ' contextRingButton' : '')}
         data-full-hold={permission && !fullAccess ? '' : undefined}
-        data-limitless-hold={permission?.canLimitless && !limitless ? '' : undefined}
-        data-limitless={limitless || undefined}
+        data-limitless-hold={
+          permission?.canLimitless && !showingLimitless ? '' : undefined
+        }
+        data-limitless={showingLimitless || undefined}
         aria-label={permission ? 'Permissions: ' + state : label}
         aria-pressed={fullAccess || undefined}
         aria-disabled={permission?.holdDisabled || undefined}
@@ -234,7 +222,7 @@ export function ContextMeter({
         </svg>
         {permission && (
           <span className="contextPermissionIcon" aria-hidden="true">
-            {limitless ? (
+            {showingLimitless ? (
               <LimitlessIcon />
             ) : fullAccess ? (
               <TriangleAlert />

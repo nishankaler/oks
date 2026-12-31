@@ -60,7 +60,11 @@ function prepare(chat, row, history = [], defer = false) {
   const effort = chat.reasoning_effort
   if (effort && !row.efforts.includes(effort))
     throw Error('Select Default effort or a supported effort for this ChatGPT model.')
-  if (chat.service_tier && (chat.service_tier !== 'priority' || !row.priority))
+  if (chat.service_tier === 'priority' && !row.priority)
+    throw Error('This ChatGPT model does not support priority speed.')
+  if (chat.service_tier === 'ultrafast' && !row.ultrafast)
+    throw Error('This ChatGPT model does not support Ultrafast speed.')
+  if (chat.service_tier && !['priority', 'ultrafast'].includes(chat.service_tier))
     throw Error('This ChatGPT model does not support priority speed.')
   const summary = chat.reasoningSummary || 'auto'
   return {

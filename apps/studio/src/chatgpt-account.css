@@ -138,3 +138,20 @@
 .accountProviderDetails > .claudePanel > .gptTop {
   display: none;
 }
+.gptCloudEnvironment {
+  display: grid;
+  gap: 7px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.gptCloudEnvironment label {
+  display: grid;
+  gap: 6px;
+}
+.gptCloudEnvironment input {
+  width: 100%;
+  min-width: 0;
+}
+.gptCloudEnvironment .button {
+  justify-self: end;
+}
