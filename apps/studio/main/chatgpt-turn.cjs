@@ -69,7 +69,7 @@ function prepare(chat, row, history = []) {
     ...(effort && { effort }),
     ...(row.protocol === 'chatgpt' &&
       row.efforts?.length &&
-      ['auto', 'concise', 'detailed', 'off'].includes(summary) && { summary }),
+      ['auto', 'concise', 'detailed'].includes(summary) && { summary }),
   }
 }
 function tokens(usage) {

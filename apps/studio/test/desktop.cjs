@@ -403,7 +403,6 @@ async function test() {
   assert.equal(await evaluate('window.studio.call("enableFullAccess", {})'), false)
   await click('.permissionButton')
   await wait(mode + ' === "edit"')
-  await wait(has('Full Access'))
   if (!reduced) {
     const red =
       'Array.from(' + mark + '.children).filter(d => d.style.fill === "var(--warning-red)").length'

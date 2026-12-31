@@ -1,6 +1,6 @@
 // A fresh Electron profile and a local JSONL fixture exercise the actual composer,
 // account, plugin directory and approval path without logging in or spending usage.
-const { app, dialog, shell, nativeTheme } = require('./fixtures/electron.cjs')
+const { app, dialog, shell, nativeTheme, safeStorage } = require('./fixtures/electron.cjs')
 const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
@@ -12,6 +12,10 @@ process.env.STUDIO_DATA_DIR = dir
 process.env.HOME = dir
 process.env.OPENAI_API_KEY = 'fixture-only'
 app.commandLine.appendSwitch('disable-gpu-shader-disk-cache')
+safeStorage.isEncryptionAvailable = () => true
+safeStorage.getSelectedStorageBackend = () => 'gnome_libsecret'
+safeStorage.encryptString = (value) => Buffer.from(value)
+safeStorage.decryptString = (value) => value.toString()
 const source = process.env.STUDIO_TEST_ASAR || path.resolve(__dirname, '..')
 const executable = path.join(dir, 'fixture-codex')
 const node =
