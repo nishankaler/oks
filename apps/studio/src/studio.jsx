@@ -751,18 +751,27 @@ export function shortcutLabel(binding) {
     .replace('Period', '.')
     .replaceAll('+', ' ')
 }
-const initialPrefs = { restore: true, text: 'system', motion: true }
+const initialPrefs = { restore: true, text: 'system', motion: true, keepAwake: 'off' }
+function readPreferences() {
+  const saved = stored('prefs', initialPrefs)
+  if (['off', 'agents', 'always'].includes(saved.keepAwake)) return saved
+  const migrated = { ...saved, keepAwake: saved.awake === true ? 'agents' : 'off' }
+  delete migrated.awake
+  localStorage.setItem('studio.prefs', JSON.stringify(migrated))
+  return migrated
+}
 export function usePreferences() {
-  const [prefs, change] = useState(() => stored('prefs', initialPrefs))
+  const [prefs, change] = useState(readPreferences)
   useEffect(() => {
     const receive = (e) => {
-      if (e.key === 'studio.prefs') change(stored('prefs', initialPrefs))
+      if (e.key === 'studio.prefs') change(readPreferences())
     }
     window.addEventListener('storage', receive)
     return () => window.removeEventListener('storage', receive)
   }, [])
   function set(update) {
-    const next = typeof update === 'function' ? update(prefs) : update
+    const next = { ...(typeof update === 'function' ? update(prefs) : update) }
+    delete next.awake
     localStorage.setItem('studio.prefs', JSON.stringify(next))
     change(next)
   }
@@ -796,7 +805,6 @@ const workspaceOptions = [
 export const preferenceOptions = Object.fromEntries(
   [
     ...workspaceOptions,
-    ['awake', 'Prevent sleep while running', 'Keep this Mac awake during active replies. The display can still turn off.'],
     ['hideScroll', 'Hide scrollbars', 'Hide the scrollbar in conversations.'],
     [
       'collapsePaste',

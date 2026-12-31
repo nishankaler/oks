@@ -270,6 +270,11 @@ function App() {
   const [prefs, setPrefs] = usePreferences()
   useWorkspaceStyle(prefs)
   useEffect(() => {
+    call('lidSleep')
+      .then(({ enabled }) => setPrefs({ ...stored('prefs', {}), lidClosed: enabled }))
+      .catch(() => {})
+  }, [])
+  useEffect(() => {
     if (!inOpenBot) return
     const root = document.documentElement
     const style = getComputedStyle(root)
@@ -322,12 +327,12 @@ function App() {
   ])
   useEffect(() => {
     call('behavior', {
-      awake: prefs.awake,
+      keepAwake: prefs.keepAwake || (prefs.awake ? 'agents' : 'off'),
       browsing: prefs.browsing,
       blockedSites: prefs.blockedSites,
       memoryOff: prefs.memoryOff,
     }).catch((e) => notice(e.message, true))
-  }, [prefs.awake, prefs.browsing, prefs.blockedSites, prefs.memoryOff])
+  }, [prefs.keepAwake, prefs.awake, prefs.browsing, prefs.blockedSites, prefs.memoryOff])
   const [card, previewTab] = useState(null)
   const hover = useRef({})
   function leaveTab() {

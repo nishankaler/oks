@@ -250,9 +250,11 @@ const busy = () =>
   terminals?.tabs.size > 0
 const running = new Set()
 let blocker,
-  keepAwake = false
+  keepAwake = 'off',
+  lidSleep,
+  lidQuit = false
 function applySleepPolicy() {
-  if (keepAwake && running.size) {
+  if (keepAwake === 'always' || (keepAwake === 'agents' && running.size)) {
     blocker ??= powerSaveBlocker.start('prevent-app-suspension')
   } else if (blocker !== undefined) {
     powerSaveBlocker.stop(blocker)
@@ -594,7 +596,11 @@ const handlers = {
     if (/^(key|cli)-/.test(modelId)) require('./openkey.cjs').preconnect(composing === true)
   },
   behavior: (options) => {
-    keepAwake = options.awake === true
+    keepAwake = ['agents', 'always'].includes(options.keepAwake)
+      ? options.keepAwake
+      : options.awake === true
+        ? 'agents'
+        : 'off'
     applySleepPolicy()
     tools.browsing = ['off', 'local'].includes(options.browsing) ? options.browsing : 'review'
     tools.blockedSites = new Set(
@@ -605,6 +611,8 @@ const handlers = {
     )
     agent.defaultMemoryOff = options.memoryOff === true
   },
+  lidSleep: (enabled) =>
+    enabled === undefined ? lidSleep.status() : lidSleep.set(enabled),
   personalInstructions: () => agent.instructions || '',
   saveInstructions: (value) => {
     if (
@@ -2312,6 +2320,10 @@ else {
         (project) => projectChanged(project, false, true)
       )
       if (process.platform === 'darwin') app.dock.setIcon(path.join(__dirname, '../build/icon.png'))
+      lidSleep = new (require('./lid-sleep.cjs').LidSleep)({
+        file: path.join(app.getPath('userData'), 'lid-sleep.json'),
+      })
+      await lidSleep.restore().catch((error) => log('Could not restore lid-close sleep setting', error.message))
       for (const arg of process.argv.filter((s) => s.startsWith('--project='))) library.open(arg.slice(10))
       library.ensureSelection()
       // Let local engine startup overlap the first window and account sync.
@@ -2627,6 +2639,12 @@ else {
       app.quit()
     })
   app.on('window-all-closed', () => app.quit())
+  app.on('before-quit', (event) => {
+    if (!lidSleep?.enabled || lidQuit) return
+    event.preventDefault()
+    lidQuit = true
+    lidSleep.set(false).catch((error) => log('Could not restore normal sleep on quit', error.message)).finally(() => app.quit())
+  })
   let draining
   app.on('will-quit', (event) => {
     if (terminals?.tabs.size) {

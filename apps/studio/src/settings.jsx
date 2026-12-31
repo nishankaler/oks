@@ -116,12 +116,16 @@ const groups = [
           'OpenCode',
           'Follow-up messages',
           'Send messages with',
+          'Keep Mac awake',
+          'While agents work',
+          'Always while Studio is open',
+          'Keep running with the lid closed',
           'Enter',
           'Queue',
           'Steer',
         ],
         keywords: 'workspace preferences terminal zsh bash',
-        toggles: ['restore', 'collapsePaste', 'terminalTitle', 'cli', 'awake'],
+        toggles: ['restore', 'collapsePaste', 'terminalTitle', 'cli'],
       },
       {
         id: 'appearance',
@@ -814,7 +818,34 @@ function SettingsContent({
           <h3>Workspace</h3>
           {toggle('restore')}
           {toggle('collapsePaste')}
-          {toggle('awake')}
+          <label className="row entry">
+            <span className="grow">
+              <strong>Keep Mac awake</strong>
+              <small>Choose when Studio prevents system sleep. The display can still turn off.</small>
+            </span>
+            <select
+              aria-label="Keep Mac awake"
+              value={prefs.keepAwake || (prefs.awake ? 'agents' : 'off')}
+              onChange={(event) => setPrefs({ ...prefs, keepAwake: event.target.value })}
+            >
+              <option value="off">Off</option>
+              <option value="agents">While agents work</option>
+              <option value="always">Always while Studio is open</option>
+            </select>
+          </label>
+          <SwitchRow
+            label="Keep running with the lid closed"
+            description="Requires administrator access and prevents sleep while the lid is closed."
+            checked={prefs.lidClosed === true}
+            change={async (enabled) => {
+              try {
+                const status = await call('lidSleep', enabled)
+                setPrefs({ ...prefs, lidClosed: status.enabled })
+              } catch (error) {
+                notice(error.message, true)
+              }
+            }}
+          />
           <BackgroundSettings notice={notice} />
           <EngineSettings {...options} />
           <h3>Terminal</h3>

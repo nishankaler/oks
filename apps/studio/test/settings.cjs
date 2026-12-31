@@ -1,5 +1,20 @@
 // Exercise real renderer navigation without accessing personal accounts or macOS permissions.
 const { app, dialog, nativeTheme, shell } = require('./fixtures/electron.cjs')
+const powerSaveBlocker = require('electron').powerSaveBlocker
+const nativeStartBlocker = powerSaveBlocker.start.bind(powerSaveBlocker)
+const nativeStopBlocker = powerSaveBlocker.stop.bind(powerSaveBlocker)
+const activeBlockers = new Set()
+const blockerModes = []
+powerSaveBlocker.start = (mode) => {
+  const id = nativeStartBlocker(mode)
+  blockerModes.push(mode)
+  activeBlockers.add(id)
+  return id
+}
+powerSaveBlocker.stop = (id) => {
+  activeBlockers.delete(id)
+  return nativeStopBlocker(id)
+}
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -494,6 +509,47 @@ async function run() {
   await key(',', true, 'Comma')
   await wait('!!document.querySelector(".settingsView")')
   await section('general')
+  await wait('!!document.querySelector(".settingsDetail select[aria-label=\\"Keep Mac awake\\"]")')
+  assert.deepEqual(
+    await evaluate(
+      'Array.from(document.querySelector(".settingsDetail select[aria-label=\\"Keep Mac awake\\"]").options, option => option.textContent)'
+    ),
+    ['Off', 'While agents work', 'Always while Studio is open']
+  )
+  await evaluate(`(() => {
+    const prefs = JSON.parse(localStorage.getItem('studio.prefs') || '{}')
+    prefs.awake = true
+    delete prefs.keepAwake
+    localStorage.setItem('studio.prefs', JSON.stringify(prefs))
+    window.dispatchEvent(new StorageEvent('storage', { key: 'studio.prefs' }))
+  })()`)
+  await wait('document.querySelector(".settingsDetail select[aria-label=\\"Keep Mac awake\\"]").value === "agents"')
+  assert.equal(await evaluate('JSON.parse(localStorage.getItem("studio.prefs")).awake'), undefined)
+  await evaluate(`(() => {
+    const select = document.querySelector('.settingsDetail select[aria-label="Keep Mac awake"]')
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, 'always')
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })()`)
+  await wait('document.querySelector(".settingsDetail select[aria-label=\\"Keep Mac awake\\"]").value === "always"')
+  for (let attempt = 0; attempt < 40 && !activeBlockers.size; attempt++)
+    await delay(50)
+  assert.ok(activeBlockers.size > 0)
+  assert.equal(blockerModes.at(-1), 'prevent-app-suspension')
+  await evaluate(`(() => {
+    const select = document.querySelector('.settingsDetail select[aria-label="Keep Mac awake"]')
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, 'off')
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })()`)
+  await wait('document.querySelector(".settingsDetail select[aria-label=\\"Keep Mac awake\\"]").value === "off"')
+  for (let attempt = 0; attempt < 40 && activeBlockers.size; attempt++)
+    await delay(50)
+  assert.equal(activeBlockers.size, 0)
+  assert.equal(
+    await evaluate(
+      'Array.from(document.querySelectorAll(".settingsDetail [role=\\"switch\\"]")).some(row => row.getAttribute("aria-label") === "Keep running with the lid closed")'
+    ),
+    true
+  )
   assert.equal(
     await evaluate(find('[aria-label="Collapse long pastes"]') + '.getAttribute("aria-checked")'),
     'true'
