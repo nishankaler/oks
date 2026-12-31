@@ -887,7 +887,10 @@ export function Chat({
   const grant = session.grant
   const fullAccess = bot
     ? (!!bot.full || ['full-access', 'limitless'].includes(bot.permission)) && !plan
-    : !!grant && grant.model === selected?.id && grant.profile === 'build' && !plan
+    : !!grant &&
+      (grant.model === selected?.id || downgradeFromLimitless) &&
+      grant.profile === 'build' &&
+      !plan
   const accessMode = limitless && fullAccess ? 'limitless' : fullAccess ? 'full' : plan ? 'read' : mode
   const accessUnavailable = !selected
     ? 'Choose a model first'

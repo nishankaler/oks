@@ -144,10 +144,7 @@ async function test() {
       await main.webContents.executeJavaScript(control + '.click()', true)
     await wait(rows + '.length > 0')
   }
-  assert.equal(
-    await evaluate('document.querySelector(".agentsToggle")?.getAttribute("aria-expanded")'),
-    'false'
-  )
+  assert.equal(await evaluate('document.querySelector(".agentsToggle")'), null)
   await openModels()
   await wait(rows + '.every(row => !row.querySelector("img") || row.querySelector("img").naturalWidth)')
   const signIn = 'document.querySelector(".modelRow[data-action=add]")'
