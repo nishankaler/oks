@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { links } from '../main/shared/apps.cjs'
+import { appNames, publicApp } from '../main/shared/apps.cjs'
 import { AppLink } from './app-link'
 import { ConnectorIcon } from './connector-icon'
 
@@ -9,9 +9,11 @@ export function clearPackBindings(pack) {
 }
 
 // Imported app references are names only. Pick the real Studio connection here.
-export function PackApp({ target, pack, connections, usePlugin, connect, refresh, notice }) {
-  const provider = Object.hasOwn(links, target.provider) ? target.provider : null
-  const [reviewing, review] = useState(false)
+export function PackApp({ target, pack, connections, accounts = [], usePlugin, connect, refresh, notice }) {
+  const provider = appNames.find((name) => name === (target.provider || target.name))
+  const matches = accounts.filter((app) => app.name.toLowerCase() === target.name.toLowerCase())
+  const account = matches.length === 1 && matches[0]
+  const [reviewing, review] = useState(null)
   const key = bindingKey(pack, target)
   const [id, bind] = useState(() => localStorage.getItem(key) || '')
   const available = connections.filter((row) => !row.disabled)
@@ -36,12 +38,12 @@ export function PackApp({ target, pack, connections, usePlugin, connect, refresh
       </small>
       {!pack.token && (
         <>
-          {reviewing && provider ? (
+          {reviewing ? (
             <AppLink
-              name={provider}
-              close={() => review(false)}
+              {...reviewing}
+              close={() => review(null)}
               done={(connected) => {
-                review(false)
+                review(null)
                 change(connected.id)
                 refresh()
                 notice(connected.name + ' connected')
@@ -84,8 +86,18 @@ export function PackApp({ target, pack, connections, usePlugin, connect, refresh
                   </button>
                 )}
                 {provider && !match && (
-                  <button className="button" onClick={() => review(true)}>
+                  <button className="button" onClick={() => review({ name: provider })}>
                     Review {provider}
+                  </button>
+                )}
+                {row && !row.connected && !publicApp(row) && (
+                  <button className="button" onClick={() => review({ name: row.name, saved: row })}>
+                    Reconnect {row.name}
+                  </button>
+                )}
+                {account && !account.connected && (account.available || account.canInstall) && (
+                  <button className="button" onClick={() => review({ name: account.name, account })}>
+                    Review {account.name} through ChatGPT
                   </button>
                 )}
                 <button

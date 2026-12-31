@@ -704,6 +704,25 @@ test('a chat can request a catalog app, get approval and continue with the linke
   assert.equal(call.mock.callCount(), 1)
 })
 
+test('in-chat connections resolve a saved name by ID and review the target before reconnecting', async (t) => {
+  const ctx = await harness(t, [{ studio: 'connect', app: 'Warehouse' }, 'Done'])
+  const row = { id: 'stored', name: 'Warehouse', tools: ['tables'] }
+  const get = t.mock.fn(async () => ({ tools: [{ name: 'tables' }] }))
+  ctx.agent.tools = new Toolkit(ctx.dir, {
+    list: () => [row],
+    get,
+    target: () => 'https://warehouse.example/mcp',
+  })
+  const { turn } = await ctx.send({ text: 'Connect Warehouse and list tables' })
+  assert.equal(turn.status, 'completed', turn.error?.message)
+  const review = ctx.events.find((e) => e.method === 'approval').params
+  assert.equal(review.connectApp, 'Warehouse')
+  assert.match(review.reason, /https:\/\/warehouse.example\/mcp/)
+  assert.equal(get.mock.callCount(), 1)
+  assert.deepEqual(get.mock.calls[0].arguments.slice(0, 2), ['stored', true])
+  assert.match(ctx.actions[1].messages.at(-1).content, /Warehouse connected.*stored/)
+})
+
 test('even full access requires fresh approval before linking an account', async (t) => {
   const ctx = await harness(t, [{ studio: 'connect', app: 'Vercel' }], false)
   const link = t.mock.fn()

@@ -181,6 +181,44 @@ let apps = NSWorkspace.shared.runningApplications.filter {
 if action == "apps" {
   finish(apps.map { ["app": $0.bundleIdentifier!, "name": $0.localizedName ?? "App"] })
 }
+// A Studio window can be covered by OKS or on another Space. Only return
+// geometry and WindowServer IDs owned by Roblox, never a display source.
+if action == "robloxWindows" {
+  guard #available(macOS 14.0, *) else { fail("Live video requires macOS 14 or newer.") }
+  guard CGPreflightScreenCaptureAccess() else {
+    fail("Allow Screen Recording for OpenKey Studio to stream Roblox.")
+  }
+  _ = CGMainDisplayID()
+  SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { content, _ in
+    guard let content else { fail("Cannot read Roblox Studio windows.") }
+    let windows = content.windows.filter {
+      $0.owningApplication?.bundleIdentifier == "com.Roblox.RobloxStudio"
+        && $0.windowLayer == 0 && $0.frame.width > 120 && $0.frame.height > 120
+    }
+    finish(windows.map { window -> [String: Any] in
+      let rect = window.frame
+      var panels = [[String: Int]]()
+      if AXIsProcessTrusted(), let pid = window.owningApplication?.processID {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.3)
+        var hit: AXUIElement?
+        AXUIElementCopyElementAtPosition(app, Float(rect.midX), Float(rect.midY), &hit)
+        for _ in 0..<15 {
+          guard let node = hit else { break }
+          if var box = frame(node) {
+            box["x"]! -= Int(rect.minX)
+            box["y"]! -= Int(rect.minY)
+            if !panels.contains(box) { panels.append(box) }
+          }
+          hit = axElement(node, "AXParent")
+        }
+      }
+      return ["id": window.windowID, "title": window.title ?? "", "panels": panels,
+       "width": rect.width, "height": rect.height]
+    })
+  }
+  dispatchMain()
+}
 // T3's window-specific capture and Agent Device's app-bound target model.
 // Resolve an actual on-screen window, never the first match by title.
 @available(macOS 14.0, *)

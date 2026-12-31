@@ -13,6 +13,7 @@ function providerURL(url) {
 const { providers, links, browserApps, appName, linkedApp, publicApp } = require('./shared/apps.cjs')
 // Match the configured service, even after a rename. Never infer a logo from a user-supplied name.
 const providerOrigins = new Map(Object.entries(providers).map(([name, url]) => [new URL(url).origin, name]))
+const catalogURLs = new Set(Object.values(links).map((url) => new URL(url).href))
 // One short-lived loopback receiver per interactive sign-in. Never pass codes to the renderer.
 async function receiver() {
   const state = randomUUID()
@@ -31,8 +32,10 @@ async function receiver() {
     }
     const code = url.searchParams.get('code')
     res
-      .writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' })
-      .end('Return to OpenKey Studio to finish connecting.')
+      .writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' })
+      .end(
+        code ? 'OpenKey Studio is verifying your connection. You can close this tab.' : 'Sign-in cancelled.'
+      )
     if (code) resolve(code)
     else reject(Error('Sign-in cancelled.'))
     server.close()
@@ -167,6 +170,7 @@ class Connections {
         throw Error('Rename the existing connection in Plugins first.')
       // A saved client may have lost its provider session since the last tool call.
       const current = this.active.get(row.id)
+      if (current?.client.signIn) await current.client.signIn(signal)
       if (current && !native && !browserApps[name]) {
         await this.refreshTools(row, current).catch(async () => {
           signal.throwIfAborted()
@@ -199,6 +203,7 @@ class Connections {
           }
         }
       }
+      this.changed?.()
       return this.list().find((r) => r.id === row.id)
     } finally {
       this.linking.delete(name)
@@ -212,7 +217,9 @@ class Connections {
       names.add(name)
       return true
     })
-    this.rows.push(...rows.map((config) => ({ id: 'studio-' + randomUUID(), ...config, tools: [], disabled: true })))
+    this.rows.push(
+      ...rows.map((config) => ({ id: 'studio-' + randomUUID(), ...config, tools: [], disabled: true }))
+    )
     if (rows.length) this.save()
     return rows.length
   }
@@ -257,14 +264,17 @@ class Connections {
     }
     return this.list().find((r) => r.id === row.id)
   }
-  async open(row, interactive = false, signal = new AbortController().signal, provider) {
+  async open(row, interactive = false, signal = new AbortController().signal, provider, challenge) {
     signal.throwIfAborted()
+    if (this.unattended?.()) interactive = false
     if (this.pending.has(row.id)) return this.pending.get(row.id)
-    const job = this.connect(row, interactive, signal, provider).finally(() => this.pending.delete(row.id))
+    const job = this.connect(row, interactive, signal, provider, challenge).finally(() =>
+      this.pending.delete(row.id)
+    )
     this.pending.set(row.id, job)
     return job
   }
-  async connect(row, interactive, signal, provider) {
+  async connect(row, interactive, signal, provider, challenge) {
     const { Client, StreamableHTTPClientTransport, SSEClientTransport, StdioClientTransport } = this.sdk
     const access = interactive ? (operation) => operation() : require('./credentials.cjs').withoutPrompt
     const session = row.secret
@@ -275,6 +285,7 @@ class Connections {
       if (this.rows.includes(row)) this.save()
     }
     if (Object.hasOwn(browserApps, row.app)) {
+      if (this.unattended?.()) throw Error('Open this app in Plugins to sign in through Chrome.')
       const old = this.active.get(row.id)
       if (old) await old.client.close()
       let entry
@@ -326,7 +337,8 @@ class Connections {
       transport,
       client,
       makeTransport,
-      authorizing = false
+      authorizing = false,
+      stage = ''
     const opening = new AbortController()
     const cancel = () => {
       opening.abort()
@@ -346,7 +358,12 @@ class Connections {
             delete session.client
           session.redirect = callback.url
         }
+        let discovery
         const authProvider = {
+          discoveryState: () => discovery,
+          saveDiscoveryState: (state) => {
+            discovery = state
+          },
           redirectUrl: session.redirect,
           clientMetadata: {
             client_name: 'OpenKey Studio',
@@ -360,12 +377,15 @@ class Connections {
           saveClientInformation: (value) => {
             session.client = value
             session.clientRedirect = session.redirect
-            persist()
+            // A new registration is only useful after the browser returns a grant.
+            if (session.tokens) persist()
           },
           tokens: () => session.tokens,
           saveTokens: (value) => {
             session.tokens = value
+            stage = 'saving the sign-in to this Mac'
             persist()
+            stage = 'checking the available tools'
           },
           saveCodeVerifier: (v) => {
             verifier = v
@@ -380,9 +400,11 @@ class Connections {
             persist()
           },
           redirectToAuthorization: async (url) => {
-            if (!callback || url.protocol !== 'https:' || !providerURL(url))
-              throw Error('Reconnect through the provider.')
+            if (!callback) throw new this.sdk.UnauthorizedError()
+            if (url.protocol !== 'https:' || !providerURL(url))
+              throw Error('Unsupported authorization URL.')
             signal.throwIfAborted()
+            stage = 'opening the sign-in page in your browser'
             await this.external(url.href, provider)
             authorizing = true
           },
@@ -395,27 +417,68 @@ class Connections {
               ? { requestInit: { headers: { Authorization: 'Bearer ' + bearer } } }
               : { authProvider }
         const Transport = row.type === 'sse' ? SSEClientTransport : StreamableHTTPClientTransport
-        makeTransport = () =>
-          new Transport(new URL(row.url), {
-            ...options,
-            // Bound the wait for headers, not the lifetime of the event stream.
-            // The SDK handles the individual request timeouts and cancellation.
-            fetch: async (url, init) => {
-              const pending = new AbortController()
-              const timer = setTimeout(() => pending.abort(), init?.method === 'POST' ? 90000 : 30000)
-              try {
-                return await fetch(url, {
-                  ...init,
-                  ...(anonymous ? { credentials: 'omit', redirect: 'error' } : {}),
-                  ...(bearer || setup ? { redirect: 'error' } : {}),
-                  signal: AbortSignal.any([opening.signal, pending.signal, init?.signal].filter(Boolean)),
-                })
-              } finally {
-                clearTimeout(timer)
-              }
-            },
-          })
+        // Bound the wait for headers, not the lifetime of the event stream.
+        const request = async (url, init) => {
+          const pending = new AbortController()
+          const timer = setTimeout(() => pending.abort(), init?.method === 'POST' ? 90000 : 30000)
+          try {
+            const response = await fetch(url, {
+              ...init,
+              ...(anonymous ? { credentials: 'omit', redirect: 'error' } : {}),
+              ...(bearer || setup ? { redirect: 'error' } : {}),
+              signal: AbortSignal.any([opening.signal, pending.signal, init?.signal].filter(Boolean)),
+            })
+            const entry = this.active.get(row.id)
+            if (
+              entry &&
+              entry.client === client &&
+              options.authProvider &&
+              init?.method === 'POST' &&
+              response.status === 401 &&
+              new URL(url).origin === new URL(row.url).origin &&
+              !session.tokens?.refresh_token
+            ) {
+              // A challenge may first appear on a write. Reauthorize separately so the
+              // transport cannot repeat the original request after a browser round trip.
+              entry.challenge = this.sdk.extractWWWAuthenticateParams(response)
+              await response.body?.cancel()
+              throw new this.sdk.UnauthorizedError()
+            }
+            return response
+          } finally {
+            clearTimeout(timer)
+          }
+        }
+        makeTransport = () => new Transport(new URL(row.url), { ...options, fetch: request })
         transport = makeTransport()
+        // Some providers reject unsigned initialization without an OAuth challenge.
+        // Only pre-register when the provider explicitly advertises support. Otherwise
+        // let the transport negotiate authentication during initialization or discovery.
+        const serverUrl = new URL(row.url)
+        if (callback && !challenge && !session.tokens?.access_token && catalogURLs.has(serverUrl.href)) {
+          const timeout = AbortSignal.timeout(6000)
+          const info = await this.sdk
+            .discoverOAuthServerInfo(serverUrl, {
+              fetchFn: (url, init) =>
+                request(url, {
+                  ...init,
+                  signal: AbortSignal.any([timeout, init?.signal].filter(Boolean)),
+                }),
+            })
+            .catch(() => undefined)
+          signal.throwIfAborted()
+          const metadata = info?.authorizationServerMetadata
+          if (
+            metadata?.authorization_endpoint?.startsWith('https://') &&
+            metadata.registration_endpoint?.startsWith('https://') &&
+            metadata.token_endpoint?.startsWith('https://')
+          )
+            discovery = info
+        }
+        if (callback && (discovery || challenge)) {
+          stage = 'starting browser sign-in'
+          await this.sdk.auth(authProvider, { serverUrl, fetchFn: request, ...challenge })
+        }
       } else {
         transport = new StdioClientTransport({
           command: row.command,
@@ -447,17 +510,28 @@ class Connections {
             this.events.set(row.id, [{ method: notice.method, time: Date.now() }, ...rows].slice(0, 30))
           })
         await client.connect(transport, { timeout: 30000, signal })
+        return discover(client, signal)
       }
-      try {
-        await start()
-      } catch (err) {
-        if (!authorizing) throw err
-        await transport.finishAuth(await callback.promise)
+      const finish = async () => {
+        const code = await callback.promise
+        signal.throwIfAborted()
+        stage = 'verifying the browser sign-in'
+        await transport.finishAuth(code)
+        callback.close()
+        callback = null
         authorizing = false
+        await client?.close().catch(() => {})
         transport = makeTransport()
-        await start()
+        return start()
       }
-      const tools = await discover(client, signal)
+      // Only initialization and discovery can be resumed after authorization.
+      // Never retry a dispatched tool call.
+      const tools = authorizing
+        ? await finish()
+        : await start().catch((error) => {
+            if (authorizing) return finish()
+            throw error
+          })
       signal.throwIfAborted()
       const old = this.active.get(row.id)
       client.onclose = () => {
@@ -467,10 +541,11 @@ class Connections {
       }
       // Expired sessions must be initialized again. Never replay a tool call
       // that may already have changed data at the provider.
+      const entry = { client, tools }
       client.onerror = (error) => {
+        if (error instanceof this.sdk.UnauthorizedError) entry.challenge ??= {}
         if (
-          error.name === 'UnauthorizedError' ||
-          error.message === 'Reconnect through the provider.' ||
+          entry.challenge ||
           (error instanceof this.sdk.StreamableHTTPError &&
             (error.code === 401 || error.code === 403 || (transport.sessionId && error.code === 404)))
         ) {
@@ -478,7 +553,6 @@ class Connections {
           client.close().catch(() => {})
         }
       }
-      const entry = { client, tools }
       this.active.set(row.id, entry)
       await old?.client.close().catch(() => {})
       this.storeTools(row, tools)
@@ -487,11 +561,15 @@ class Connections {
       await client?.close().catch(() => {})
       signal.throwIfAborted()
       if (['Sign-in cancelled.', 'Sign-in stopped.', 'Sign-in timed out.'].includes(err.message)) throw err
+      if (stage)
+        throw Object.assign(Error((provider || row.name) + ' could not connect while ' + stage + '.'), {
+          retrySignIn: true,
+        })
       if (anonymous)
         throw Error('Could not reach ' + row.app + '. Try again later or check your connection.')
       if (provider === 'Mobbin')
         throw Error(
-          'Mobbin could not connect. Sign in to Mobbin in Safari, approve Studio access, then retry from Plugins.'
+          'Mobbin could not connect. Sign in to Mobbin in your browser, approve Studio access, then retry from Plugins.'
         )
       if (provider)
         throw Error(
@@ -541,19 +619,26 @@ class Connections {
       entry.updating = null
     }
   }
-  async get(id, refresh = false, signal) {
+  async get(id, refresh = false, signal, interactive = refresh) {
     signal?.throwIfAborted()
-    if (this.chatgptApps?.has(id)) return this.chatgptApps.get(id, refresh)
+    if (this.unattended?.()) interactive = false
+    if (this.chatgptApps?.has(id)) return this.chatgptApps.get(id, refresh, signal, interactive)
     const row = this.rows.find((r) => r.id === id)
     if (!row) throw Error('Reconnect this service in Plugins.')
     if (row.disabled) throw Error('Enable this server in Settings first.')
     const entry = this.active.get(id)
+    if (entry?.client.signIn && interactive) {
+      await entry.client.signIn(signal || new AbortController().signal)
+      return entry
+    }
     if (!refresh && entry) return entry.stale || entry.updating ? this.refreshTools(row, entry) : entry
-    return this.open(row, refresh, signal, row.app)
+    return this.open(row, interactive, signal, row.app)
   }
-  async call(id, tool, args, signal, onprogress) {
-    if (this.chatgptApps?.has(id)) return this.chatgptApps.call(id, tool, args, signal)
-    const { client, tools } = await this.get(id, false, signal)
+  async call(id, tool, args, signal, onprogress, interactive = false) {
+    if (this.unattended?.()) interactive = false
+    if (this.chatgptApps?.has(id)) return this.chatgptApps.call(id, tool, args, signal, interactive)
+    const entry = await this.get(id, false, signal, interactive)
+    const { client, tools } = entry
     const selected = tools.find((t) => t.name === tool)
     if (!selected) throw Error('Choose a listed tool.')
     if (client.invoke) return client.invoke(tool, args || {}, signal)
@@ -566,11 +651,23 @@ class Connections {
       )
     }
     signal.throwIfAborted()
-    const result = await client.callTool({ name: tool, arguments: args || {} }, undefined, {
-      signal,
-      onprogress,
-      timeout: 90000,
-    })
+    const result = await client
+      .callTool({ name: tool, arguments: args || {} }, undefined, {
+        signal,
+        onprogress,
+        timeout: 90000,
+      })
+      .catch(async (error) => {
+        if (!interactive || !entry.challenge) throw error
+        const row = this.rows.find((item) => item.id === id && !item.disabled)
+        if (!row) throw error
+        await this.open(row, true, signal, row.app, entry.challenge)
+        throw Error(
+          'Reconnected to ' +
+            row.name +
+            '. The previous action was not repeated. Check its status before trying again.'
+        )
+      })
     const content = toolText(result)
     if (result.isError) throw Error(content.slice(0, 1200))
     return content

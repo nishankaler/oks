@@ -169,6 +169,9 @@ export function usePreview(source, thread, launch, picker, notice, reveal, lastB
   }, [project, thread, lastBrowserUrl])
   useLayoutEffect(() => {
     if (!project) return
+    // A controlled page is offered again after the main process starts watching
+    // its chat. Reusing its key before then tries to attach to the previous chat.
+    set((value) => (value?.browser && value.thread !== thread ? undefined : value))
     const off = window.studio.listen(({ method, params }) => {
       if (method !== 'preview/browser' || params.project !== project || params.thread !== thread) return
       open(params)

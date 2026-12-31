@@ -27,8 +27,9 @@ export function outline(text, starts, path, query) {
     return [{ name: 'Go to line ' + line, line, offset }]
   }
   const markdown = /\.(md|markdown|mdx)$/i.test(path)
-  const declaration =
-    /^(?:(?:export|default|static|public|private|protected|open|pub|async|final|abstract|override|declare|internal)\s+)*(?:class|struct|interface|enum|namespace|def|func|function\*?|fn|impl|type|trait|const|let|var|module|protocol|actor|record)\s+[\w$]+/
+  const declaration = /\.luau?$/i.test(path)
+    ? /^(?:local\s+)?function\s+[\w.:]+|^(?:export\s+)?type\s+\w+|^local\s+\w+\s*=\s*function\b/
+    :     /^(?:(?:export|default|static|public|private|protected|open|pub|async|final|abstract|override|declare|internal)\s+)*(?:class|struct|interface|enum|namespace|def|func|function\*?|fn|impl|type|trait|const|let|var|module|protocol|actor|record)\s+[\w$]+/
   const rows = []
   for (let i = 0; i < starts.length && rows.length < 300; i++) {
     const from = starts[i]
@@ -86,7 +87,7 @@ export function commentMarker(path) {
     /(?:^|\/)(?:Dockerfile|Makefile|Gemfile|\.gitignore)(?:\.|$)/i.test(path)
   )
     return '#'
-  if (/\.(sql|lua|hs|elm|adb|ads)$/i.test(path)) return '--'
+  if (/\.(sql|luau?|hs|elm|adb|ads)$/i.test(path)) return '--'
   if (/\.(ini|asm|lisp|clj|scm)$/i.test(path)) return ';'
   if (/\.(tex|erl)$/i.test(path)) return '%'
   if (

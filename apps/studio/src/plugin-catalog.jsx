@@ -162,7 +162,7 @@ export function PluginCatalog({
   const [choices, choose] = useState(new Map())
   const [rendered, setRendered] = useState(initialRows)
   const [modal, manage] = useState(false)
-  const [app, link] = useState('')
+  const [app, link] = useState(null)
   const [connectionId, manageConnection] = useState('')
   const [operation, start] = useState('')
   const [error, fail] = useState('')
@@ -290,24 +290,6 @@ export function PluginCatalog({
       start('')
     }
   }
-  async function accountAction(account) {
-    if (busy) return
-    fail('')
-    start('account')
-    try {
-      if (account.available) {
-        await call('linkChatGPTApp', account.id)
-        services.refresh()
-      } else {
-        await call('openChatGPTApp', account.id)
-        notice('After setup, refresh apps to use ' + account.name + ' in Studio.')
-      }
-    } catch (e) {
-      fail(e.message)
-    } finally {
-      start('')
-    }
-  }
   return (
     <section className="pluginMarkets" aria-label="Plugin library">
       {!source && !query && !status && services.data?.providers && (
@@ -323,16 +305,19 @@ export function PluginCatalog({
               const item = cards.find((card) => card.provider?.name === name)
               if (!item) return null
               const row = item.connection
+              const manage = row?.connected || row?.disabled
               return (
                 <button
                   key={name}
                   disabled={busy}
-                  title={(row ? 'Manage ' : 'Connect ') + name}
-                  onClick={() => (row ? manageConnection(row.id) : link(name))}
+                  title={(manage ? 'Manage ' : row ? 'Reconnect ' : 'Connect ') + name}
+                  onClick={() => (manage ? manageConnection(row.id) : link({ name, saved: row }))}
                 >
                   <ConnectorIcon item={{ name }} small />
                   <span>{name}</span>
-                  {row && !row.disabled && <span className="connectedDot" aria-label="Connected" />}
+                  {row?.connected && !row.disabled && (
+                    <span className="connectedDot" aria-label="Connected" />
+                  )}
                 </button>
               )
             })}
@@ -495,7 +480,7 @@ export function PluginCatalog({
         {rows.map((card) => (
           <PluginCard
             key={card.id}
-            {...{ card, busy, run, select, connect, link, accountAction, usePlugin, projectTools }}
+            {...{ card, busy, run, select, connect, link, usePlugin, projectTools }}
             markets={market}
             services={services.data || empty}
             manage={manageConnection}
@@ -537,13 +522,13 @@ export function PluginCatalog({
         </Modal>
       )}
       {app && (
-        <Modal title="App sign-in" close={() => link('')}>
+        <Modal title="App sign-in" close={() => link(null)}>
           <AppLink
             autoStart
-            name={app}
-            close={() => link('')}
+            {...app}
+            close={() => link(null)}
             done={(row) => {
-              link('')
+              link(null)
               services.refresh()
               notice(row.name + ' connected · ' + row.tools.length + ' tools')
             }}

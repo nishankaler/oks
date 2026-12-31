@@ -4,7 +4,14 @@ import { call, Modal, Spinner, Icon, matches, useLoad } from './ui'
 import { builtins } from './palette.mjs'
 import { AppIcon } from './app-icon'
 import { AppLink } from './app-link'
-import { linkedApp, browserApps, connectionStatus, publicTools } from '../main/shared/apps.cjs'
+import {
+  linkedApp,
+  browserApps,
+  connectionStatus,
+  publicApp,
+  publicTools,
+  requestedApp,
+} from '../main/shared/apps.cjs'
 export function useConnections(project) {
   const services = useLoad(() => call('connections'), [project])
   useEffect(
@@ -15,6 +22,33 @@ export function useConnections(project) {
     []
   )
   return services
+}
+// Resolve saved names locally first. Only a submitted request can load the
+// hosted directory, and the user still reviews the exact app before sign-in.
+export async function requestedLink(text) {
+  const native = requestedApp(text)
+  const data = await call('connections')
+  const name = requestedApp(
+    text,
+    data.rows.map((row) => row.name)
+  )
+  const saved = data.rows.find((row) => (native ? row.app === native : row.name === name))
+  if (saved?.disabled) throw Error('Enable ' + saved.name + ' in Plugins first.')
+  if (saved) return { name: saved.name, saved }
+  if (native) return { name: native }
+  const directory = data.accountApps.length ? data : await call('connections', true)
+  const target = requestedApp(
+    text,
+    directory.accountApps.map((row) => row.name)
+  )
+  const account = directory.accountApps.find((row) => row.name === target)
+  if (!account) return
+  const existing = directory.rows.find((row) => row.id === account.connectionId)
+  if (existing?.disabled) throw Error('Enable ' + existing.name + ' in Plugins first.')
+  if (existing) return { name: existing.name, saved: existing }
+  if (!account.available && !account.canInstall)
+    throw Error(account.name + ' is unavailable through ChatGPT.')
+  return { name: account.name, account }
 }
 export function AllowedApps({ notice }) {
   const apps = useLoad(() => call('computerApps'))
@@ -158,7 +192,7 @@ export function ControlStatus({ notice }) {
   )
 }
 export function Services({ data, query, usePlugin, connect, refresh, notice, serversOnly, providers }) {
-  const [app, link] = useState('')
+  const [app, link] = useState(null)
   const [expanded, show] = useState(null),
     [busy, wait] = useState(null)
   async function update(row, remove) {
@@ -221,13 +255,23 @@ export function Services({ data, query, usePlugin, connect, refresh, notice, ser
                       <button className="button" disabled={!!busy} onClick={() => update(r, 'toggle')}>
                         {r.disabled ? 'Enable' : 'Disable'}
                       </button>
-                      <Icon
-                        title="Test connection"
-                        disabled={!!busy || r.disabled}
-                        onClick={() => update(r, false)}
-                      >
-                        {busy === r.id ? <Spinner /> : <RefreshCw />}
-                      </Icon>
+                      {!r.disabled && !r.connected && !publicApp(r) ? (
+                        <button
+                          className="button"
+                          disabled={!!busy}
+                          onClick={() => link({ name: r.name, saved: r })}
+                        >
+                          Reconnect
+                        </button>
+                      ) : (
+                        <Icon
+                          title="Test connection"
+                          disabled={!!busy || r.disabled}
+                          onClick={() => update(r, false)}
+                        >
+                          {busy === r.id ? <Spinner /> : <RefreshCw />}
+                        </Icon>
+                      )}
                       <Icon title="Disconnect" disabled={!!busy} onClick={() => update(r, true)}>
                         <Unplug />
                       </Icon>
@@ -377,7 +421,11 @@ export function Services({ data, query, usePlugin, connect, refresh, notice, ser
                   {serversOnly ? 'Set up MCP' : 'MCP'}
                 </button>
                 {!serversOnly && (
-                  <button className="button primary appConnect" disabled={!!app} onClick={() => link(name)}>
+                  <button
+                    className="button primary appConnect"
+                    disabled={!!app}
+                    onClick={() => link({ name })}
+                  >
                     Connect
                   </button>
                 )}
@@ -387,14 +435,13 @@ export function Services({ data, query, usePlugin, connect, refresh, notice, ser
         </>
       )}
       {app && (
-        <Modal title="App sign-in" close={() => link('')}>
+        <Modal title="App sign-in" close={() => link(null)}>
           <AppLink
-            key={app}
+            {...app}
             autoStart
-            name={app}
-            close={() => link('')}
+            close={() => link(null)}
             done={(row) => {
-              link('')
+              link(null)
               refresh()
               notice(row.name + ' connected · ' + row.tools.length + ' tools')
             }}

@@ -53,6 +53,13 @@ SessionStore.prototype.clear = () => {
   session = undefined
 }
 require(path.join(source, 'main/engine/runtime.cjs'))
+const localFetch = global.fetch
+const supabase = 'https://mcp.supabase.com/mcp'
+const issuer = 'https://api.supabase.com'
+const authorize = issuer + '/v1/oauth/authorize'
+let opens = 0
+const handoff = Promise.withResolvers()
+const directoryOpened = Promise.withResolvers()
 global.fetch = async (url, options) => {
   if (
     url === 'https://openkey.site/api/openkey/workspace/hello' &&
@@ -61,6 +68,41 @@ global.fetch = async (url, options) => {
     !options.body
   )
     return Response.json({ capabilities: [] })
+  if (String(url) === 'https://mcp.supabase.com/.well-known/oauth-protected-resource/mcp')
+    return Response.json({ resource: supabase, authorization_servers: [issuer] })
+  if (String(url) === issuer + '/.well-known/oauth-authorization-server')
+    return Response.json({
+      issuer,
+      authorization_endpoint: authorize,
+      registration_endpoint: issuer + '/register',
+      token_endpoint: issuer + '/token',
+      response_types_supported: ['code'],
+      code_challenge_methods_supported: ['S256'],
+    })
+  if (String(url) === issuer + '/register')
+    return Response.json({ ...JSON.parse(options.body), client_id: 'fixture-supabase' }, { status: 201 })
+  if (String(url) === issuer + '/token') {
+    const fields = new URLSearchParams(options.body)
+    assert.equal(fields.get('code'), 'fixture-code')
+    assert.ok(fields.get('code_verifier'))
+    return Response.json({ access_token: 'fixture-token', token_type: 'Bearer' })
+  }
+  if (String(url) === supabase) {
+    if (options.method !== 'POST') return new Response(null, { status: 405 })
+    assert.equal(new Headers(options.headers).get('authorization'), 'Bearer fixture-token')
+    const { id, method, params } = JSON.parse(options.body)
+    if (id === undefined) return new Response(null, { status: 202 })
+    assert.ok(['initialize', 'tools/list'].includes(method))
+    const result =
+      method === 'initialize'
+        ? {
+            protocolVersion: params.protocolVersion,
+            capabilities: { tools: {} },
+            serverInfo: { name: 'Supabase', version: '1' },
+          }
+        : { tools: [{ name: 'list_projects', inputSchema: { type: 'object' } }] }
+    return Response.json({ jsonrpc: '2.0', id, result })
+  }
   if (url === 'https://openkey.site/api/openkey/studio/models') {
     assert.match(options.headers.Authorization, /^Bearer oks1\./)
     return Response.json({ payments: [], proxyKeys: [], walletCents: 0 })
@@ -73,6 +115,11 @@ global.fetch = async (url, options) => {
   throw Error('Unplanned network request')
 }
 shell.openExternal = async (url) => {
+  if (url.startsWith(authorize + '?')) {
+    if (++opens === 1) throw Error('Browser failed to launch')
+    handoff.resolve(new URL(url))
+    return
+  }
   if (url.startsWith('https://openkey.site/studio-login#')) {
     const state = new URLSearchParams(new URL(url).hash.slice(1)).get('state')
     app.emit(
@@ -83,6 +130,7 @@ shell.openExternal = async (url) => {
     return
   }
   opened.push(url)
+  if (url.startsWith('https://chatgpt.com/apps/')) directoryOpened.resolve(url)
 }
 dialog.showMessageBox = async (_owner, options) => {
   confirmations.push(options.message)
@@ -301,6 +349,29 @@ async function test() {
   await wait('!' + el('.modal'))
   await screenshot('ChatGPT-chat')
   await checkControls()
+  await send('Check my Supabase access')
+  await wait(el('.appLink .appConnect'))
+  assert.equal(opens, 0)
+  await click('.appLink .appConnect')
+  await wait(el('.appLink .appConnect') + '?.innerText === "Try again"')
+  assert.ok(await run(has('opening the sign-in page')))
+  await click('.appLink .appConnect')
+  const signIn = await handoff.promise
+  await wait(has('Finish sign-in in your browser'))
+  assert.ok(signIn.searchParams.has('code_challenge'))
+  const callback = new URL(signIn.searchParams.get('redirect_uri'))
+  assert.equal(callback.hostname, '127.0.0.1')
+  callback.searchParams.set('code', 'fixture-code')
+  callback.searchParams.set('state', signIn.searchParams.get('state'))
+  assert.equal((await localFetch(callback)).status, 200)
+  await wait(has('Supabase access verified.'))
+  const linked = (await studio('connections')).rows.find((r) => r.app === 'Supabase')
+  assert.ok(linked.connected)
+  assert.deepEqual(linked.tools, ['list_projects'])
+  assert.doesNotMatch(JSON.stringify(linked), /fixture-token|fixture-code/)
+  console.log(
+    'Passed in-chat Supabase approval, browser return, verified tools and automatic continuation.'
+  )
   console.log(
     'Passed browser sign-in fixture, model discovery, retained no-folder draft, streamed answer, follow-up and usage.'
   )
@@ -313,6 +384,10 @@ async function test() {
   const target = '.marketRow[data-account-id="fixture-studio-notes"]'
   await wait(el(target + ' .accountLink') + '?.getClientRects().length')
   await click(target + ' .accountLink')
+  await wait(el('.appLink [role=status]') + '?.innerText.includes("browser")')
+  assert.equal(await directoryOpened.promise, 'https://chatgpt.com/apps/notes/fixture-studio-notes')
+  assert.ok(!(await run(el(target + ' .accountUse'))))
+  fs.writeFileSync(path.join(dir, 'chatgpt-profile', 'notes-connected'), 'fixture')
   await wait(el(target + ' .accountUse') + '?.getClientRects().length')
   assert.equal(confirmations.filter((s) => s === 'Use Studio Notes through ChatGPT?').length, 1)
   await click(target + ' .accountUse')
@@ -368,7 +443,7 @@ async function test() {
   await wait(el('.gptSignIn'))
   assert.equal((await studio('chatGPTStatus')).connected, false)
   assert.deepEqual(await studio('keys'), [])
-  assert.deepEqual((await studio('connections')).rows, localApps)
+  assert.deepEqual((await studio('connections')).rows, [...localApps, linked])
   assert.ok(!fs.existsSync(path.join(dir, 'chatgpt-enabled')))
   assert.ok(!fs.existsSync(path.join(dir, 'chatgpt-profile', 'fixture-login')))
   fs.writeFileSync(path.join(dir, 'chatgpt-profile', 'deny-save'), 'fixture')

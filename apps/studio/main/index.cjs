@@ -99,7 +99,7 @@ const { trees, removeTree, transfer } = require('./workspaces.cjs')
 const { Shares, saveBundle, artifact } = require('./outputs.cjs')
 const { LocalCommands } = require('./cli.cjs')
 let cli, extra
-let screenLocked
+let screenLocked, studioVideo
 const { desktop, log } = require('./desktop.cjs')
 const windows = new Set(),
   closed = [],
@@ -208,6 +208,7 @@ let window,
   vault,
   agent,
   connections,
+  gameDev,
   tools,
   models,
   schedules,
@@ -364,17 +365,6 @@ async function connectApp(requestId, open) {
   } finally {
     parent.removeListener('closed', cancel)
     appSignIns.delete(requestId)
-  }
-}
-async function safari(url) {
-  try {
-    await require('node:util').promisify(require('node:child_process').execFile)('/usr/bin/open', [
-      '-b',
-      'com.apple.Safari',
-      url.href,
-    ])
-  } catch {
-    throw Error('Could not open Safari.')
   }
 }
 const scm = require('./revisions.cjs')
@@ -1157,19 +1147,25 @@ const handlers = {
     }
   },
   refreshChatGPTApps,
-  openChatGPTApp: (id) => chatgptApps.open(id),
-  async linkChatGPTApp(id) {
-    const app = chatgptApps.list().find((a) => a.id === id && a.available)
-    if (!app) throw Error('Refresh your ChatGPT apps in Plugins.')
-    if (
-      !(await ask(
-        'Use ' + app.name + ' through ChatGPT?',
-        'Connect this app for this Studio session. Select it in chat to use it. You will review each call before its results go to the model you choose.',
-        'Use app'
-      ))
-    )
-      return null
-    return chatgptApps.link(id)
+  linkChatGPTApp(id, requestId) {
+    return connectApp(requestId, async (signal) => {
+      const app = chatgptApps.list().find((a) => a.id === id && (a.available || a.canInstall))
+      if (!app) throw Error('Refresh your ChatGPT apps in Plugins.')
+      const session = chatgptApps.session.signal
+      if (
+        !(await ask(
+          'Use ' + app.name + ' through ChatGPT?',
+          (app.available ? '' : 'Finish setup in your browser. ') +
+            'Studio will connect this app for this session. You will review each call before its results go to the model you choose.',
+          app.available ? 'Use app' : 'Connect'
+        ))
+      )
+        return null
+      session.throwIfAborted()
+      const row = await chatgptApps.connect(id, signal)
+      connections.changed()
+      return row
+    })
   },
   linkApp: (name, requestId) => connectApp(requestId, (signal) => connections.link(name, signal)),
   cancelAppLink: (requestId) => appSignIns.get(requestId)?.abort(),
@@ -1209,18 +1205,29 @@ const handlers = {
     )
       await connections.remove(id)
   },
+  reconnectService(id, requestId = require('node:crypto').randomUUID()) {
+    return connectApp(requestId, async (signal) => {
+      const saved = connections.list().find((row) => row.id === id)
+      if (saved?.app && Object.hasOwn(links, saved.app) && !saved.command)
+        return connections.link(saved.app, signal)
+      if (
+        !(await ask(
+          'Connect to this server?',
+          connections.target(id) +
+            '\nStudio will start the server or contact its provider to refresh the available tools.',
+          'Connect'
+        ))
+      )
+        return null
+      await connections.get(id, true, signal)
+      signal.throwIfAborted()
+      connections.changed()
+      return connections.list().find((row) => row.id === id)
+    })
+  },
   async checkService(id) {
-    if (
-      !(await ask(
-        'Connect to this server?',
-        connections.target(id) +
-          '\nStudio will start the server or contact its provider to refresh the available tools.',
-        'Connect'
-      ))
-    )
-      return null
-    const { tools } = await connections.get(id, true)
-    return tools.map((t) => t.name)
+    const row = await handlers.reconnectService(id)
+    return row?.tools ?? null
   },
   keys: () => models.list(),
   async unlockModel(id) {
@@ -2074,11 +2081,14 @@ else {
         network.setPermissionRequestHandler((_window, _permission, reply) => reply(false))
         require('./openkey.cjs').useTransport(network)
       }
+      studioVideo = require('./roblox-stream.cjs').robloxStream(session.defaultSession, (frame) =>
+        !screenLocked && [...windows].some((win) => !win.isDestroyed() && win.webContents.mainFrame === frame)
+      )
       session.defaultSession.setPermissionRequestHandler((wc, p, cb, d) =>
-        cb(recording(wc, p) && d.mediaTypes?.join() === 'audio')
+        cb(studioVideo.permits(wc, p) || (recording(wc, p) && d.mediaTypes?.join() === 'audio'))
       )
       session.defaultSession.setPermissionCheckHandler(
-        (wc, p, _origin, d) => recording(wc, p) && d.mediaType === 'audio'
+        (wc, p, _origin, d) => studioVideo.permits(wc, p) || (recording(wc, p) && d.mediaType === 'audio')
       )
       Menu.setApplicationMenu(
         Menu.buildFromTemplate([
@@ -2152,25 +2162,29 @@ else {
               url.pathname === '/auth/v1/oauth/authorize') ||
             (provider === 'Airtable' && url.origin === 'https://airtable.com') ||
             (provider === 'Figma' && url.origin === 'https://www.figma.com') ||
-            (provider === 'Supabase' && url.origin === 'https://api.supabase.com') ||
+            (provider === 'Supabase' &&
+              url.origin === 'https://api.supabase.com' &&
+              url.pathname === '/v1/oauth/authorize') ||
             (provider === 'Vercel' &&
               url.origin === 'https://vercel.com' &&
               url.pathname === '/oauth/device'))
         )
-          return safari(url)
+          return external(url.href)
         const { response } = await dialog.showMessageBox(window, {
           message: 'Authorize this connection?',
           detail:
             url.origin +
             '\nOpen this provider in your browser or copy a temporary authorization link. Keep it private.',
-          buttons: [provider ? 'Open Safari' : 'Open browser', 'Copy sign-in link', 'Cancel'],
+          buttons: ['Open browser', 'Copy sign-in link', 'Cancel'],
           cancelId: 2,
           defaultId: 0,
         })
         if (response === 1) return require('electron').clipboard.writeText(url.href)
-        if (response === 0) return provider ? safari(url) : external(url.href)
+        if (response === 0) return external(url.href)
         throw Error('Sign-in cancelled.')
       })
+      connections.unattended = () => unattended.getStore()
+      connections.accountApps = async () => (await handlers.connections(true)).accountApps
       connections.changed = () => emit({ method: 'connection/updated', params: {} })
       connections.migrate(library)
       integrations = new Integrations(data)
@@ -2250,6 +2264,7 @@ else {
         notify: (run) => broadcast({ method: 'codexCloud/changed', params: { run } }),
       })
       connections.chatgptApps = chatgptApps = new (require('./chatgpt-apps.cjs').ChatGPTApps)({
+        changed: () => connections.changed?.(),
         server: () => chatgpt.appServer(),
         openExternal: (url) => shell.openExternal(url),
       })
@@ -2465,6 +2480,7 @@ else {
           (!isPrefs && (!source || event.senderFrame !== source.webContents.mainFrame)) ||
           (!Object.hasOwn(handlers, key) &&
             ![
+              'gameDev',
               'openBot',
               'previewPane',
               'editorAssist',
@@ -2564,6 +2580,11 @@ else {
               source.allowEarly = source.preemptive && args[2] === true
             }
             return { value: action === 'configure' && source.preemptive }
+          }
+          if (key === 'gameDev') {
+            if (!source || screenLocked || isPrefs) throw Error('Open GameDev in Studio.')
+            gameDev ??= require('./roblox.cjs').gameDev(connections, studioVideo)
+            return { value: await gameDev(args[0], args[1], event.senderFrame) }
           }
           if (key === 'openBot') {
             if (args[0] === 'list') return { value: await openBot.list(models) }

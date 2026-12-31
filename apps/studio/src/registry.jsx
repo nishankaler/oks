@@ -1,20 +1,33 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { call, Spinner } from './ui'
 import { Globe } from 'lucide-react'
 export function Registry({ query, connect, connected }) {
   const [state, set] = useState(null)
   const [pending, start] = useState(null)
   const [error, fail] = useState('')
+  const request = useRef(null)
+  function cancel() {
+    if (!request.current) return
+    call('cancelAppLink', request.current).catch(() => {})
+    request.current = null
+  }
+  useEffect(() => cancel, [])
   async function direct(row) {
+    if (request.current) return
+    const id = crypto.randomUUID()
+    request.current = id
     start(row.url)
     fail('')
     try {
-      const linked = await call('connectService', { name: row.name, url: row.url, type: row.type })
-      if (linked) connected(linked)
+      const linked = await call('connectService', { name: row.name, url: row.url, type: row.type }, id)
+      if (request.current === id && linked) connected(linked)
     } catch (e) {
-      fail(e.message)
+      if (request.current === id) fail(e.message)
     } finally {
-      start(null)
+      if (request.current === id) {
+        request.current = null
+        start(null)
+      }
     }
   }
   async function search(cursor = '') {
@@ -33,7 +46,7 @@ export function Registry({ query, connect, connected }) {
     <section className="registry">
       <div className="row">
         <h3 className="grow">MCP Registry</h3>
-        <button className="button" disabled={state?.busy} onClick={() => search()}>
+        <button className="button" disabled={state?.busy || !!pending} onClick={() => search()}>
           {state?.busy ? <Spinner /> : <Globe />}
           {query ? 'Search registry' : 'Browse registry'}
         </button>
@@ -59,15 +72,19 @@ export function Registry({ query, connect, connected }) {
                 </small>
                 <p>{row.description}</p>
               </div>
-              <button className="button" onClick={() => connect(row)}>
+              <button className="button" disabled={!!pending} onClick={() => connect(row)}>
                 MCP
               </button>
               <button
                 className="button primary appConnect"
-                disabled={!!pending}
-                onClick={() => direct(row)}
+                disabled={!!pending && pending !== row.url}
+                onClick={() => {
+                  if (!pending) return direct(row)
+                  cancel()
+                  start(null)
+                }}
               >
-                {pending === row.url ? 'Connecting…' : 'Connect'}
+                {pending === row.url ? 'Cancel connection' : 'Connect'}
               </button>
             </div>
           ))}

@@ -448,6 +448,18 @@ async function test() {
       text: 'Check the page.',
     })
     browserChat = result.id
+    if (count === 1) {
+      // Studio embeds only in a visible window watching the target chat. Order
+      // the window on screen without taking focus or intercepting input.
+      main.setOpacity(0)
+      main.setIgnoreMouseEvents(true)
+      BrowserWindow.prototype.showInactive.call(main)
+      main.webContents.send('studio:event', { method: 'navigate', params: { threadId: browserChat } })
+      await wait(
+        () => evaluate('!!document.querySelector(\'.chatRow.chosen button[aria-label="Check the page."]\')'),
+        'Activate browser chat'
+      )
+    }
     await wait(() => evaluate('window.reviews.length'), 'Browser review')
     const approval = await evaluate('window.reviews.shift()')
     assert.equal(JSON.parse(approval.params.command).browser.action, action)
@@ -467,6 +479,12 @@ async function test() {
     1
   )
   assert.equal(page(url + '/assistant'), undefined)
+  await wait(
+    () => pane()?.getVisible() && pane().webContents.getURL() === url + '/assistant',
+    'Embed in the active chat'
+  )
+  main.webContents.send('studio:event', { method: 'navigate', params: { threadId: chat } })
+  await wait(() => pane()?.webContents.getURL() !== url + '/assistant', 'Switch to earlier conversation')
   assert.notEqual(
     pane()?.webContents.getURL(),
     url + '/assistant',
@@ -478,11 +496,6 @@ async function test() {
     'Follow this chat’s live browser'
   )
   const agentPage = pane().webContents
-  // macOS skips pointer dispatch to a guest whose host window has never
-  // been ordered on screen. Exercise the composited view without taking focus.
-  main.setOpacity(0)
-  main.setIgnoreMouseEvents(true)
-  BrowserWindow.prototype.showInactive.call(main)
   await edit('Saved', 'Fresh')
   await wait(async () => (await text(web)) === 'Fresh', 'Live server after chat')
   assert.equal(await text(agentPage), 'Saved')

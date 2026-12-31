@@ -166,12 +166,14 @@ module.exports = function runFixture() {
                 id: connector,
                 name: 'Studio Notes',
                 description: 'Search your saved notes.',
-                isAccessible: true,
+                installUrl: 'https://chatgpt.com/apps/notes/fixture-studio-notes',
+                isAccessible: fs.existsSync(path.join(home, 'notes-connected')),
                 isEnabled: true,
               },
             ],
           })
         case 'app/installed':
+          if (!fs.existsSync(path.join(home, 'notes-connected'))) return reply({ apps: [] })
           return reply({ apps: [{ id: connector, enabled: true, callable: true }] })
         case 'mcpServerStatus/list':
           assert.equal(p.connectorId, connector)
@@ -227,7 +229,14 @@ module.exports = function runFixture() {
                 arguments: { query: 'Launch' },
               }),
             }
-          } else if (text.includes('Check the fixture app') || text.includes('Check the fixture site')) {
+          } else if (text.includes('Supabase connected.')) answer = 'Supabase access verified.'
+          else if (text.includes('Check my Supabase access'))
+            answer = {
+              name: 'studio_connect',
+              update: 'I’ll check the connection.',
+              payload: JSON.stringify({ app: 'Supabase' }),
+            }
+          else if (text.includes('Check the fixture app') || text.includes('Check the fixture site')) {
             const result = controls(text, text.includes('Check the fixture app') ? 'computer' : 'browser')
             if (typeof result === 'string') answer = result
             else {

@@ -18,7 +18,7 @@ import {
 import { call, useLoad, Spinner } from './ui'
 import { rank, builtins } from './palette.mjs'
 import { AppIcon } from './app-icon'
-import { appNames, linkedApp, links, browserApps, publicTools } from '../main/shared/apps.cjs'
+import { appNames, linkedApp, links, browserApps, publicApp, publicTools } from '../main/shared/apps.cjs'
 import { useConnections } from './services'
 const icons = {
   chat: MessageSquare,
@@ -99,7 +99,30 @@ export function Palette({
                 ? 'Connect without sign-in'
                 : browserApps[name]
                   ? 'Connect in Chrome'
-                  : 'Connect in Safari',
+                  : 'Connect in your browser',
+          }))
+      : []),
+    ...(char === '@' && query && services.data
+      ? services.data.rows
+          .filter((row) => !row.disabled && !row.connected && !publicApp(row))
+          .map((saved) => ({
+            kind: 'app',
+            id: 'saved:' + saved.id,
+            name: saved.name,
+            provider: saved.provider,
+            saved,
+            description: 'Reconnect saved service',
+          }))
+      : []),
+    ...(char === '@' && query && services.data
+      ? services.data.accountApps
+          .filter((row) => !row.connected && (row.available || row.canInstall))
+          .map((account) => ({
+            kind: 'app',
+            id: 'chatgpt:' + account.id,
+            name: account.name,
+            account,
+            description: 'Connect through ChatGPT',
           }))
       : []),
     ...(plugins.data || []).map((p) => ({
@@ -240,7 +263,7 @@ export function Palette({
             >
               {r.kind === 'plugin' || r.kind === 'skill' ? (
                 <PluginIcon plugin={r} />
-              ) : r.kind === 'connection' || r.provider ? (
+              ) : r.kind === 'connection' || r.kind === 'app' || r.provider ? (
                 <AppIcon app={r} />
               ) : (
                 <Glyph />

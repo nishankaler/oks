@@ -70,7 +70,7 @@ function runCLI(dir, args, signal, open) {
       reject(
         Error(
           open
-            ? 'Vercel sign-in was cancelled, timed out or could not open in Safari.'
+            ? 'Vercel sign-in was cancelled, timed out or could not open in your browser.'
             : 'Vercel could not verify this request. Check access or reconnect Vercel.'
         )
       )

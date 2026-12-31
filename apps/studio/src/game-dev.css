@@ -1,0 +1,390 @@
+.gameDev .tabs,
+.gdWrap {
+  flex-wrap: wrap;
+}
+.gameDev .filter {
+  min-width: min(190px, 100%);
+}
+.gameDev select {
+  max-width: 200px;
+}
+.gameDev .pageHead {
+  flex-wrap: wrap;
+}
+.gameDev .listing .entry {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.gameDev .gdChildren,
+.gameDev .gdFields {
+  max-height: 43vh;
+  overflow: auto;
+}
+.gameDev .gdChildren .entry,
+.gameDev .gdFields .entry {
+  padding-block: 8px;
+}
+.gdColor {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+}
+.gdResults {
+  margin-top: 16px;
+}
+.gdOutput,
+textarea.gdCode {
+  font:
+    13px/1.55 'SF Mono',
+    Menlo,
+    monospace;
+  padding: 12px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  max-height: 40vh;
+  user-select: text;
+}
+textarea.gdCode {
+  min-height: 88px;
+  resize: vertical;
+}
+.gdResult img {
+  display: block;
+  width: 100%;
+  max-height: 56vh;
+  object-fit: contain;
+}
+.modal:has(.gdResult) {
+  width: min(840px, 92vw);
+}
+.gameDev .entry small {
+  display: block;
+}
+.page.gdStudio {
+  padding: 0;
+  min-width: 0;
+  container-type: inline-size;
+}
+.gdStudio > .content,
+.gdBody,
+.gdView,
+.gdTree,
+.gdChat {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.gdStudio > .content {
+  height: 100%;
+  max-width: none;
+}
+.gdBody,
+.gdWorkspace,
+.gdView,
+.gdNodes {
+  flex: 1;
+}
+.gdHeader {
+  padding: 4px 16px;
+  flex-wrap: wrap;
+}
+.gdHeader > strong {
+  min-width: 70px;
+}
+.gdBody > .controls {
+  margin: 6px 16px 12px;
+  gap: 6px;
+}
+.gdBody > .controls .link {
+  color: var(--secondary);
+  font-size: 12px;
+}
+.gdWorkspace {
+  display: flex;
+  min-height: 0;
+  border-top: 1px solid var(--line);
+}
+.gdTree {
+  width: clamp(182px, 19%, 280px);
+  border-right: 1px solid var(--line);
+}
+.gdChat {
+  width: clamp(316px, 30%, 495px);
+  border-left: 1px solid var(--line);
+}
+.gdChat .chat.home {
+  justify-content: safe flex-end;
+  padding-bottom: 0;
+}
+.gdChat .chat.home .welcome {
+  display: none;
+}
+.gdChat .chat .measure {
+  width: calc(100% - 24px);
+}
+.gdChat .chat .bottom {
+  padding-bottom: 12px;
+}
+.gdChat .chat .composer {
+  margin-inline: 0;
+}
+.gdPaneTitle {
+  padding: 8px 12px;
+  min-height: 40px;
+  font-size: 13px;
+}
+.gdPaneTitle .link {
+  font-size: 12px;
+}
+.gdFind {
+  padding: 0 10px 8px;
+}
+.gdTree .filter {
+  min-width: 0;
+  height: 30px;
+}
+.gdNodes,
+.gdIdeas,
+.gdCrumb {
+  padding: 0 8px 6px;
+}
+.gdNodes button,
+.gdIdeas button {
+  padding: 7px 6px;
+  font-size: 13px;
+  gap: 6px;
+}
+.gdNodes svg,
+.gdIdeas svg,
+.gdPaneTitle svg {
+  width: 15px;
+  height: 15px;
+  color: var(--secondary);
+}
+.gdIdeas button {
+  justify-content: space-between;
+}
+.gdIdeas button:hover,
+.gdNodes button:hover {
+  background: var(--hover);
+}
+.gdDetails {
+  border-top: 1px solid var(--line);
+  max-height: 45%;
+  padding: 0 10px 10px;
+}
+.gdValue {
+  padding: 4px;
+  font-size: 12px;
+  gap: 4px;
+}
+.gdValue:hover:not(:disabled) {
+  background: var(--hover);
+}
+.gdValue .grow {
+  text-align: right;
+}
+.gdDetails .gdPaneTitle {
+  padding-inline: 0;
+}
+.gdFrame {
+  flex: 1;
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 70px;
+  container-type: size;
+  background: var(--soft);
+  overflow: hidden;
+}
+.gdSurface {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: min(100cqw, calc(100cqh * var(--aspect)));
+  height: min(100cqh, calc(100cqw / var(--aspect)));
+  overflow: hidden;
+  touch-action: none;
+  cursor: none;
+}
+.gdSurface:focus-visible,
+.gdFrame[data-play='true'] .gdSurface:focus {
+  outline: 2px solid var(--secondary);
+  outline-offset: -2px;
+}
+.gdSurface img,
+.gdSurface video {
+  position: absolute;
+  pointer-events: none;
+  max-width: none;
+  max-height: none;
+  object-fit: fill;
+}
+.gdSurface img {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.gdGizmo {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  pointer-events: none;
+}
+.gdAxis {
+  pointer-events: all;
+}
+.gdAxis:hover circle {
+  stroke-width: 3px;
+}
+.gdAxis text {
+  pointer-events: none;
+}
+.gdSurface .gdHint {
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.gdCamera [aria-pressed='true'] {
+  background: var(--selected);
+  border-color: var(--secondary);
+}
+.gdFrame .error {
+  position: relative;
+  padding: 12px;
+  background: var(--surface);
+  max-height: 100%;
+  overflow: auto;
+}
+.gdKeys .entry {
+  padding-block: 7px;
+}
+@container (max-width: 520px) {
+  .gdTransformLabel {
+    display: none;
+  }
+}
+.gdCamera {
+  container-type: inline-size;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.gdCamera .button {
+  font-size: 12px;
+  padding: 5px 8px;
+}
+.gdLog {
+  padding: 0 14px 12px;
+  margin: 0;
+  height: clamp(52px, 11vh, 140px);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.gdStudio .content > .error {
+  margin: 4px 16px;
+  max-height: 70px;
+  overflow: auto;
+}
+@container (max-width: 930px) {
+  .gdWorkspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .gdWorkspace[data-tree='true'] {
+    grid-template-columns: 175px minmax(0, 1fr);
+  }
+  .gdWorkspace[data-chat='true'] {
+    grid-template-rows: minmax(0, 1fr) minmax(200px, 38%);
+  }
+  .gdTree {
+    width: auto;
+    grid-row: 1/-1;
+  }
+  .gdChat {
+    width: auto;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    position: relative;
+  }
+  .gdChat .gdIdeas {
+    display: none;
+  }
+  .gdChat .gdPaneTitle {
+    min-height: 28px;
+    padding-block: 0;
+  }
+  .gdChat .chat.home {
+    overflow: auto;
+  }
+  .gdChat .chat.home .bottom {
+    padding-bottom: 4px;
+  }
+  .gdChat .chat .composer textarea {
+    min-height: 36px;
+    max-height: 66px;
+  }
+  .gdChat .chat .composer {
+    padding-block: 6px;
+  }
+  .gdChat .chat .bottomnav {
+    margin-top: 2px;
+  }
+  .gdChat .gdPaneTitle {
+    flex: none;
+  }
+  .gdView {
+    overflow: auto;
+  }
+  .gdCamera .icon {
+    width: 24px;
+    height: 24px;
+  }
+  .gdLog {
+    height: 52px;
+  }
+  .gdBody .tabs button {
+    padding: 5px 8px;
+  }
+}
+@container (max-width: 585px) {
+  .gdWorkspace[data-tree='true'] {
+    grid-template-columns: 140px minmax(0, 1fr);
+  }
+  .gdTree {
+    font-size: 12px;
+  }
+  .gdHeader {
+    gap: 4px;
+  }
+  .gdLog {
+    height: 42px;
+  }
+  .gdCamera {
+    gap: 0;
+  }
+  .gdPaneTitle {
+    gap: 5px;
+    padding: 4px 8px;
+    min-height: 30px;
+  }
+}
+
+.gdHint {
+  z-index: 1;
+  position: absolute;
+  top: 8px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 12px;
+  pointer-events: none;
+}

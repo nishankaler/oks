@@ -573,7 +573,7 @@ async function test() {
   await wait('document.querySelector(".palette [aria-selected=true] strong")?.textContent === "Vercel"')
   await click('.palette [aria-selected=true]')
   await click('.appLink .primary')
-  await wait(has('Finish signing in through Safari'))
+  await wait(has('Finish signing in to Vercel in your browser'))
   await draft('List the newest deployment')
   authorization.resolve()
   await wait('!!document.querySelector(".selectedTags .connectorIcon img")')
@@ -1144,7 +1144,7 @@ async function test() {
     throw Error('Cancelled')
   }
   await click('.marketRow[data-provider="Airtable"] .appConnect')
-  await wait(has('Finish signing in through Safari'))
+  await wait(has('Finish signing in to Airtable in your browser'))
   await delay(100)
   assert.deepEqual(clicked, ['Airtable'])
   await click('.appLink button:not(.primary)')

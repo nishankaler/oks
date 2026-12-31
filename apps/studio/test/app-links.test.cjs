@@ -9,6 +9,10 @@ const vercel = require('../main/vercel.cjs')
 const { Toolkit } = require('../main/toolkit.cjs')
 
 test('recognizes direct catalog requests and leaves regular prompts alone', () => {
+  assert.equal(requestedApp('Connect My Warehouse', ['My Warehouse']), 'My Warehouse')
+  assert.equal(requestedApp('Connect my warehouse', ['Warehouse']), 'Warehouse')
+  assert.equal(requestedApp('Connect warehouse', ['Warehouse', 'WAREHOUSE']), undefined)
+  assert.equal(requestedApp('Connect notion', ['notion']), 'Notion')
   for (const name of Object.keys(providers)) assert.equal(requestedApp('connect ' + name), name)
   for (const text of [
     'Link my Vercel account to OKS',
@@ -177,6 +181,7 @@ test('browser access only reads the signed-in workspace, never login fields or a
   const { EventEmitter } = require('node:events')
   const browser = new EventEmitter()
   const page = {
+    isClosed: () => false,
     url: () => global.location.href,
     goto: async (url) => {
       global.location = new URL(url)
@@ -207,10 +212,12 @@ test('browser access only reads the signed-in workspace, never login fields or a
   }
   const { client } = await connectBrowser(options)
   const read = () => client.invoke('read_page', {}, signal)
+  assert.equal(await client.verify(), true)
   assert.equal(JSON.parse(await read()).text, 'alpha\nbeta')
   assert.equal(JSON.parse(await client.invoke('find_on_page', { query: 'ALP' }, signal)).text, 'alpha')
   await assert.rejects(client.invoke('read_page', { url: 'https://other.test' }, signal))
   password = true
+  assert.equal(await client.verify(), false)
   await assert.rejects(read(), /Sign in/)
   password = false
   for (const url of [
@@ -219,9 +226,23 @@ test('browser access only reads the signed-in workspace, never login fields or a
     'https://github.com.example.com/dashboard',
   ]) {
     global.location = new URL(url)
+    assert.equal(await client.verify(), false)
     await assert.rejects(read(), /Sign in/)
   }
+  global.location = new URL('https://github.com/login')
+  const cancel = new AbortController()
+  page.bringToFront = async () => cancel.abort()
+  await assert.rejects(client.signIn(cancel.signal), /aborted/)
+  assert.equal(browser.connected, true)
+  assert.equal(await client.verify(), false)
+  page.bringToFront = async () => {
+    global.location = new URL('https://github.com/dashboard')
+  }
+  await client.signIn(signal)
+  assert.equal(await client.verify(), true)
+  assert.equal(JSON.parse(await read()).text, 'alpha\nbeta')
   await client.close()
+  assert.equal(await client.verify(), false)
   assert.equal(browser.connected, false)
   const abort = new AbortController()
   abort.abort()
