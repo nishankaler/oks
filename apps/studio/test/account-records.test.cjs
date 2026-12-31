@@ -151,8 +151,8 @@ test('only a verified project list exposes orphaned drafts without merging them 
   assert.deepEqual(drafts.removedProjects(active), [])
 })
 
-test('all 16 silhouettes and 12 color names preserve saved, inherited and explicit choices', () => {
-  assert.equal(new Set(outlines).size, 16)
+test('all 20 silhouettes and 12 color names preserve saved, inherited and explicit choices', () => {
+  assert.equal(new Set(outlines).size, 20)
   assert.equal(new Set(inks).size, 12)
   for (const shape of outlines)
     for (const ink of inks) {

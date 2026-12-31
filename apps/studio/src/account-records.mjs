@@ -15,6 +15,10 @@ export const outlines = [
   'ghost',
   'butterfly',
   'planet',
+  'fox',
+  'mushroom',
+  'axolotl',
+  'manta',
 ]
 export const inks = [
   'graphite',

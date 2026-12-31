@@ -124,6 +124,93 @@ const contours = {
       [42, 94],
     ],
   ],
+  fox: [
+    -44,
+    5,
+    [
+      [12, -44, 23, -40],
+      [42, -67, 66, -81],
+      [75, -86, 75, -73],
+      [77, -48, 66, -15],
+      [71, -3, 86, 7],
+      [78, 13, 68, 15],
+      [78, 23, 81, 27],
+      [54, 31, 31, 58],
+      [16, 76, 0, 78],
+    ],
+    [
+      [15, -59],
+      [51, -88],
+      [90, -65],
+      [86, -20],
+      [97, 23],
+      [60, 57],
+      [20, 87],
+    ],
+  ],
+  mushroom: [
+    -81,
+    47,
+    [
+      [61, -81, 86, -16],
+      [104, 25, 48, 21],
+      [61, 82, 0, 82],
+    ],
+    [
+      [20, -93],
+      [65, -72],
+      [96, -33],
+      [101, 13],
+      [65, 44],
+      [50, 77],
+      [17, 94],
+    ],
+  ],
+  axolotl: [
+    -47,
+    10,
+    [
+      [25, -47, 44, -33],
+      [43, -72, 68, -72],
+      [87, -66, 64, -23],
+      [95, -45, 98, -22],
+      [101, -5, 71, 2],
+      [103, 1, 96, 23],
+      [90, 40, 66, 27],
+      [58, 65, 0, 65],
+    ],
+    [
+      [20, -61],
+      [69, -86],
+      [106, -44],
+      [110, 1],
+      [93, 49],
+      [56, 69],
+      [18, 79],
+    ],
+  ],
+  manta: [
+    -49,
+    -9,
+    [
+      [12, -49, 20, -67],
+      [31, -83, 39, -43],
+      [53, -37, 92, -26],
+      [108, -22, 94, -6],
+      [63, 31, 28, 39],
+      [11, 43, 7, 63],
+      [4, 94, 0, 94],
+    ],
+    [
+      [11, -79],
+      [53, -59],
+      [96, -42],
+      [99, 9],
+      [65, 39],
+      [32, 54],
+      [15, 82],
+    ],
+  ],
 }
 
 function contour([top, eyes, arcs, points]) {
@@ -247,6 +334,40 @@ function Classic({ line }) {
   ))
 }
 
+function Highlights({ shape }) {
+  if (shape === 'mushroom') {
+    return (
+      <g fill="white">
+        <path d="M48 21 Q61 82 0 82 Q-61 82 -48 21 Q0 5 48 21" fillOpacity=".56" />
+        <g fillOpacity=".85">
+          <circle cy="-60" r="10" />
+          <circle cx="-38" cy="-38" r="14" />
+          <circle cx="38" cy="-38" r="14" />
+        </g>
+      </g>
+    )
+  }
+  const line = {
+    fox: 'M40 -34 Q50 -52 63 -62 Q63 -46 56 -23 Z M60 20 Q35 23 9 52',
+    axolotl: 'M53 -30 L65 -57 M64 -12 L86 -21 M67 12 L85 19',
+    manta: 'M46 -22 Q70 -18 84 -16',
+  }[shape]
+  if (!line) return null
+  return (
+    <g
+      stroke="white"
+      strokeWidth="6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      fill="none"
+      opacity=".67"
+    >
+      <path d={line} />
+      <path d={line} transform="scale(-1 1)" />
+    </g>
+  )
+}
+
 export function AccountAvatar({ value, busy, preview = false }) {
   const [shape, ink] = value.split('/')
   const id = useId()
@@ -304,6 +425,7 @@ export function AccountAvatar({ value, busy, preview = false }) {
         </>
       )}
       {pose?.body && <path d={pose.body} fill={body} />}
+      {contours[shape] && <Highlights shape={shape} />}
       {classic && preview ? (
         <Classic line={line} />
       ) : (
