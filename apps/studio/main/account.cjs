@@ -92,13 +92,14 @@ async function refreshSession(refresh, signal) {
 
 // The website can authorize key sync, but cannot choose the callback destination.
 // Each attempt listens only while Studio is waiting for this specific state.
-async function browserLogin(open, signal, { switchAccount, wallet } = {}, app = require('electron').app) {
+async function browserLogin(open, signal, { switchAccount, wallet, workspace } = {}, app = require('electron').app) {
   signal.throwIfAborted()
   const state = randomBytes(32).toString('base64url')
   const verifier = randomBytes(32).toString('base64url')
   const challenge = createHash('sha256').update(verifier).digest('base64url')
   const params = new URLSearchParams({ state, challenge })
   if (switchAccount) params.set('switch', '1')
+  if (workspace) params.set('workspace', '1')
   if (wallet) params.set('wallet', '1')
   const result = Promise.withResolvers()
   result.promise.catch(() => {})
@@ -132,7 +133,7 @@ function purchaseTag(prefix, row) {
 }
 
 // Legacy web sessions receive the full account. Only these fields can cross IPC.
-function profileOf({ walletCents, autoReload, hasMaxAccess, canPurchase, policyVersion }) {
+function profileOf({ workspace, walletCents, autoReload, hasMaxAccess, canPurchase, policyVersion }) {
   const cents = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : null)
   // Older account responses expose a verified Ultra grant separately.
   // A null activePlan explicitly means there is no active membership.
@@ -159,6 +160,7 @@ function profileOf({ walletCents, autoReload, hasMaxAccess, canPurchase, policyV
       }
   }
   return {
+    ...(typeof workspace === 'string' && { workspace }),
     walletCents: cents(walletCents),
     canPurchase: canPurchase === true,
     policyVersion:

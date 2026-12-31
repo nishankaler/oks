@@ -1299,6 +1299,7 @@ const handlers = {
     return gemini.status()
   },
   accountStatus: () => accountSync.status(),
+  accountChat: (owner, body) => accountSync.workspace.action(owner, body, vault),
   paygBalance: (id) => vault.balance(id),
   async marketplace(model) {
     const data = await accountSync.marketplace(model)
