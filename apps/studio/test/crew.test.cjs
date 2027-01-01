@@ -134,6 +134,79 @@ test('Auto is not duplicated when an existing Auto has no seed marker', (t) => {
   assert.equal(fs.readFileSync(path.join(dir, 'crew-auto-seeded'), 'utf8'), '1')
   assert.ok(reopened.get(auto.id))
 })
+
+test('locked bot models use the first available default and show a notice without changing the saved model', async (t) => {
+  const models = [
+    { id: 'saved', model: 'qwen-locked' },
+    { id: 'fallback', model: 'gpt-6.2' },
+  ]
+  const { agent, crew } = fixture(t, models)
+  agent.vault.read = (id) => {
+    if (id === 'saved') throw Error('Saved model locked. Unlock it in Studio to use it.')
+    return { model: id }
+  }
+  const bot = crew.create({ name: 'Scout', model: 'saved' })
+  const sent = []
+  agent.send = async (options) => {
+    sent.push(options)
+    return { id: 'local-fallback', project: bot.project }
+  }
+  await crew.launch(bot, { text: 'Work', chain: { left: 6 } })
+  assert.equal(sent[0].model, 'fallback')
+  assert.equal(bot.model, 'saved')
+  assert.equal(bot.notice, 'Using GPT 6.2 because Qwen Locked is locked.')
+  assert.equal(bot.error, undefined)
+})
+
+test('Limitless keeps the locked-model error when no abliterated fallback is available', async (t) => {
+  const models = [
+    { id: 'saved', model: 'qwen-abliterated-locked' },
+    { id: 'fallback', model: 'gpt-6.2' },
+  ]
+  const { agent, crew } = fixture(t, models)
+  agent.vault.read = (id) => {
+    if (id === 'saved') throw Error('Saved model locked. Unlock it in Studio to use it.')
+    return { model: id }
+  }
+  const bot = crew.create({ name: 'Scout', model: 'saved', permission: 'limitless' })
+  let sends = 0
+  agent.send = async () => {
+    sends++
+    return { id: 'unused', project: bot.project }
+  }
+  await crew.launch(bot, { text: 'Work', chain: { left: Infinity } })
+  assert.equal(sends, 0)
+  assert.equal(bot.model, 'saved')
+  assert.equal(bot.permission, 'limitless')
+  assert.equal(bot.notice, undefined)
+  assert.equal(bot.error, 'Saved model locked. Unlock it in Studio to use it.')
+})
+
+test('Limitless locked-model fallback stays abliterated', async (t) => {
+  const models = [
+    { id: 'saved', model: 'qwen-abliterated-locked' },
+    { id: 'ordinary', model: 'gpt-6.2' },
+    { id: 'fallback', model: 'qwen-abliterated-fallback' },
+  ]
+  const { agent, crew } = fixture(t, models)
+  agent.vault.read = (id) => {
+    if (id === 'saved') throw Error('Saved model locked. Unlock it in Studio to use it.')
+    return { model: id }
+  }
+  const bot = crew.create({ name: 'Scout', model: 'saved', permission: 'limitless' })
+  const sent = []
+  agent.send = async (options) => {
+    sent.push(options)
+    return { id: 'local-limitless-fallback', project: bot.project }
+  }
+  await crew.launch(bot, { text: 'Work', chain: { left: Infinity } })
+  assert.equal(sent[0].model, 'fallback')
+  assert.equal(sent[0].limitless, true)
+  assert.equal(bot.model, 'saved')
+  assert.equal(bot.permission, 'limitless')
+  assert.equal(bot.notice, 'Using Qwen Abliterated Fallback because Qwen Abliterated Locked is locked.')
+})
+
 test('agents keep one top-level conversation and route mail to the latest one', async (t) => {
   const { dir, agent, crew } = fixture(t)
   const source = crew.create({ name: 'Scout', model: 'm' })

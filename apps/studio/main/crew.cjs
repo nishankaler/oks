@@ -3,6 +3,7 @@ const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { redact } = require('./stream.cjs')
 const { isAbliteratedModel } = require('./shared/model-access.cjs')
+const { modelLabel } = require('./model-label.cjs')
 const botData = require('./bot-data.cjs')
 
 const day = 86400000
@@ -214,6 +215,7 @@ class Crew {
     const nextPermission = patch.permission || row.permission
     if (row.permission !== 'default' && nextPermission === 'default') this.stop(id)
     Object.assign(row, patch)
+    if (patch.model) delete row.notice
     if (patch.name) {
       this.agent.library.project(row.project).name = patch.name
       this.agent.library.save()
@@ -251,8 +253,52 @@ class Crew {
   start(row, mail) {
     const { text, chain } = mail
     const chat = this.conversation(row)
-    const model = mail.model || row.model || chat?.model
+    let model = mail.model || row.model || chat?.model
     if (!model) throw Error('Choose a model for ' + row.name + '.')
+    let notice
+    if (typeof this.agent.vault?.read === 'function') {
+      const models = this.agent.vault.list?.() || []
+      try {
+        this.agent.vault.read(model)
+      } catch (error) {
+        const ordered = [
+          ...models.filter((candidate) => !candidate.base),
+          ...models.filter((candidate) => candidate.protocol === 'chatgpt' && candidate.local),
+        ]
+        const seen = new Set()
+        const fallback = ordered.find((candidate) => {
+          if (!candidate?.id || seen.has(candidate.id)) return false
+          seen.add(candidate.id)
+          if (row.permission === 'limitless' && !abliterated(this.agent, candidate)) return false
+          try {
+            this.agent.vault.read(candidate.id)
+            return true
+          } catch {
+            return false
+          }
+        })
+        if (!fallback) {
+          if (row.notice) {
+            delete row.notice
+            this.save()
+          }
+          throw error
+        }
+        const saved = models.find((candidate) => candidate.id === model)
+        notice =
+          'Using ' +
+          modelLabel(fallback.model || fallback.id) +
+          ' because ' +
+          modelLabel(saved?.model || model) +
+          ' is locked.'
+        model = fallback.id
+      }
+    }
+    if (row.notice !== notice) {
+      if (notice) row.notice = notice
+      else delete row.notice
+      this.save()
+    }
     if (row.permission === 'limitless' && !abliterated(this.agent, model)) {
       this.update(row.id, { permission: 'full-access' })
     }

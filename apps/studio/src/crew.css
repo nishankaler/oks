@@ -118,6 +118,7 @@
 .crewState.done { color: #175c36; background: #b7e3c5; }
 .crewState.completed { color: #175c36; background: #b7e3c5; }
 .crewCurrent { font-size: 13px; }
+.crewNotice { color: var(--secondary); font-size: 12px; }
 .codexCloudFinal { max-height: 160px; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; font-size: 12px; }
 .crewTimeline { margin: 0; padding-left: 20px; color: var(--secondary); font-size: 11px; }
 .crewMessage { display: grid; gap: 4px; padding: 8px 12px; border-radius: 10px; background: var(--selected); animation: crewMessageIn 500ms ease-out; }

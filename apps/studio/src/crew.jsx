@@ -174,6 +174,7 @@ export function CrewActivity({ agents, chats, sessions, open, edit, close }) {
               <p className="crewCurrent" aria-live="polite">
                 {currentText}
               </p>
+              {agent.notice && <p className="crewNotice">{agent.notice}</p>}
               <small>{time}</small>
               {!!steps.length && (
                 <ol className="crewTimeline">
