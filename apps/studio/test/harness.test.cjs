@@ -17,6 +17,7 @@ const { Computer } = require('../main/control.cjs')
 const { validateServer } = require('../main/integrations.cjs')
 const { Vault, request } = require('../main/openkey.cjs')
 const { Agent, edit } = require('../main/agent.cjs')
+const { SavedAccess } = require('../main/saved-access.cjs')
 const fakeStorage = {
   isEncryptionAvailable: () => true,
   encryptString: (s) => Buffer.from('test-only:' + s),
@@ -1017,6 +1018,74 @@ test('Default asks before webfetch, while Full Access and Limitless do not', asy
   const limitlessTurn = await ctx.send({ model: b.id })
   assert.equal(limitlessTurn.turn.status, 'completed', limitlessTurn.turn.error?.message)
   assert.equal(ctx.events.filter((event) => event.method === 'approval').length, 1)
+})
+
+test('Always allow saves a website across toolkit instances, while Read Only still blocks it', async (t) => {
+  const ctx = await harness(
+    t,
+    [
+      { studio: 'webfetch', url: 'https://example.test/first' },
+      'Fetched once.',
+      { studio: 'webfetch', url: 'https://example.test/reopened' },
+      'Fetched again.',
+      { studio: 'webfetch', url: 'https://example.test/read-only' },
+      'Read Only blocked it.',
+    ],
+    (event) => (event.method === 'approval' ? 'site' : undefined)
+  )
+  const fetched = []
+  const tools = new Toolkit(ctx.dir)
+  tools.searchChatGPTAvailable = () => true
+  tools.webfetch = async (url) => {
+    fetched.push(url)
+    return url
+  }
+  ctx.agent.tools = tools
+
+  const first = await ctx.send()
+  assert.equal(first.turn.status, 'completed', first.turn.error?.message)
+  assert.equal(tools.siteGrants.has('example.test'), true)
+  assert.equal(ctx.events.filter((event) => event.method === 'approval').length, 1)
+
+  const reopened = new Toolkit(ctx.dir)
+  reopened.searchChatGPTAvailable = () => true
+  reopened.webfetch = tools.webfetch
+  ctx.agent.tools = reopened
+  const second = await ctx.send()
+  assert.equal(second.turn.status, 'completed', second.turn.error?.message)
+  assert.equal(ctx.events.filter((event) => event.method === 'approval').length, 1)
+
+  const readOnly = await ctx.send({ mode: 'read' })
+  assert.equal(readOnly.turn.status, 'completed', readOnly.turn.error?.message)
+  assert.equal(fetched.length, 2)
+  assert.equal(ctx.events.filter((event) => event.method === 'approval').length, 1)
+})
+
+test('a Full Access draft grant moves to its chat and restores from saved IDs for another model', async (t) => {
+  const ctx = await harness(t, ['First answer.'])
+  const project = ctx.agent.library.data.current
+  const first = await ctx.send()
+  assert.equal(first.turn.status, 'completed', first.turn.error?.message)
+  await ctx.agent.enableFullAccess({ project, model: ctx.b.id, profile: 'build' }, async () => true)
+  const grant = ctx.agent.grants.get(project)
+  assert.ok(grant?.token)
+  assert.equal(ctx.agent.moveDraftGrant(project, first.chat.id), true)
+
+  const saved = new SavedAccess(ctx.dir)
+  saved.set(first.chat.id, true)
+  const restarted = new SavedAccess(ctx.dir)
+  const agent = new Agent(ctx.dir, ctx.agent.library, ctx.agent.vault, () => {}, {})
+  t.after(() => agent.engine.close())
+  const restore = (model) =>
+    restarted.canRestore({ id: first.chat.id }) &&
+    agent.enableFullAccess(
+      { project, id: first.chat.id, model, profile: 'build' },
+      async () => restarted.canRestore({ id: first.chat.id })
+    )
+  assert.equal(await restore(ctx.b.id), true)
+  assert.equal(agent.grants.get(first.chat.id).model, ctx.b.id)
+  assert.equal(await restore(ctx.a.id), true)
+  assert.equal(agent.grants.get(first.chat.id).model, ctx.a.id)
 })
 
 test('message reactions persist, toggle, and enter only the next model prompt', async (t) => {

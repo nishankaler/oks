@@ -79,6 +79,36 @@ export function AllowedApps({ notice }) {
     </>
   )
 }
+export function AllowedWebsites({ notice }) {
+  const websites = useLoad(() => call('websites'))
+  async function remove(host) {
+    try {
+      await call('removeWebsite', host)
+      websites.refresh()
+    } catch (error) {
+      notice(error.message, true)
+    }
+  }
+  return (
+    <>
+      <h3>Always allowed websites</h3>
+      {websites.data?.map((host) => (
+        <div key={host} className="entry row">
+          <Globe />
+          <div className="grow">
+            <strong>{host}</strong>
+          </div>
+          <button className="button" aria-label={'Remove ' + host} onClick={() => remove(host)}>
+            Remove
+          </button>
+        </div>
+      ))}
+      {websites.data?.length === 0 && (
+        <p>No websites yet. Choose Always allow this site when Studio asks for web access.</p>
+      )}
+    </>
+  )
+}
 export function ControlStatus({ notice }) {
   const status = useLoad(() => call('computerStatus'))
   const [browser, setBrowser] = useState('idle')

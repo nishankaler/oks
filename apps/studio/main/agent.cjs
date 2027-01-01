@@ -1940,7 +1940,12 @@ class Agent {
                 throw Error('Read only. Enable default permissions to use this tool.')
               const domain = webfetchDomain(op.url)
               const saved = new Set(chat.webfetchDomains || [])
-              if (!fullAccess && !limitless && !saved.has(domain)) {
+              if (
+                !fullAccess &&
+                !limitless &&
+                !saved.has(domain) &&
+                !this.tools.siteGrants.has(domain)
+              ) {
                 let pending = webfetchApprovals.get(domain)
                 if (!pending) {
                   pending = (async () => {
@@ -1953,6 +1958,8 @@ class Agent {
                     if (answer === 'chat') {
                       chat.webfetchDomains = [...new Set([...saved, domain])]
                       this.library.save()
+                    } else if (answer === 'site') {
+                      this.tools.siteGrants.add(domain)
                     } else if (answer !== true) throw Error('Action declined.')
                   })()
                   webfetchApprovals.set(domain, pending)

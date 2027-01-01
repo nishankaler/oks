@@ -174,22 +174,10 @@ function reset(id) {
   queue.rows.delete(id)
   queue.notify(id)
 }
-const savedAccess = () => path.join(agent.home, 'full-access-saved')
-function savedAccessIds() {
-  try {
-    const ids = JSON.parse(fs.readFileSync(savedAccess(), 'utf8'))
-    return Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : []
-  } catch {
-    return []
-  }
-}
+const savedAccess = () => new (require('./saved-access.cjs').SavedAccess)(agent.home)
+const savedAccessIds = () => savedAccess().list()
 function rememberFullAccess(id, enabled) {
-  if (typeof id !== 'string' || !id) return
-  const ids = new Set(savedAccessIds())
-  if (enabled) ids.add(id)
-  else ids.delete(id)
-  if (ids.size) fs.writeFileSync(savedAccess(), JSON.stringify([...ids]), { mode: 0o600 })
-  else fs.rmSync(savedAccess(), { force: true })
+  savedAccess().set(id, enabled)
 }
 async function service() {
   if (
@@ -553,6 +541,7 @@ const handlers = {
       return
     if (agent.active.has(id) || agent.consults.has(id) || library.chat(id) !== chat)
       throw Error('The chat changed.')
+    rememberFullAccess(id, false)
     reset(id)
     handlers.clearDraft(id)
     const file = agent.file(id)
@@ -1147,6 +1136,8 @@ const handlers = {
     return (await app.getFileIcon(match.path, { size: 'normal' })).toDataURL()
   },
   removeComputerApp: (app) => tools.appGrants.remove(app),
+  websites: () => tools.siteGrants.list(),
+  removeWebsite: (host) => tools.siteGrants.remove(host),
   computerStatus: async (request = false) => {
     const action = request === 'screen' ? 'authorizeScreen' : request === true ? 'authorize' : 'status'
     const result = await computer({ action })
@@ -1784,10 +1775,9 @@ const handlers = {
   },
   // The renderer can only ask for access the user already turned on by hand.
   restoreFullAccess: async (scope) =>
-    ((scope.id && savedAccessIds().includes(scope.id)) ||
-      (scope.defaultLimitless && savedAccessIds().length > 0)) &&
+    savedAccess().canRestore(scope) &&
     !queue.rows.has(scope.id) &&
-    agent.enableFullAccess(scope, async () => fs.existsSync(savedAccess())),
+    agent.enableFullAccess(scope, async () => savedAccess().canRestore(scope)),
   leaveFullAccess: (id) => {
     rememberFullAccess(id, false)
     for (const key of new Set([id, ...agent.leavingFullAccess(id)])) queue.disableFullAccess(key)

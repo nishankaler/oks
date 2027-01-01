@@ -29,6 +29,7 @@ fs.writeFileSync(
   path.join(data, 'computer-apps.json'),
   JSON.stringify([{ app: 'com.example.FixtureNotes', name: 'Fixture Notes' }])
 )
+fs.writeFileSync(path.join(data, 'web-sites.json'), JSON.stringify(['example.test']))
 const migrationHome = path.join(data, 'transfer-home')
 const migrationSupport = path.join(data, 'transfer-support')
 process.env.STUDIO_TEST_MIGRATE_HOME = migrationHome
@@ -354,10 +355,35 @@ async function run() {
     assert.deepEqual(privacy, ['Privacy_Accessibility', 'Privacy_ScreenCapture'])
   }
   await shot('Computer')
+  assert.equal(
+    await evaluate(
+      'document.body.innerText.includes("Full Access and Limitless need to be turned on by holding the ring once first.")'
+    ),
+    true
+  )
+  assert.equal(
+    await evaluate(
+      'Array.from(document.querySelector("[aria-label=\\"Default permission for new chats\\"]").options).some(option => option.value === "full")'
+    ),
+    true
+  )
+  await input('[aria-label="Default permission for new chats"]', 'full')
+  await wait('JSON.parse(localStorage.getItem("studio.prefs")).permissions==="full"')
   await input('[aria-label="Default permission for new chats"]', 'read')
   await wait('JSON.parse(localStorage.getItem("studio.prefs")).permissions==="read"')
   await input('[aria-label="Default permission for new chats"]', 'edit')
   await wait('JSON.parse(localStorage.getItem("studio.prefs")).permissions==="edit"')
+  await reload()
+  await click('.bottomnav button')
+  await wait('!!document.querySelector(".settingsView")')
+  await section('computer')
+  await wait('JSON.parse(localStorage.getItem("studio.prefs")).permissions==="edit"')
+  await click('.settingsBack')
+  await wait('!!' + find(draft))
+  await input(draft, 'Keep this draft')
+  await click('.bottomnav button')
+  await wait('!!document.querySelector(".settingsView")')
+  await section('computer')
   await key('f', true, 'KeyF')
   await wait('document.activeElement===' + find(search))
   await input(search, 'unknownsetting')
@@ -402,6 +428,10 @@ async function run() {
   await click('[aria-label="Remove Fixture Notes"]')
   await wait('document.body.innerText.includes("No apps yet.")')
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, 'computer-apps.json'), 'utf8')), [])
+  await wait('document.body.innerText.includes("example.test")')
+  await click('[aria-label="Remove example.test"]')
+  await wait('document.body.innerText.includes("No websites yet.")')
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, 'web-sites.json'), 'utf8')), [])
   await section('general')
   await click('[aria-label="Collapse long pastes"]')
   await input('[aria-label="Shell for new terminals"]', '/bin/bash')

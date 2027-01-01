@@ -49,6 +49,7 @@ class Toolkit extends WorkspaceTools {
     this.browsers = new Browsers()
     this.computer = new Computer()
     this.appGrants = new (require('./app-grants.cjs').AppGrants)(dir)
+    this.siteGrants = new (require('./site-grants.cjs').SiteGrants)(dir)
   }
   // Only warm local metadata. get() may start a server or refresh a stale catalog.
   prepare(tags, mode, text) {

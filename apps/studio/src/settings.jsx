@@ -39,7 +39,7 @@ import { ModelIcon } from './model-icon'
 import { modelLabel } from '../main/model-label.cjs'
 import { compactAt } from '../main/shared/model-specs.cjs'
 import { projectName } from './palette.mjs'
-import { AllowedApps, ControlStatus } from './services'
+import { AllowedApps, AllowedWebsites, ControlStatus } from './services'
 import {
   ChatText,
   KeyboardShortcuts,
@@ -926,15 +926,16 @@ function SettingsContent({
           <label className="row entry">
             <span className="grow">
               <strong>Default permission for new chats</strong>
-              <small>Full Access is only enabled by holding the context ring.</small>
+              <small>Full Access and Limitless need to be turned on by holding the ring once first.</small>
             </span>
             <select
               aria-label="Default permission for new chats"
-              value={['read', 'limitless'].includes(prefs.permissions) ? prefs.permissions : 'edit'}
+              value={['read', 'full', 'limitless'].includes(prefs.permissions) ? prefs.permissions : 'edit'}
               onChange={(e) => setPrefs({ ...prefs, permissions: e.target.value })}
             >
               <option value="read">Read Only</option>
               <option value="edit">Default</option>
+              <option value="full">Full Access</option>
               <option value="limitless">Limitless (abliterated models only)</option>
             </select>
           </label>
@@ -969,6 +970,7 @@ function SettingsContent({
           </button>
           <ControlStatus notice={notice} />
           <AllowedApps notice={notice} />
+          <AllowedWebsites notice={notice} />
           <h3>Using computer control</h3>
           <div className="row entry">
             <div className="grow">

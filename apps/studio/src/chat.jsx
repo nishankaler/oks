@@ -487,6 +487,9 @@ function Approval({ request, resolve }) {
           <button className="button primary" onClick={() => resolve('chat')}>
             Allow for this chat
           </button>
+          <button className="button primary" onClick={() => resolve('site')}>
+            Always allow this site
+          </button>
         </div>
       </div>
     )
@@ -1107,10 +1110,15 @@ export function Chat({
   useEffect(() => {
     if (!fullAccess) {
       showWarning(false)
-      if (grant && !limitless && !downgradeFromLimitless)
+      if (
+        grant &&
+        !limitless &&
+        !downgradeFromLimitless &&
+        (!selected || grant.model === selected.id)
+      )
         call('disableFullAccess', threadId).catch((e) => notice(e.message, true))
     }
-  }, [grant, fullAccess, threadId, limitless, downgradeFromLimitless])
+  }, [grant, fullAccess, threadId, limitless, downgradeFromLimitless, selected?.id])
   useEffect(() => {
     if (!limitless || !selected || abliteratedModel) return
     setLimitless(false)
@@ -1123,12 +1131,13 @@ export function Chat({
   useEffect(() => {
     const grantMatches = grant && grant.model === selected?.id && grant.profile === 'build'
     if (bot || running || grantMatches || !project || accessUnavailable || mode === 'read') return
-    if (!active?.id && prefs.permissions !== 'limitless') return
+    if (!active?.id && !['full', 'limitless'].includes(prefs.permissions)) return
     call('restoreFullAccess', {
       project: project.id,
       id: active?.id,
       model: selected.id,
       profile: 'build',
+      defaultFull: prefs.permissions === 'full',
       defaultLimitless: prefs.permissions === 'limitless',
     }).then((restored) => {
       setDowngradeFromLimitless(false)
