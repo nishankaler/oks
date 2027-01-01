@@ -81,7 +81,7 @@ export function PhoneSettings() {
             label="Studio bots on iPhone"
             description={status.account.enabled && !status.account.ready
               ? 'Waiting for account sync…'
-              : 'Let nearby iPhones on your account request Phone access. Approve each one on this Mac.'}
+              : 'Nearby iPhones on your account connect automatically after you approve each one on this Mac.'}
             checked={status.account.enabled}
             change={(enabled) => run('account-access', { session: status.account.session, enabled })}
           />

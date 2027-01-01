@@ -13,7 +13,7 @@ const digest = (value) => createHash('sha256').update(value).digest('hex')
 const secret = () => randomBytes(32).toString('base64url')
 const tick = () => new Promise((done) => setImmediate(done))
 
-async function fixture(t) {
+async function fixture(t, automaticAccount = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-account-phone-'))
   const workspace = new AccountWorkspace(dir, undefined, 'darwin')
   const calls = [],
@@ -36,6 +36,7 @@ async function fixture(t) {
     dir,
     workspace,
     platform: 'darwin',
+    automaticAccount,
     now: () => state.now,
     library: { data: { projects: [{ id: 'base', noFolder: true }], chats: [] } },
     agent: {},
@@ -391,4 +392,41 @@ test('Account approval cannot elevate access and disabling it invalidates delaye
   assert.equal(phone.devices.length, 0)
   assert.equal(phone.settings.accountScope, undefined)
   assert.equal(calls.at(-1).op, 'hideStudio')
+})
+
+
+test('same-account discovery starts with confirmed Mac presence and respects both opt-outs', async (t) => {
+  const f = await fixture(t, true)
+  const {phone, state, workspace, dialogs, toggle, request} = f
+  assert.equal(phone.status().account.ready, true)
+  assert.equal(phone.devices.length, 0)
+  const first = await request()
+  assert.equal(first.response.status, 202)
+  assert.equal(phone.devices.length, 0)
+  dialogs.at(-1).resolve(false)
+  await tick()
+  assert.equal((await first.poll()).status, 401)
+  await toggle(false)
+  await workspace.announce()
+  assert.equal(phone.status().account.enabled, false)
+  await toggle(true)
+  assert.equal(phone.status().account.ready, true)
+  await phone.configure('stop')
+  await workspace.announce()
+  assert.equal(phone.status().enabled, false)
+  workspace.disconnect()
+  workspace.connect(state.owner, state.grant)
+  await tick()
+  assert.equal(phone.status().enabled, false)
+})
+
+test('macOS account listener starts without a manual QR session and closes on sign-out', async (t) => {
+  const {phone, workspace} = await fixture(t, true)
+  await phone.stop()
+  phone.settings.port = 0
+  await workspace.announce()
+  assert.equal(phone.status().account.ready, true)
+  assert.equal(phone.settings.enabled, false)
+  workspace.disconnect()
+  assert.equal(phone.status().enabled, false)
 })

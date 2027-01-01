@@ -133,6 +133,7 @@ class Phone {
     apns,
     workspace,
     approveAccount,
+    automaticAccount = false,
     chatgpt,
     approveChatGPT,
     platform = process.platform,
@@ -158,6 +159,7 @@ class Phone {
       now,
       storage,
     })
+    this.automaticAccount = automaticAccount
     this.platform = platform
     this.execFile = execFile
     this.spawn = spawn
@@ -517,6 +519,7 @@ class Phone {
       return this.status()
     }
     if (action === 'stop') {
+      this.settings.phoneDisabled = true
       await this.stop()
       this.settings = { ...this.settings, enabled: false }
       this.save(this.settingsFile, this.settings)
@@ -526,7 +529,7 @@ class Phone {
       const port = Number(value?.port ?? this.settings.port)
       if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Use a port from 1024 to 65535.')
       await this.stop()
-      this.settings = { ...this.settings, enabled: true, port }
+      this.settings = { ...this.settings, enabled: true, port, phoneDisabled: false }
       this.save(this.settingsFile, this.settings)
       try {
         await this.start(port)
@@ -550,10 +553,13 @@ class Phone {
       }
     }
   }
-  async start(port) {
+  async start(port, accountSession) {
+    const opening = this.opening = {}
     const tls = await this.certificate()
+    const catalog = await this.refreshCatalog()
+    if (this.opening !== opening || (accountSession && this.account.session !== accountSession)) return
     this.fingerprint = tls.fingerprint
-    this.catalogEtag = (await this.refreshCatalog()).etag
+    this.catalogEtag = catalog.etag
     this.servers = []
     const network = this.network = { tls, port }
     try {
@@ -635,6 +641,7 @@ class Phone {
     this.changed()
   }
   async stop(quitting = false) {
+    this.opening = undefined
     const network = this.network
     this.network = null
     clearInterval(network?.timer)

@@ -24,6 +24,10 @@ class PhoneAccount {
   }
 
   disconnect() {
+    // An account-only listener must not survive sign-out. A manually enabled
+    // QR listener has its own independent lifetime.
+    if (this.phone.automaticAccount && !this.phone.settings.enabled && this.phone.network)
+      this.phone.stop().catch(() => {})
     this.disable()
     this.session = undefined
     this.phone.changed()
@@ -44,6 +48,8 @@ class PhoneAccount {
     )
       throw Error('Check your OpenKey account and Phone settings.')
     if (value.enabled === !!this.service) return
+    phone.settings.accountDisabled = !value.enabled
+    phone.save(phone.settingsFile, phone.settings)
     if (value.enabled) {
       const settings = { ...phone.settings, accountScope: session.scope }
       phone.save(phone.settingsFile, settings)
@@ -66,8 +72,27 @@ class PhoneAccount {
 
   // Serialize offer/hide so that a slow publish cannot re-open a disabled
   // directory entry or an old hide remove a new one after rapid toggles.
-  heartbeat() {
-    const { phone, service } = this
+  async heartbeat() {
+    // Called only after the server acknowledged this exact macOS session's
+    // presence. This advertises the service, never grants device access.
+    const { phone, session } = this
+    if (!this.service && session && phone.automaticAccount && !phone.settings.phoneDisabled &&
+        !phone.settings.accountDisabled && !this.starting) {
+      this.starting = true
+      try {
+        if (!phone.network && !phone.settings.enabled) await phone.start(phone.settings.port, session)
+        if (this.session !== session || phone.settings.phoneDisabled || phone.settings.accountDisabled ||
+            !phone.servers?.length) return
+        if (!this.service) {
+          phone.settings.accountScope = session.scope
+          phone.save(phone.settingsFile, phone.settings)
+          this.activate()
+        }
+      } finally {
+        this.starting = false
+      }
+    }
+    const { service } = this
     if (!service) return
     this.directory = this.directory
       .then(async () => {

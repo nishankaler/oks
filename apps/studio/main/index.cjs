@@ -2512,6 +2512,7 @@ else {
           return response === 1 && !screenLocked && !signal.aborted && !owner.isDestroyed()
         },
         // Never delegate trust to ask(), which supports unattended tasks.
+        automaticAccount: true,
         approveAccount: async (code, signal) => {
           const owner = window
           if (screenLocked || signal.aborted || !owner || owner.isDestroyed()) return false
