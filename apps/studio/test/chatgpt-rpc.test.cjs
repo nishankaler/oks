@@ -2,7 +2,7 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { ChatGPTServer } = require('../main/chatgpt-rpc.cjs')
 
-function localServer(version) {
+function localServer(version, instructionSources) {
   const server = Object.create(ChatGPTServer.prototype)
   server.local = true
   server.version = version
@@ -15,13 +15,14 @@ function localServer(version) {
       modelProvider: 'openai',
       approvalPolicy: 'never',
       sandbox: { type: 'readOnly', networkAccess: false },
+      ...(instructionSources ? { instructionSources } : {}),
     }
   }
   return server
 }
 
-test('live ChatGPT web search bypasses local tool isolation while regular local threads stay isolated', async () => {
-  const search = localServer('0.179.0')
+test('live ChatGPT search accepts instruction sources while regular local threads stay isolated', async () => {
+  const search = localServer('0.179.0', ['user'])
   await search.newThread({ webSearch: 'live' })
   const params = search.params[0]
   assert.equal(params.approvalPolicy, 'never')
@@ -37,4 +38,8 @@ test('live ChatGPT web search bypasses local tool isolation while regular local 
   assert.deepEqual(regular.params[0].dynamicTools, [])
   assert.deepEqual(regular.params[0].environments, [])
   assert.equal(regular.params[0].developerInstructions, 'Respond in text only. Studio handles all tools.')
+
+  const unsafe = localServer('0.180.0', ['user'])
+  unsafe.release = () => {}
+  await assert.rejects(unsafe.newThread(), /Codex could not start an isolated session/)
 })

@@ -352,7 +352,7 @@ class ChatGPTServer extends EventEmitter {
       result.approvalPolicy !== 'never' ||
       result.sandbox?.type !== 'readOnly' ||
       result.sandbox.networkAccess !== false ||
-      result.instructionSources?.length ||
+      (webSearch !== 'live' && result.instructionSources?.length) ||
       (model && result.model !== model)
     ) {
       if (typeof id === 'string') this.release(id)
