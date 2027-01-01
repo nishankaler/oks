@@ -1616,6 +1616,9 @@ async function test() {
       'Array.from(document.querySelectorAll(".agentRow")).find(row => row.textContent.includes("Scout")).click()'
     )
     await wait('!!document.querySelector(\'textarea[aria-label="Message"]\')')
+    await wait('!!document.querySelector(".welcome canvas.botAvatar")')
+    assert.equal(await evaluate('document.querySelector(".welcome .botNameGlass")'), null)
+    assert.equal(await evaluate('document.querySelector(".welcome h1")'), null)
     await wait(`(() => {
       const canvas = document.querySelector('.welcome canvas.botAvatar')
       const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
@@ -1694,6 +1697,7 @@ async function test() {
     })()`)
     await wait('document.querySelector(".messages").scrollTop > 0')
     assertCanvasPixels(await canvasMetrics('chat rest'), 'chat rest')
+    assert.equal(await evaluate('!!document.querySelector(".botPresence .botNameGlass")'), true)
     await setTheme('light')
     await screenshot('bot-ui-ongoing-light')
     await setTheme('dark')

@@ -1758,14 +1758,11 @@ export function Chat({
               limitlessStart={limitlessStart}
             />
           )}
-          {greetingKey !== null &&
-            (bot ? (
-              <h1 className="botNameGlass">{bot.name}</h1>
-            ) : (
-              <h1>
-                <Greeting key={greetingKey} idle={!draft} />
-              </h1>
-            ))}
+          {greetingKey !== null && !bot && (
+            <h1>
+              <Greeting key={greetingKey} idle={!draft} />
+            </h1>
+          )}
           {bot?.instructions && <p className="agentJob">{bot.instructions}</p>}
         </div>
       ) : (
