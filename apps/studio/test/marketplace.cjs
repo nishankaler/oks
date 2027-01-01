@@ -137,11 +137,16 @@ const metrics = Object.fromEntries(
 let walletCents = 3425
 const api = 'https://openkey.site/api/openkey/'
 const calls = []
+const discovery = []
 const orders = []
 const key = 'ok_live_p1.' + 'k'.repeat(80)
 let checkoutId
 global.fetch = async (url, options) => {
   calls.push(url)
+  if (url === api + 'workspace/hello') {
+    discovery.push(options)
+    return Response.json({ capabilities: [] })
+  }
   if (url === api + 'studio/purchase') {
     const order = JSON.parse(options.body)
     assert.ok(approved)
@@ -533,9 +538,19 @@ async function run() {
   await click('.accountHeading .button')
   await wait('document.querySelectorAll(".mk-market tbody tr").length===5')
   assert.equal(await evaluate('document.querySelectorAll(".mk-actions [aria-label^=Use]").length'), 0)
+  // Discovering account sync is an anonymous GET, including while signed in.
+  // Check the requests outside the handler so a fallback cannot hide a failure.
+  assert.ok(discovery.length > 0)
+  for (const options of discovery) {
+    assert.equal(options.method ?? 'GET', 'GET')
+    assert.equal(options.body, undefined)
+    assert.equal(new Headers(options.headers).has('Authorization'), false)
+    assert.equal(options.redirect, 'error')
+  }
   assert.ok(
     calls.every(
       (url) =>
+        url === api + 'workspace/hello' ||
         url === api + 'studio/models' ||
         url === api + 'studio/purchase' ||
         url === api + 'studio/delivery' ||
