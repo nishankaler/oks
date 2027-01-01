@@ -17,7 +17,8 @@ const {
 const { redact } = require('./stream.cjs')
 const { validateImages } = require('./context.cjs')
 const { modelSpecs } = require('./shared/model-specs.cjs')
-const { supportsEffort } = require('./shared/effort.cjs')
+const { modelEfforts } = require('./shared/effort.cjs')
+const { autoEfforts } = require('./shared/auto-route.cjs')
 const { isAbliteratedModel } = require('./shared/model-access.cjs')
 const { APNs } = require('./apns.cjs')
 const { PhoneQuestions } = require('./phone-questions.cjs')
@@ -26,32 +27,6 @@ const { PhoneActivities } = require('./phone-activities.cjs')
 const { validAppearance } = require('./bot-data.cjs')
 const { PhoneAccount } = require('./phone-account.cjs')
 const { PhoneChatGPT } = require('./phone-chatgpt.cjs')
-
-// The prepaid endpoint has an ID-only catalog for some allocations. Keep
-// this fallback to the common Chat Completions levels on those exact models.
-const effortModels = new Set([
-  'o1', 'o3', 'o3-mini', 'o4-mini', 'gpt-oss-20b', 'gpt-oss-120b',
-  'gpt-5', 'gpt-5-mini', 'gpt-5-nano', 'gpt-5.1', 'gpt-5.2', 'gpt-5.2-2025-12-11',
-  'gpt-5.4', 'gpt-5.4-mini', 'gpt-5.4-nano', 'gpt-5.5', 'gpt-5.6',
-])
-
-function phoneEfforts(row, specs = modelSpecs(row)) {
-  const protocol = row.protocol || 'chat'
-  if (specs.type !== 'Text' || !['chatgpt', 'chat', 'responses'].includes(protocol)) return []
-  if (Array.isArray(row.efforts)) {
-    const levels = row.efforts.filter((level) =>
-      typeof level === 'string' && level !== 'default' && supportsEffort(row, level))
-    return levels.length ? ['default', ...new Set(levels)] : []
-  }
-  if (protocol === 'chatgpt' || row.local) return []
-  const known = typeof row.model === 'string' && effortModels.has(row.model.replace(/^openai\//, ''))
-  // Never infer custom provider support solely from a familiar model name.
-  const standard = !row.base || row.base === 'https://api.openai.com/v1'
-  if (specs.options.includes('reasoning_effort') ||
-      (standard && known && (!row.specs?.options || (protocol === 'responses' && specs.options.includes('reasoning')))))
-    return ['default', 'low', 'medium', 'high']
-  return []
-}
 
 function phoneUsage(status = {}, profile = {}) {
   const membership = profile?.membership?.id
@@ -807,11 +782,20 @@ class Phone {
     if (chat?.handoff?.to === model || chat?.handoff?.from === model) return true
     return isAbliteratedModel(this.models().find((row) => row.id === model))
   }
+  hasModel(id, effort = 'default') {
+    const rows = this.models()
+    if (id !== autoModel) return rows.some((row) => row.id === id)
+    return autoEfforts(rows).includes(effort)
+  }
   turnEffort(model, requested, chat) {
     const value = requested === undefined ? (chat?.model === model && chat?.effort) || 'default' : requested
+    if (model === autoModel) {
+      if (this.hasModel(model, value)) return value
+      throw failure(422, 'Choose a supported effort for Auto.')
+    }
     if (value === 'default') return value
     const row = this.models().find((entry) => entry.id === model)
-    if (row && phoneEfforts(row).includes(value)) return value
+    if (row && modelEfforts(row).includes(value)) return value
     if (requested === undefined) return 'default'
     throw failure(422, 'Choose a supported effort for this model.')
   }
@@ -1423,12 +1407,14 @@ class Phone {
   }
   catalog() {
     const available = this.models()
-    const models = available.map((row) => {
-      const specs = modelSpecs(row)
+    const specifications = available.map((row) => modelSpecs(row))
+    const levels = autoEfforts(available, specifications)
+    const models = available.map((row, index) => {
+      const specs = specifications[index]
       const contextLimit = specs.context || specs.maxInput
       const inputUSDPerMillion = row.inputUSDPerMillion ?? row.specs?.inputUSDPerMillion
       const outputUSDPerMillion = row.outputUSDPerMillion ?? row.specs?.outputUSDPerMillion
-      const efforts = phoneEfforts(row, specs)
+      const efforts = modelEfforts(row, specs)
       // ChatGPT and provider labels identify an account, often shared by
       // every row. The phone needs the concrete model to distinguish them.
       const account = row.protocol || row.cli || row.id.startsWith('key-')
@@ -1446,13 +1432,13 @@ class Phone {
         ...(Number.isFinite(outputUSDPerMillion) && outputUSDPerMillion >= 0 && { outputUSDPerMillion }),
       }
     })
-    if (available.some((row) => !isAbliteratedModel(row)))
+    if (levels.length)
       models.unshift({
         id: autoModel,
         name: 'Auto',
         provider: 'OpenKey Studio',
         auto: true,
-        efforts: ['default'],
+        efforts: levels,
         defaultEffort: 'default',
         images: false,
         supportsImages: false,

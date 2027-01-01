@@ -204,7 +204,10 @@ function resolveAutoModel(vault, turns, text, tools, effort) {
       })
     } catch {}
   }
-  return chooseAutoRow(rows, route)
+  const selected = chooseAutoRow(rows, route, effort)
+  if (!selected && effort !== 'default')
+    throw Object.assign(Error('No available Auto model supports that effort for this conversation.'), { status: 422 })
+  return selected
 }
 
 // Resolve only trusted catalog entries and exact saved names. The model never
@@ -735,14 +738,13 @@ class Agent {
     if (model === 'studio:auto' && !row) throw Error('Connect a model to use Auto.')
     const resolvedModel = row?.id || model
     const access = this.vault.read(resolvedModel)
-    const resolvedEffort = supportsChatEffort(access, effort) ? effort : model === 'studio:auto' ? 'default' : effort
-    if (!supportsChatEffort(access, resolvedEffort)) return
+    if (!supportsChatEffort(access, effort)) return
     const folder = current.cwd ? await cwd(root, current.cwd) : root
     if (shouldCompact(this, { ...options, model: resolvedModel }, current, turns)) return
     await this.loop({
       speculation,
       fullAccess,
-      chat: { ...current, model: resolvedModel, mode, plan, effort: resolvedEffort, fast },
+      chat: { ...current, model: resolvedModel, mode, plan, effort, fast },
       routedModel: row?.id,
       root: folder,
       access,
@@ -764,7 +766,7 @@ class Agent {
       accessToken,
       plan = false,
       profile: profileId,
-      effort: requestedEffort = 'default',
+      effort = 'default',
       goal = false,
       fast = false,
       ultrafast = false,
@@ -779,7 +781,6 @@ class Agent {
       limitless: requestedLimitless = false,
     } = options
     let model = options.model
-    let effort = requestedEffort
     const autoRequested = model === 'studio:auto'
     let project = options.project
     let effectiveAccessToken = accessToken
@@ -880,7 +881,6 @@ class Agent {
       model = row.id
     }
     let access = shell ? undefined : this.vault.read(model)
-    if (autoRequested && !supportsChatEffort(access, effort)) effort = 'default'
     const canHandoff =
       !shell &&
       !scheduledName &&

@@ -138,8 +138,10 @@ class PhoneReplies {
       if (phone.crew.conversation(bot)?.id !== thread || bot.permission === 'limitless' ||
           phone.crew.starting?.has(bot.id) || phone.crew.mail?.some((mail) => mail.to === bot.id)) return 409
     } else if (!registration.events.includes('chat/completed') || chat.limitless ||
-        phone.agent.grants?.has(thread) || phone.agent.grants?.has(chat.project) ||
-        !phone.models().some((row) => row.id === link.model)) return 409
+        phone.agent.grants?.has(thread) || phone.agent.grants?.has(chat.project)) return 409
+    // Crew checks its own exact model. Auto is a virtual route, so verify
+    // its saved effort still has an eligible target before consuming the offer.
+    if ((!bot || link.model === 'studio:auto') && !phone.hasModel(link.model, chat.effort)) return 409
     const latest = phone.agent.history(thread).at(-1)
     if (latest?.id !== link.turn || latest.status !== 'completed' || latest.error) return 409
     this.invalidate(thread)

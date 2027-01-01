@@ -22,6 +22,7 @@ import { markdownProseDirection } from '../main/shared/textDirection.mjs'
 import { cool, warm } from './cold.mjs'
 import { chatEffortNames, Presets, useChatDisplay, useStored } from './studio'
 import { effortLabel, supportsEffort, supportsPriority } from '../main/shared/effort.cjs'
+import { autoEfforts } from '../main/shared/auto-route.cjs'
 import { isAbliteratedModel } from './marketplace/model-access.js'
 import { modelLabel } from '../main/model-label.cjs'
 import { modelSpecs } from '../main/shared/model-specs.cjs'
@@ -790,9 +791,10 @@ export function Chat({
     [options, missing, account.connected, account.needsSignIn]
   )
   const accountModel = selected?.protocol === 'chatgpt'
+  const autoLevels = useMemo(() => autoEfforts(models), [models])
   const allowedEfforts =
     selected?.id === 'studio:auto'
-      ? ['default']
+      ? autoLevels
       : ['gemini', 'gemini-acp'].includes(selected?.protocol)
         ? ['default']
         : effortLevels.filter((level) => supportsEffort(selected, level))
@@ -810,7 +812,7 @@ export function Chat({
     if (prior?.effort !== defaults?.effort) setEffort(defaults?.effort || 'default')
   }, [defaults])
   useEffect(() => {
-    if (selected && !allowedEfforts.includes(effort)) setEffort('default')
+    if (selected && selected.id !== 'studio:auto' && !allowedEfforts.includes(effort)) setEffort('default')
   }, [selected?.id, effort, selected?.efforts])
   const [shell, setShell] = useState(false)
   const prepared = useRef(null)
@@ -1429,6 +1431,8 @@ export function Chat({
         'Use default permissions outside plan mode and remove attachments before running a command.'
       )
     if (delivery === 'auto' && steerOnEnter) return steer()
+    if (!shell && selected?.id === 'studio:auto' && !allowedEfforts.includes(effort))
+      return allowedEfforts.length ? modal('effort') : notice('Connect an available text model to use Auto.')
     textarea.current?.focus()
     historyIndex.current = -1
     popup(null)
@@ -2384,7 +2388,7 @@ export function Chat({
                     chooseModel(next.id)
                     return
                   }
-                  if (!match && e.ctrlKey && e.key === 't') {
+                  if (!match && e.ctrlKey && e.key === 't' && allowedEfforts.length) {
                     e.preventDefault()
                     setEffort(allowedEfforts[(allowedEfforts.indexOf(effort) + 1) % allowedEfforts.length])
                     return
@@ -2615,7 +2619,7 @@ export function Chat({
                   }}
                   options={modelOptions}
                   effort={
-                    !shell && selected
+                    !shell && selected && allowedEfforts.length
                       ? {
                           levels: allowedEfforts,
                           value: effort,
@@ -2981,6 +2985,9 @@ export function Chat({
       )}
       {dialog === 'effort' && (
         <Modal title="Reasoning Effort" close={() => modal('')}>
+          {selected?.id === 'studio:auto' && !allowedEfforts.includes(effort) && (
+            <p>Your saved effort is unavailable. Choose another level to continue.</p>
+          )}
           <p>
             Default uses the model’s normal behavior. Choose an effort level only if the model supports it.
             Higher levels can use more tokens.

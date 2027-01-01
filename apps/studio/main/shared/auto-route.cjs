@@ -1,4 +1,6 @@
 const { isAbliteratedModel } = require('./model-access.cjs')
+const { chatEffortNames, modelEfforts } = require('./effort.cjs')
+const { modelSpecs } = require('./model-specs.cjs')
 
 const deepPrompt =
   /\b(debug|refactor|architect\w*|prove|proof|optimi[sz]e|migrat\w*|security|vulnerab\w*|algorithm|step[- ]by[- ]step|implement|design a|root cause)\b/i
@@ -71,13 +73,35 @@ function price(row, tokens) {
     : null
 }
 
-function chooseAutoRow(rows, route) {
+function eligible(row, specs, context, tokens) {
+  if (!row?.id || row.id === 'studio:auto' || isAbliteratedModel(row)) return false
+  if (specs.type !== 'Text' || (specs.inputs.length && !specs.inputs.includes('text'))) return false
+  const minimum = tokens + 4096
+  return Number.isFinite(context) ? context >= minimum : minimum <= 32000
+}
+
+// A catalog cannot know the size of the next turn. Offer a level only if a
+// real candidate can handle at least one input token, then check the actual
+// transcript and current capabilities again when selecting the model.
+function autoEfforts(rows, specifications) {
+  const offered = new Set()
+  for (const [index, row] of rows.entries()) {
+    if (!row?.id) continue
+    const specs = specifications?.[index] || modelSpecs(row)
+    if (!eligible(row, specs, specs.context, 1)) continue
+    offered.add('default')
+    for (const level of modelEfforts(row, specs)) offered.add(level)
+  }
+  return Object.keys(chatEffortNames).filter((level) => offered.has(level))
+}
+
+function chooseAutoRow(rows, route, effort = 'default') {
   const groups = { quick: [], standard: [], deep: [] }
   for (const row of rows || []) {
-    if (!row?.id || isAbliteratedModel(row)) continue
-    const minimumContext = route.tokens + 4096
-    const knownContext = Number.isFinite(row.context)
-    if (knownContext ? row.context < minimumContext : minimumContext > 32000) continue
+    if (!row?.id) continue
+    const specs = modelSpecs(row)
+    if (!eligible(row, specs, row.context, route.tokens)) continue
+    if (effort !== 'default' && !modelEfforts(row, specs).includes(effort)) continue
     groups[family(row)].push(row)
   }
   const order =
@@ -108,4 +132,4 @@ function chooseAutoRow(rows, route) {
   return null
 }
 
-module.exports = { routeDifficulty, chooseAutoRow }
+module.exports = { routeDifficulty, chooseAutoRow, autoEfforts }
