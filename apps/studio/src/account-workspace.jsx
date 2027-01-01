@@ -1,10 +1,11 @@
 import { useEffect, useState, useRef, useSyncExternalStore } from 'react'
-import { GitFork, MessageCircle, Palette } from 'lucide-react'
-import { Modal, call } from './ui'
+import { GitFork, MessageCircle, Palette, Star } from 'lucide-react'
+import { Icon, Modal, call } from './ui'
 import { AppearanceEditor } from './account-avatar'
 import { BotAvatar } from './bot-avatar'
 import { botPortrait } from './bot-work-state.mjs'
 import {
+  accountRows,
   appearance,
   branchRequest,
   draftKey,
@@ -65,7 +66,7 @@ function useRecords(owner, { paused = false, selected = '', pending = false, liv
 
 function RecordList({ data, project, selected, pending, open, compact, editDefault }) {
   return ['agent', 'chat'].map((type) => {
-    const rows = data.records.filter((row) => row.kind === type && (!project || row.project === project))
+    const rows = accountRows(data, type, project)
     if (!rows.length && (compact || type === 'chat')) return null
     return (
       <section key={type}>
@@ -106,6 +107,9 @@ function RecordList({ data, project, selected, pending, open, compact, editDefau
               <MessageCircle />
             )}
             <span className="grow">{row.title}</span>
+            {type === 'agent' && row.id === data.agentOrder?.main && (
+              <Star className="accountMain" role="img" aria-label="Main bot" fill="currentColor" />
+            )}
             {row.busy && <span aria-label="Working" role="img" className="accountBusy" />}
           </button>
         ))}
@@ -144,6 +148,7 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
     live: draft.turn?.running,
   })
   const visible = visibleTurn(current, draft)
+  const main = record?.kind === 'agent' && data.agentOrder?.main === record.id
   const list = useRef()
   const following = useRef(true)
   const action = (body) => call('accountChat', owner, body)
@@ -196,7 +201,7 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
     }
   }
 
-  async function saveStyle(body) {
+  async function saveAgentPreference(body) {
     setSaving(true)
     fail('')
     try {
@@ -366,6 +371,17 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
                 <BotAvatar value={appearance(data.styles, record.id)} size={30} {...botPortrait(visible || record)} />
               )}
               <strong className="grow">{record.title}</strong>
+              {record.kind === 'agent' && data.agentOrder?.ids.includes(record.id) && (
+                <Icon
+                  title={main ? 'Main bot' : 'Set as main bot'}
+                  disabled={main || pending || offline || !ready || !!editing}
+                  onClick={() =>
+                    saveAgentPreference({ op: 'agentOrder', ...data.agentOrder, main: record.id })
+                  }
+                >
+                  <Star aria-hidden="true" fill={main ? 'currentColor' : 'none'} />
+                </Icon>
+              )}
               {record.kind === 'agent' && data.styles && (
                 <button type="button" disabled={pending} onClick={() => edit(record.id)}>
                   Appearance
@@ -381,7 +397,7 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
               close={() => edit('')}
               pending={pending}
               offline={offline}
-              save={saveStyle}
+              save={saveAgentPreference}
             />
           )}
           {kind !== 'chat' && (

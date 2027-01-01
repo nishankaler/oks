@@ -72,6 +72,50 @@ async function request(token, body, progress, session) {
   })
 }
 
+const hostedID = (id) => typeof id === 'string' && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)
+
+// A saved order may predate a creation or deletion. Keep the remaining
+// positions and append only hosted agents from this authenticated list.
+function projectOrder(data) {
+  if (data.agentOrder === undefined) return data
+  const { agentOrder, ...list } = data
+  if (
+    !Number.isInteger(agentOrder?.version) ||
+    agentOrder.version < 0 ||
+    agentOrder.version > 2147483647 ||
+    !Array.isArray(agentOrder.ids) ||
+    agentOrder.ids.length > 1000 ||
+    (agentOrder.version === 0 && agentOrder.ids.length !== 0) ||
+    !agentOrder.ids.every(hostedID) ||
+    new Set(agentOrder.ids).size !== agentOrder.ids.length ||
+    (agentOrder.main !== null && !agentOrder.ids.includes(agentOrder.main))
+  )
+    return list
+  const current = new Set(
+    data.records.filter((row) => row.kind === 'agent' && hostedID(row.id)).map((row) => row.id)
+  )
+  if (current.size > 1000) return list
+  const ids = [...new Set([...agentOrder.ids.filter((id) => current.has(id)), ...current])]
+  const main = current.has(agentOrder.main) ? agentOrder.main : null
+  return { ...list, agentOrder: { version: agentOrder.version, ids, main } }
+}
+
+function sameIDs(expected, ids) {
+  return Array.isArray(ids) && expected.length === ids.length && expected.every((id, i) => id === ids[i])
+}
+
+const orderConflict = 'Bot order changed on another device. Review the updated list before trying again.'
+const orderDisabled = 'Choosing a main bot is currently unavailable.'
+
+// The renderer can choose a main bot, but cannot submit local bots or
+// accidentally save a project filter as the account's entire rotation.
+function mainBotRequest(order, body) {
+  if (!order || order.version === 2147483647) throw Error(orderDisabled)
+  if (order.version !== body.version || !sameIDs(order.ids, body.ids)) throw Error(orderConflict)
+  if (!order.ids.includes(body.main)) throw Error('Choose a bot from this account.')
+  return { op: 'agentOrder', version: order.version, ids: order.ids, main: body.main }
+}
+
 // Electron's main process owns the session. Remote text is never dispatched
 // to the local tool runner, even when a synced agent shares a local name.
 class AccountWorkspace {
@@ -94,9 +138,10 @@ class AccountWorkspace {
         if (this.epoch !== epoch || this.token !== token || this.owner !== owner)
           throw Error('OpenKey account changed.')
       }
+      const payload = body.op === 'agentOrder' ? mainBotRequest(snapshot?.agentOrder, body) : body
       const data = await request(
         token,
-        body,
+        payload,
         stream &&
           ((preview) => {
             check()
@@ -112,6 +157,22 @@ class AccountWorkspace {
         stream ? AbortSignal.any([session, stream.controller.signal]) : session
       )
       check()
+      if (body.op === 'agentOrder') {
+        if (
+          data?.version !== payload.version + 1 ||
+          data.main !== payload.main ||
+          !sameIDs(payload.ids, data.ids)
+        )
+          throw Error('Could not verify the main bot. Check the account list before retrying.')
+        const saved = { version: data.version, ids: data.ids, main: data.main }
+        // A poll started before the save can still report the old revision
+        // as unchanged. Supersede it without rolling back a newer window.
+        if (this.snapshot?.agentOrder?.version === payload.version) {
+          this.snapshot = projectOrder({ ...this.snapshot, agentOrder: saved, revision: '' })
+          this.lastList = ++this.listSequence
+        }
+        return saved
+      }
       if (body.op === 'read') {
         const row = snapshot?.records.find((item) => item.id === body.id)
         if (
@@ -136,6 +197,10 @@ class AccountWorkspace {
     } catch (error) {
       if (this.epoch !== epoch) throw Error('OpenKey account changed.')
       if (stream?.stopped) return stream.stopped
+      if (body.op === 'agentOrder') {
+        if (error.status === 409) error.message = orderConflict
+        if (error.status === 503) error.message = orderDisabled
+      }
       if (body.op === 'read' && this.snapshot === snapshot) this.snapshot = undefined
       if ([401, 403].includes(error.status)) {
         if (error.status === 401 || ['presence', 'offerStudio', 'claimStudio'].includes(body.op))
@@ -245,6 +310,7 @@ class AccountWorkspace {
         'read',
         'send',
         'agent',
+        'agentOrder',
         'project',
         'stop',
         'edit',
@@ -260,24 +326,31 @@ class AccountWorkspace {
     // service before reusing a snapshot, even when the workspace looks idle.
     const { epoch, snapshot } = this
     const sequence = ++this.listSequence
-    const result = await this.perform(owner, { op: 'list', revision: snapshot?.revision || '' })
+    const result = await this.perform(owner, {
+      op: 'list',
+      revision: snapshot?.revision || '',
+      // Probe on the first list. Older deployments can skip the optional
+      // lookup on every subsequent heartbeat for this sign-in.
+      includeAgentOrder: !snapshot || snapshot.agentOrder ? true : undefined,
+    })
     if (this.epoch !== epoch) throw Error('OpenKey account changed.')
     // A delayed unchanged response only validates the revision it requested.
     // Another window may already have installed a newer verified list.
     const superseded = sequence < this.lastList
-    const data = superseded || result?.unchanged ? this.snapshot : result
+    const source = superseded || result?.unchanged ? this.snapshot : result
     if (
-      !Array.isArray(data?.records) ||
+      !Array.isArray(source?.records) ||
       (result?.unchanged
-        ? !snapshot || result.revision !== snapshot.revision
+        ? !snapshot?.revision || result.revision !== snapshot.revision
         : !Array.isArray(result?.records))
     ) {
       if (!superseded && this.snapshot === snapshot) this.snapshot = undefined
       throw Error('Could not verify account chats.')
     }
+    const data = source === this.snapshot ? source : projectOrder(source)
     if (!superseded) {
       this.lastList = sequence
-      this.snapshot = data.revision ? data : undefined
+      this.snapshot = data.revision || data.agentOrder ? data : undefined
     }
     const models = vault.keys
       .filter((key) => !key.hidden && key.purchase)

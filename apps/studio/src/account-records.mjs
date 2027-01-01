@@ -52,6 +52,13 @@ export function draftKey(id, kind, project) {
   return id || kind + '/' + project
 }
 
+export function accountRows(data, kind, project) {
+  const rows = data.records.filter((row) => row.kind === kind && (!project || row.project === project))
+  if (kind !== 'agent' || !data.agentOrder) return rows
+  const rank = new Map(data.agentOrder.ids.map((id, index) => [id, index]))
+  return rows.sort((a, b) => (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size))
+}
+
 export const modelKey = (row) => row.source + '/' + row.model
 
 export function draftModel(models, draft, current) {
