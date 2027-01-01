@@ -2791,6 +2791,8 @@ else {
           }
           if (key === 'predict') {
             const [action, channel, task, input] = args
+            if (action === 'warm')
+              return { value: !screenLocked && source.isFocused() && (await predict.warm()) }
             if (action === 'save') return { value: predict.save(channel, task) }
             if (action === 'files')
               return { value: await predict.files(source, folderProject(channel), task) }

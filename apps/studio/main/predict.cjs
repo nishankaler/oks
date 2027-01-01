@@ -373,6 +373,13 @@ class Predict {
   get canBatch() {
     return this.installed && this.prefs.enabled && !this.controller
   }
+  async warm() {
+    // Never displace a resident reranker, occupy a second slot or replace a
+    // suggestion. The worker receives no chat, draft, attachment or tool.
+    if (!this.canBatch || !this.prefs.complete || this.locked || this.child || this.active) return false
+    const result = await this.enqueue(this, 'warm', 'warm', {}, { warm: true }).catch(() => null)
+    return result?.warmed === true
+  }
   async rank(owner, query, rows) {
     if (!this.reranker || !this.canBatch || this.active || unsafe(query)) return
     const documents = rows.map((row) =>
@@ -431,9 +438,11 @@ class Predict {
     if (this.active !== job) return
     // An optional suggestion must not swap out the ranker or start a second
     // model while the system is reclaiming memory. Explicit requests still run.
-    const hint = job.task === 'predict' || job.task === 'complete'
+    const warming = job.task === 'warm'
+    const hint = warming || job.task === 'predict' || job.task === 'complete'
     if (
       job.cancelled ||
+      (warming && (!this.prefs.complete || this.queue.length)) ||
       (hint && ((this.constrained && !this.child) || (this.last?.task === 'rank' && this.child)))
     ) {
       if (!job.cancelled) job.resolve({ text: '', cancelled: true })
@@ -469,6 +478,7 @@ class Predict {
         this.used = Date.now()
         this.active = null
         if (data.error) current.reject(Error('Local generation failed. Try a shorter input.'))
+        else if (current.task === 'warm') current.resolve(data)
         else if (!current.cancelled) {
           const { text, scores, ...stats } = data
           const result = {

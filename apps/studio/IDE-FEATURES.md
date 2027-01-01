@@ -106,7 +106,7 @@ Turn on **Local AI** and **Next prompt** to get a suggested follow-up after an a
 
 ### Drafts and project searches
 
-- **Complete as you type** suggests a few words after you pause at the end of a short, single-line draft. Press **Tab** to insert them or **Escape** to dismiss.
+- **Complete as you type** can start loading Qwen on your Mac as you type a short, single-line draft. This warm-up uses no draft text and runs no tools. After you pause, the local model can suggest a few words. Press **Tab** to insert them or **Escape** to dismiss.
 - **Suggest relevant files** searches locally after a pause in a project chat. Select any of the three suggested paths to attach files for the next message. The suggestions alone send no file contents. Remove an attachment with its **×** before sending.
 - **Predict tool calls** uses the local model after Send to anticipate a file or symbol search while the selected model works. The model can request the prepared paths and line numbers with `studio_locate`. This search runs no commands, edits or web requests. Results are hints from a bounded scan and can miss matches or become outdated.
 

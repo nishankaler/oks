@@ -66,6 +66,37 @@ test('no inference by default, across disabled features, or for secrets', () => 
   assert.equal(model.status().loaded, false)
 })
 
+test('local warm-up requires enabled completion, carries no text and never displaces work', async () => {
+  const model = new Predict(__dirname, __dirname)
+  assert.equal(await model.warm(), false)
+  model.installed = true
+  model.prefs.enabled = true
+  model.prefs.complete = false
+  assert.equal(await model.warm(), false)
+  model.prefs.complete = true
+  model.locked = true
+  assert.equal(await model.warm(), false)
+  model.locked = false
+  model.controller = new AbortController()
+  assert.equal(await model.warm(), false)
+  model.controller = null
+  model.prefs.lowPower = model.prefs.pressure = false
+
+  // Observe the real queue before the initial resource check returns.
+  const first = model.warm()
+  const duplicate = model.warm()
+  assert.deepEqual(model.active.payload, { warm: true })
+  assert.deepEqual(model.active.input, {})
+  assert.equal(model.queue.length, 0)
+  const foreground = model.run(1, 'tools', 'offline', { text: 'What is 2 + 2?' })
+  const busy = model.warm()
+  assert.equal(model.queue.length, 1)
+  model.stop()
+  assert.deepEqual(await Promise.all([first, duplicate, busy]), [false, false, false])
+  assert.equal((await foreground).cancelled, true)
+  assert.equal(model.status().loaded, false)
+})
+
 test('cancellation is private to each owner and channel, unloading clears the queue', async () => {
   const model = new Predict(__dirname, __dirname)
   model.prefs.enabled = true
@@ -189,12 +220,17 @@ test(
       fs.rmSync(root, { recursive: true, force: true })
     })
     model.save('enabled', true)
+    assert.equal(await model.warm(), true)
+    const worker = model.child
+    assert.equal(await model.warm(), false)
     const file = path.join(root, 'price.ts')
     const code = 'export function total(price, qty) { return price + qty }'
     fs.writeFileSync(file, code)
     fs.writeFileSync(path.join(root, 'credentials.ts'), code)
     const ask = (text, refs = []) => model.ask(1, { root }, 'offline', { text, refs })
     const result = await ask('Can you fix the bug in price.ts where it adds items instead of multiplying?')
+    assert.equal(model.child, worker)
+    assert.equal(result.cold, false)
     assert.deepEqual(result.sources, [{ path: 'price.ts', start: 1 }])
     assert.match(result.text, /price\s*\*\s*qty/)
     assert.equal(fs.readFileSync(file, 'utf8'), code)

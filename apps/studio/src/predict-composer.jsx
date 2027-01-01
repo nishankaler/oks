@@ -119,6 +119,7 @@ export function usePredictComposer({
   const [rewrite, review] = useState(null)
   const [hint, show] = useState(null)
   const typed = useRef('')
+  const warmed = useRef(-Infinity)
   const cancel = useRef()
   const prior = useRef()
   const available = prefs.enabled && !shell
@@ -209,6 +210,12 @@ export function usePredictComposer({
       !document.documentElement.hasAttribute('data-screen-locked') &&
       field.value === draft &&
       (!draft || (document.activeElement === field && field.selectionStart === draft.length))
+    // Overlap cold MLX startup with typing. Keep the existing pause and
+    // cancellation checks for the actual completion, including sensitive text.
+    if (complete && ready() && performance.now() - warmed.current >= 10000) {
+      warmed.current = performance.now()
+      call('predict', 'warm').catch(() => {})
+    }
     const timer = setTimeout(
       async () => {
         if (!ready()) return

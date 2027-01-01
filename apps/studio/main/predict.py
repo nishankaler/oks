@@ -136,6 +136,11 @@ for line in sys.stdin:
             mx.clear_cache()
         if model is None:
             model, tokenizer = load(sys.argv[1])
+        if request.get("warm"):
+            # Load weights only. No tokenizer input, adapter or generation.
+            mx.clear_cache()
+            print('{"warmed":true}', flush=True)
+            continue
         select_adapter(request["personal"])
         prompt = tokenizer.apply_chat_template(
             request["messages"], add_generation_prompt=True, enable_thinking=False,
