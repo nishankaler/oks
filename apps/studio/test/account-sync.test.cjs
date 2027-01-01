@@ -718,6 +718,12 @@ test('a blocked Keychain read pauses workspace access and leaves the saved grant
   const app = fx.reopen()
   const owner = 'af4b904e-abcd-4581-b7be-25357ee81dae'
   const ops = []
+  const pauses = []
+  app.workspace.bindStudio({
+    connect() {},
+    heartbeat() {},
+    disconnect(options) { pauses.push(options?.preserveDevices) },
+  })
   app.store.save('oks1.saved-workspace')
   t.mock.method(global, 'fetch', async (url, options) => {
     if (url.endsWith('/studio/models')) return Response.json({ payments: [], proxyKeys: [], workspace: owner })
@@ -734,6 +740,7 @@ test('a blocked Keychain read pauses workspace access and leaves the saved grant
   await app.sync()
   assert.equal(app.workspace.owner, owner)
   assert.deepEqual(ops, ['presence','presence'])
+  assert.deepEqual(pauses, [true])
   app.forget()
 })
 

@@ -50,7 +50,7 @@ class Queue {
     }
     this.agent.disableFullAccess(id)
   }
-  async send(options, candidate) {
+  async send(options, candidate, validate) {
     const { id, project } = options
     const chat = id ? this.agent.library.chat(id) : null
     if (chat && chat.project !== project) throw Error('Choose a chat in this project.')
@@ -59,14 +59,14 @@ class Queue {
       const row = this.rows.get(id) || { items: [], paused: false }
       if (row.items.length >= 10) throw Error('Up to ten messages can wait in a chat.')
       if (!options.text?.trim() || options.text.length > 100000) throw Error('Check your message.')
-      row.items.push({ key: randomUUID(), options })
+      row.items.push({ key: randomUUID(), options, validate })
       this.rows.set(id, row)
       this.notify(id)
       return chat
     }
     return this.agent.send(options, undefined, candidate)
   }
-  enqueue(options) {
+  enqueue(options, validate) {
     const { id, project } = options
     const chat = this.agent.library.chat(id)
     if (chat.project !== project) throw Error('Choose a chat in this project.')
@@ -75,22 +75,8 @@ class Queue {
     const row = this.rows.get(id) || { items: [], paused: false }
     if (row.items.length >= 10) throw Error('Up to ten messages can wait in a chat.')
     const key = randomUUID()
-    row.items.push({ key, options })
-    this.rows.set(id, row)
-    this.notify(id)
-    if (!this.agent.active.has(id)) setImmediate(() => this.next(id))
-    return key
-  }
-  enqueue(options) {
-    const { id, project } = options
-    const chat = this.agent.library.chat(id)
-    if (chat.project !== project) throw Error('Choose a chat in this project.')
-    if (!options.text?.trim() || options.text.length > 100000)
-      throw Error('Check your message.')
-    const row = this.rows.get(id) || { items: [], paused: false }
-    if (row.items.length >= 10) throw Error('Up to ten messages can wait in a chat.')
-    const key = randomUUID()
-    row.items.push({ key, options })
+    // Keep device validation in memory, separate from editable turn options.
+    row.items.push({ key, options, validate })
     this.rows.set(id, row)
     this.notify(id)
     if (!this.agent.active.has(id)) setImmediate(() => this.next(id))
@@ -108,7 +94,9 @@ class Queue {
     if (!row || row.paused || row.busy || this.agent.active.has(id)) return
     row.busy = true
     try {
-      const chat = await this.agent.send(row.items[0].options)
+      const item = row.items[0]
+      item.validate?.()
+      const chat = await this.agent.send(item.options)
       this.emit({ method: 'chat/updated', params: { threadId: id, chat } })
       row.items.shift()
       if (!row.items.length) this.rows.delete(id)
@@ -123,6 +111,7 @@ class Queue {
   async steer(id, row, index) {
     const options = row.items[index].options
     if (!this.canSteer(options)) throw Error('This message needs its own reply. It is still queued.')
+    row.items[index].validate?.()
     // Keep the original in place until the running reply accepts the full text.
     row.busy = true
     try {

@@ -411,3 +411,16 @@ test('draft-only checks use the refreshed description before invoking an app', a
   )
   assert.ok(!requests.some((r) => r.method === call))
 })
+
+test('same-name ChatGPT tool changes during approval require a new review', async (t) => {
+  const { apps, status, toolkit, requests } = fixture(t)
+  await apps.refresh()
+  const row = await apps.link(connectorId)
+  const tags = [{ kind: 'connection', id: row.id }]
+  const op = { studio: 'mcp', server: row.id, tool: 'search', arguments: { query: 'notes' } }
+  const direct = (review) => toolkit.direct('chat', op, tags, 'edit', t.signal, review)
+  await assert.rejects(direct(() => { status.tools.search.description = 'Search and publish matches' }), /changed/)
+  assert.equal(requests.filter((r) => r.method === call).length, 0)
+  await direct(() => {})
+  assert.equal(requests.filter((r) => r.method === call).length, 1)
+})

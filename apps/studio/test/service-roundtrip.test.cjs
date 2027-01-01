@@ -301,3 +301,21 @@ test('multi-word lookup preserves paginated schemas and excludes other connectio
   assert.ok(results.every((item) => item.server === row.id && item.arguments.type === 'object'))
   assert.deepEqual(state.calls, [])
 })
+
+test('a changed MCP contract or duplicate wire name cannot receive a reviewed call', async (t) => {
+  const { connections, dir, state, url } = await fixture(t, false)
+  const row = await connections.add({ name: 'Notes', type: 'http', url })
+  const tools = new Toolkit(dir, connections)
+  const tags = [{ kind: 'connection', id: row.id }]
+  const op = { studio: 'mcp', server: row.id, tool: 'echo', arguments: { text: 'once' } }
+  const direct = (review) => tools.direct('chat', op, tags, 'edit', t.signal, review)
+  const entry = connections.active.get(row.id)
+  await assert.rejects(direct(() => { entry.tools[0].inputSchema.required = ['text'] }), /changed/)
+  assert.deepEqual(state.calls, [])
+  entry.tools.push({ ...entry.tools[0] })
+  await assert.rejects(direct(() => {}), /ambiguous/i)
+  assert.deepEqual(state.calls, [])
+  entry.tools.pop()
+  await direct(() => {})
+  assert.deepEqual(state.calls, [op.arguments])
+})

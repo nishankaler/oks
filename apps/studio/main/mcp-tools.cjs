@@ -1,4 +1,28 @@
+const { isDeepStrictEqual } = require('node:util')
 const { blocksOutboundTool, error: draftOnlyError } = require('./shared/draft-only.cjs')
+
+// One dispatch contract for native adapters, MCP tools/resources/prompts and
+// linked ChatGPT apps. No provider metadata is persisted or sent to the phone.
+function contract(tool) {
+  const { name, method, description, inputSchema } = tool
+  return { name, method, description, inputSchema }
+}
+
+function reviewPolicy(tools, name, policy) {
+  const tool = tools?.find((t) => t.name === name)
+  return tool ? { ...policy, reviewed: structuredClone(contract(tool)) } : policy
+}
+
+function resolveTool(tools, name, args, policy, unavailable = 'Choose a listed tool.') {
+  const matches = tools.filter((tool) => tool.name === name)
+  if (!matches.length) throw Error(unavailable)
+  if (matches.length !== 1) throw Error('Ambiguous tool name. Refresh the connection in Plugins.')
+  const [tool] = matches
+  checkToolInput(tool, args, policy)
+  if (policy?.reviewed && !isDeepStrictEqual(policy.reviewed, contract(tool)))
+    throw Error('This tool changed during review. Refresh its details in studio_tools and review again.')
+  return tool
+}
 
 // Check the actual entry after any reconnect or catalog refresh. The generic
 // studio_mcp schema covers the envelope, not the selected provider's inputs.
@@ -135,4 +159,4 @@ function toolPage(rows, query, offset = 0) {
   return '[' + page.join(',') + ']'
 }
 
-module.exports = { discover, toolText, toolPage, checkToolInput }
+module.exports = { discover, toolText, toolPage, reviewPolicy, resolveTool }

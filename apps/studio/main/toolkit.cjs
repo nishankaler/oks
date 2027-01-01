@@ -1,7 +1,7 @@
 const { WorkspaceTools } = require('./workspace-tools.cjs')
 const { Computer, Browsers, descriptions, browserURL, loopback } = require('./control.cjs')
 const { redact } = require('./stream.cjs')
-const { toolPage } = require('./mcp-tools.cjs')
+const { toolPage, reviewPolicy } = require('./mcp-tools.cjs')
 const { publicApp } = require('./shared/apps.cjs')
 const { fetchWebpage } = require('./webfetch.cjs')
 
@@ -348,6 +348,7 @@ class Toolkit extends WorkspaceTools {
       if (row?.disabled || !row?.tools.includes(tool) || !/search/i.test(tool))
         throw Error('Select an available search tool.')
       const query = redact(op.query)
+      const checked = reviewPolicy(cachedTools(this.connections, row), tool, policy)
       await review({ connection: row.name, target: this.connections.target(server), tool, query }, row)
       signal.throwIfAborted()
       const { tools } = await this.connections.get(server, false, signal, true)
@@ -364,7 +365,7 @@ class Toolkit extends WorkspaceTools {
         args.objective = query
       if (schema.required?.some((k) => !Object.hasOwn(args, k)))
         throw Error('This tool requires custom arguments. Select its connection with @ instead.')
-      return this.connections.call(server, tool, args, signal, progress, true, policy)
+      return this.connections.call(server, tool, args, signal, progress, true, checked)
     }
     if (key === 'mcp' || key === 'app') {
       const row = this.connections.list().find((r) => r.id === op.server)
@@ -379,17 +380,20 @@ class Toolkit extends WorkspaceTools {
       if (studio && row.tools.includes('list_roblox_studios') && op.tool !== 'list_roblox_studios' &&
           op.arguments?.studio_id !== studio)
         throw Error('Use the Studio window selected in GameDev.')
+      const tool = op.tool
+      const args = structuredClone(op.arguments ?? {})
+      const checked = reviewPolicy(cachedTools(this.connections, row), tool, policy)
       await review(
         {
           connection: row.name,
           target: this.connections.target(row.id),
-          tool: op.tool,
-          arguments: op.arguments || {},
+          tool,
+          arguments: args,
         },
         row
       )
       signal.throwIfAborted()
-      return this.connections.call(row.id, op.tool, op.arguments, signal, progress, true, policy)
+      return this.connections.call(row.id, tool, args, signal, progress, true, checked)
     }
     if (!Object.hasOwn(descriptions, key) || !selectedControl(tags, key))
       throw Error('Select this tool in the composer first.')

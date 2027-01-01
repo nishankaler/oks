@@ -23,12 +23,12 @@ class PhoneAccount {
     this.phone.changed()
   }
 
-  disconnect() {
+  disconnect({ preserveDevices = false } = {}) {
     // An account-only listener must not survive sign-out. A manually enabled
     // QR listener has its own independent lifetime.
     if (this.phone.automaticAccount && !this.phone.settings.enabled && this.phone.network)
-      this.phone.stop().catch(() => {})
-    this.disable()
+      this.phone.stop(false, { preserveDevices }).catch(() => {})
+    this.disable(preserveDevices)
     this.session = undefined
     this.phone.changed()
   }

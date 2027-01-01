@@ -4,7 +4,7 @@ const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { validateServer } = require('./integrations.cjs')
 const { appSetup } = require('./app-setup.cjs')
-const { discover, toolText, checkToolInput } = require('./mcp-tools.cjs')
+const { discover, toolText, resolveTool } = require('./mcp-tools.cjs')
 const { env } = require('./environment.cjs')
 
 function providerURL(url) {
@@ -665,9 +665,7 @@ class Connections {
     if (this.active.get(id) !== entry || entry.stale || entry.updating)
       throw Error('The connection changed. Review its tools again.')
     const { client, tools } = entry
-    const selected = tools.find((t) => t.name === tool)
-    if (!selected) throw Error('Choose a listed tool.')
-    checkToolInput(selected, args, policy)
+    const selected = resolveTool(tools, tool, args, policy)
     if (client.invoke) return client.invoke(tool, args || {}, signal)
     if (selected.method) {
       const result = await client[selected.method](args || {}, { signal, timeout: 30000 })

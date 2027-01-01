@@ -287,9 +287,9 @@ class AccountWorkspace {
     this.timer = setInterval(() => this.announce(), 45000)
     this.timer.unref()
   }
-  disconnect() {
+  disconnect({ preserveDevices = false } = {}) {
     clearInterval(this.timer)
-    if (this.token) this.studio?.disconnect()
+    if (this.token) this.studio?.disconnect({ preserveDevices })
     this.epoch++
     this.streams.clear()
     this.session?.abort()

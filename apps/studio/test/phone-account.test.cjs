@@ -447,3 +447,44 @@ test('a Mac signed in without Wi-Fi offers the account as soon as an interface r
   assert.equal(dialogs.length, 0)
   assert.equal(phone.devices.length, 0)
 })
+
+test('temporary Keychain lock pauses a paired phone until the same grant has fresh presence', async (t) => {
+  const f = await fixture(t, null)
+  const { phone, workspace, state, call, dialogs } = f
+  phone.settings.enabled = true
+  const device = await approved(f)
+  workspace.disconnect({ preserveDevices: true })
+  assert.equal(phone.status().account, undefined)
+  assert.equal((await call('hello', device.token)).status, 503)
+  state.presence = () => Response.json({}, { status: 503 })
+  workspace.connect(state.owner, state.grant)
+  await tick()
+  assert.equal((await call('hello', device.token)).status, 503)
+  delete state.presence
+  await workspace.announce()
+  assert.equal((await call('hello', device.token)).status, 200)
+  assert.equal(dialogs.length, 1)
+  workspace.disconnect({ preserveDevices: true })
+  workspace.logout()
+  assert.equal((await call('hello', device.token)).status, 401)
+})
+
+test('temporary Keychain lock closes the automatic listener without forgetting the phone', async (t) => {
+  const f = await fixture(t, null)
+  const { phone, workspace, state, call } = f
+  await phone.stop()
+  phone.settings.port = 0
+  await workspace.announce()
+  const device = await approved(f)
+  workspace.disconnect({ preserveDevices: true })
+  assert.equal(phone.network, null)
+  assert.equal(phone.devices.length, 1)
+  const announce = t.mock.method(workspace, 'announce')
+  workspace.connect(state.owner, state.grant)
+  await announce.mock.calls.at(-1).result
+  assert.equal((await call('hello', device.token)).status, 200)
+  workspace.disconnect({ preserveDevices: true })
+  workspace.connect(state.owner, 'oks1.' + secret())
+  await announce.mock.calls.at(-1).result
+  assert.equal((await call('hello', device.token)).status, 401)
+})

@@ -657,7 +657,7 @@ class Phone {
     }
     this.changed()
   }
-  async stop(quitting = false) {
+  async stop(quitting = false, { preserveDevices = false } = {}) {
     this.opening = undefined
     const network = this.network
     this.network = null
@@ -674,7 +674,7 @@ class Phone {
     const servers = this.servers || []
     this.servers = []
     if (quitting) this.account.dispose()
-    else this.account.disable()
+    else this.account.disable(preserveDevices)
     for (const rows of this.streams.values()) for (const res of rows) res.end()
     this.streams.clear()
     this.pending.clear()
@@ -843,7 +843,24 @@ class Phone {
     const now = this.now()
     for (const [id, photo] of this.photos) if (photo.expires <= now) this.discardPhoto(id)
   }
+  queuedCheck(device, opening, selectors, tags) {
+    return () => {
+      // A re-paired device can have the same ID. Require the original
+      // approval and listener lifetime, including after a manual resume.
+      if (!opening || this.opening !== opening || !this.devices.includes(device) || this.account.denial(device))
+        throw Error('Phone access changed. Review the queued message in Studio.')
+      if (!selectors?.length) return
+      const plugins = phonePlugins(this, safeText)
+      for (const [index, id] of selectors.entries()) {
+        const current = plugins.get(id)?.tag
+        const selected = tags[index]
+        if (!current || current.kind !== selected.kind || current.id !== selected.id || current.name !== selected.name)
+          throw Error('Phone plugins changed. Review the queued message and reselect its plugins.')
+      }
+    }
+  }
   async handle(req, res) {
+    const opening = this.opening
     let auth
     const denial = () => auth && this.account.denial(auth.row)
     const send = (status, value = {}) => {
@@ -1217,7 +1234,7 @@ class Phone {
           const sent = await this.queue.send({
             id: chat.id, project: chat.project, text, model: body.model || chat.model,
             mode: chat.mode || 'edit', effort: chat.effort || 'default', tags: [], images: [],
-          })
+          }, undefined, this.queuedCheck(row, opening))
           return send(202, { id: sent.id })
         }
         if (typeof this.compare !== 'function') return send(404)
@@ -1283,6 +1300,7 @@ class Phone {
             return send(202, { queuedId: randomUUID() })
           }
         }
+        const validate = this.queuedCheck(row, opening, body.pluginIds, turn.tags)
         const bot = this.crew.of(chat.project)
         if (bot) {
           if (permission === 'full-access' && !bot.full) return send(403, { error: 'Enable Full Access for this agent in Studio.' })
@@ -1299,7 +1317,7 @@ class Phone {
               id: chat.id, project: chat.project, text: turn.text, model,
               effort, mode: turn.mode, plan: turn.plan, ...turn.presentation,
               tags: turn.tags, images: photos.images,
-            })
+            }, validate)
             this.consumePhotos(photos.rows)
             this.event({ method: 'chat/updated', params: { threadId: chat.id, chat } })
             return send(202, { queuedId })
@@ -1330,13 +1348,13 @@ class Phone {
             id: chat.id, project: chat.project, text: turn.text, model,
             effort, mode: turn.mode, plan: turn.plan, ...turn.presentation,
             accessToken, limitless: permission === 'limitless', tags: turn.tags, images: photos.images,
-          })
+          }, validate)
           this.consumePhotos(photos.rows)
           this.event({ method: 'chat/updated', params: { threadId: chat.id, chat } })
           return send(202, { queuedId })
         }
         const idle = !this.agent.active.has(chat.id) && !this.queue.rows.has(chat.id)
-        const sent = await this.queue.send({ id: chat.id, project: chat.project, text: turn.text, model, effort, mode: turn.mode, plan: turn.plan, ...turn.presentation, accessToken, limitless: permission === 'limitless', tags: turn.tags, images: photos.images })
+        const sent = await this.queue.send({ id: chat.id, project: chat.project, text: turn.text, model, effort, mode: turn.mode, plan: turn.plan, ...turn.presentation, accessToken, limitless: permission === 'limitless', tags: turn.tags, images: photos.images }, undefined, validate)
         if (idle) this.replies.started(row, sent)
         this.consumePhotos(photos.rows)
         return send(202, { id: sent.id })

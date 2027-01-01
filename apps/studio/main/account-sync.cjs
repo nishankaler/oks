@@ -140,6 +140,9 @@ class AccountSync {
   }
   setProfile(profile, token) {
     this.workspace.connect(profile?.workspace, profile?.workspace && token?.startsWith('oks1.') ? token : undefined)
+    this.updateProfile(profile, token)
+  }
+  updateProfile(profile, token) {
     this.profile = profile
     this.walletToken = profile?.canPurchase && token?.startsWith('oks1.') ? token : undefined
     // Standard prices are public. Only account-specific rates require a credential.
@@ -364,8 +367,8 @@ class AccountSync {
       if (!browser && this.needsSignIn && !(error instanceof ExpiredSession)) {
         // A blocked Keychain read requires reconnection. Pause access without
         // revoking the saved session in case storage becomes available again.
-        this.workspace.disconnect()
-        this.setProfile()
+        this.workspace.disconnect({ preserveDevices: true })
+        this.updateProfile()
       }
       if (error instanceof ExpiredSession && !browser) {
         this.setProfile()

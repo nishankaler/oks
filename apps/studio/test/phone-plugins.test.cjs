@@ -5,6 +5,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { Readable } = require('node:stream')
 const { Phone } = require('../main/phone.cjs')
+const { Queue } = require('../main/queue.cjs')
 const { Integrations } = require('../main/integrations.cjs')
 const { Toolkit } = require('../main/toolkit.cjs')
 
@@ -84,6 +85,87 @@ test('link metadata stays on the computer and changing a tool invalidates the ol
   linked.tools.push('other')
   await assert.rejects(send([ids[0]]), { status: 422 })
   assert.equal(connections.active.size, 0)
+})
+
+function queuedFixture(t) {
+  const { phone, connections } = fixture(t)
+  const chat = { id: 'chat', project: 'project', model: 'test', mode: 'edit', plan: false }
+  const connection = { id: 'notes', name: 'Notes', tools: ['find'] }
+  connections.rows.push(connection)
+  const selector = phone.catalog().plugins.find((plugin) => plugin.kind === 'connection').id
+  const sent = [], events = []
+  phone.opening = {}
+  phone.library.chat = () => chat
+  phone.library.project = () => ({ noFolder: true })
+  phone.crew.of = () => undefined
+  phone.agent.library = phone.library
+  phone.agent.history = () => []
+  phone.agent.steering = new Set()
+  phone.agent.active.set(chat.id, {})
+  phone.agent.send = async (options) => { sent.push(structuredClone(options)); return chat }
+  const queue = phone.queue = new Queue(phone.agent, (event) => events.push(event))
+  async function submit(overrides) {
+    const body = { text: 'Search', delivery: 'queue', pluginIds: [selector], permission: 'default', ...overrides }
+    const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), {
+      method: 'POST', url: '/v1/chats/chat/messages', headers: { 'content-type': 'application/json' },
+    })
+    let status, result
+    await phone.handle(req, { setHeader() {}, writeHead(code) { status = code }, end(body) { result = body } })
+    assert.equal(status, 202, result)
+    assert.ok(queue.rows.has(chat.id))
+  }
+  async function run() {
+    phone.agent.active.clear()
+    await queue.next(chat.id)
+  }
+  return { phone, queue, connection, sent, events, submit, run }
+}
+
+test('queued phone selections run once and never copy phone validation into turn options', async (t) => {
+  const { submit, run, sent, queue, events } = queuedFixture(t)
+  await submit()
+  await run()
+  await run()
+  assert.equal(sent.length, 1)
+  assert.deepEqual(sent[0].tags, [{ kind: 'connection', name: 'Notes', id: 'notes' }])
+  assert.equal(queue.rows.size, 0)
+  assert.doesNotMatch(JSON.stringify([sent, events]), /app-[0-9a-f]{64}/)
+})
+
+test('queued phone messages pause on tool changes, even for agents or implicit queueing', async (t) => {
+  for (const route of ['explicit', 'agent', 'implicit']) {
+    const { phone, connection, submit, run, sent, queue, events } = queuedFixture(t)
+    if (route === 'agent') phone.crew.of = () => ({ id: 'bot' })
+    await submit(route === 'implicit' ? { delivery: undefined } : {})
+    connection.tools = ['write']
+    await run()
+    await queue.change('chat', null, 'resume')
+    assert.equal(queue.rows.get('chat').paused, true)
+    assert.match(events.find((e) => e.method === 'error').params.error.message, /plugins changed/)
+    assert.equal(sent.length, 0)
+  }
+})
+
+test('queued phone turns require the same device, active account approval and listener lifetime', async (t) => {
+  for (const change of ['replace', 'expire', 'restart']) {
+    const { phone, submit, run, sent, queue } = queuedFixture(t)
+    const [device] = phone.devices
+    if (change === 'expire') {
+      device.accountScope = phone.settings.accountScope = 'scope'
+      phone.account.session = { scope: 'scope', hide: async () => {} }
+      phone.account.service = { until: Date.now() + 90000, session: phone.account.session }
+    }
+    await submit({ pluginIds: [] })
+    if (change === 'replace') phone.devices = [{ ...device }]
+    if (change === 'expire') phone.account.service.until = 0
+    if (change === 'restart') phone.opening = {}
+    const key = queue.rows.get('chat').items[0].key
+    phone.agent.steering.add('chat')
+    await assert.rejects(queue.change('chat', key, 'steer'), /Phone access changed/)
+    await run()
+    assert.equal(queue.rows.get('chat').paused, true)
+    assert.equal(sent.length, 0)
+  }
 })
 
 test('only bundled guides with a current approval can be installed, once', async (t) => {
