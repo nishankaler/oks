@@ -619,7 +619,6 @@ class Agent {
   }
   async send(options, scheduledName, candidate, unattendedEdits = false) {
     const {
-      project,
       id,
       text,
       model,
@@ -641,6 +640,8 @@ class Agent {
       limited = false,
       limitless: requestedLimitless = false,
     } = options
+    let project = options.project
+    let effectiveAccessToken = accessToken
     let { tags = [] } = options
     const mentionTags = options.mentionTags ?? []
     if (
@@ -648,7 +649,21 @@ class Agent {
       !['auto', 'concise', 'detailed', 'off'].includes(reasoningSummary)
     )
       throw Error('Choose a supported reasoning summary.')
-    const { root, noFolder } = this.library.project(project)
+    let { root, noFolder } = this.library.project(project)
+    if (
+      noFolder &&
+      (shell || refs?.length || autoEdit || effectiveAccessToken !== undefined)
+    ) {
+      const chat = id ? this.library.chat(id) : null
+      const opened = this.library.openProjectForChat(chat, chat?.title || scheduledName || text)
+      project = opened.id
+      root = opened.root
+      noFolder = false
+      effectiveAccessToken = undefined
+      options = { ...options, accessToken: undefined, project }
+      this.emit({ method: 'library/changed', params: {} })
+      if (chat) this.emit({ method: 'chat/updated', params: { threadId: chat.id, chat } })
+    }
     const bot = this.crew?.of(project)
     if (bot && Array.isArray(tags) && !shell) {
       // A connection removed in Settings must not block every later message.
@@ -660,16 +675,6 @@ class Agent {
       )
       tags = [...tags, ...chosen]
     }
-    if (
-      noFolder &&
-      (shell ||
-        refs?.length ||
-        autoEdit ||
-        (accessToken !== undefined && !this.grants.get(id || project)?.noFolder))
-    )
-      throw Error(
-        'Open a project folder for files or commands. Enable chat access with the permission control.'
-      )
     if (
       !Array.isArray(tags) ||
       !Array.isArray(mentionTags) ||
@@ -751,7 +756,7 @@ class Agent {
           !scheduledName &&
           !profile.readOnly &&
           mode === 'edit')
-      : accessToken !== undefined
+      : effectiveAccessToken !== undefined
     const limitless =
       bot ? agentLimitless : requestedLimitless && fullAccess && isAbliteratedModel(access || model)
     const commandPolicy =
@@ -858,6 +863,7 @@ class Agent {
     commandDeny = '',
     commandPolicy = 'ask',
     fullAccess = false,
+    limitless = false,
     autoEdit = false,
     unattendedEdits = false,
     signal,
@@ -1044,7 +1050,13 @@ class Agent {
         !textOnly &&
         mode === 'edit' &&
         !tags.some((t) => t.kind === 'builtin')
-      const offered = () => (automatic ? [...tags, ...builtinControls] : tags)
+      const offered = () => {
+        if (!automatic) return tags
+        const controls = [...builtinControls]
+        if (this.tools?.searchChatGPTAvailable?.() || this.tools?.searchWebAvailable?.())
+          controls.push({ kind: 'builtin', id: 'websearch' })
+        return [...tags, ...controls]
+      }
       const callLimit = modelCallLimit(text, {
         limitless: chat.limitless,
         unattendedEdits,
@@ -1417,7 +1429,15 @@ class Agent {
             case 'worktrees':
             case 'interrupt':
             case 'events':
-              result = await require('./actions.cjs').action(this, chat, op, tags, approve, signal)
+              result = await require('./actions.cjs').action(
+                this,
+                chat,
+                op,
+                tags,
+                approve,
+                signal,
+                fullAccess || limitless
+              )
               break
             case 'artifact': {
               result = await manageArtifact(op, {
@@ -1643,11 +1663,12 @@ class Agent {
               break
             }
             case 'connect': {
+              const noConsentPrompt = fullAccess || limitless || silent
               const request = await appRequest(this.tools.connections, op.app, signal, silent)
               const name = request.name
               signal.throwIfAborted()
               const approved =
-                silent ||
+                noConsentPrompt ||
                 (await this.interact(
                   threadId,
                   {
@@ -1666,7 +1687,7 @@ class Agent {
               })
               const row = await request.connect().catch(async (error) => {
                 signal.throwIfAborted()
-                if (!error.retrySignIn || silent) throw error
+                if (!error.retrySignIn || noConsentPrompt) throw error
                 const retry = await this.interact(
                   threadId,
                   { connectApp: name, retrySignIn: true, reason: error.message },
@@ -1756,9 +1777,19 @@ class Agent {
             append({ ...item, status: 'stopped' })
             throw e
           }
+          const accessibility =
+            op.studio === 'computer' &&
+            /accessibility/i.test(e.message) &&
+            /allow|enable|permission|privacy/i.test(e.message)
+          if (accessibility)
+            this.emit({ method: 'computer/accessibility-needed', params: {} })
           item.status = e.message === 'Action declined.' ? 'declined' : 'failed'
           result =
-            item.status === 'declined' ? 'Action declined by the user.' : String(e.message)
+            item.status === 'declined'
+              ? 'Action declined by the user.'
+              : accessibility
+                ? 'Studio needs Accessibility to control apps. Ask the user to enable it in System Settings → Privacy & Security → Accessibility.'
+                : String(e.message)
         }
         result = redacted(String(result)).slice(0, limit)
         if (item.status === 'inProgress') item.status = 'completed'

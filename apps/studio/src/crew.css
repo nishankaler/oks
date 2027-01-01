@@ -10,6 +10,24 @@
 .crewList .folder button:hover {
   background: transparent;
 }
+.crewList .folder {
+  position: relative;
+}
+.crewList .folder.drop-before::before,
+.crewList .folder.drop-after::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  right: 8px;
+  left: 8px;
+  border-top: 2px solid var(--accent);
+}
+.crewList .folder.drop-before::before {
+  top: 0;
+}
+.crewList .folder.drop-after::after {
+  bottom: 0;
+}
 .agentJob {
   display: -webkit-box;
   -webkit-box-orient: vertical;

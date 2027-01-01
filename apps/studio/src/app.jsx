@@ -101,7 +101,7 @@ import './openbot.css'
 import './workspace.css'
 import './appearance.css'
 import './dropdown.css'
-import { Appearance, ThemeSwitch, useAppearance } from './appearance'
+import { Appearance, useAppearance } from './appearance'
 import { ModelMarketplace } from './marketplace'
 import { AccountMenu, Settings } from './settings'
 
@@ -193,6 +193,7 @@ function App() {
   useEditorPalette()
   const [library, setLibrary] = useState({ projects: [], chats: [], servers: [] })
   const [cloudAvailable, setCloudAvailable] = useState(false)
+  const [accessibilityNeeded, setAccessibilityNeeded] = useState(false)
   useEffect(() => {
     let alive = true
     const stop = window.studio.listen(({ method, params }) => {
@@ -206,6 +207,19 @@ function App() {
       stop()
     }
   }, [])
+  useEffect(() => {
+    if (!accessibilityNeeded) return
+    let alive = true
+    const check = () =>
+      call('computerStatus')
+        .then((status) => alive && status.trusted && setAccessibilityNeeded(false))
+        .catch(() => {})
+    window.addEventListener('focus', check)
+    return () => {
+      alive = false
+      window.removeEventListener('focus', check)
+    }
+  }, [accessibilityNeeded])
   const [phoneStatus, setPhoneStatus] = useState({ devices: [] })
   const detectedPhone = phoneStatus.detectedIPhone
     ? 'iPhone'
@@ -860,6 +874,7 @@ function App() {
     if (!viewId) receiveLink()
     const stop = window.studio.listen((event) => {
       if (event.method === 'phone/status') return setPhoneStatus(event.params)
+      if (event.method === 'computer/accessibility-needed') return setAccessibilityNeeded(true)
       if (event.method === 'openbot/dismiss') return pull(false)
       if (event.method === 'openbot/sidebar') return (innerWidth < 768 ? pull : show)((value) => !value)
       if (event.method === 'openbot/status')
@@ -1530,6 +1545,14 @@ function App() {
       data-render={prefs.render}
       data-scroll={prefs.hideScroll ? 'hidden' : 'visible'}
     >
+      {accessibilityNeeded && (
+        <div className="accessibilityBanner" role="status">
+          <span>Studio needs Accessibility to control apps</span>
+          <button onClick={() => call('computerStatus', true).catch((error) => notice(error.message, true))}>
+            Open Settings
+          </button>
+        </div>
+      )}
       {inSettings && !inOpenBot && (
         <Settings
           {...{ section, setSection, back, go, modal, browse, notice }}
@@ -1823,7 +1846,12 @@ function App() {
                   {guest.pending ? guest.pending + ' pending' : 'Sharing'}
                 </button>
               )}
-              {headerTitle && <b>{headerTitle}</b>}
+              {headerTitle && (
+                <>
+                  {agentProject && agent && <BotAvatar value={agent.appearance} size={20} />}
+                  <b>{headerTitle}</b>
+                </>
+              )}
               {active && (
                 <Icon title="Chat options" onClick={() => modal(active)}>
                   <Ellipsis />
@@ -1833,8 +1861,7 @@ function App() {
           )}
           <span className="grow" />
           {prefs.performance && <MonitorStats />}
-          {!small && <ThemeSwitch compact appearance={appearance} />}
-          {isChat && project && !slim && (
+          {!agentProject && isChat && project && !slim && (
             <div className="browserTabs row">
               {browserTab}
               {live.page && (
@@ -1844,7 +1871,7 @@ function App() {
               )}
             </div>
           )}
-          {isChat && folder && (
+          {!agentProject && isChat && folder && (
             <>
               <Icon title="Source Control" onClick={() => modal('git')}>
                 <GitPullRequest />
@@ -1881,8 +1908,8 @@ function App() {
             >
               Chat
             </button>
-            {project && browserTab}
-            {folder && (
+            {!agentProject && project && browserTab}
+            {!agentProject && folder && (
               <button
                 className={'changesTab' + (panel ? ' chosen' : '')}
                 onClick={() => {
@@ -1999,6 +2026,7 @@ function App() {
           {page === 'Cloud computer' && (
             <CloudComputer
               project={project}
+              signIn={() => go('GitHub')}
               openChat={(chatId) => {
                 const chat = library.chats.find((row) => row.id === chatId)
                 if (chat) {

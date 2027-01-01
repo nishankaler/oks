@@ -83,6 +83,53 @@ async function searchHistory(agent, chat, query, signal) {
   }
   return results
 }
+function safeCreateParent(root, file) {
+  const base = fs.realpathSync(root)
+  const parent = path.dirname(file)
+  const relative = path.relative(base, parent)
+  if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative))
+    throw Error('Unavailable path.')
+  let current = parent
+  while (current !== base && !fs.existsSync(current)) current = path.dirname(current)
+  const resolved = fs.realpathSync(current)
+  const fromRoot = path.relative(base, resolved)
+  if (
+    resolved !== current ||
+    fromRoot === '..' ||
+    fromRoot.startsWith('..' + path.sep) ||
+    path.isAbsolute(fromRoot) ||
+    !fs.statSync(resolved).isDirectory()
+  )
+    throw Error('Unavailable path.')
+}
+
+function createParents(root, file) {
+  const base = fs.realpathSync(root)
+  const relative = path.relative(base, path.dirname(file))
+  if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative))
+    throw Error('Unavailable path.')
+  let current = base
+  for (const segment of relative ? relative.split(path.sep) : []) {
+    const next = path.join(current, segment)
+    try {
+      fs.mkdirSync(next, { mode: 0o755 })
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+    }
+    const resolved = fs.realpathSync(next)
+    const fromRoot = path.relative(base, resolved)
+    if (
+      resolved !== next ||
+      fromRoot === '..' ||
+      fromRoot.startsWith('..' + path.sep) ||
+      path.isAbsolute(fromRoot) ||
+      !fs.statSync(resolved).isDirectory()
+    )
+      throw Error('Unavailable path.')
+    current = resolved
+  }
+}
+
 // Plan the entire change first. A conflict after review rolls back already applied files.
 async function batch(root, edits, approve, signal) {
   if (!Array.isArray(edits) || !edits.length || edits.length > 10) throw Error('Choose 1–10 edits.')
@@ -104,7 +151,9 @@ async function batch(root, edits, approve, signal) {
     })
     if (exists && exists !== file) throw Error('Cannot edit a linked file.')
     const create = op.studio === 'create'
-    const { text: from, mode } = read(root, file)
+    if (create) safeCreateParent(root, file)
+    const parentExists = fs.existsSync(path.dirname(file))
+    const { text: from, mode } = parentExists ? read(root, file) : { text: null, mode: 0o644 }
     if (create ? from !== null : from === null || from.includes('\0') || from.includes('\uFFFD'))
       throw Error('Choose an existing text file for replace or a new path for create.')
     const remove = create ? '' : op.before,
@@ -126,7 +175,7 @@ async function batch(root, edits, approve, signal) {
       '+' +
       insert.split('\n').join('\n+')
     changes.push({ path: op.path, diff, checkpoint: c })
-    rows.set(file, { file, from, to, mode })
+    rows.set(file, { file, from, to, mode, create })
   }
   const review = changes.map((c) => c.diff).join('\n\n')
   if (review.length > 100000) throw Error('Split this patch into smaller edits.')
@@ -135,6 +184,7 @@ async function batch(root, edits, approve, signal) {
   const done = []
   try {
     for (const row of rows.values()) {
+      if (row.create) createParents(root, row.file)
       write(root, row)
       done.push(row)
     }

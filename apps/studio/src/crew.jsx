@@ -224,6 +224,26 @@ export function CrewActivity({ agents, chats, sessions, open, edit, close }) {
 }
 
 export function CrewList({ agents, chats, sessions, unread, active, open, edit, watch }) {
+  const [dragging, setDragging] = useState()
+  const [drop, setDrop] = useState()
+  const move = (source, target, side = 'before') => {
+    if (source === target) return
+    const ids = agents.map((agent) => agent.id).filter((id) => id !== source)
+    const index = ids.indexOf(target)
+    if (index < 0) return
+    ids.splice(index + Number(side === 'after'), 0, source)
+    call('crewReorder', ids).catch(() => {})
+  }
+  const shift = (id, direction) => {
+    const ids = agents.map((agent) => agent.id)
+    const index = ids.indexOf(id)
+    const next = index + direction
+    if (next < 0 || next >= ids.length) return
+    const current = ids[index]
+    ids[index] = ids[next]
+    ids[next] = current
+    call('crewReorder', ids).catch(() => {})
+  }
   return (
     <section className="crewList" aria-label="Bots">
       <div className="row sideTitle">
@@ -248,11 +268,53 @@ export function CrewList({ agents, chats, sessions, unread, active, open, edit, 
         const { waiting, working, text } = agentState(own, sessions)
         const status = text || (own.some((c) => unread.includes(c.id)) ? 'New reply' : '')
         return (
-          <div className={'row folder' + (active === agent.project ? ' chosen' : '')} key={agent.id}>
+          <div
+            className={
+              'row folder' +
+              (active === agent.project ? ' chosen' : '') +
+              (drop?.id === agent.id ? ' drop-' + drop.side : '')
+            }
+            key={agent.id}
+            draggable
+            onDragStart={(event) => {
+              event.dataTransfer.effectAllowed = 'move'
+              event.dataTransfer.setData('text/plain', agent.id)
+              setDragging(agent.id)
+            }}
+            onDragOver={(event) => {
+              if (!dragging || dragging === agent.id) return
+              event.preventDefault()
+              setDrop({
+                id: agent.id,
+                side: event.clientY < event.currentTarget.getBoundingClientRect().top + event.currentTarget.offsetHeight / 2
+                  ? 'before'
+                  : 'after',
+              })
+            }}
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setDrop(null)
+            }}
+            onDrop={(event) => {
+              event.preventDefault()
+              const source = event.dataTransfer.getData('text/plain') || dragging
+              if (source && drop?.id === agent.id) move(source, agent.id, drop.side)
+              setDragging(null)
+              setDrop(null)
+            }}
+            onDragEnd={() => {
+              setDragging(null)
+              setDrop(null)
+            }}
+          >
             <button
               className="grow row agentRow"
               aria-current={active === agent.project ? 'page' : undefined}
               onClick={() => open(agent, own[0])}
+              onKeyDown={(event) => {
+                if (!event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return
+                event.preventDefault()
+                shift(agent.id, event.key === 'ArrowUp' ? -1 : 1)
+              }}
             >
               <BotAvatar value={agent.appearance} {...avatarState(agent, own, sessions)} size={24} />
               <span className="grow">{agent.name}</span>

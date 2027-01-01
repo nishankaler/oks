@@ -384,6 +384,19 @@ test('grouped changes review once, undo as a set and roll back after mid-review 
   await rewind(agent, chat, root, true, allow)
   assert.match(fs.readFileSync(first, 'utf8'), /after/)
 })
+test('create makes safe missing project subfolders and rejects hidden or linked paths', async (t) => {
+  const { root } = fixture(t)
+  const make = (path) =>
+    batch(root, [{ studio: 'create', path, content: 'nested file\n' }], async () => {}, t.signal)
+  await make('subdir/demo.txt')
+  assert.equal(fs.readFileSync(path.join(root, 'subdir', 'demo.txt'), 'utf8'), 'nested file\n')
+  await assert.rejects(make('.env/demo.txt'), /Unavailable path/)
+  const outside = path.join(path.dirname(root), 'outside')
+  fs.mkdirSync(outside)
+  fs.symlinkSync(outside, path.join(root, 'linked'))
+  await assert.rejects(make('linked/demo.txt'), /Unavailable path/)
+  assert.equal(fs.existsSync(path.join(outside, 'demo.txt')), false)
+})
 test('portable transcripts exclude executable state, credentials, and local context', async (t) => {
   const { agent, chat, project } = fixture(t)
   const turns = [

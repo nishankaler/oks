@@ -23,17 +23,14 @@ export function sleeping(meta, chat, session, now) {
 }
 
 export function arrange(library, sessions, unread, options, view, now) {
-  const { rows = {}, projects = {}, order = [], positions = [] } = options
-  const rank = new Map(order.map((id, i) => [id, i]))
-  const pos = new Map(positions.map((id, i) => [id, i]))
-  const byRank = (a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity)
+  const { rows = {} } = options
+  const recent = new Map()
+  for (const chat of library.chats) {
+    if (!chat.archived) recent.set(chat.project, Math.max(recent.get(chat.project) || 0, chat.updated || 0))
+  }
   const all = library.projects
     .filter((p) => !p.agent && (!view.project || view.project === p.id))
-    .sort(
-      (a, b) =>
-        Number(!!projects[b.id]?.pin) - Number(!!projects[a.id]?.pin) ||
-        (pos.get(a.id) ?? Infinity) - (pos.get(b.id) ?? Infinity)
-    )
+    .sort((a, b) => (recent.get(b.id) || 0) - (recent.get(a.id) || 0))
   const folders = new Map(all.map((p) => [p.id, { key: p.id, project: p, chats: [] }]))
   const groups = new Map(),
     working = [],
@@ -41,15 +38,7 @@ export function arrange(library, sessions, unread, options, view, now) {
     settled = []
   const chats = library.chats
     .filter((c) => !c.archived && folders.has(c.project))
-    .sort(
-      (a, b) =>
-        Number(!!b.pinned) - Number(!!a.pinned) ||
-        (view.sort === 'title'
-          ? a.title.localeCompare(b.title)
-          : view.sort === 'recent'
-            ? b.updated - a.updated
-            : byRank(a, b))
-    )
+    .sort((a, b) => (b.updated || 0) - (a.updated || 0))
   const read = new Set(unread)
   for (const c of chats) {
     const row = rows[c.id],

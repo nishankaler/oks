@@ -680,25 +680,6 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
           )}
         </>
       )}
-      <h3>Read aloud</h3>
-      <label className="row entry">
-        <span className="grow">
-          <strong>Speaking rate</strong>
-          <small>Use the speaker on a reply to hear it in your Mac’s voice.</small>
-        </span>
-        <select
-          aria-label="Speaking rate"
-          value={prefs.speechRate || 0}
-          onChange={(e) => setPrefs({ ...prefs, speechRate: Number(e.target.value) })}
-        >
-          <option value={0}>System</option>
-          {[130, 175, 225, 275].map((rate) => (
-            <option value={rate} key={rate}>
-              {rate} words/min
-            </option>
-          ))}
-        </select>
-      </label>
       <h3>Dictation</h3>
       <p>
         Click the microphone or press{' '}

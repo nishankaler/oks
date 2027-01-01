@@ -4,12 +4,14 @@ import { call } from './ui'
 import { elapsed, runError, setupMessage, setupUrl, statusLabel } from './cloud-computer-utils.mjs'
 import './cloud-computer.css'
 
-export function CloudComputer({ project, openChat, notice }) {
+export function CloudComputer({ project, openChat, signIn, notice }) {
   const [runs, setRuns] = useState([])
   const [details, setDetails] = useState({ name: '', repo: '', setup: true })
   const [prompt, setPrompt] = useState('')
   const [followUps, setFollowUps] = useState({})
   const [busy, setBusy] = useState(false)
+  const [setupProgress, setSetupProgress] = useState('')
+  const [needsGitHubSignIn, setNeedsGitHubSignIn] = useState(false)
   useEffect(() => {
     let alive = true
     const refresh = () => call('codexCloudRuns').then((rows) => alive && setRuns(rows)).catch(() => {})
@@ -19,7 +21,11 @@ export function CloudComputer({ project, openChat, notice }) {
           const next = rows.filter((run) => run.id !== params.run.id)
           return [params.run, ...next].sort((a, b) => b.started - a.started)
         })
+        if (params.run.status === 'completed' && params.run.projectId === project?.id)
+          setDetails((value) => ({ ...value, ready: true }))
       }
+      if (method === 'codexCloud/setup' && params.projectId === project?.id)
+        setSetupProgress(params.message)
     })
     refresh()
     call('codexCloudProject', project?.id)
@@ -30,6 +36,27 @@ export function CloudComputer({ project, openChat, notice }) {
       stop()
     }
   }, [project?.id])
+
+  async function setup(projectId = project?.id) {
+    if (!projectId || busy) return
+    setBusy(true)
+    try {
+      const result = await call('codexCloudSetup', projectId)
+      if (result?.signIn) {
+        setNeedsGitHubSignIn(true)
+        return
+      }
+      setNeedsGitHubSignIn(false)
+      if (projectId === project?.id)
+        setDetails(await call('codexCloudProject', projectId))
+      await call('openCodexCloudUrl', setupUrl)
+    } catch (error) {
+      notice(error.message, true)
+    } finally {
+      setBusy(false)
+      setSetupProgress('')
+    }
+  }
 
   async function start(event) {
     event.preventDefault()
@@ -61,7 +88,10 @@ export function CloudComputer({ project, openChat, notice }) {
     <main className="cloudComputerPage">
       <header>
         <h1>Cloud computer</h1>
-        <p>Runs on Codex with your ChatGPT plan.</p>
+        <p>
+          Runs on Codex with your ChatGPT plan.
+          {details.ready && <span className="cloudReady">Ready</span>}
+        </p>
       </header>
       {details.setup ? (
         <section className="cloudSetup">
@@ -72,6 +102,13 @@ export function CloudComputer({ project, openChat, notice }) {
             <button className="link" onClick={() => call('openCodexCloudUrl', setupUrl)}>
               Open Codex environments <ArrowUpRight />
             </button>
+            <button className="button primary" disabled={busy} onClick={() => setup()}>
+              {busy ? <LoaderCircle /> : <Check />} Set up
+            </button>
+            {needsGitHubSignIn && (
+              <button className="button" onClick={() => signIn?.()}>Sign in to GitHub</button>
+            )}
+            {setupProgress && <small>{setupProgress}</small>}
           </div>
         </section>
       ) : (
@@ -91,6 +128,15 @@ export function CloudComputer({ project, openChat, notice }) {
             </button>
           </div>
         </form>
+      )}
+      {!details.setup && needsGitHubSignIn && (
+        <section className="cloudSetup">
+          <CircleAlert />
+          <div>
+            <p>Sign in to GitHub to create a private repository for this project.</p>
+            <button className="button" onClick={() => signIn?.()}>Sign in to GitHub</button>
+          </div>
+        </section>
       )}
       <section className="cloudRuns" aria-label="Cloud computer runs">
         <h2>Runs</h2>
@@ -123,9 +169,14 @@ export function CloudComputer({ project, openChat, notice }) {
                   <p className="cloudError">
                     {error.text}
                     {error.setup && (
-                      <button className="link" onClick={() => call('openCodexCloudUrl', setupUrl)}>
-                        Open Codex environments <ArrowUpRight />
-                      </button>
+                      <>
+                        <button className="link" onClick={() => call('openCodexCloudUrl', setupUrl)}>
+                          Open Codex environments <ArrowUpRight />
+                        </button>
+                        <button className="button" disabled={busy} onClick={() => setup(run.projectId)}>
+                          {busy ? <LoaderCircle /> : <Check />} Set up
+                        </button>
+                      </>
                     )}
                   </p>
                 )}

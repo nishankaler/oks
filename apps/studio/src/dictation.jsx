@@ -116,7 +116,7 @@ function Levels({ stream }) {
   )
 }
 
-export function Dictation({ textarea, setDraft, notice, shortcut = shortcuts.dictation, stopReading }) {
+export function Dictation({ textarea, setDraft, notice, shortcut = shortcuts.dictation }) {
   const recording = useRecording(
     localTranscript,
     (text) => {
@@ -137,7 +137,6 @@ export function Dictation({ textarea, setDraft, notice, shortcut = shortcuts.dic
   function toggle() {
     if (active) return recording.stop()
     if (recording.phase) return
-    stopReading()
     textarea.current?.focus()
     recording.capture()
   }

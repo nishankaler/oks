@@ -220,6 +220,18 @@ class Crew {
     }
     return this.save()
   }
+  reorder(ids) {
+    const rows = new Map(this.rows.map((row) => [row.id, row]))
+    if (
+      !Array.isArray(ids) ||
+      ids.length !== this.rows.length ||
+      new Set(ids).size !== ids.length ||
+      ids.some((id) => typeof id !== 'string' || !rows.has(id))
+    )
+      throw Error('Reorder every bot once.')
+    this.rows = ids.map((id) => rows.get(id))
+    return this.save()
+  }
   stop(id) {
     const row = this.get(id)
     this.mail = this.mail.filter((m) => m.to !== id)

@@ -16,7 +16,7 @@ import { activityRows, pageStart, progressMessages } from './chat-progress.mjs'
 import { ReviewTextFiles } from './text-files.jsx'
 import { readTextFiles } from './text-files.mjs'
 import { promptFromURL } from '../main/prompt-link.cjs'
-import { ReplyControls, useReadAloud } from './reply-controls'
+import { ReplyControls } from './reply-controls'
 import { markdownEdit, quoteMessage } from './writing.mjs'
 import { markdownProseDirection } from '../main/shared/textDirection.mjs'
 import { cool, warm } from './cold.mjs'
@@ -24,6 +24,8 @@ import { chatEffortNames, Presets, useChatDisplay, useStored } from './studio'
 import { effortLabel, supportsEffort, supportsPriority } from '../main/shared/effort.cjs'
 import { isAbliteratedModel } from './marketplace/model-access.js'
 import { WelcomeMark } from './logo/WelcomeMark'
+import { BotAvatar } from './bot-avatar'
+import { botWorkState } from './bot-work-state.mjs'
 import { nextGreeting, timeOfDay } from './greetings.mjs'
 import { Jump, WebSearch, Help } from './workflows'
 import { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo, memo } from 'react'
@@ -31,7 +33,6 @@ import Markdown from 'react-markdown'
 import { localAddress } from './preview-url.mjs'
 import gfm from 'remark-gfm'
 import {
-  AudioLines,
   Star,
   Store,
   GitBranch,
@@ -192,8 +193,7 @@ function groupItems(items, grouped, live = false) {
 const Message = memo(function Message({
   item,
   command,
-  read,
-  playing,
+  bot,
   detailed,
   thinking,
   activity,
@@ -232,9 +232,7 @@ const Message = memo(function Message({
           >
             {copied ? <Check /> : <Clipboard />}
           </Icon>
-          {!item.live && !interim && (
-            <ReplyControls {...{ command, playing }} text={item.text} read={() => read(item.id)} />
-          )}
+          {!item.live && !interim && !bot && <ReplyControls command={command} text={item.text} />}
         </div>
       )
     )
@@ -571,7 +569,6 @@ export function Chat({
     pluginMenu = useRef(null),
     scroll = useRef(),
     stick = useRef(true)
-  const narration = useReadAloud(scroll)
   const [favorites, favorite] = useState(() => JSON.parse(localStorage.getItem('modelFavorites') || '[]'))
   const options = useMemo(
     () => models.toSorted((a, b) => Number(favorites.includes(b.id)) - Number(favorites.includes(a.id))),
@@ -666,6 +663,17 @@ export function Chat({
   }, [])
   const running = session.busy || !!pending
   const last = session.items.at(-1)
+  const currentActivity = [...session.items].reverse().find((item) => item.status === 'inProgress' && item.operation)
+  const botExpression = botWorkState({
+    pending: !!request,
+    stopping: !!session.stopping,
+    busy: session.busy,
+    operation: currentActivity?.operation,
+    error: session.error,
+    lastType: last?.type,
+    lastStatus: last?.status,
+    turnStatus: last?.turn?.status,
+  })
   const thinking = summaries && session.busy && last?.type === 'summary' && last.live
   const [dialog, modal] = useState('')
   const [depth, unpack] = useState(70)
@@ -722,10 +730,6 @@ export function Chat({
       running,
       level,
     ]
-  )
-  const latestReply = rows.findLast(
-    (row) =>
-      row.type === 'agentMessage' && row.turn?.status === 'completed' && !interim.has(row.id) && row.text
   )
   const loadingPage = useRef(false)
   useEffect(() => {
@@ -1594,8 +1598,7 @@ export function Chat({
         key={item.id}
         item={item}
         detailed={level === 'detailed'}
-        read={narration.read}
-        playing={narration.playing === item.id}
+        bot={!!bot}
         canUndo={!running && !project.noFolder && item.turn?.id === last?.turn?.id}
         interim={interim.has(item.id)}
         check={updates && item.check}
@@ -1614,14 +1617,18 @@ export function Chat({
     >
       {home ? (
         <div className="welcome">
-          <WelcomeMark
-            idle={prefs.motion !== false && !draft}
-            warning={warning}
-            onWarningEnd={showWarning}
-            limitless={limitless}
-            limitlessVisible={showLimitless}
-            limitlessStart={limitlessStart}
-          />
+          {bot && !warning && (!showLimitless || limitlessPhase === 'settle') ? (
+            <BotAvatar value={bot.appearance} introduction size={96} />
+          ) : (
+            <WelcomeMark
+              idle={prefs.motion !== false && !draft}
+              warning={warning}
+              onWarningEnd={showWarning}
+              limitless={limitless}
+              limitlessVisible={showLimitless}
+              limitlessStart={limitlessStart}
+            />
+          )}
           {greetingKey !== null && <h1>{bot ? bot.name : <Greeting key={greetingKey} idle={!draft} />}</h1>}
           {bot?.instructions && <p className="agentJob">{bot.instructions}</p>}
         </div>
@@ -1652,6 +1659,12 @@ export function Chat({
           }}
         >
           <div className="measure">
+            {bot && (
+              <div className="botPresence">
+                <BotAvatar value={bot.appearance} size={64} />
+                <strong>{bot.name}</strong>
+              </div>
+            )}
             {concise && (
               <button
                 className="link"
@@ -1750,7 +1763,21 @@ export function Chat({
                 <Spinner /> Compacting context…
               </span>
             ) : (
-              running && !request && !thinking && !inline && <Activity session={session} />
+              running &&
+                !request &&
+                !thinking &&
+                !inline &&
+                (bot && session.busy ? (
+                  <BotAvatar
+                    value={bot.appearance}
+                    className="botReplyAvatar"
+                    size={28}
+                    working
+                    expression={botExpression}
+                  />
+                ) : (
+                  <Activity session={session} />
+                ))
             )}
           </div>
         </div>
@@ -2356,24 +2383,11 @@ export function Chat({
                   fresh={() => command('new')}
                 />
               )}
-              {!shell && (latestReply || narration.playing) && (
-                <button
-                  type="button"
-                  className="icon readLatest"
-                  aria-pressed={!!narration.playing}
-                  aria-label={narration.playing ? 'Stop reading aloud' : 'Read latest reply'}
-                  title={narration.playing ? 'Stop reading aloud' : 'Read latest reply'}
-                  onClick={narration.playing ? narration.stop : () => narration.read(latestReply.id)}
-                >
-                  {narration.playing ? <Square fill="currentColor" /> : <AudioLines />}
-                </button>
-              )}
               {!shell && !suspended && !dialog && !pending && (
                 <Dictation
                   key={greetingKey}
                   {...{ textarea, setDraft, notice }}
                   shortcut={prefs.keys?.dictation}
-                  stopReading={narration.stop}
                 />
               )}
               {canSteer && draft.trim() && (

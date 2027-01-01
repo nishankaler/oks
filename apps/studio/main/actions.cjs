@@ -1,7 +1,7 @@
 const { trees, createTree, removeTree } = require('./workspaces.cjs')
 const { redact } = require('./stream.cjs')
 
-async function action(agent, chat, op, tags, approve, signal) {
+async function action(agent, chat, op, tags, approve, signal, fullAccess = false) {
   const { library, schedules } = agent
   const root = library.project(chat.project).root
   switch (op.studio) {
@@ -24,13 +24,14 @@ async function action(agent, chat, op, tags, approve, signal) {
       }
       if (op.action === 'create' || op.action === 'update') {
         if (op.action === 'update' && !row) throw Error('Task unavailable.')
-        await approve(
-          'Review a proposed ' +
-            op.action +
-            ' operation for ' +
-            (op.action === 'update' ? row.name : 'a new task') +
-            '? The schedule and cost will be shown separately.'
-        )
+        if (!fullAccess)
+          await approve(
+            'Review a proposed ' +
+              op.action +
+              ' operation for ' +
+              (op.action === 'update' ? row.name : 'a new task') +
+              '? The schedule and cost will be shown separately.'
+          )
         const result = await schedules.create(
           chat.project,
           {
@@ -48,19 +49,20 @@ async function action(agent, chat, op, tags, approve, signal) {
       }
       if (!row || !['pause', 'resume', 'remove'].includes(op.action))
         throw Error('Choose a scheduled task and action.')
-      await approve(
-        'Confirm ' +
-          op.action +
-          ' for ' +
-          row.name +
-          ' (' +
-          row.frequency +
-          ')' +
-          (op.action === 'resume'
-            ? '\nFuture runs may incur charges. Each run sends project context to the scheduled model.\n' +
-              row.text
-            : '')
-      )
+      if (!fullAccess)
+        await approve(
+          'Confirm ' +
+            op.action +
+            ' for ' +
+            row.name +
+            ' (' +
+            row.frequency +
+            ')' +
+            (op.action === 'resume'
+              ? '\nFuture runs may incur charges. Each run sends project context to the scheduled model.\n' +
+                row.text
+              : '')
+        )
       if (
         !schedules.rows.some(
           (r) =>

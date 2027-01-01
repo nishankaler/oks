@@ -22,7 +22,13 @@ test('Organization keeps chat groups independent of folders and wakes conversati
     arrange(library, sessions, ['a'], { rows, working: true }, view, now).flatMap((s) =>
       s.chats.map((c) => s.key + '/' + c.id)
     )
-  assert.deepEqual(chats(), ['group/Today/a', 'group/Today/b', 'snoozed/c'])
+  assert.deepEqual(chats(), ['group/Today/b', 'group/Today/a', 'snoozed/c'])
+  assert.deepEqual(
+    arrange(library, {}, [], { rows }, {}, 250)
+      .filter((section) => section.project)
+      .map((section) => section.project.id),
+    ['one', 'two']
+  )
   assert.deepEqual(chats({ status: 'unread' }), ['group/Today/a'])
   assert.deepEqual(chats({ project: 'two' }), ['group/Today/b'])
   assert.deepEqual(chats({ query: 'three' }, { c: { requests: [{ id: 3 }] } }), ['one/c'])

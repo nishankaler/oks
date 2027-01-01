@@ -80,6 +80,7 @@ class CodexCloud {
     this.spawnProcess = spawnProcess
     this.resolveProject = resolveProject
     this.runs = new Map()
+    this.readyProjects = new Set()
     this.file = path.join(dir, 'cloud-runs.json')
     this.enabled = true
     this.restore()
@@ -101,6 +102,11 @@ class CodexCloud {
       const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'))
       if (saved?.version !== 1 || !Array.isArray(saved.runs)) return
       this.enabled = saved.enabled !== false
+      this.readyProjects = new Set(
+        Array.isArray(saved.readyProjects)
+          ? saved.readyProjects.filter((id) => typeof id === 'string' && id.length <= 200)
+          : []
+      )
       const rows = saved.runs
         .filter((row) => row && typeof row.id === 'string' && typeof row.started === 'number')
         .map((row) => ({
@@ -130,6 +136,7 @@ class CodexCloud {
     return {
       version: 1,
       enabled: this.enabled,
+      readyProjects: [...this.readyProjects],
       runs: [...this.runs.values()]
         .sort((a, b) => a.started - b.started)
         .slice(-100)
@@ -142,6 +149,9 @@ class CodexCloud {
           projectId: clean(run.projectId, 200),
         })),
     }
+  }
+  isReady(projectId) {
+    return this.readyProjects.has(projectId)
   }
   persist() {
     clearTimeout(this.persistTimer)
@@ -353,6 +363,7 @@ class CodexCloud {
             : clean(output.stderr) || 'Cloud computer failed.'
         run.currentStep = run.status === 'completed' ? 'Finished' : run.currentStep
         run.signal = killedBy || undefined
+        if (run.status === 'completed' && run.projectId) this.readyProjects.add(run.projectId)
         this.update(run)
         resolve(this.public(run))
       })

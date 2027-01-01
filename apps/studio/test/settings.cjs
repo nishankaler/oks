@@ -380,14 +380,13 @@ async function run() {
   await wait(
     'JSON.parse(localStorage["studio.mediaModels"])["provider-testdictation"]==="local-transcription"'
   )
-  await input('[aria-label="Speaking rate"]', '225')
   await input('[aria-label="Tool activity"]', 'detailed')
   await click('[aria-label="Group inspections"]')
   await click('[aria-label="Progress updates"]')
   await wait('localStorage["studio.progressUpdates"]==="false"')
   await click('[aria-label="Show thinking"]')
   await wait(
-    'JSON.parse(localStorage.getItem("studio.prefs")).speechRate===225 && localStorage.showSummaries==="false" && localStorage["studio.grouped"]==="true" && JSON.parse(localStorage["studio.verbosity"])==="detailed"'
+    'localStorage.showSummaries==="false" && localStorage["studio.grouped"]==="true" && JSON.parse(localStorage["studio.verbosity"])==="detailed"'
   )
   await shot('Chat')
   await shot('s4-settings')

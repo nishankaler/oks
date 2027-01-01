@@ -252,6 +252,13 @@ class Toolkit extends WorkspaceTools {
       approve(redact(JSON.stringify(details, null, 2)), false, false, !!row?.chatgpt)
     if (key === 'websearch') {
       const tag = tags.find((t) => t.kind === 'web')
+      if (!tag && selectedControl(tags, 'websearch')) {
+        if (this.searchChatGPTAvailable?.() && this.searchChatGPT)
+          return this.searchChatGPT(op.query, signal)
+        const provider = this.searchWebAvailable?.()
+        if (provider && this.searchWeb) return this.searchWeb(provider, op.query, signal)
+        throw Error('No web search backend is configured.')
+      }
       if (!tag || typeof op.query !== 'string' || !op.query.trim() || op.query.length > 1200)
         throw Error('Select a search provider with /web and enter a short query.')
       const [server, tool] = JSON.parse(tag.id)

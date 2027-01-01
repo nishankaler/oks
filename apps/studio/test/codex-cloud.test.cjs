@@ -220,6 +220,7 @@ test('cloud computer runs persist safely, cap history, and detach active runs on
         env: 'secret-environment',
       })
     }
+    service.readyProjects.add('project-secret')
     service.setEnabled(false)
     service.flush()
     const file = path.join(dir, 'cloud-runs.json')
@@ -228,6 +229,7 @@ test('cloud computer runs persist safely, cap history, and detach active runs on
     assert.doesNotMatch(stored, /sk-abcdefghijklmnopqr|secret-environment|"cwd"|\/repo/)
     const restored = new CodexCloud({ dir, runtimes, chatgpt, resolveProject: () => cwd })
     assert.equal(restored.enabled, false)
+    assert.equal(restored.isReady('project-secret'), true)
     assert.equal(restored.list().length, 100)
     assert.equal(restored.list()[0].id, 'run-101')
     assert.equal(restored.status('run-101').status, 'detached')

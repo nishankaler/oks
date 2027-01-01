@@ -2,6 +2,7 @@ const fs = require('node:fs')
 const fsp = fs.promises
 const { isMainThread } = require('node:worker_threads')
 const path = require('node:path')
+const os = require('node:os')
 const { randomUUID } = require('node:crypto')
 const { promisify } = require('node:util')
 const run = promisify(require('node:child_process').execFile)
@@ -76,6 +77,32 @@ class Library {
       this.data.projects.unshift(project)
     }
     if (select) this.data.current = project.id
+    this.save()
+    return project
+  }
+  openProjectForChat(chat, title, base = path.join(os.homedir(), 'Documents', 'OpenKey')) {
+    fs.mkdirSync(base, { recursive: true, mode: 0o700 })
+    const slug =
+      String(title || '')
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 64) || 'chat'
+    let root
+    for (let suffix = 1; !root; suffix++) {
+      const name = suffix === 1 ? slug : slug + '-' + suffix
+      const candidate = path.join(base, name)
+      try {
+        fs.mkdirSync(candidate, { mode: 0o700 })
+        root = candidate
+      } catch (error) {
+        if (error.code !== 'EEXIST') throw error
+      }
+    }
+    const project = this.open(root, { select: false })
+    if (chat) chat.project = project.id
     this.save()
     return project
   }

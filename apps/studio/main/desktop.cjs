@@ -25,6 +25,8 @@ function desktop(context) {
   Object.assign(agent, { scripts, media, machines, shellJobs, localClient: cli })
   agent.tools.searchWeb = (id, query, signal) =>
     require('./search.cjs').searchWeb(models, ask, id, query, signal)
+  agent.tools.searchWebAvailable = () =>
+    models.list().find((row) => row.protocol === 'responses' && row.base)?.id
   const drafts = new Map()
   const draftDir = path.join(home, 'drafts')
   const draftFile = (id) => {

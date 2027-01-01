@@ -460,7 +460,7 @@ async function test() {
   await click('[title="Quote reply or selection"]')
   await wait(el('textarea[aria-label="Message"]') + '.value.startsWith("> ")')
   await set('')
-  await wait(el('[title="Read aloud"]'))
+  await wait('!document.querySelector("[title=\\"Read aloud\\"]")')
   assert.match(fs.readFileSync(path.join(root, 'main.js'), 'utf8'), /43/)
   await command('usage')
   await wait(has('reported tokens'))

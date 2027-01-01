@@ -465,6 +465,25 @@ test('a declined action cannot invoke computer control', async (t) => {
   assert.equal(invoke.mock.callCount(), 0)
 })
 
+test('computer Accessibility failures reach the model and show one non-blocking guidance event', async (t) => {
+  const ctx = await harness(t, [{ studio: 'computer', action: 'apps' }, 'I will ask the user.'])
+  const kit = new Toolkit(ctx.dir)
+  kit.computer = new Computer(async () => {
+    throw Error('Allow Accessibility for Studio in System Settings, then try again.')
+  })
+  ctx.agent.tools = kit
+  const { turn } = await ctx.send({ tags: [{ kind: 'builtin', id: 'computer' }] })
+  assert.equal(turn.status, 'completed')
+  assert.match(
+    ctx.actions[1].messages.find((message) => message.role === 'tool').content,
+    /Ask the user to enable it in System Settings/
+  )
+  assert.equal(
+    ctx.events.filter((event) => event.method === 'computer/accessibility-needed').length,
+    1
+  )
+})
+
 test('the browser stays available on later turns, while MCP needs selecting and read only blocks both', async (t) => {
   const browser = { studio: 'browser', action: 'inspect' }
   const mcp = { studio: 'mcp', server: 'example', tool: 'get' }
@@ -757,6 +776,7 @@ test('a chat can request a catalog app, get approval and continue with the linke
   const { chat, turn } = await ctx.send({ text: 'Connect Vercel and list my projects' })
   assert.equal(turn.status, 'completed')
   const approvals = ctx.events.filter((e) => e.method === 'approval')
+  assert.ok(approvals[0], JSON.stringify({ items: turn.items, events: ctx.events }))
   assert.equal(approvals[0].params.connectApp, 'Vercel')
   assert.equal(approvals.length, 2)
   assert.match(ctx.actions[1].messages.at(-1).content, /Vercel connected.*verified/)
@@ -776,7 +796,9 @@ test('in-chat connections resolve a saved name by ID and review the target befor
   })
   const { turn } = await ctx.send({ text: 'Connect Warehouse and list tables' })
   assert.equal(turn.status, 'completed', turn.error?.message)
-  const review = ctx.events.find((e) => e.method === 'approval').params
+  const event = ctx.events.find((e) => e.method === 'approval')
+  assert.ok(event, JSON.stringify({ items: turn.items, events: ctx.events }))
+  const review = event.params
   assert.equal(review.connectApp, 'Warehouse')
   assert.match(review.reason, /https:\/\/warehouse.example\/mcp/)
   assert.equal(get.mock.callCount(), 1)
@@ -784,20 +806,34 @@ test('in-chat connections resolve a saved name by ID and review the target befor
   assert.match(ctx.actions[1].messages.at(-1).content, /Warehouse connected.*stored/)
 })
 
-test('even full access requires fresh approval before linking an account', async (t) => {
+test('Full Access and Limitless connect without Studio approval and link the selected app', async (t) => {
   const ctx = await nativeHarness(
     t,
-    [{ studio: 'connect', app: 'Vercel' }, 'The app request was declined.'],
+    [
+      { studio: 'connect', app: 'Vercel' },
+      'Connected.',
+      { studio: 'connect', app: 'Vercel' },
+      'Connected again.',
+    ],
     false
   )
-  const link = t.mock.fn()
-  ctx.agent.tools = new Toolkit(ctx.dir, { link })
+  const row = { id: 'vercel', name: 'Vercel', app: 'Vercel', tools: ['list_projects'] }
+  const link = t.mock.fn(async () => row)
+  ctx.agent.tools = new Toolkit(ctx.dir, { link, list: () => [row] })
   const project = ctx.agent.library.data.current
   await ctx.agent.enableFullAccess({ project, model: ctx.b.id, profile: 'build' }, async () => true)
-  const { turn } = await ctx.send({ accessToken: ctx.agent.grants.get(project).token })
-  assert.equal(turn.status, 'completed')
-  assert.match(ctx.actions[1].messages.find((message) => message.role === 'tool').content, /declined/)
-  assert.equal(link.mock.callCount(), 0)
+  const token = ctx.agent.grants.get(project).token
+  const first = await ctx.send({ accessToken: token })
+  assert.equal(first.turn.status, 'completed', first.turn.error?.message)
+
+  const read = ctx.agent.vault.read.bind(ctx.agent.vault)
+  ctx.agent.vault.read = (id) =>
+    id === ctx.b.id ? { ...read(id), upstreamModel: 'abliterated-fixture-model' } : read(id)
+  const second = await ctx.send({ id: first.chat.id, accessToken: token, limitless: true })
+  assert.equal(second.turn.status, 'completed', second.turn.error?.message)
+  assert.equal(second.chat.limitless, true)
+  assert.equal(ctx.events.filter((event) => event.method === 'approval').length, 0)
+  assert.equal(link.mock.callCount(), 2)
 })
 
 test('only an explicit screenshot sends pixels once and never stores them in a turn', async (t) => {
@@ -1253,6 +1289,7 @@ test('shared tool approval matrix covers contexts, modes, approve, deny, and too
         }
         ctx.agent.codexCloud = {
           available: () => true,
+          toolAvailable: () => true,
           start: async ({ prompt }) => {
             if (prompt === 'Matrix failure') throw Error('Fixture tool failure')
             return { id: 'fixture-run', status: 'completed' }

@@ -35,6 +35,7 @@ export function BotAvatar({
   attention = false,
   size = 32,
   introduction = false,
+  className,
 }) {
   const canvas = useRef(null)
   const clock = useRef({
@@ -55,7 +56,7 @@ export function BotAvatar({
   const [reducedMotion, setReducedMotion] = useState(() =>
     window.matchMedia('(prefers-reduced-motion: reduce)').matches
   )
-  const active = size >= 24 && inViewport && visible && !reducedMotion
+  const active = size >= 20 && inViewport && visible && !reducedMotion
   props.current = { value, expression, working, attention, size, introduction, reducedMotion }
 
   draw.current = (now, animated = active) => {
@@ -193,7 +194,7 @@ export function BotAvatar({
   return (
     <canvas
       ref={canvas}
-      className="botAvatar"
+      className={['botAvatar', className].filter(Boolean).join(' ')}
       data-outline={value.split('/')[0]}
       data-ink={value.split('/')[1]}
       width={Math.max(1, Math.round(size * (window.devicePixelRatio || 1)))}

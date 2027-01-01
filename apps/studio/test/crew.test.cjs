@@ -41,6 +41,21 @@ test('turning Full Access off stops running work', (t) => {
   crew.update(row.id, { full: false })
   assert.deepEqual(stopped, ['local-a'])
 })
+test('bot order requires every id once and persists after restart', (t) => {
+  const { dir, agent, crew } = fixture(t)
+  const first = crew.create({ name: 'Scout' })
+  const second = crew.create({ name: 'Builder' })
+  const ids = crew.list().map((row) => row.id).reverse()
+  assert.deepEqual(crew.reorder(ids).map((row) => row.id), ids)
+  assert.deepEqual(new Crew(dir, agent).list().map((row) => row.id), ids)
+  assert.throws(() => crew.reorder(ids.slice(1)), { message: 'Reorder every bot once.' })
+  assert.throws(() => crew.reorder([ids[0], ids[0], first.id]), {
+    message: 'Reorder every bot once.',
+  })
+  assert.throws(() => crew.reorder([second.id, 'unknown']), {
+    message: 'Reorder every bot once.',
+  })
+})
 test('agents remember notes, reject keys and leave no project behind', (t) => {
   const { agent, crew } = fixture(t)
   const row = crew.create({ name: 'Scout', instructions: 'Watch releases.' })

@@ -138,6 +138,7 @@ async function test() {
       'Timed out on ' + code + '\n' + (await evaluate('document.body.innerText')) + '\n' + errors.join('\n')
     )
   }
+  await wait('!document.querySelector(".themeSwitch.compact")')
   const click = async (selector) => {
     const el = 'document.querySelector(' + JSON.stringify(selector) + ')'
     await wait(el + ' && !' + el + '.disabled')

@@ -513,8 +513,6 @@ const handlers = {
       child.stdin.end(samples)
     })
   },
-  narrate: (id, text, rate) => require('./narrator.cjs').narrate(id, text, rate),
-  stopReading: (id) => require('./narrator.cjs').stopReading(id),
   async deleteChat(id) {
     const chat = library.chat(id)
     if (agent.active.has(id) || agent.consults.has(id)) throw Error('Finish the current reply first.')
@@ -894,6 +892,11 @@ const handlers = {
   crew: () => crew.list(),
   crewCreate: (input) => crew.create(input),
   crewUpdate: (id, input) => crew.update(id, input),
+  crewReorder(ids) {
+    if (!Array.isArray(ids) || ids.length > 200 || ids.some((id) => typeof id !== 'string'))
+      throw Error('Reorder every bot once.')
+    return crew.reorder(ids)
+  },
   crewStop: (id) => crew.stop(id),
   crewFiles: (id) => crew.files(id),
   async crewRemove(id) {
@@ -1343,8 +1346,19 @@ const handlers = {
       name: project.name,
       repo,
       setup: !repo,
+      ready: codexCloud?.isReady(project.id) || false,
       message: repo ? '' : require('./codex-cloud.cjs').setupMessage,
     }
+  },
+  async codexCloudSetup(id) {
+    if (typeof id !== 'string' || !id) throw Error('Choose a project to set up.')
+    const project = library.project(id)
+    const result = await require('./codex-cloud-setup.cjs').setupProject(project.root, project.name, {
+      ask,
+      progress: (message) =>
+        broadcast({ method: 'codexCloud/setup', params: { projectId: project.id, message } }),
+    })
+    return result
   },
   async codexCloudFollowUp(id, prompt) {
     const run = codexCloud.status(id)
@@ -1428,7 +1442,7 @@ const handlers = {
     }
     if (parsed.protocol !== 'https:' || !['chatgpt.com', 'chat.openai.com'].includes(parsed.hostname))
       throw Error('Invalid cloud computer URL.')
-    return shell.openExternal(parsed.href)
+    return previews.open(null, parsed.href)
   },
   cancelGemini: () => gemini.cancel(),
   async disconnectGemini() {
@@ -2327,6 +2341,9 @@ else {
           : null
       models = new Models(data, safeStorage, vault, chatgpt, terminalModels, gemini)
       agent = new Agent(data, library, models, require('./stream.cjs').paceUpdates(emit), tools)
+      agent.tools.searchChatGPTAvailable = () => !!chatgpt.account
+      agent.tools.searchChatGPT = (query, signal) =>
+        require('./chatgpt-search.cjs').searchWithChatGPT(chatgpt.appServer(), query, signal)
       agent.codexCloud = codexCloud
       agent.predict = predict
       predict.locked = screenLocked
@@ -2860,7 +2877,6 @@ else {
     closeProjectTools()
     closeProjectDebug()
     closeLanguageTools()
-    require('./narrator.cjs').stopReading()
     clearInterval(scheduleTimer)
     accountSync?.cancel()
     phone?.dispose()

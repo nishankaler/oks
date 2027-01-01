@@ -287,8 +287,8 @@ function agentTools(mode, child, tags, unattendedEdits = false) {
   if (connected && mode !== 'read') tools.push(...connections)
   if (mode === 'read') return tools
   tools.push(...writable)
-  if (tags.some((t) => t.kind === 'web')) tools.push(web)
   const enabled = tags.filter((t) => t.kind === 'builtin').map((t) => t.id)
+  if (tags.some((t) => t.kind === 'web') || enabled.includes('websearch')) tools.push(web)
   if (enabled.includes('computer')) tools.push(computer)
   if (enabled.includes('browser') || enabled.includes('computer')) tools.push(browser)
   return tools
