@@ -564,6 +564,7 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   assert.ok(hello.capabilities.includes('turnOptions'))
   assert.ok(hello.capabilities.includes('answerDetail'))
   assert.ok(hello.capabilities.includes('answerCards'))
+  assert.ok(hello.capabilities.includes('richCards'))
   assert.ok(hello.capabilities.includes('chatOrganization'))
   assert.ok(hello.capabilities.includes('chatBranches'))
   assert.ok(hello.capabilities.includes('followUps'))
