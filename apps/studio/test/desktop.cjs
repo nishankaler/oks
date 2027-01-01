@@ -1653,16 +1653,18 @@ async function test() {
     await screenshot('s23-bot-home-dark')
     await screenshot('bot-ui-home-dark')
     await setTheme('light')
-    answers.splice(
-      0,
-      answers.length,
+    const botMarkdown =
       '**A finished reply**\n\n- one item\n- another item\n\n| Column | Value |\n| --- | --- |\n| Markdown | rendered |'
-    )
+    answers.splice(0, answers.length, botMarkdown)
     await draft('Please reply with Markdown.')
     await click('button[title="Send message"]')
     await wait('!!document.querySelector(".botReplyBubble table")')
     await wait('!!document.querySelector(".botReplyBubble .messageReactions")')
     assert.ok(await evaluate('document.querySelector(".botReplyBubble strong")?.textContent === "A finished reply"'))
+    const clipboard = require('electron').clipboard
+    await click('button[title="Copy message"]')
+    for (let attempt = 0; attempt < 80 && clipboard.readText() !== botMarkdown; attempt++) await delay(50)
+    assert.equal(clipboard.readText(), botMarkdown)
     await setTheme('light')
     await wait('document.documentElement.dataset.theme === "light"')
     await screenshot('s23-bubbles-light')
