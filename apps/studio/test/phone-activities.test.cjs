@@ -373,7 +373,8 @@ test('One private reply can be sent from either agent surface, never both', asyn
   assert.equal(activity.event, 'update')
   assert.equal(activity['content-state'].replyID, alert.replyId)
   assert.equal(activity['content-state'].phase, 'completed')
-  assert.equal(activity['stale-date'], activity.timestamp + 75)
+  assert.equal(activity['content-state'].portraits, undefined)
+  assert.equal(activity['stale-date'], activity.timestamp + 150)
   assert.doesNotMatch(JSON.stringify([activity, alert]), /private question|private tool data|arrived|202e/i)
   assert.doesNotMatch(JSON.stringify(activity), /private-thread|private-agent|private name|replyScope/i)
   assert.equal((await call('/push/reply', action)).status, 202)
@@ -384,9 +385,29 @@ test('One private reply can be sent from either agent surface, never both', asyn
   assert.equal(sent[0].mode, 'read')
   assert.equal(sent[0].to, 'private-agent')
   tick(75001)
+  assert.equal(live().at(-1).payload.aps.event, 'update')
+  tick(75000)
   assert.equal(live().at(-1).payload.aps.event, 'end')
   assert.equal(live().at(-1).payload.aps['content-state'].replyID, undefined)
   assert.equal(phone.activities.rows.size, 0)
+})
+
+test('Opted-in Studio activities keep the exact chat portrait and a compact card excerpt', async (t) => {
+  const { phone, complete } = await replyFixture(t, true)
+  const bot = phone.crew.list()[0]
+  bot.name = 'Dot\u202e'
+  bot.appearance = 'ring/lagoon'
+  const card = { type: 'weather', title: 'Oslo', rows: [['12:00', '9°C', 'Rain']], action: 'private' }
+  const text = '```openkey-card\n' + JSON.stringify(card) + '\n```'
+  const { activity, alert } = await complete(true, { items: [{ type: 'agentMessage', text }] })
+  const state = activity['content-state']
+  assert.deepEqual(state.portraits, [{ name: 'Dot', look: 'ring/lagoon' }])
+  assert.equal(state.excerpt, 'Oslo · 12:00 · 9°C · Rain')
+  assert.equal(alert.aps.alert.body, state.excerpt)
+  bot.appearance = 'malformed'
+  assert.equal(phone.activityPortrait(threadId).look, 'ring/graphite')
+  phone.crew.conversation = () => ({ id: 'other' })
+  assert.equal(phone.activityPortrait(threadId), undefined)
 })
 
 test('Preview consent applies only to a sanitized final answer', async (t) => {

@@ -1,6 +1,7 @@
 // The phone owns one Live Activity. Its token is scoped to one execution,
 // independent of the device's ordinary APNs token, and never saved to disk.
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const replySeconds = 150
 const lifetime = 8 * 3600 * 1000
 const reference = Date.UTC(2001, 0, 1)
 
@@ -151,7 +152,7 @@ class PhoneActivities {
             if (this.rows.get(row.device.id) !== row) return
             this.publish(row, 'completed')
             this.remove(row.device.id)
-          }, 75000)
+          }, replySeconds * 1000)
           row.timer.unref?.()
           continue
         }
@@ -214,7 +215,9 @@ class PhoneActivities {
     const attention = row.last === 'attention'
     const question = !end && attention && phone.questions.activity(row)
     row.lastQuestion = question?.id
+    const portrait = row.push.replyPreviews && (!end || offer) && phone.activityPortrait(row.thread)
     const state = {
+      ...(portrait && { portraits: [portrait] }),
       startedAt: row.startedAt,
       count: end ? 0 : 1,
       phase: end || (attention ? 'attention' : 'working'),
@@ -228,7 +231,7 @@ class PhoneActivities {
       timestamp,
       event: end && !offer ? 'end' : 'update',
       'content-state': state,
-      ...(offer ? { 'stale-date': timestamp + 75 }
+      ...(offer ? { 'stale-date': timestamp + replySeconds }
         : end ? { 'dismissal-date': timestamp + (row.completed ? 0 : 8) } : { 'stale-date': timestamp + 120 }),
     }
     const current = () => this.rows.get(row.device.id) === row

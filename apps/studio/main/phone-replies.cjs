@@ -9,7 +9,20 @@ const valid = (id) => typeof id === 'string' && uuid.test(id)
 function excerpt(turn) {
   const message = turn?.items?.at(-1)
   if (message?.type !== 'agentMessage' || typeof message.text !== 'string') return
-  const value = message.text.slice(0, 1024).replace(/[\s\p{Cc}\p{Bidi_Control}]+/gu, ' ').trim()
+  let source = message.text.slice(0, 1024).trim()
+  if (source.startsWith('```openkey-card')) {
+    // Never leak raw JSON, URLs or action metadata from a card.
+    try {
+      const card = JSON.parse(message.text.slice(0, 16384).split('\n')[1])
+      if (typeof card?.title !== 'string') return
+      const row = card.type === 'weather' && Array.isArray(card.rows?.[0]) ? card.rows[0].slice(0, 3) : []
+      source = [card.title, ...row.filter((item) => typeof item === 'string')].join(' · ')
+    } catch {
+      return
+    }
+  }
+  const value = source.replace(/[\s\p{Cc}\p{Bidi_Control}]+/gu, ' ').trim()
+    .replace(/^(?:sure|of course|certainly|here you go)[.!] +/i, '')
   if (!value) return
   let result = ''
   for (const { segment } of new Intl.Segmenter().segment(value)) {

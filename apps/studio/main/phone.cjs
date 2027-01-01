@@ -1467,6 +1467,20 @@ class Phone {
       url: value.url ? safeText(value.url, 1000) : undefined,
     }
   }
+  // Only called for devices that opted into previews. A project can
+  // contain other chats, so verify the bot's current conversation, too.
+  activityPortrait(thread) {
+    const chat = this.library.chat(thread)
+    if (!chat || chat.id !== thread || chat.archived || chat.parent) return
+    const bot = this.crew?.of(chat.project)
+    if (!bot || this.crew.conversation(bot)?.id !== thread) return
+    const name = safeText(bot.name, 64).replace(/[\p{Cc}\p{Bidi_Control}\s]+/gu, ' ').trim()
+    return {
+      name: Array.from(name).slice(0, 32).join('') || 'Agent',
+      look: validAppearance(bot.appearance) ? bot.appearance : 'ring/graphite',
+    }
+  }
+
   catalog() {
     const available = this.models()
     const specifications = available.map((row) => modelSpecs(row))
