@@ -108,7 +108,10 @@ async function test() {
     await evaluate(el + '.click()')
   }
   const has = (label) => 'document.body.innerText.includes(' + JSON.stringify(label) + ')'
+  await click('.effortInline[data-value="studio:auto"]')
   await wait(has('GPT 6.3 Astra'))
+  await click('.modelPanel[data-open] .modelRow[data-model="key-test"]')
+  await wait(`!!document.querySelector('.effortInline[data-value="key-test"]')`)
   const btn = (name) =>
     "Array.from(document.querySelectorAll('button')).find(b=>b.innerText.trim()===" +
     JSON.stringify(name) +
@@ -446,9 +449,8 @@ async function test() {
   await press('Select First 1')
   await click('.modal .footer .primary')
   await wait(has('Restored fixture question'))
-  await click('.modelControl')
   await wait(
-    "document.querySelector('.permissionSegments button[aria-pressed=true]')?.innerText.trim()==='Read Only'"
+    "document.querySelector('.contextRingButton')?.getAttribute('aria-label') === 'Permissions: Read Only'"
   )
   assert.equal(requests, 2)
   assert.deepEqual(errors, [])

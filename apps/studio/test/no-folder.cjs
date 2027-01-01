@@ -149,7 +149,9 @@ async function test() {
   await wait(el('textarea[aria-label=Message]'))
   await wait(has('No folder · Open folder'))
   await wait(el('.modelLabel'))
-  await click('header [aria-label="Dark"]')
+  await command('theme')
+  await click('.modal [aria-label="Dark"]')
+  await click('.modal [title="Close"]')
   await wait(
     'localStorage.getItem("appearance")==="dark" && document.documentElement.dataset.theme==="dark" && !matchMedia("(prefers-color-scheme: dark)").matches'
   )
@@ -162,7 +164,7 @@ async function test() {
     await run(
       'Math.round(document.querySelector(".pluginMenuAnchor .menu").getBoundingClientRect().width)'
     ),
-    184
+    240
   )
   assert.equal(
     await run(
@@ -174,7 +176,7 @@ async function test() {
   await wait(el('.pluginMenu input'))
   assert.equal(
     await run('Math.round(document.querySelector(".pluginMenu").getBoundingClientRect().width)'),
-    184
+    240
   )
   assert.equal(
     await run('parseFloat(getComputedStyle(document.querySelector(".pluginMenu")).paddingLeft)'),
@@ -208,18 +210,28 @@ async function test() {
   const initial = await studio('library')
   const group = initial.projects.find((p) => p.id === initial.current)
   assert.equal(group.noFolder, true)
-  assert.equal(initial.projects.length, 1)
+  assert.equal(initial.projects.filter((row) => !row.agent).length, 1)
   const privateText = 'UNSENT_FILE_CONTENT_8a19'
   fs.writeFileSync(path.join(group.root, 'AGENTS.md'), privateText)
   fs.writeFileSync(path.join(group.root, 'sample.txt'), privateText)
   const input = { project: group.id, text: 'Hello', model: 'key-test', mode: 'edit' }
-  for (const bad of [
-    { shell: true },
-    { autoEdit: true },
-    { refs: ['sample.txt'] },
-    { accessToken: 'test' },
-  ])
-    await assert.rejects(studio('send', { ...input, ...bad }), /Open a project folder/)
+  // A folder-only action now requests a new private workspace. If the
+  // folder cannot be created, never fall back to executing in No folder.
+  const { Library } = require(path.join(source, 'main/library.cjs'))
+  const openProject = Library.prototype.openProjectForChat
+  let requested = 0
+  Library.prototype.openProjectForChat = () => {
+    requested++
+    throw Error('No writable project folder')
+  }
+  try {
+    for (const bad of [{ shell: true }, { autoEdit: true }, { refs: ['sample.txt'] }, { accessToken: 'test' }])
+      await assert.rejects(studio('send', { ...input, ...bad }), /No writable project folder/)
+  } finally {
+    Library.prototype.openProjectForChat = openProject
+  }
+  assert.equal(requested, 4)
+  assert.equal(prompts.length, 0)
   const panel = el('.modelPanel')
   await screenshot('s5-pill')
   await screenshot('s10-short')
@@ -232,6 +244,7 @@ async function test() {
   await screenshot('s10-dropdown')
   const geometry = await run(`(() => {
     const pill = document.querySelector('.modelPill').getBoundingClientRect()
+    const lane = document.querySelector('.effortInline').getBoundingClientRect()
     const slider = document.querySelector('.effortTrack').getBoundingClientRect()
     const menu = document.querySelector('.modelPanel').getBoundingClientRect()
     const inner = document.querySelector('.modelRows')
@@ -243,8 +256,8 @@ async function test() {
     return {
       pill: pill.width,
       menu: menu.width,
-      left: slider.left - pill.left,
-      right: pill.right - slider.right,
+      left: slider.left - lane.left,
+      right: lane.right - slider.right,
       alignedRight: Math.abs(menu.right - pill.right) < 1,
       padding: parseFloat(getComputedStyle(document.querySelector('.modelPanel')).paddingLeft),
       innerPadding: parseFloat(getComputedStyle(inner).paddingLeft),
@@ -261,7 +274,7 @@ async function test() {
         return text.scrollWidth <= text.clientWidth
       }),
       ariaValue: document.querySelector('.effortInline').getAttribute('aria-valuetext'),
-      title: document.querySelector('.effortInline').title,
+      label: document.querySelector('.effortInline').getAttribute('aria-label'),
       upward: menu.top < slider.top,
       controlEdges: Math.abs(menu.left - pill.left) < 1 && Math.abs(menu.right - pill.right) < 1,
       sliderTop: slider.top,
@@ -283,7 +296,8 @@ async function test() {
   assert.ok(Math.abs(geometry.footerLeft - geometry.footerRight) < 1)
   assert.equal(geometry.footerWhiteSpace, 'nowrap')
   assert.equal(geometry.footerTextFits, true)
-  assert.equal(geometry.ariaValue, geometry.title)
+  assert.equal(geometry.label, 'Effort')
+  assert.equal(geometry.ariaValue, 'Default')
   assert.equal(await run('document.querySelectorAll(".contextRingButton").length'), 1)
   assert.equal(
     await run('document.querySelector(".contextRingButton").classList.contains("usageButton")'),
@@ -406,7 +420,6 @@ async function test() {
   assert.equal(folderPrompts, 0)
   const [chat] = (await studio('library')).chats
   assert.equal(chat.project, group.id)
-  const { Library } = require(path.join(source, 'main/library.cjs'))
   const restored = new Library(dir)
   assert.equal(restored.openChat().id, group.id)
   assert.equal(restored.chat(chat.id).project, group.id)

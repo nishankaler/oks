@@ -202,6 +202,10 @@ async function test() {
   // name in the open picker, then return to the composer.
   const effort = '.effortInline[role=slider]'
   const selected = '.modelPanel[data-open] .modelRow[aria-pressed=true] .modelRowName'
+  await wait(el(effort + '[data-value="studio:auto"]'))
+  await click(effort)
+  await wait(el('.modelModeSwitch button[aria-pressed=true]') + '?.innerText === "Auto"')
+  await click('.modelPanel[data-open] .modelRow[data-model="key-test"]')
   await wait(el(effort + '[data-value=key-test]'))
   await click(effort)
   await wait(el(selected) + '?.innerText==="Studio Test"')
