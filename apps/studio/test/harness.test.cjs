@@ -869,6 +869,49 @@ test('webfetch approval persists by domain only in the chat that allows it', asy
   assert.equal(ctx.agent.library.chat(other.chat.id).webfetchDomains, undefined)
 })
 
+test('message reactions persist, toggle, and enter only the next model prompt', async (t) => {
+  const answer = 'A'.repeat(140)
+  const ctx = await harness(t, [answer, 'Second reply', 'Third reply'])
+  const first = await ctx.send()
+  assert.equal(first.turn.status, 'completed', first.turn.error?.message)
+  const stale = ctx.agent.history(first.chat.id)
+  const message = stale.flatMap((turn) => turn.items || []).findLast((item) => item.type === 'agentMessage')
+  assert.ok(message)
+  const completed = ctx.events.filter((event) => event.method === 'turn/completed').length
+  const requests = ctx.actions.length
+  assert.throws(() => ctx.agent.react(first.chat.id, message.id, '🔥'), /supported reaction/)
+  assert.deepEqual(ctx.agent.react(first.chat.id, message.id, '👍'), [{ emoji: '👍', sequence: 1 }])
+  assert.deepEqual(ctx.agent.react(first.chat.id, message.id, '👍'), [])
+  assert.deepEqual(ctx.agent.react(first.chat.id, message.id, '👍'), [{ emoji: '👍', sequence: 2 }])
+  ctx.agent.saveHistory(first.chat.id, stale)
+  assert.deepEqual(ctx.agent.history(first.chat.id)[0].items.find((item) => item.id === message.id).reactions, [
+    { emoji: '👍', sequence: 2 },
+  ])
+  assert.equal(ctx.events.filter((event) => event.method === 'turn/completed').length, completed)
+  assert.equal(ctx.actions.length, requests)
+  assert.ok(
+    ctx.events.some(
+      (event) =>
+        event.method === 'chat/updated' &&
+        event.params.threadId === first.chat.id &&
+        event.params.messageId === message.id
+    )
+  )
+
+  await ctx.send({ id: first.chat.id, text: 'Next turn' })
+  const reactionMessage = ctx.actions.at(-1).messages.findLast((entry) => entry.role === 'user')
+  assert.ok(
+    reactionMessage.content.startsWith(
+      `The user reacted 👍 to your message "${answer.slice(0, 120)}"`
+    )
+  )
+  assert.equal(ctx.agent.library.chat(first.chat.id).reactionCursor, 2)
+  await ctx.send({ id: first.chat.id, text: 'One more turn' })
+  const nextMessage = ctx.actions.at(-1).messages.findLast((entry) => entry.role === 'user')
+  assert.match(nextMessage.content, /^One more turn/)
+  assert.doesNotMatch(nextMessage.content, /The user reacted/)
+})
+
 test('only an explicit screenshot sends pixels once and never stores them in a turn', async (t) => {
   const ctx = await harness(t, [
     { studio: 'computer', action: 'screenshot', region: { x: 1, y: 2, width: 80, height: 50 } },

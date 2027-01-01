@@ -926,7 +926,9 @@ function App() {
       }
       if (event.method === 'chat/updated') {
         const { chat } = event.params
-        setLibrary((prev) => ({ ...prev, chats: [chat, ...prev.chats.filter((c) => c.id !== chat.id)] }))
+        if (chat)
+          setLibrary((prev) => ({ ...prev, chats: [chat, ...prev.chats.filter((c) => c.id !== chat.id)] }))
+        if (event.params.threadId) dispatch(event)
         return
       }
       if (event.method === 'turn/completed' && event.params.threadId !== activeView.current)

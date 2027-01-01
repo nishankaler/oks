@@ -148,6 +148,26 @@ test('retain mention tags on transcript user messages', () => {
   assert.deepEqual(state.chat.items[0].mentions, mentions)
 })
 
+test('reaction updates replace rendered pills and history retains them', () => {
+  const chatId = 'local-reaction-test'
+  const item = {
+    id: 'reply',
+    type: 'agentMessage',
+    text: 'A reply',
+    reactions: [{ emoji: '👍', sequence: 1 }],
+  }
+  const state = timeline(
+    {},
+    { method: 'history', params: { threadId: chatId, turns: [{ items: [item] }] } }
+  )
+  assert.deepEqual(state[chatId].items[0].reactions, item.reactions)
+  const updated = timeline(state, {
+    method: 'chat/updated',
+    params: { threadId: chatId, messageId: 'reply', reactions: [{ emoji: '❤️', sequence: 2 }] },
+  })
+  assert.deepEqual(updated[chatId].items[0].reactions, [{ emoji: '❤️', sequence: 2 }])
+})
+
 test('one group per finished reply, including steering, with live and restored results in place', () => {
   const prompt = (id, steer) => ({ id, type: 'userMessage', steer, content: [{ type: 'text', text: id }] })
   const tool = { type: 'commandExecution', operation: 'read', status: 'completed' }

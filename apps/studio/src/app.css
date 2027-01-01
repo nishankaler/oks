@@ -756,6 +756,64 @@ input::placeholder {
   opacity: 0;
   margin-top: 5px;
 }
+.messageReactions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 10px;
+}
+.messageReactions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 27px;
+  border: 1px solid var(--soft);
+  border-radius: 99px;
+  background: var(--soft);
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 8px;
+}
+.messageReactions button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.messageReactions button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.messageReactions .reactionPill[aria-pressed='true'] {
+  border-color: currentColor;
+}
+.messageReactions .reactionPill small {
+  margin-left: 4px;
+  font-size: 11px;
+}
+.messageReactions .reactionToggle {
+  width: 27px;
+  padding: 4px;
+}
+.messageReactions .reactionToggle svg {
+  width: 14px;
+  height: 14px;
+}
+.reactionPicker {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.messageReactions .reactionPicker button {
+  width: 29px;
+  padding: 2px;
+  font-size: 16px;
+}
+.messageReactions .reactionPicker button[aria-pressed='true'] {
+  outline: 1px solid currentColor;
+  outline-offset: -2px;
+}
 .agentMsg:hover .icon,
 .agentMsg:last-child .icon {
   opacity: 1;

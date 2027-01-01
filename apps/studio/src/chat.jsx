@@ -190,10 +190,74 @@ function groupItems(items, grouped, live = false) {
     row.type === 'exploration' && row.steps.length < (grouped ? 2 : 3) ? row.steps : row
   )
 }
+const reactionEmojis = ['👍', '❤️', '😂', '😮', '😢', '👎']
+function MessageReactions({ item, chatId, notice }) {
+  const [open, setOpen] = useState(false)
+  const [pending, setPending] = useState(false)
+  const reactions = Array.isArray(item.reactions) ? item.reactions : []
+  const selected = new Set(reactions.map((reaction) => reaction.emoji))
+  async function toggle(emoji) {
+    if (pending || !chatId) return
+    setPending(true)
+    try {
+      await call('react', chatId, item.id, emoji)
+      setOpen(false)
+    } catch (error) {
+      notice(error.message, true)
+    } finally {
+      setPending(false)
+    }
+  }
+  return (
+    <div className="messageReactions">
+      {reactions.map(({ emoji }) => (
+        <button
+          key={emoji}
+          type="button"
+          className="reactionPill"
+          aria-label={`Remove ${emoji} reaction`}
+          aria-pressed="true"
+          disabled={pending}
+          onClick={() => toggle(emoji)}
+        >
+          {emoji} <small>1</small>
+        </button>
+      ))}
+      <button
+        type="button"
+        className="reactionToggle"
+        aria-label="React to this message"
+        aria-expanded={open}
+        disabled={pending}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <Plus />
+      </button>
+      {open && (
+        <div className="reactionPicker" role="group" aria-label="Choose a reaction">
+          {reactionEmojis.map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              aria-label={`React with ${emoji}`}
+              aria-pressed={selected.has(emoji)}
+              disabled={pending}
+              onClick={() => toggle(emoji)}
+            >
+              {emoji}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
 const Message = memo(function Message({
   item,
   command,
   bot,
+  threadId,
+  notice,
   detailed,
   thinking,
   activity,
@@ -232,6 +296,9 @@ const Message = memo(function Message({
           >
             {copied ? <Check /> : <Clipboard />}
           </Icon>
+          {!item.live && !interim && bot && item.type === 'agentMessage' && (
+            <MessageReactions item={item} chatId={threadId} notice={notice} />
+          )}
           {!item.live && !interim && !bot && <ReplyControls command={command} text={item.text} />}
         </div>
       )
@@ -1616,6 +1683,8 @@ export function Chat({
         item={item}
         detailed={level === 'detailed'}
         bot={!!bot}
+        threadId={active?.id}
+        notice={notice}
         canUndo={!running && !project.noFolder && item.turn?.id === last?.turn?.id}
         interim={interim.has(item.id)}
         check={updates && item.check}

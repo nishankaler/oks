@@ -50,6 +50,7 @@ const chatTools = new Set([
   'mediaModels',
 ])
 const researchTools = new Set(['delegate', 'orchestrate', 'research'])
+const reactionEmojis = new Set(['👍', '❤️', '😂', '😮', '😢', '👎'])
 
 // Preserve the IDs used by existing transcripts and grants without attaching a named role to chat.
 const chatMode = { id: 'build', name: 'Chat', prompt: '' }
@@ -302,8 +303,21 @@ class Agent {
     if (!/^local-[a-f0-9-]+$/.test(id)) throw Error('Invalid chat ID.')
     return path.join(this.dir, id + '.json')
   }
-  saveHistory(id, turns) {
+  saveHistory(id, turns, preserveReactions = true) {
     const file = this.file(id)
+    if (preserveReactions && fs.existsSync(file)) {
+      const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
+      const reactions = new Map(
+        saved.flatMap((turn) =>
+          (turn.items || [])
+            .filter((item) => item?.type === 'agentMessage' && Array.isArray(item.reactions))
+            .map((item) => [item.id, item.reactions])
+        )
+      )
+      for (const item of turns.flatMap((turn) => turn.items || []))
+        if (item.type === 'agentMessage' && reactions.has(item.id))
+          item.reactions = reactions.get(item.id)
+    }
     fs.writeFileSync(file + '.tmp', JSON.stringify(turns), { mode: 0o600 })
     fs.renameSync(file + '.tmp', file)
   }
@@ -311,6 +325,54 @@ class Agent {
     this.library.chat(id)
     const data = fs.existsSync(this.file(id)) ? JSON.parse(fs.readFileSync(this.file(id), 'utf8')) : []
     return includeUndone ? data : data.filter((t) => !t.undone)
+  }
+  react(id, messageId, emoji) {
+    if (!reactionEmojis.has(emoji)) throw Error('Choose a supported reaction.')
+    if (typeof messageId !== 'string' || !messageId || messageId.length > 200)
+      throw Error('Message unavailable.')
+    const chat = this.library.chat(id)
+    const turns = this.history(id)
+    const item = turns
+      .flatMap((turn) => turn.items || [])
+      .find(
+        (row) =>
+          row.id === messageId &&
+          row.type === 'agentMessage' &&
+          typeof row.text === 'string' &&
+          row.text &&
+          !hasStudioAction(row.text)
+      )
+    if (!item) throw Error('Message unavailable.')
+    const current = Array.isArray(item.reactions)
+      ? item.reactions.filter(
+          (reaction) =>
+            reaction &&
+            reactionEmojis.has(reaction.emoji) &&
+            Number.isSafeInteger(reaction.sequence)
+        )
+      : []
+    const selected = current.some((reaction) => reaction.emoji === emoji)
+    if (selected) item.reactions = current.filter((reaction) => reaction.emoji !== emoji)
+    else {
+      const last = turns
+        .flatMap((turn) => turn.items || [])
+        .flatMap((row) => (Array.isArray(row.reactions) ? row.reactions : []))
+        .filter((reaction) => reaction && Number.isSafeInteger(reaction.sequence))
+        .reduce((max, reaction) => Math.max(max, reaction.sequence || 0), 0)
+      const sequence = Math.max(
+        Number.isSafeInteger(chat.reactionSequence) ? chat.reactionSequence : 0,
+        last
+      ) + 1
+      chat.reactionSequence = sequence
+      item.reactions = [...current, { emoji, sequence }]
+    }
+    this.saveHistory(id, turns, false)
+    this.library.save()
+    this.emit({
+      method: 'chat/updated',
+      params: { threadId: id, chat, messageId, reactions: item.reactions },
+    })
+    return item.reactions
   }
   stop(id) {
     this.active.get(id)?.abort()
@@ -1240,7 +1302,37 @@ class Agent {
       ]
         .filter(Boolean)
         .join('\n\n')
+      const reactionCursor = Number.isSafeInteger(chat.reactionCursor) ? chat.reactionCursor : 0
+      const pendingReactions = turns
+        .flatMap((turn) =>
+          (turn.items || []).flatMap((item) =>
+            item.type === 'agentMessage' &&
+            typeof item.text === 'string' &&
+            !hasStudioAction(item.text) &&
+            Array.isArray(item.reactions)
+              ? item.reactions
+                  .filter(
+                    (reaction) =>
+                      reaction &&
+                      reactionEmojis.has(reaction.emoji) &&
+                      Number.isSafeInteger(reaction.sequence) &&
+                      reaction.sequence > reactionCursor
+                  )
+                  .map((reaction) => ({
+                    sequence: reaction.sequence,
+                    emoji: reaction.emoji,
+                    text: redacted(item.text).replace(/\s+/g, ' ').slice(0, 120),
+                  }))
+              : []
+          )
+        )
+        .toSorted((a, b) => a.sequence - b.sequence)
+      const reactionPrompt = pendingReactions
+        .map(({ emoji, text: message }) => `The user reacted ${emoji} to your message "${message}"`)
+        .join('\n')
+      const reactionNextCursor = pendingReactions.at(-1)?.sequence || reactionCursor
       const prompt = [
+        reactionPrompt,
         chat.goal?.status === 'active' && chat.goal.objective !== text
           ? 'Current goal: ' + chat.goal.objective
           : '',
@@ -1937,6 +2029,13 @@ class Agent {
           return { content, screenshot: outcome.screenshot, end: outcome.end }
         },
       })
+      if (reactionNextCursor > reactionCursor) {
+        chat.reactionCursor = Math.max(
+          Number.isSafeInteger(chat.reactionCursor) ? chat.reactionCursor : 0,
+          reactionNextCursor
+        )
+        this.library.save()
+      }
       turn.status = 'completed'
       // Keep one small local thumbnail out of the model's tool history.
       if (turn.items.some((i) => i.operation === 'browser' && i.status === 'completed')) {

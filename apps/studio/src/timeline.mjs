@@ -27,7 +27,13 @@ function clean(item) {
     case 'summary':
     case 'agentMessage':
       if (hasStudioAction(item.text)) return null
-      return { id: item.id, type: item.type, text: item.text, messageID: item.messageID }
+      return {
+        id: item.id,
+        type: item.type,
+        text: item.text,
+        messageID: item.messageID,
+        reactions: item.reactions || [],
+      }
     case 'commandExecution':
       return {
         id: item.id,
@@ -260,6 +266,14 @@ function update(session, { id, method, kind, params: p }) {
         ...session,
         progress: existing.type === 'agentMessage' ? 'Writing' : session.progress,
         items: items.with(index, { ...existing, [key]: ((existing[key] || '') + p.delta).slice(-150000) }),
+      }
+    }
+    case 'chat/updated': {
+      const index = items.findLastIndex((item) => item.id === p.messageId)
+      if (index < 0 || !Array.isArray(p.reactions)) return session
+      return {
+        ...session,
+        items: items.with(index, { ...items[index], reactions: p.reactions }),
       }
     }
     case 'approval':

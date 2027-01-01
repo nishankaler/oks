@@ -1803,6 +1803,7 @@ const handlers = {
     }
   },
   history: (id) => agent.history(id),
+  react: (id, messageId, emoji) => agent.react(id, messageId, emoji),
   stop: (id) => agent.stop(id),
   respond: (id, allow) => agent.respond(id, allow),
   editorAccessibility: () => app.accessibilitySupportEnabled,
