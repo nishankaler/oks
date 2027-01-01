@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { faceFrame, eyeEdge, perimeter, swimTempo } from './bot-face.mjs'
-import { inkColors } from './account-records.mjs'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { changeShape, faceFrame, eyeEdge, perimeter, swimTempo } from './bot-face.mjs'
 
 const listeners = new Set()
 let frame = 0
@@ -20,6 +19,27 @@ function subscribe(draw) {
       cancelAnimationFrame(frame)
       frame = 0
     }
+  }
+}
+
+// Sleeping thumbnails still need to redraw when the theme or display changes.
+function display() {
+  const theme = document.documentElement.dataset.theme
+  const dark =
+    theme === 'dark' || (theme !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+  return (dark ? -1 : 1) * (window.devicePixelRatio || 1)
+}
+
+function watchDisplay(update) {
+  const observer = new MutationObserver(update)
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+  const query = window.matchMedia('(prefers-color-scheme: dark)')
+  query.addEventListener('change', update)
+  window.addEventListener('resize', update)
+  return () => {
+    observer.disconnect()
+    query.removeEventListener('change', update)
+    window.removeEventListener('resize', update)
   }
 }
 
@@ -48,13 +68,17 @@ export function BotAvatar({
     responseStart: null,
     working: false,
     doneUntil: 0,
+    shape: null,
+    change: null,
   })
+  const screen = useSyncExternalStore(watchDisplay, display)
+  const [reaction, setReaction] = useState(0)
   const props = useRef(null)
   const draw = useRef(() => {})
   const [inViewport, setInViewport] = useState(true)
   const [visible, setVisible] = useState(() => !document.hidden)
-  const [reducedMotion, setReducedMotion] = useState(() =>
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const [reducedMotion, setReducedMotion] = useState(
+    () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
   )
   const active = size >= 20 && inViewport && visible && !reducedMotion
   props.current = { value, expression, working, attention, size, introduction, reducedMotion }
@@ -64,7 +88,7 @@ export function BotAvatar({
     if (!element) return
     const current = props.current
     const state = clock.current
-    const dpr = window.devicePixelRatio || 1
+    const dpr = Math.abs(screen)
     const width = Math.max(1, Math.round(current.size * dpr))
     if (element.width !== width || element.height !== width) {
       element.width = width
@@ -84,16 +108,22 @@ export function BotAvatar({
         state.last = now
       }
     }
+    const shape = current.value.split('/')[0]
+    const elapsed = current.introduction ? Math.max(0, state.time - 0.35) : state.time
+    if (!animated || !current.introduction) state.change = null
+    else if (state.shape && shape !== state.shape)
+      state.change = changeShape(state.shape, shape, elapsed, state.change)
+    state.shape = shape
     if (state.working && !current.working && !current.attention && !current.expression && animated)
       state.doneUntil = state.time + 1.6
     state.working = current.working
     const target = current.attention
       ? 'alert'
-      : current.expression || (current.working ? 'thinking' : state.time < state.doneUntil ? 'done' : 'idle')
+      : current.expression ||
+        (current.working ? 'thinking' : state.time < state.doneUntil ? 'done' : 'idle')
     element.dataset.expression = target
     if (state.expression === null) state.expression = target
     if (state.expression !== target) {
-      const elapsed = current.introduction ? Math.max(0, state.time - 0.35) : state.time
       state.phaseShift += elapsed * (swimTempo(state.expression) - swimTempo(target))
       state.previousExpression = state.expression
       state.expression = target
@@ -106,7 +136,6 @@ export function BotAvatar({
       reactionTime >= 0 && reactionTime <= 0.88
         ? Math.sin((reactionTime * 2 * Math.PI) / 0.88) * Math.exp(-3 * reactionTime) * 1.65
         : 0
-    const dark = getComputedStyle(element).colorScheme.includes('dark')
     const frameData = faceFrame({
       value: current.value,
       expression: state.expression,
@@ -116,27 +145,36 @@ export function BotAvatar({
       previousExpression: progress < 1 ? state.previousExpression : undefined,
       expressionProgress: progress,
       introduction: current.introduction,
+      change: state.change,
       animate: animated,
-      dark,
+      dark: screen < 0,
     })
-    const [shape, ink] = current.value.split('/')
-    const paint = inkColors(ink, dark)
+    const paint = frameData.color
     const shading = context.createLinearGradient(-66, -77, 66, 77)
     shading.addColorStop(0, paint.base)
     shading.addColorStop(1, paint.accent || paint.base)
     const arrival = frameData.arrival
     context.save()
     context.translate(0, (arrival.y - 0.08 * response) * 230)
-    context.rotate((arrival.tilt * Math.PI) / 180 + response * 7 * Math.PI / 180)
+    context.rotate((arrival.tilt * Math.PI) / 180 + (response * 7 * Math.PI) / 180)
     context.scale(arrival.width, arrival.height)
     context.globalAlpha = arrival.opacity
     context.fillStyle = shading
+    // Group consecutive equal-alpha dots as on iOS. Each circle needs its
+    // own subpath, otherwise Canvas connects the centers into a filled shape.
+    let opacity
     for (const dot of frameData.dots) {
-      context.globalAlpha = arrival.opacity * dot.opacity
-      context.beginPath()
+      if (opacity !== dot.opacity) {
+        if (opacity !== undefined) context.fill()
+        opacity = dot.opacity
+        context.globalAlpha = arrival.opacity * opacity
+        context.beginPath()
+      }
+      context.moveTo(dot.x + dot.radius, dot.y)
       context.arc(dot.x, dot.y, dot.radius, 0, 2 * Math.PI)
-      context.fill()
+      context.closePath()
     }
+    context.fill()
     context.globalAlpha = arrival.opacity
     for (const eye of frameData.eyes) {
       context.beginPath()
@@ -177,19 +215,29 @@ export function BotAvatar({
   }, [])
 
   useEffect(() => {
-    clock.current.last = null
-    if (!active) {
-      draw.current(performance.now(), false)
-      return
-    }
-    const render = (now) => draw.current(now, true)
-    draw.current(performance.now(), true)
-    return subscribe(render)
-  }, [active])
-
-  useEffect(() => {
-    if (!active) draw.current(performance.now(), false)
-  }, [active, value, expression, working, attention, size, introduction])
+    const state = clock.current
+    state.last = null
+    const running = () =>
+      active &&
+      (size >= 40 ||
+        introduction ||
+        working ||
+        attention ||
+        (expression && expression !== 'idle') ||
+        state.working ||
+        (state.doneUntil > 0 && state.time < state.doneUntil + 0.24) ||
+        (state.responseStart !== null && state.time < state.responseStart + 0.88))
+    draw.current(performance.now(), !!running())
+    if (!running()) return
+    const interval = 1000 / (size < 48 ? 18 : size < 100 ? 24 : 30)
+    const stop = subscribe((now) => {
+      if (state.last !== null && now - state.last < interval - 0.8) return
+      const animate = !!running()
+      draw.current(now, animate)
+      if (!animate) stop()
+    })
+    return stop
+  }, [active, value, expression, working, attention, size, introduction, reaction, screen])
 
   return (
     <canvas
@@ -202,7 +250,9 @@ export function BotAvatar({
       aria-hidden="true"
       style={{ width: size, height: size, display: 'block', flex: 'none' }}
       onClick={() => {
-        if (active) clock.current.responseStart = clock.current.time
+        if (!active) return
+        clock.current.responseStart = clock.current.time
+        setReaction((count) => count + 1)
       }}
     />
   )
