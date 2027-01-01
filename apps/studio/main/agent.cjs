@@ -16,6 +16,7 @@ const { modelLabel } = require('./model-label.cjs')
 const { commandDecision } = require('./command-rules.cjs')
 const { referenceBlocks } = require('./shared/preload.cjs')
 const { profiles, builtin, questions } = require('./profiles.cjs')
+const { domain: webfetchDomain } = require('./webfetch.cjs')
 
 function modelCallLimit(text, { limitless = false, unattendedEdits = false, child = false } = {}) {
   const budget = /(?:^|\n)Max model calls:\s*(\d+)\s*$/i.exec(text)
@@ -42,6 +43,7 @@ const chatTools = new Set([
   'mcp',
   'events',
   'websearch',
+  'webfetch',
   'computer',
   'browser',
   'generate',
@@ -465,17 +467,29 @@ class Agent {
       this.requestDetails.set(id, {
         threadId,
         kind: params.form ? 'studio/question' : 'tool',
-        action: params.form ? 'question' : params.connectApp ? 'connect' : params.patch ? 'edit' : params.command ? 'command' : 'action',
+        action: params.form
+          ? 'question'
+          : params.connectApp
+            ? 'connect'
+            : params.webfetchDomain
+              ? 'webfetch'
+              : params.patch
+                ? 'edit'
+                : params.command
+                  ? 'command'
+                  : 'action',
         title: redacted(
           params.form
             ? params.reason
             : params.connectApp
               ? 'Connect to ' + params.connectApp
-              : params.patch
-                ? 'Review file changes'
-                : params.command
-                  ? 'Review command'
-                  : 'Review action'
+              : params.webfetchDomain
+                ? 'Read ' + params.webfetchDomain
+                : params.patch
+                  ? 'Review file changes'
+                  : params.command
+                    ? 'Review command'
+                    : 'Review action'
         ).slice(0, 200),
         form: params.form || null,
       })
@@ -944,6 +958,7 @@ class Agent {
     // OpenCode can request several parallel tools. One denial cancels the
     // remainder of this turn without opening more approval dialogs.
     let approvals = Promise.resolve()
+    const webfetchApprovals = new Map()
     const approve = (...args) => {
       const request = approvals.then(() => review(...args))
       approvals = request.catch(() => {})
@@ -1050,12 +1065,20 @@ class Agent {
         !textOnly &&
         mode === 'edit' &&
         !tags.some((t) => t.kind === 'builtin')
+      const webAvailable = this.tools?.searchChatGPTAvailable?.() || this.tools?.searchWebAvailable?.()
+      const canOfferWeb = !fileOnly && !child && !cloudOnly && !textOnly && mode !== 'read'
       const offered = () => {
-        if (!automatic) return tags
-        const controls = [...builtinControls]
-        if (this.tools?.searchChatGPTAvailable?.() || this.tools?.searchWebAvailable?.())
-          controls.push({ kind: 'builtin', id: 'websearch' })
-        return [...tags, ...controls]
+        const controls = automatic ? [...tags, ...builtinControls] : [...tags]
+        if (canOfferWeb) {
+          if (
+            webAvailable &&
+            !controls.some((tag) => tag.kind === 'builtin' && tag.id === 'websearch')
+          )
+            controls.push({ kind: 'builtin', id: 'websearch' })
+          if (!controls.some((tag) => tag.kind === 'builtin' && tag.id === 'webfetch'))
+            controls.push({ kind: 'builtin', id: 'webfetch' })
+        }
+        return controls
       }
       const callLimit = modelCallLimit(text, {
         limitless: chat.limitless,
@@ -1249,7 +1272,7 @@ class Agent {
           progress: typeof op.progress === 'string' ? redacted(op.progress).slice(0, 200) : undefined,
           toolType: ['computer', 'browser'].includes(op.studio)
             ? op.studio
-            : op.studio === 'websearch'
+            : ['websearch', 'webfetch'].includes(op.studio)
               ? 'browser'
               : ['connect', 'app', 'mcp'].includes(op.studio)
                 ? 'tool'
@@ -1769,6 +1792,42 @@ class Agent {
                 }
               }
               break
+            case 'webfetch': {
+              if (
+                !tags.some((tag) => tag.kind === 'web') &&
+                !offered().some((tag) => tag.kind === 'builtin' && tag.id === 'webfetch')
+              )
+                throw Error('Select webfetch or a web search provider first.')
+              if (mode !== 'full' && mode !== 'edit')
+                throw Error('Read only. Enable default permissions to use this tool.')
+              const domain = webfetchDomain(op.url)
+              const saved = new Set(chat.webfetchDomains || [])
+              if (mode !== 'full' && !saved.has(domain)) {
+                let pending = webfetchApprovals.get(domain)
+                if (!pending) {
+                  pending = (async () => {
+                    const answer = await this.interact(
+                      threadId,
+                      { webfetchDomain: domain, webfetchLabel: bot?.name || 'this chat' },
+                      signal
+                    )
+                    signal.throwIfAborted()
+                    if (answer === 'chat') {
+                      chat.webfetchDomains = [...new Set([...saved, domain])]
+                      this.library.save()
+                    } else if (answer !== true) throw Error('Action declined.')
+                  })()
+                  webfetchApprovals.set(domain, pending)
+                }
+                try {
+                  await pending
+                } finally {
+                  if (webfetchApprovals.get(domain) === pending) webfetchApprovals.delete(domain)
+                }
+              }
+              result = await this.tools.webfetch(op.url, signal)
+              break
+            }
             default:
               throw Error('Unknown action.')
           }

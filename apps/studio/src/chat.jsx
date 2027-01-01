@@ -318,6 +318,23 @@ function Approval({ request, resolve }) {
         </div>
       </div>
     )
+  if (p.webfetchDomain)
+    return (
+      <div className="appLink">
+        <strong>Let {p.webfetchLabel} read {p.webfetchDomain}?</strong>
+        <div className="row">
+          <button className="button" onClick={() => resolve(false)}>
+            Decline
+          </button>
+          <button className="button" onClick={() => resolve(true)}>
+            Allow once
+          </button>
+          <button className="button primary" onClick={() => resolve('chat')}>
+            Allow for this chat
+          </button>
+        </div>
+      </div>
+    )
   return (
     <div className={'approval' + (full ? ' expandedApproval' : '')}>
       <div className="row">

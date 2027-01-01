@@ -836,6 +836,39 @@ test('Full Access and Limitless connect without Studio approval and link the sel
   assert.equal(link.mock.callCount(), 2)
 })
 
+test('webfetch approval persists by domain only in the chat that allows it', async (t) => {
+  let approvalCount = 0
+  const ctx = await harness(
+    t,
+    [
+      { studio: 'webfetch', url: 'https://example.test/first' },
+      'Fetched.',
+      { studio: 'webfetch', url: 'https://example.test/second' },
+      'Fetched again.',
+      { studio: 'webfetch', url: 'https://example.test/other-chat' },
+      'Fetched in the other chat.',
+    ],
+    () => (approvalCount++ === 0 ? 'chat' : true)
+  )
+  ctx.agent.tools = new Toolkit(ctx.dir)
+  ctx.agent.tools.searchChatGPTAvailable = () => true
+  ctx.agent.tools.webfetch = async (url) => url
+
+  const first = await ctx.send()
+  const second = await ctx.send({ id: first.chat.id })
+  const other = await ctx.send()
+  assert.notEqual(first.chat.id, other.chat.id)
+  assert.equal(first.turn.status, 'completed', first.turn.error?.message)
+  assert.equal(second.turn.status, 'completed', second.turn.error?.message)
+  assert.equal(other.turn.status, 'completed', other.turn.error?.message)
+  const prompts = ctx.events.filter((event) => event.method === 'approval')
+  assert.equal(prompts.length, 2)
+  assert.equal(prompts[0].params.webfetchDomain, 'example.test')
+  assert.equal(prompts[0].params.webfetchLabel, 'this chat')
+  assert.deepEqual(ctx.agent.library.chat(first.chat.id).webfetchDomains, ['example.test'])
+  assert.equal(ctx.agent.library.chat(other.chat.id).webfetchDomains, undefined)
+})
+
 test('only an explicit screenshot sends pixels once and never stores them in a turn', async (t) => {
   const ctx = await harness(t, [
     { studio: 'computer', action: 'screenshot', region: { x: 1, y: 2, width: 80, height: 50 } },
@@ -1187,6 +1220,13 @@ test('shared tool approval matrix covers contexts, modes, approve, deny, and too
     {
       name: 'web fetch',
       operation: (phase) => ({
+        studio: 'webfetch',
+        url: `https://fixture.invalid/${phase === 'error' ? 'failure' : 'page'}`,
+      }),
+    },
+    {
+      name: 'web search',
+      operation: (phase) => ({
         studio: 'websearch',
         query: phase === 'error' ? 'fixture failure' : 'fixture',
       }),
@@ -1196,7 +1236,6 @@ test('shared tool approval matrix covers contexts, modes, approve, deny, and too
       operation: (phase) => ({
         studio: 'browser',
         action: 'open',
-        url: 'https://fixture.invalid',
         url:
           phase === 'error'
             ? 'https://fixture.invalid/failure'
@@ -1218,7 +1257,6 @@ test('shared tool approval matrix covers contexts, modes, approve, deny, and too
         studio: 'mcp',
         server: 'fixture',
         tool: 'fake',
-        arguments: {},
         arguments: phase === 'error' ? { fail: true } : {},
       }),
     },
@@ -1270,7 +1308,13 @@ test('shared tool approval matrix covers contexts, modes, approve, deny, and too
         }
         ctx.agent.tools = new Toolkit(ctx.dir)
         ctx.agent.tools.context = async () => ''
-        ctx.agent.tools.direct = async (_id, operation, _tags, _mode, _signal, approve) => {
+        ctx.agent.tools.searchChatGPTAvailable = () => true
+        ctx.agent.tools.direct = async (_id, operation, _tags, mode, _signal, approve) => {
+          if (mode === 'read') throw Error('This tool is unavailable in read only.')
+          if (operation.studio === 'websearch') {
+            if (operation.query === 'fixture failure') throw Error('Fixture tool failure')
+            return 'Fixture search result'
+          }
           await approve('Fixture ' + operation.studio)
           if (
             operation.query === 'fixture failure' ||
@@ -1278,6 +1322,10 @@ test('shared tool approval matrix covers contexts, modes, approve, deny, and too
             operation.arguments?.fail
           )
             throw Error('Fixture tool failure')
+          return 'Fixture result'
+        }
+        ctx.agent.tools.webfetch = async (url) => {
+          if (url.endsWith('/failure')) throw Error('Fixture tool failure')
           return 'Fixture result'
         }
         ctx.agent.scripts = {
@@ -1300,6 +1348,14 @@ test('shared tool approval matrix covers contexts, modes, approve, deny, and too
         const results = []
         let operations = []
         ctx.agent.engine.run = async (options) => {
+          if (tool.name === 'web search') {
+            const available = options.tools().some((definition) => definition.name === 'websearch')
+            assert.equal(available, mode.name !== 'Read Only')
+          }
+          if (tool.name === 'web fetch') {
+            const available = options.tools().some((definition) => definition.name === 'webfetch')
+            assert.equal(available, mode.name !== 'Read Only')
+          }
           for (const operation of operations) {
             if (tool.name === 'read') {
               try {
@@ -1329,7 +1385,9 @@ test('shared tool approval matrix covers contexts, modes, approve, deny, and too
         const label = `${context}-${mode.name.replaceAll(' ', '-')}-${tool.name.replaceAll(' ', '-').replaceAll('/', '-')}`
         const readOnlyBlocked = mode.name === 'Read Only' && tool.name !== 'read'
         const phases =
-          tool.name === 'read' || mode.name !== 'Default'
+          tool.name === 'read' ||
+          tool.name === 'web search' ||
+          mode.name !== 'Default'
             ? ['success', 'error']
             : ['success', 'deny', 'error']
         operations = phases.map((phase) =>
@@ -1337,7 +1395,7 @@ test('shared tool approval matrix covers contexts, modes, approve, deny, and too
             ? { phase }
             : tool.operation(phase, label)
         )
-        if (mode.name === 'Default' && tool.name !== 'read') {
+        if (mode.name === 'Default' && tool.name !== 'read' && tool.name !== 'web search') {
           decisions.push(true, false, true)
         } else if (mode.name === 'Default' && tool.name === 'read') {
           decisions.push()
@@ -1362,7 +1420,9 @@ test('shared tool approval matrix covers contexts, modes, approve, deny, and too
           ctx.events.filter((event) => event.method === 'approval').length - beforePrompts
         const expectedPrompts =
           mode.name === 'Default' && tool.name !== 'read'
-            ? tool.name === 'write/edit'
+            ? tool.name === 'web search'
+              ? 0
+              : tool.name === 'write/edit'
               ? 2
               : 3
             : 0
@@ -1379,7 +1439,8 @@ test('shared tool approval matrix covers contexts, modes, approve, deny, and too
             `${cell}: missing refusal result`
           )
         } else if (mode.name === 'Default' && tool.name !== 'read') {
-          assert.ok(results.some((result) => /declined/i.test(result)), `${cell}: missing denial result`)
+          if (tool.name !== 'web search')
+            assert.ok(results.some((result) => /declined/i.test(result)), `${cell}: missing denial result`)
         }
         if (!['bash', 'read'].includes(tool.name)) {
           const failure = turn.items.find((item) => item.status === 'failed')

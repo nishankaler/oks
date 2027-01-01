@@ -3,6 +3,7 @@ const { Computer, Browsers, descriptions, browserURL, loopback } = require('./co
 const { redact } = require('./stream.cjs')
 const { toolPage } = require('./mcp-tools.cjs')
 const { publicApp } = require('./shared/apps.cjs')
+const { fetchWebpage } = require('./webfetch.cjs')
 
 function selected(tags, kind, id) {
   return tags.some((tag) => tag.kind === kind && tag.id === id)
@@ -95,6 +96,12 @@ class Toolkit extends WorkspaceTools {
     if (selectedControl(tags, 'browser') && !selected(tags, 'builtin', 'browser'))
       tags = [...tags, { kind: 'builtin', id: 'browser' }]
     for (const { kind, id } of tags) {
+      if (kind === 'builtin' && id === 'webfetch') {
+        notes.push(
+          'Use webfetch with a public HTTP or HTTPS URL to read a page. Default asks before each domain; allow it for this chat when appropriate. Never fetch private or local addresses.'
+        )
+        continue
+      }
       if (kind === 'builtin' && Object.hasOwn(descriptions, id)) {
         if (mode !== 'edit' && !fullAccess) {
           notes.push(
@@ -130,7 +137,7 @@ class Toolkit extends WorkspaceTools {
           notes.push(
             'For public web research, ' +
               search +
-              '. Studio will ask before sending each query to the selected search provider. Cite the returned URLs. Never send secrets.'
+              '. Studio will ask before sending each query to the selected search provider. Use webfetch to read public result pages. Cite the returned URLs. Never send secrets.'
           )
           continue
         }
@@ -140,7 +147,7 @@ class Toolkit extends WorkspaceTools {
         notes.push(
           'For public web research, ' +
             search +
-            '. Cite the returned URLs. Never send secrets. Selected search tool: ' +
+            '. Use webfetch to read public result pages. Cite the returned URLs. Never send secrets. Selected search tool: ' +
             row.name +
             ' / ' +
             tool
@@ -382,6 +389,9 @@ class Toolkit extends WorkspaceTools {
     )
       throw Error('The browser changed during approval. Inspect the page again.')
     return this.browsers.run(browserId, op, signal, preview, internet, id)
+  }
+  webfetch(url, signal) {
+    return fetchWebpage(url, signal)
   }
 }
 module.exports = { Toolkit }

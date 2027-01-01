@@ -201,7 +201,13 @@ const connections = [
   ]),
   tool('events', 'List recent events for a selected connection.', { server: str }, ['server']),
 ]
-const web = tool('websearch', 'Search the web. Cite sources.', query, ['query'])
+const web = tool(
+  'websearch',
+  'Search the web and cite sources. Use webfetch to read a public page when a result needs more detail.',
+  query,
+  ['query']
+)
+const webfetch = tool('webfetch', 'Read a public HTTP or HTTPS web page.', { url: str }, ['url'])
 const browser = tool(
   'browser',
   'Open websites and local previews beside chat with action open. On local open or inspect, widths (up to 5 CSS widths, 320–2560) returns overflow, visible controls with heights, wrapped and clipped labels, then restores the device. closedMenus lists matching labels inside collapsed navigation, without opening it or verifying visibility. Use resize with device to switch, click with current ref or selector, inspect for full text and fresh refs.',
@@ -289,6 +295,12 @@ function agentTools(mode, child, tags, unattendedEdits = false) {
   tools.push(...writable)
   const enabled = tags.filter((t) => t.kind === 'builtin').map((t) => t.id)
   if (tags.some((t) => t.kind === 'web') || enabled.includes('websearch')) tools.push(web)
+  if (
+    tags.some((t) => t.kind === 'web') ||
+    enabled.includes('websearch') ||
+    enabled.includes('webfetch')
+  )
+    tools.push(webfetch)
   if (enabled.includes('computer')) tools.push(computer)
   if (enabled.includes('browser') || enabled.includes('computer')) tools.push(browser)
   return tools
