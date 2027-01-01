@@ -589,3 +589,161 @@ test('agent live follow-ups use the new execution and lose eligibility after swi
   await call('/push', { ...settings, replyScope: randomUUID() })
   assert.equal((await call(route, next)).status, 409)
 })
+
+async function questionFixture(t, settings = {}, chat = false) {
+  const state = chat ? await regularChat(t) : await fixture(t)
+  const { phone, call, start, emit, body, deliveries } = state
+  const replyScope = randomUUID()
+  const registrationBody = { ...registration, replyScope, replyPreviews: true, questionReplies: true, ...settings }
+  assert.equal((await call('/push', registrationBody)).status, 200)
+  assert.ok((await call('/hello')).data.capabilities.includes('questionReplies'))
+  phone.agent.requests = new Map()
+  phone.agent.requestDetails = new Map()
+  const answers = []
+  phone.agent.respond = (request, answer) => {
+    assert.ok(phone.agent.requests.delete(request))
+    phone.agent.requestDetails.delete(request)
+    answers.push(answer)
+    emit('approval/resolved', { requestId: request })
+  }
+  if (chat) assert.equal((await call('/chats', { text: 'A phone question' })).status, 201)
+  else start()
+  assert.equal((await call(route, body)).status, 200)
+  function ask(spec, overrides = {}) {
+    const { reason, form } = require('../main/profiles.cjs').questions(spec)
+    const request = 'ask-' + randomUUID()
+    phone.agent.requests.set(request, true)
+    const detail = { threadId, form, kind: 'studio/question', action: 'question', title: reason, ...overrides }
+    phone.agent.requestDetails.set(request, detail)
+    emit('approval', {}, request)
+    const alert = deliveries.filter(({ payload }) => payload.event === 'approval').at(-1)?.payload
+    const reply = { replyScope, questionId: alert?.questionId, threadId }
+    return { alert, request, detail, submit: (values) => call('/push/question', { ...reply, ...values }) }
+  }
+  return { ...state, answers, ask, registrationBody }
+}
+
+test('A single Studio question has one shared answer across the Island, notification and pending list', async (t) => {
+  const { ask, answers, tick, live, body, phone, call } = await questionFixture(t)
+  const spec = { question: 'Where should I start?', options: ['Calendar', 'Inbox'] }
+  const { alert, submit } = ask(spec)
+  const id = alert.questionId
+  assert.ok(id)
+  assert.equal(alert.aps.category, 'openkey.studio.question.2.write')
+  assert.equal(alert.aps.alert.body, 'Where should I start?\n1. Calendar\n2. Inbox')
+  assert.equal((await call('/approvals')).data.requests[0].question.id, id)
+  tick(301)
+  const state = live().at(-1).payload.aps['content-state']
+  assert.equal(state.phase, 'attention')
+  assert.deepEqual(state.question, {
+    prompt: spec.question, options: spec.options, acceptsText: true, id, reference: body.registrationId.toLowerCase(),
+  })
+  assert.doesNotMatch(JSON.stringify(state), /replyScope|private-thread|private-agent|ask-/)
+  assert.ok(!JSON.stringify(phone.events).includes(id))
+  for (const values of [{ option: -1 }, { option: 2 }, { option: 0.5 }, { option: '0' }, { text: '\0' }, { text: '   ' }])
+    assert.equal((await submit(values)).status, 422)
+  assert.equal((await submit({ option: 0, text: 'different' })).status, 400)
+  assert.equal((await submit({ option: 0, threadId: 'other' })).status, 409)
+  assert.equal((await submit({ option: 0, replyScope: randomUUID() })).status, 409)
+  assert.equal((await submit({ option: 0, questionId: randomUUID() })).status, 409)
+  assert.equal((await submit({ option: 1 })).status, 200)
+  assert.deepEqual(answers, [{ answer: 'Inbox' }])
+  assert.equal((await submit({ option: 0 })).status, 409)
+  tick(5001)
+  assert.equal(live().at(-1).payload.aps['content-state'].question, undefined)
+})
+
+test('Notification text answers an open question or supplies the custom field, without a new turn', async (t) => {
+  const { ask, answers } = await questionFixture(t)
+  const first = ask({ question: 'Which city?' })
+  assert.equal(first.alert.aps.category, 'openkey.studio.question.0.write')
+  assert.equal((await first.submit({ option: 0 })).status, 422)
+  assert.equal((await first.submit({ text: '🎡'.repeat(1001) })).status, 422)
+  assert.equal((await first.submit({ text: ' Montréal ' })).status, 200)
+  const second = ask({ question: 'Which city?', options: ['London', 'Tokyo'] })
+  assert.equal((await first.submit({ text: 'Paris' })).status, 409)
+  assert.equal((await second.submit({ text: 'Paris' })).status, 200)
+  assert.deepEqual(answers, [{ answer: ' Montréal ' }, { answer_custom: 'Paris' }])
+})
+
+test('Tool approvals, multi-step forms and truncated choices never get one-click answers', async (t) => {
+  const { ask, answers, phone } = await questionFixture(t)
+  const spec = { question: 'Choose one', options: ['First', 'Second'] }
+  for (const [input, overrides] of [
+    [spec, { kind: 'tool', action: 'command' }],
+    [{ ...spec, multiple: true }],
+    [{ questions: [spec, spec] }],
+    [{ ...spec, options: ['A', 'B', 'C', 'D'] }],
+    [{ ...spec, options: ['x'.repeat(80), 'B'] }],
+    [{ ...spec, question: 'x'.repeat(200) }],
+  ]) {
+    const { request, alert, submit } = ask(input, overrides)
+    assert.equal(alert.questionId, undefined)
+    assert.equal(alert.aps.alert.body, 'Approval requested')
+    assert.equal((await submit({ option: 0, questionId: randomUUID() })).status, 409)
+    assert.deepEqual(answers, [])
+    phone.agent.respond(request, false)
+    answers.pop()
+  }
+})
+
+test('Live question buttons expire when the offer changes, the turn ends or previews are disabled', async (t) => {
+  const { ask, phone, tick, answers, start, call, registrationBody } = await questionFixture(t)
+  const spec = { question: 'What next?', options: ['Plan', 'Review'] }
+  const first = ask(spec)
+  first.detail.form.properties.answer.oneOf.reverse()
+  assert.equal((await first.submit({ option: 0 })).status, 409)
+  phone.agent.respond(first.request, false)
+  const second = ask(spec)
+  tick(16 * 60_000)
+  assert.equal((await second.submit({ option: 0 })).status, 409)
+  phone.agent.respond(second.request, false)
+  const third = ask(spec)
+  start()
+  assert.equal((await third.submit({ option: 0 })).status, 409)
+  phone.agent.respond(third.request, false)
+  const fourth = ask(spec)
+  assert.equal((await call('/push', { ...registrationBody, replyPreviews: false })).status, 400)
+  assert.equal((await call('/push', { ...registrationBody, questionReplies: false })).status, 200)
+  assert.equal((await fourth.submit({ option: 0 })).status, 403)
+  phone.agent.respond(fourth.request, false)
+  const last = ask(spec)
+  assert.equal(last.alert.questionId, undefined)
+  assert.equal(last.alert.aps.alert.body, 'Approval requested')
+  assert.deepEqual(answers, [false, false, false, false])
+})
+
+test('A cold registration refresh preserves pending buttons only on the same scope, device and turn', async (t) => {
+  const { ask, call, registrationBody, answers, phone, device } = await questionFixture(t)
+  const { alert, submit } = ask({ question: 'Where?', options: ['Inbox', 'Drafts'] })
+  assert.ok(alert.questionId)
+  assert.equal((await call('/push', { ...registrationBody, events: registrationBody.events.slice().reverse() })).status, 200)
+  assert.equal(phone.activities.rows.has(device.id), true)
+  assert.equal((await call('/approvals')).data.requests[0].question.id, alert.questionId)
+  assert.equal((await submit({ option: 0 })).status, 200)
+  const second = ask({ question: 'Which one?', options: ['One', 'Two'] })
+  assert.equal((await call('/push', { ...registrationBody, replyScope: randomUUID() })).status, 200)
+  assert.equal((await second.submit({ option: 1 })).status, 409)
+  assert.deepEqual(answers, [{ answer: 'Inbox' }])
+})
+
+test('Only the originating phone can answer a regular chat from its activity or private stream', async (t) => {
+  const { ask, phone, device, answers, call } = await questionFixture(t,
+    { events: [...registration.events, 'chat/completed'] }, true)
+  const second = { id: 'another', push: { ...device.push, replyScope: randomUUID(), token: 'bc'.repeat(32) } }
+  phone.devices.push(second)
+  const frames = new Map()
+  for (const row of [device, second]) {
+    frames.set(row.id, [])
+    phone.streams.set(row.id, new Set([{ write: (data) => frames.get(row.id).push(data), end() {} }]))
+  }
+  const { submit } = ask({ question: 'Which one?', options: ['Pine', 'Oak'] })
+  const id = (await call('/approvals')).data.requests[0].question.id
+  assert.ok(id)
+  assert.ok(frames.get(device.id).join('').includes(id))
+  assert.ok(!frames.get(second.id).join('').includes(id))
+  assert.ok(!JSON.stringify(phone.events).includes(id))
+  assert.equal(phone.questions.current(second, threadId), undefined)
+  assert.equal((await submit({ option: 1, questionId: id })).status, 200)
+  assert.deepEqual(answers, [{ answer: 'Oak' }])
+})

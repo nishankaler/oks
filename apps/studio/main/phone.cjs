@@ -18,6 +18,7 @@ const { modelSpecs } = require('./shared/model-specs.cjs')
 const { supportsEffort } = require('./shared/effort.cjs')
 const { isAbliteratedModel } = require('./shared/model-access.cjs')
 const { APNs } = require('./apns.cjs')
+const { PhoneQuestions } = require('./phone-questions.cjs')
 const { PhoneReplies } = require('./phone-replies.cjs')
 const { PhoneActivities } = require('./phone-activities.cjs')
 const { validAppearance } = require('./bot-data.cjs')
@@ -206,6 +207,7 @@ class Phone {
     this.turns = new WeakMap()
     this.activities = new PhoneActivities(this)
     this.replies = new PhoneReplies(this)
+    this.questions = new PhoneQuestions(this)
     if (chatgpt && approveChatGPT) this.chatGPT = new PhoneChatGPT(this, chatgpt, approveChatGPT)
     this.pending = new Map()
     this.approvals = new Map()
@@ -346,6 +348,7 @@ class Phone {
     this.pushKey = key
     this.activities.clear()
     this.replies.clear()
+    this.questions.clear()
     this.apns?.close()
     this.apns = new APNs({ privateKey: key, keyId })
     this.changed()
@@ -354,6 +357,7 @@ class Phone {
   removePushKey() {
     this.activities.clear()
     this.replies.clear()
+    this.questions.clear()
     this.apns?.close()
     this.apns = null
     this.pushKey = ''
@@ -390,15 +394,26 @@ class Phone {
     )
       throw failure(400, 'Choose a valid Apple push token.')
     const preferences = this.replies.registration(body)
-    if (!preferences || (body.events.includes('chat/completed') &&
+    if (!preferences || (body.questionReplies !== undefined && (typeof body.questionReplies !== 'boolean' ||
+        (body.questionReplies && (!preferences.replyPreviews || !body.events.includes('approval'))))) ||
+        (body.events.includes('chat/completed') &&
         (!preferences.replyScope || !body.events.includes('agent/completed'))))
       throw failure(400, 'Choose valid reply preferences.')
+    // A background reply may wake the app and repeat an identical APNs
+    // registration before the button is delivered. Preserve the exact turn,
+    // its Island and its one-use offer in that case only.
+    const current = device.push
+    if (preferences.replyScope && current?.replyScope === preferences.replyScope &&
+        current.replyPreviews === preferences.replyPreviews && !!current.questionReplies === !!body.questionReplies &&
+        current.environment === body.environment && current.token === body.apnsToken.toLowerCase() &&
+        current.events.length === body.events.length && current.events.every((event) => body.events.includes(event))) return {}
     if (preferences.replyScope !== device.push?.replyScope || body.environment !== device.push?.environment ||
         device.push?.events.some((event) => !body.events.includes(event)))
       this.replies.forget(device)
     this.activities.remove(device.id)
     device.push = {
       ...preferences,
+      ...(body.questionReplies && { questionReplies: true }),
       token: body.apnsToken.toLowerCase(),
       environment: body.environment,
       events: body.events.slice(),
@@ -421,7 +436,8 @@ class Phone {
       if (recipient && recipient !== device) continue
       if (!device.push?.events.includes(event) || this.account.denial(device)) continue
       const registration = device.push
-      const message = answer ? this.replies.alert(device, payload, answer) : payload
+      const message = answer ? this.replies.alert(device, payload, answer) :
+        event === 'approval' ? this.questions.alert(device, payload) : payload
       if (this.streams.get(device.id)?.size) {
         // Deliver private reply metadata to this device only. It must not
         // enter the shared replay buffer or a different phone's stream.
@@ -597,6 +613,7 @@ class Phone {
     this.chatGPT?.cancel()
     this.activities.clear()
     this.replies.clear()
+    this.questions.clear()
     clearInterval(this.catalogTimer)
     clearInterval(this.photoTimer)
     this.catalogTimer = null
@@ -777,6 +794,7 @@ class Phone {
     const service = this.account.service
     if ((accountPair || cancelPair) && !this.account.live(service)) return send(404)
     const pushRoute = route === 'POST /v1/push' && this.pushConfigured()
+    const questionRoute = route === 'POST /v1/push/question' && this.pushConfigured()
     const replyRoute = route === 'POST /v1/push/reply' && this.pushConfigured()
     const activityRoute = route === 'POST /v1/push/activity' && this.pushConfigured()
     const known = [
@@ -802,7 +820,7 @@ class Phone {
     const appearanceRoute = req.method === 'PATCH' && typeof this.crew?.update === 'function' &&
       /^\/v1\/agents\/[A-Za-z0-9_-]+\/appearance$/.test(pathName)
     const agentRunsRoute = /^\/v1\/agents\/[^/]+\/runs$/.test(pathName)
-    if (!known.includes(route) && !detail && !chatAction && !approvalAction && !photoChunk && !pushRoute && !activityRoute && !replyRoute &&
+    if (!known.includes(route) && !detail && !chatAction && !approvalAction && !photoChunk && !pushRoute && !activityRoute && !replyRoute && !questionRoute &&
       !chatPatch && !chatBranch && !chatRetry && !chatCompare && !appearanceRoute && !conversationRoute &&
       !(agentRunsRoute && ['GET', 'POST'].includes(req.method)))
       return send(404)
@@ -829,7 +847,7 @@ class Phone {
         this.rate.set(auth.row.id, requests)
         this.save(this.devicesFile, this.devices)
       }
-      const registration = (activityRoute || replyRoute) && auth.row.push
+      const registration = (activityRoute || replyRoute || questionRoute) && auth.row.push
       const body = ['POST', 'PATCH'].includes(req.method) ? await this.body(req, cancelPair) : {}
       if (denial()) return send(401)
       if (['POST', 'PATCH'].includes(req.method) && !body) return send(415)
@@ -879,6 +897,7 @@ class Phone {
       if (route === 'GET /v1/chatgpt') return send(200, this.chatGPT.status())
       if (route === 'POST /v1/chatgpt/login') return this.chatGPT.action(row, body, send)
       if (pushRoute) return send(200, this.registerPush(row, body))
+      if (questionRoute) return send(this.questions.answer(row, registration, body))
       if (replyRoute) return send(await this.replies.send(row, registration, body))
       if (activityRoute) return send(this.activities.register(row, registration, body))
       if (route === 'GET /v1/hello')
@@ -888,7 +907,7 @@ class Phone {
           capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', 'turnOptions', 'chatOrganization', 'chatBranches', 'followUps', 'pendingApprovals', 'questions', 'agentRuns', 'agentPermissions',
             ...(typeof this.crew?.update === 'function' ? ['agentAppearance'] : []),
             ...(typeof this.crew?.openConversation === 'function' ? ['agentConversation'] : []),
-            'usage', 'modelDetails', 'turnUsage', ...(this.chatGPT ? ['chatGPTLogin'] : []), ...(this.agent.codexCloud?.available() ? ['codexCloud'] : []), ...(this.pushConfigured() ? ['push', 'liveActivityPush', 'agentReplies', 'chatReplies', 'liveReplyUpdates'] : [])],
+            'usage', 'modelDetails', 'turnUsage', ...(this.chatGPT ? ['chatGPTLogin'] : []), ...(this.agent.codexCloud?.available() ? ['codexCloud'] : []), ...(this.pushConfigured() ? ['push', 'liveActivityPush', 'agentReplies', 'chatReplies', 'liveReplyUpdates', 'questionReplies'] : [])],
         })
       if (route === 'GET /v1/catalog') {
         const catalog = await this.refreshCatalog()
@@ -897,7 +916,10 @@ class Phone {
         return send(200, catalog)
       }
       if (route === 'GET /v1/approvals')
-        return send(200, { requests: [...(this.agent.requestDetails || new Map())].map(([id, detail]) => this.approvalInfo(id, detail)) })
+        return send(200, { requests: [...(this.agent.requestDetails || new Map())].map(([id, detail]) => {
+          const question = this.questions.frame(row, detail?.threadId, id)
+          return { ...this.approvalInfo(id, detail), ...(question && { question }) }
+        }) })
       if (route === 'GET /v1/usage') {
         const usage = this.usage ? await this.usage() : {}
         const models = (Array.isArray(usage.models) ? usage.models : []).flatMap((row) => {
@@ -1474,6 +1496,7 @@ class Phone {
     if (message.method === 'approval') {
       const threadId = message.params?.threadId
       const requestId = message.id || message.params?.requestId
+      if (threadId && requestId) this.approvals.set(requestId, threadId)
       if (threadId && requestId)
         this.sendPush('approval', {
           aps: { alert: { title: 'OpenKey', body: 'Approval requested' }, sound: 'default' },
@@ -1525,7 +1548,6 @@ class Phone {
       }
       return
     }
-    if (message.method === 'approval') this.approvals.set(message.id, message.params?.threadId)
     if (message.method === 'approval/resolved') this.approvals.delete(message.params?.requestId)
     this.activities.event(message, outcome)
     const input = message.params || {}
@@ -1571,7 +1593,9 @@ class Phone {
       const device = this.devices.find((device) => device.id === id)
       if (device && this.account.denial(device)) continue
       const answer = localAnswers?.get(device)
-      const frame = answer ? { ...event, params: { ...params, answer } } : event
+      const question = message.method === 'approval' && this.questions.frame(device, params.threadId, message.id)
+      const frame = answer ? { ...event, params: { ...params, answer } } :
+        question ? { ...event, params: { ...params, question } } : event
       for (const res of rows) this.writeEvent(res, frame)
     }
     const next = this.catalog().etag

@@ -179,7 +179,8 @@ class PhoneActivities {
       return
     }
     const now = this.phone.now()
-    const unchanged = row.last === this.stage(row)
+    const question = this.stage(row) === 'attention' ? this.phone.questions.activity(row) : undefined
+    const unchanged = row.last === this.stage(row) && row.lastQuestion === question?.id
     const due = Math.max(now + 300, (row.sent || 0) + (unchanged ? 75000 : 5000))
     // Keep the first pending deadline during a burst. The callback samples
     // the latest operation even if several more arrive before then.
@@ -211,6 +212,8 @@ class PhoneActivities {
     row.last = this.stage(row)
     if (previous && previous !== row.last && previous !== 'attention') row.previous = previous
     const attention = row.last === 'attention'
+    const question = !end && attention && phone.questions.activity(row)
+    row.lastQuestion = question?.id
     const state = {
       startedAt: row.startedAt,
       count: end ? 0 : 1,
@@ -218,6 +221,7 @@ class PhoneActivities {
       ...(!end && !attention && { step: row.turn.step }),
       ...(!end && !attention && row.push.replyScope && row.previous && row.previous !== row.last &&
         { priorStep: row.previous }),
+      ...(question && { question }),
       ...offer,
     }
     const aps = {

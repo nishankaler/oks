@@ -112,7 +112,7 @@ class PhoneReplies {
   activity(row, turn) {
     const link = this.links.get(row.device)?.get(row.thread)
     if (!link || link.id !== row.id || link.turn !== row.turn.id || link.scope !== row.push.replyScope) return
-    return { replyID: link.id, ...(row.push.replyPreviews && { excerpt: excerpt(turn) }) }
+    return { replyID: link.id, canWrite: true, ...(row.push.replyPreviews && { excerpt: excerpt(turn) }) }
   }
 
   // Validate the live conversation and consume the reference synchronously.
