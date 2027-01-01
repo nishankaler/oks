@@ -845,11 +845,16 @@ class Phone {
     const questionRoute = route === 'POST /v1/push/question' && this.pushConfigured()
     const replyRoute = route === 'POST /v1/push/reply' && this.pushConfigured()
     const activityRoute = route === 'POST /v1/push/activity' && this.pushConfigured()
+    const codexCloud = this.agent.codexCloud
+    const codexCloudAvailable = !!codexCloud?.available()
+    const cloudRunAction = codexCloudAvailable && req.method === 'POST' &&
+      /^\/v1\/cloud\/runs\/[^/]+\/(?:stop|follow-up)$/.test(pathName)
     const known = [
       ...(this.installGuide ? ['POST /v1/plugins/install'] : []),
       ...(this.chatGPT ? ['GET /v1/chatgpt', 'POST /v1/chatgpt/login'] : []),
       'GET /v1/hello', 'GET /v1/catalog', 'GET /v1/chats', 'GET /v1/events', 'GET /v1/approvals',
       'GET /v1/usage',
+      ...(codexCloudAvailable ? ['GET /v1/cloud/runs', 'POST /v1/cloud/runs'] : []),
       'POST /v1/pair', 'POST /v1/pair/account', 'POST /v1/pair/account/cancel', 'POST /v1/pair/status', 'POST /v1/photos',
       ...['POST'].flatMap((method) => [
         `${method} /v1/chats`, `${method} /v1/chats/:id/messages`, `${method} /v1/chats/:id/stop`,
@@ -871,7 +876,7 @@ class Phone {
     const agentRunsRoute = /^\/v1\/agents\/[^/]+\/runs$/.test(pathName)
     if (!known.includes(route) && !detail && !chatAction && !approvalAction && !photoChunk && !pushRoute && !activityRoute && !replyRoute && !questionRoute &&
       !chatPatch && !chatBranch && !chatRetry && !chatCompare && !appearanceRoute && !conversationRoute &&
-      !(agentRunsRoute && ['GET', 'POST'].includes(req.method)))
+      !(agentRunsRoute && ['GET', 'POST'].includes(req.method)) && !cloudRunAction)
       return send(404)
     try {
       let pending
@@ -957,8 +962,46 @@ class Phone {
             ...(this.installGuide ? ['installGuide'] : []),
             ...(typeof this.crew?.update === 'function' ? ['agentAppearance'] : []),
             ...(typeof this.crew?.openConversation === 'function' ? ['agentConversation'] : []),
-            'usage', 'modelDetails', 'turnUsage', ...(this.chatGPT ? ['chatGPTLogin'] : []), ...(this.agent.codexCloud?.available() ? ['codexCloud'] : []), ...(this.pushConfigured() ? ['push', 'liveActivityPush', 'agentReplies', 'chatReplies', 'liveReplyUpdates', 'questionReplies'] : [])],
+            'usage', 'modelDetails', 'turnUsage', ...(this.chatGPT ? ['chatGPTLogin'] : []), ...(codexCloudAvailable ? ['codexCloud', 'codexCloudTasks'] : []), ...(this.pushConfigured() ? ['push', 'liveActivityPush', 'agentReplies', 'chatReplies', 'liveReplyUpdates', 'questionReplies'] : [])],
         })
+      if (route === 'GET /v1/cloud/runs')
+        return send(200, { runs: codexCloud.list().map((run) => this.phoneCloudRun(codexCloud, run)) })
+      if (route === 'POST /v1/cloud/runs') {
+        if (typeof body.projectId !== 'string' || typeof body.prompt !== 'string') return send(400)
+        const projectId = safeText(body.projectId, 200)
+        const prompt = safeText(body.prompt, 20000)
+        if (!projectId || !prompt.trim() || Buffer.byteLength(body.prompt) > 20000) return send(400)
+        const project = this.library.data.projects.find((item) => item.id === projectId)
+        if (!project) return send(404)
+        try {
+          const run = await require('./codex-cloud-actions.cjs').startCloudRun(codexCloud, project, prompt, '', true)
+          return send(201, { run: this.phoneCloudRun(codexCloud, run) })
+        } catch (error) {
+          if (error.status === 409 || error.message === require('./codex-cloud.cjs').setupMessage)
+            return send(409, { error: require('./codex-cloud.cjs').setupMessage })
+          throw error
+        }
+      }
+      if (cloudRunAction) {
+        const [, , , , id, action] = pathName.split('/')
+        const run = codexCloud.status(decodeURIComponent(id))
+        if (!run) return send(404)
+        if (action === 'stop') {
+          codexCloud.stop(decodeURIComponent(id))
+          return send(200, { run: this.phoneCloudRun(codexCloud, codexCloud.status(decodeURIComponent(id))) })
+        }
+        if (typeof body.prompt !== 'string') return send(400)
+        const prompt = safeText(body.prompt, 20000)
+        if (!prompt.trim() || Buffer.byteLength(body.prompt) > 20000) return send(400)
+        try {
+          const next = await require('./codex-cloud-actions.cjs').followUpCloudRun(codexCloud, decodeURIComponent(id), prompt, true)
+          return send(200, { run: this.phoneCloudRun(codexCloud, next) })
+        } catch (error) {
+          if (error.message === require('./codex-cloud.cjs').setupMessage)
+            return send(409, { error: require('./codex-cloud.cjs').setupMessage })
+          throw error
+        }
+      }
       if (route === 'POST /v1/plugins/install') {
         const guide = phonePlugins(this, safeText).get(body?.id)?.item
         if (!guide?.installable || Object.keys(body).length !== 1) return send(422)
@@ -1405,6 +1448,25 @@ class Phone {
       Number.isSafeInteger(value) && value >= 0
     ))
   }
+  phoneCloudRun(codexCloud, run) {
+    if (!run) return null
+    const value = codexCloud.public(run)
+    return {
+      ...value,
+      threadId: value.threadId ? safeText(value.threadId, 200) : undefined,
+      status: safeText(value.status, 80),
+      steps: (value.steps || []).map((step) =>
+        typeof step === 'string' ? safeText(step, 400) : this.redactObject(step)
+      ),
+      finalText: value.finalText ? safeText(value.finalText) : undefined,
+      currentStep: value.currentStep ? safeText(value.currentStep, 200) : undefined,
+      error: value.error ? safeText(value.error) : undefined,
+      prompt: value.prompt ? safeText(value.prompt) : undefined,
+      project: value.project ? safeText(value.project, 150) : undefined,
+      repo: value.repo ? safeText(value.repo, 300) : undefined,
+      url: value.url ? safeText(value.url, 1000) : undefined,
+    }
+  }
   catalog() {
     const available = this.models()
     const specifications = available.map((row) => modelSpecs(row))
@@ -1647,7 +1709,7 @@ class Phone {
         }, { turn, chat }, recipient)
       }
     }
-    const methods = ['turn/started', 'turn/completed', 'item/started', 'item/completed', 'item/agentMessage/delta', 'item/commandExecution/outputDelta', 'approval', 'approval/resolved', 'chat/updated', 'studio/handoff', 'crew/changed', 'catalog/changed']
+    const methods = ['turn/started', 'turn/completed', 'item/started', 'item/completed', 'item/agentMessage/delta', 'item/commandExecution/outputDelta', 'approval', 'approval/resolved', 'chat/updated', 'studio/handoff', 'codexCloud/changed', 'crew/changed', 'catalog/changed']
     if (!methods.includes(message.method)) {
       if (['models/updated', 'model/updated', 'keys/updated', 'plugins/updated', 'plugin/updated', 'connection/updated', 'library/changed', 'project/updated', 'agents/updated', 'agent/updated'].includes(message.method)) {
         const next = this.catalog().etag

@@ -243,7 +243,7 @@ class CodexCloud {
     }
     this.update(run, event)
   }
-  async launch({ cwd, prompt, env, threadId, signal, project, repo, projectId, chatId }) {
+  async launch({ cwd, prompt, env, threadId, signal, project, repo, projectId, chatId, onStarted }) {
     this.validate({ cwd, prompt, env })
     signal?.throwIfAborted()
     let program = this.runtimes.find('codex')
@@ -334,6 +334,7 @@ class CodexCloud {
     })
     const abort = () => this.stop(id)
     signal?.addEventListener('abort', abort, { once: true })
+    onStarted?.(this.public(run))
     const done = await new Promise((resolve, reject) => {
       run.resolve = resolve
       run.reject = reject
@@ -373,14 +374,34 @@ class CodexCloud {
   start(options) {
     return this.launch(options)
   }
+  startInBackground(options) {
+    let started = false
+    return new Promise((resolve, reject) => {
+      this.launch({
+        ...options,
+        onStarted: (run) => {
+          started = true
+          resolve(run)
+        },
+      }).catch((error) => {
+        if (!started) reject(error)
+      })
+    })
+  }
   followUp({ threadId, prompt, signal, projectId, chatId }) {
+    return this.launch(this.followUpOptions({ threadId, prompt, signal, projectId, chatId }))
+  }
+  followUpInBackground(options) {
+    return this.startInBackground(this.followUpOptions(options))
+  }
+  followUpOptions({ threadId, prompt, signal, projectId, chatId }) {
     if (typeof threadId !== 'string' || !threadIdPattern.test(threadId))
       throw Error('Invalid cloud computer thread ID.')
     const previous = [...this.runs.values()].reverse().find((run) => run.threadId === threadId)
     if (!previous) throw Error('Cloud computer thread not found in Studio history.')
     const cwd = previous.cwd || this.resolveProject(previous.projectId || projectId)
     if (!cwd) throw Error('The project for this cloud computer run is no longer available.')
-    return this.launch({
+    return {
       cwd,
       env: previous.env,
       threadId,
@@ -390,7 +411,7 @@ class CodexCloud {
       repo: previous.repo,
       projectId: previous.projectId || projectId,
       chatId: previous.chatId || chatId,
-    })
+    }
   }
   status(id) {
     const run = this.runs.get(id) || [...this.runs.values()].find((item) => item.threadId === id)

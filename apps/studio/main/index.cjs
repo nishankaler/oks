@@ -1381,14 +1381,7 @@ const handlers = {
     return result
   },
   async codexCloudFollowUp(id, prompt) {
-    const run = codexCloud.status(id)
-    if (!run?.threadId) throw Error('This cloud computer run cannot be continued.')
-    return codexCloud.followUp({
-      threadId: run.threadId,
-      prompt,
-      projectId: run.projectId,
-      chatId: run.chatId,
-    })
+    return require('./codex-cloud-actions.cjs').followUpCloudRun(codexCloud, id, prompt)
   },
   codexCloudPreview() {
     if (!process.env.STUDIO_TEST_PREVIEWS) throw Error('Preview is unavailable.')
@@ -1443,15 +1436,7 @@ const handlers = {
       ))
     )
       throw Error('Action declined.')
-    return codexCloud.start({
-      cwd: project.root,
-      env: project.codexCloudEnvironment,
-      prompt,
-      project: project.name,
-      projectId: project.id,
-      repo: require('./codex-cloud.cjs').repoFromOrigin(project.root),
-      chatId: chat?.id || '',
-    })
+    return require('./codex-cloud-actions.cjs').startCloudRun(codexCloud, project, prompt, chat?.id || '')
   },
   openCodexCloudUrl(url) {
     let parsed

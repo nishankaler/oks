@@ -645,11 +645,59 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   assert.ok(hello.capabilities.includes('chatBranches'))
   assert.ok(hello.capabilities.includes('followUps'))
   assert.ok(hello.capabilities.includes('codexCloud'))
+  assert.ok(hello.capabilities.includes('codexCloudTasks'))
+  assert.equal((await request(`https://${host}/v1/cloud/runs`)).status, 401)
+  const cloudProject = { id: 'cloud-test', name: 'Cloud test', root: process.cwd() }
+  library.data.projects.push(cloudProject)
+  const starts = []
+  const cloudRun = { id: 'run-new', threadId: 'thread-1', status: 'running', started: 2, steps: [] }
+  agent.codexCloud = {
+    available: () => true,
+    list: () => [cloudRun, { ...cloudRun, id: 'run-old', started: 1 }],
+    public: (run) => run,
+    status: () => cloudRun,
+    stop: () => true,
+    startInBackground: (options) => {
+      starts.push(options)
+      return { ...cloudRun, id: 'run-started' }
+    },
+    followUpInBackground: (options) => {
+      starts.push(options)
+      return { ...cloudRun, id: 'run-follow-up' }
+    },
+  }
+  const listedRuns = JSON.parse((await request(`https://${host}/v1/cloud/runs`, 'GET', deviceToken)).body).runs
+  assert.deepEqual(listedRuns.map((run) => run.id), ['run-new', 'run-old'])
+  const started = await request(`https://${host}/v1/cloud/runs`, 'POST', deviceToken, {
+    projectId: cloudProject.id, prompt: 'Start task',
+  })
+  assert.equal(started.status, 201)
+  const repo = require('../main/codex-cloud.cjs').repoFromOrigin(cloudProject.root)
+  assert.equal(starts[0].cwd, cloudProject.root)
+  assert.equal(starts[0].repo, repo)
+  cloudProject.root = dir
+  const setupNeeded = await request(`https://${host}/v1/cloud/runs`, 'POST', deviceToken, {
+    projectId: cloudProject.id, prompt: 'Needs setup',
+  })
+  assert.equal(setupNeeded.status, 409)
+  assert.equal(JSON.parse(setupNeeded.body).error, require('../main/codex-cloud.cjs').setupMessage)
+  cloudProject.root = process.cwd()
+  const stopped = await request(`https://${host}/v1/cloud/runs/run-new/stop`, 'POST', deviceToken, {})
+  assert.equal(stopped.status, 200)
+  const continued = await request(`https://${host}/v1/cloud/runs/run-new/follow-up`, 'POST', deviceToken, {
+    prompt: 'Continue',
+  })
+  assert.equal(continued.status, 200)
+  assert.equal(starts[1].threadId, 'thread-1')
+  phone.event({ method: 'codexCloud/changed', params: { run: cloudRun } })
+  assert.ok(phone.events.some((event) => event.method === 'codexCloud/changed'))
   delete agent.codexCloud
+  assert.equal((await request(`https://${host}/v1/cloud/runs`, 'GET', deviceToken)).status, 404)
   const helloWithoutCodexCloud = JSON.parse(
     (await request(`https://${host}/v1/hello`, 'GET', deviceToken)).body
   )
   assert.equal(helloWithoutCodexCloud.capabilities.includes('codexCloud'), false)
+  assert.equal(helloWithoutCodexCloud.capabilities.includes('codexCloudTasks'), false)
   agent.codexCloud = { available: () => true }
   for (const capability of ['pendingApprovals', 'questions', 'agentRuns', 'usage', 'modelDetails', 'turnUsage'])
     assert.ok(hello.capabilities.includes(capability))
