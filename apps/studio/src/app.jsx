@@ -50,7 +50,7 @@ import {
 } from './studio'
 import { Provider, QuickOpen, Automations, Branches } from './workflows'
 import { createRoot } from 'react-dom/client'
-import { useRef, useEffect, useMemo, useReducer, useState } from 'react'
+import { Component, useRef, useEffect, useMemo, useReducer, useState } from 'react'
 import {
   ArrowRight,
   Cloud,
@@ -2807,6 +2807,26 @@ function PreferenceWindow() {
     </div>
   )
 }
+// A renderer error must leave the user a way back without clearing their profile.
+class StudioWindow extends Component {
+  state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  render() {
+    if (!this.state.failed) return this.props.children
+    return (
+      <main role="alert" style={{ padding: '12vh 10vw', WebkitAppRegion: 'no-drag' }}>
+        <h1>Studio couldn’t display this window</h1>
+        <p>Reload to reopen the workspace. Unsaved edits may be lost.</p>
+        <button className="button primary" onClick={() => location.reload()}>Reload window</button>
+      </main>
+    )
+  }
+}
+
 createRoot(document.getElementById('root')).render(
-  location.hash === '#workspace-preferences' ? <PreferenceWindow /> : <App />
+  <StudioWindow>
+    {location.hash === '#workspace-preferences' ? <PreferenceWindow /> : <App />}
+  </StudioWindow>
 )
