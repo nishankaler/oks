@@ -442,3 +442,150 @@ test('Interrupted, failed and non-answer events never offer an unintended agent 
   assert.equal((await call('/push', { ...settings, replyScope: 'not a UUID' })).status, 400)
   assert.equal((await call('/push', { ...settings, replyPreviews: 'yes' })).status, 400)
 })
+
+test('foreground agent offers stay on the live device stream and never enter replay', async (t) => {
+  const { phone, call, start, emit, deliveries, history, settings, sent } = await replyFixture(t, true)
+  const live = await call('/events')
+  const frames = []
+  live.write = (text) => frames.push(text)
+  start()
+  const turn = { id: 'current', status: 'completed', items: [{ type: 'agentMessage', text: 'Done locally' }] }
+  history.push(turn)
+  emit('turn/completed', { turn })
+  phone.agent.active.delete(threadId)
+  assert.equal(deliveries.length, 0)
+  const frame = frames.find((text) => text.includes('event: turn/completed'))
+  const offer = JSON.parse(frame.split('data: ')[1]).params.answer
+  assert.equal(offer.replyScope, settings.replyScope)
+  assert.equal(offer.excerpt, 'Done locally')
+  assert.doesNotMatch(JSON.stringify(phone.events), /replyScope|replyId|Done locally/)
+  assert.equal((await call('/push/reply', {
+    threadId, replyId: offer.replyId, replyScope: offer.replyScope, text: 'What next?',
+  })).status, 202)
+  assert.equal(sent.length, 1)
+  live.emit('close')
+})
+
+async function regularChat(t) {
+  const state = await replyFixture(t, true)
+  const { phone, start, settings, emit, history } = state
+  const chat = phone.library.chat(threadId)
+  phone.crew.of = () => null
+  phone.crew.list = () => []
+  phone.library.data.projects = [{ id: chat.project, noFolder: true, name: 'Test' }]
+  phone.library.project = () => phone.library.data.projects[0]
+  phone.models = () => [{ id: 'plan-model', label: 'Test plan', protocol: 'chatgpt', model: 'plan-model' }]
+  phone.queue.send = async (options) => {
+    chat.model = options.model
+    start()
+    return chat
+  }
+  const replies = []
+  phone.agent.send = async (options) => { replies.push(options); start(); return chat }
+  const optIn = { ...settings, events: [...settings.events, 'chat/completed'] }
+  const finish = () => {
+    const turn = { id: 'current', status: 'completed', items: [{ type: 'agentMessage', text: 'Normal response' }] }
+    history.push(turn)
+    emit('turn/completed', { turn })
+    phone.agent.active.delete(threadId)
+  }
+  return { ...state, finish, optIn, replies, chat }
+}
+
+test('chat alerts require this phone to start this precise turn and opt in', async (t) => {
+  const { phone, call, deliveries, finish, optIn, start, device } = await regularChat(t)
+  const submit = () => call('/chats', { text: 'A phone question' })
+  assert.equal((await submit()).status, 201)
+  finish()
+  assert.equal(deliveries.length, 0)
+  assert.ok((await call('/hello')).data.capabilities.includes('chatReplies'))
+  assert.equal((await call('/push', optIn)).status, 200)
+  start() // A desktop turn is not this phone's chat.
+  finish()
+  assert.equal(deliveries.length, 0)
+  assert.equal((await submit()).status, 201)
+  start() // A replacement execution in the same thread cannot inherit eligibility.
+  finish()
+  assert.equal(deliveries.length, 0)
+  phone.devices.push({ id: 'another', push: { ...device.push, replyScope: randomUUID(), token: 'bc'.repeat(32) } })
+  assert.equal((await call('/chats/' + threadId + '/messages', { text: 'Check again' })).status, 202)
+  finish()
+  assert.deepEqual(deliveries.map((d) => d.token), [registration.apnsToken])
+  assert.equal(deliveries[0].payload.event, 'chat/completed')
+  assert.equal(deliveries[0].payload.aps.alert.body, 'Normal response')
+})
+
+test('ordinary Studio chat offers support one read-only follow-up on the same plan', async (t) => {
+  const { call, deliveries, live, body, finish, optIn, replies, chat } = await regularChat(t)
+  assert.equal((await call('/push', optIn)).status, 200)
+  assert.equal((await call('/chats', { text: 'Question' })).status, 201)
+  assert.equal((await call(route, body)).status, 200)
+  finish()
+  const { replyId, replyScope } = deliveries.find((d) => d.payload.event === 'chat/completed').payload
+  assert.equal(live().at(-1).payload.aps['content-state'].replyID, replyId)
+  const action = { replyId, replyScope, threadId, text: 'Follow up' }
+  chat.model = 'changed'
+  assert.equal((await call('/push/reply', action)).status, 409)
+  chat.model = 'plan-model'
+  assert.equal((await call('/push/reply', { ...action, accessToken: 'grant' })).status, 400)
+  assert.equal((await call('/push/reply', action)).status, 202)
+  assert.equal((await call('/push/reply', action)).status, 409)
+  assert.equal(replies.length, 1)
+  assert.equal(replies[0].model, 'plan-model')
+  assert.equal(replies[0].mode, 'read')
+  assert.equal(replies[0].id, threadId)
+  assert.equal(replies[0].accessToken, undefined)
+  finish()
+  assert.equal(deliveries.filter((d) => d.payload.event === 'chat/completed').length, 2)
+})
+
+test('turning off ordinary chat alerts invalidates their replies', async (t) => {
+  const { call, deliveries, finish, optIn, settings, replies } = await regularChat(t)
+  assert.equal((await call('/push', optIn)).status, 200)
+  assert.equal((await call('/chats', { text: 'Question' })).status, 201)
+  finish()
+  const { replyId, replyScope } = deliveries[0].payload
+  await call('/push', settings)
+  assert.ok([403, 409].includes((await call('/push/reply', { replyId, replyScope, threadId, text: 'Follow up' })).status))
+  assert.equal(replies.length, 0)
+})
+
+test('a quick reply can keep the same Island for exactly its next chat turn', async (t) => {
+  const { phone, call, deliveries, live, body, finish, optIn, tick, start } = await regularChat(t)
+  assert.ok((await call('/hello')).data.capabilities.includes('liveReplyUpdates'))
+  await call('/push', optIn)
+  await call('/chats', { text: 'Question' })
+  assert.equal((await call(route, body)).status, 200)
+  finish()
+  const first = deliveries.find((d) => d.payload.event === 'chat/completed').payload
+  const next = { ...body, registrationId: randomUUID(), afterReplyId: first.replyId.toUpperCase() }
+  assert.equal((await call(route, next)).status, 409)
+  const action = { replyId: first.replyId, replyScope: first.replyScope, threadId, text: 'Summarize' }
+  assert.equal((await call('/push/reply', action)).status, 202)
+  assert.equal((await call(route, { ...next, afterReplyId: randomUUID() })).status, 409)
+  assert.equal((await call(route, { ...next, registrationId: first.replyId })).status, 409)
+  assert.equal((await call(route, next)).status, 200)
+  const withdrawal = { registrationId: first.replyId, activityToken: null }
+  assert.equal((await call(route, withdrawal)).status, 200)
+  tick(500)
+  assert.equal(live().at(-1).payload.aps['content-state'].phase, 'working')
+  finish()
+  const state = live().at(-1).payload.aps['content-state']
+  assert.equal(state.replyID, next.registrationId)
+  assert.equal(state.excerpt, 'Normal response')
+  assert.equal((await call('/push/reply', action)).status, 409)
+  start()
+  assert.equal((await call(route, { ...next, registrationId: randomUUID() })).status, 409)
+  assert.equal(phone.activities.rows.get('phone')?.id, next.registrationId)
+})
+
+test('agent live follow-ups use the new execution and lose eligibility after switching scopes', async (t) => {
+  const { phone, call, complete, start, settings, body } = await replyFixture(t)
+  const { action } = await complete(true)
+  phone.crew.phoneSend = (id, input, exact) => { start(); return exact }
+  assert.equal((await call('/push/reply', action)).status, 202)
+  const next = { ...body, registrationId: randomUUID(), afterReplyId: action.replyId }
+  assert.equal((await call(route, next)).status, 200)
+  await call('/push', { ...settings, replyScope: randomUUID() })
+  assert.equal((await call(route, next)).status, 409)
+})

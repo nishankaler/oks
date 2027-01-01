@@ -60,12 +60,13 @@ class PhoneActivities {
       !push || push !== device.push || !push.token || push.environment !== body.environment ||
       !push.events.includes('approval') || !push.events.includes('agent/completed')
     ) return 403
+    const continuing = body.afterReplyId !== undefined
     const now = phone.now()
     // Swift Codable uses fractional seconds since the Apple reference date.
     // Forward the original value unchanged, using Unix time for APNs fields.
     const start = body.startedAt * 1000 + reference
     if (
-      Object.keys(body).length !== 5 ||
+      Object.keys(body).length !== (continuing ? 6 : 5) ||
       typeof body.activityToken !== 'string' || !/^(?:[0-9a-f]{2}){1,512}$/.test(body.activityToken) ||
       body.activityToken === push.token ||
       typeof body.threadId !== 'string' || !body.threadId || Buffer.byteLength(body.threadId) > 256 ||
@@ -75,11 +76,17 @@ class PhoneActivities {
     if (
       !turn || turn.ended || typeof turn.id !== 'string' || !/^[\w-]{1,128}$/.test(turn.id) ||
       !phone.library.chat(body.threadId) ||
+      (continuing && (!phone.replies.follows(device, turn, body.afterReplyId) ||
+        body.afterReplyId.toLowerCase() === id || (prior && prior.thread !== body.threadId))) ||
       (prior && prior.startedAt > body.startedAt) ||
       (prior?.id === id && (prior.turn !== turn || prior.startedAt !== body.startedAt))
     ) return 409
+    // Keep APNs timestamps increasing across a fast reply on the same
+    // Island, including when both turns finish in a single second.
+    const timestamp = prior?.target.token === body.activityToken ? prior.timestamp : undefined
     this.remove(device.id)
     const row = {
+      timestamp,
       id, device, push, turn, thread: body.threadId, startedAt: body.startedAt,
       target: { environment: push.environment, token: body.activityToken },
       expires: Math.min(now, start) + lifetime,

@@ -285,6 +285,8 @@ class Crew {
       try {
         this.agent.vault.read(model)
       } catch (error) {
+        // A reply from the Lock Screen cannot consent to switching models.
+        if (mail.exactModel) throw error
         const ordered = [
           ...models.filter((candidate) => !candidate.base),
           ...models.filter((candidate) => candidate.protocol === 'chatgpt' && candidate.local),
@@ -351,7 +353,7 @@ class Crew {
         return sent
       })
   }
-  phoneSend(id, input) {
+  phoneSend(id, input, exactThread) {
     const row = this.get(id)
     const chat = this.conversation(row)
     if (!chat) throw Error('Open the agent in Studio before messaging it.')
@@ -363,7 +365,7 @@ class Crew {
       throw Object.assign(Error('Limitless needs an abliterated model.'), { status: 422 })
     if (permission === 'limitless' && row.permission !== 'limitless')
       throw Object.assign(Error('Enable Limitless for this agent in Studio.'), { status: 403 })
-    this.mail.push({
+    const mail = {
       to: row.id,
       text: input.text,
       model,
@@ -375,7 +377,16 @@ class Crew {
       limited: !['full-access', 'limitless'].includes(permission),
       images: input.images || [],
       chain: { left: permission === 'limitless' ? Infinity : 6 },
-    })
+    }
+    if (exactThread !== undefined) {
+      if (chat.id !== exactThread || permission !== 'read-only' || mail.mode !== 'read' ||
+          row.permission === 'limitless' || this.working(row) || this.starting?.has(id) ||
+          this.mail.some((item) => item.to === id)) return
+      // Only a confirmed start may receive the previous activity's token.
+      // Do not enqueue behind later desktop or scheduled work.
+      return this.launch(row, { ...mail, exactModel: true }).then((sent) => sent?.id)
+    }
+    this.mail.push(mail)
     setImmediate(() => this.deliver())
     return chat.id
   }
@@ -428,8 +439,9 @@ class Crew {
     this.starting.add(row.id)
     const before = row.error
     try {
-      await this.start(row, mail)
+      const sent = await this.start(row, mail)
       delete row.error
+      return sent
     } catch (e) {
       row.error = redact(e.message)
     } finally {

@@ -354,3 +354,27 @@ test('Limitless requires an abliterated model, removes chain and daily caps, and
   const rejected = crew.create({ name: 'Non-abliterated', model: 'ordinary-model', permission: 'limitless' })
   assert.equal(rejected.permission, 'full-access')
 })
+
+test('notification replies start immediately with read-only access on the exact agent model', async (t) => {
+  const { crew, a, chat, agent, sent } = team(t)
+  const input = { text: 'Summarize', permission: 'read-only', mode: 'read', model: 'm' }
+  crew.update(a.id, { full: true })
+  assert.equal(await crew.phoneSend(a.id, input, chat.id), chat.id)
+  assert.equal(crew.mail.length, 0)
+  assert.equal(sent[0].mode, 'read')
+  assert.equal(sent[0].limited, true)
+  assert.equal(sent[0].model, 'm')
+  assert.equal(sent[0].id, chat.id)
+  assert.equal(await crew.phoneSend(a.id, input, 'other'), undefined)
+  assert.equal(await crew.phoneSend(a.id, { ...input, mode: 'edit' }, chat.id), undefined)
+  agent.active.set(chat.id, {})
+  assert.equal(await crew.phoneSend(a.id, input, chat.id), undefined)
+  agent.active.clear()
+  agent.vault = {
+    list: () => [{ id: 'fallback' }],
+    read: (id) => { if (id === 'm') throw Error('Locked') },
+  }
+  assert.equal(await crew.phoneSend(a.id, input, chat.id), undefined)
+  assert.equal(sent.length, 1)
+  assert.equal(crew.mail.length, 0)
+})
