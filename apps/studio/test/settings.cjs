@@ -414,6 +414,7 @@ async function run() {
   assert.equal(await evaluate(background('#settings-sidebar')), 'rgb(0, 0, 0)')
   assert.equal(await evaluate(find('[aria-label="Custom background"]') + '.value'), '#000000')
   await shot('Appearance')
+  await shot('s23-settings-appearance-dark')
   await click('.appearance [aria-label="Light"]')
   await wait('document.documentElement.dataset.theme==="light"')
   await wait(background('html') + '==="rgb(237, 245, 255)"')
@@ -421,6 +422,7 @@ async function run() {
   await wait(background('html') + '===' + white)
   await input('[aria-label="Chat text"]', 'serif')
   await shot('Light')
+  await shot('s23-settings-appearance-light')
   await click('.swatches [title="Iris"]')
   await wait('document.documentElement.dataset.custom==="true"')
   await shot('Iris')
@@ -444,6 +446,7 @@ async function run() {
   await wait(background('html') + '===' + black + ' && !document.documentElement.dataset.custom')
   assert.equal(await evaluate('localStorage.getItem("background-dark")'), null)
   await shot('Dark-settings')
+  await shot('s23-settings-appearance-dark')
   nativeTheme.themeSource = 'dark'
   await section('phone')
   await click('.phoneSettings .row button')

@@ -165,6 +165,17 @@ async function test() {
       throw new Error(`${error.message}\n${errors.slice(errorsBefore).join('\n')}`, { cause: error })
     }
   }
+  const setTheme = async (theme) => {
+    const mode = theme === 'system' ? 'dark' : theme
+    await evaluate(
+      '(() => { document.documentElement.dataset.theme = ' +
+        JSON.stringify(theme) +
+        '; document.documentElement.style.colorScheme = ' +
+        JSON.stringify(mode) +
+        ' })()'
+    )
+    await wait('document.documentElement.dataset.theme === ' + JSON.stringify(theme))
+  }
   const screenshot = async (name, selector, cropWidth, cropHeight, settle = 300) => {
     if (!process.env.STUDIO_TEST_PREVIEWS) return
     main.webContents.invalidate()
@@ -198,8 +209,7 @@ async function test() {
     )
   }
   const has = (label) => 'document.body.innerText.includes(' + JSON.stringify(label) + ')'
-  await click('header [aria-label="Dark"]')
-  await wait('document.documentElement.dataset.theme === "dark"')
+  await setTheme('dark')
   await wait('!!document.querySelector(".modelLabel[data-value=key-test]")')
   assert.equal(await evaluate('document.querySelector(".modelLabel").getAttribute("role")'), 'slider')
   assert.equal(await evaluate('document.querySelector(".modelControlWrap .modelName")'), null)
@@ -689,12 +699,9 @@ async function test() {
   await draft('')
   Connections.prototype.link = originalLink
   console.log('Passed direct app request, cancel, @ sign-in, draft preservation and chat attachment.')
-  await click('header [aria-label="Dark"]')
-  await wait('document.documentElement.dataset.theme==="dark"')
-  await click('header [aria-label="Light"]')
-  await wait('document.documentElement.dataset.theme==="light"')
-  await click('header [aria-label="System"]')
-  await wait('document.documentElement.dataset.theme==="system"')
+  await setTheme('dark')
+  await setTheme('light')
+  await setTheme('system')
   await click('button[title="New chat in fixture"]')
   await wait('!!document.querySelector(".location [aria-label=Project]")')
   const permission = 'document.querySelector(".contextRingButton")'
@@ -1493,10 +1500,49 @@ async function test() {
       "window.studio.call('crewCreate', { name: 'Builder', model: 'key-test' })"
     )
     await wait('document.querySelectorAll(".agentRow").length >= 2')
+    await setTheme('light')
+    await evaluate(`(async () => {
+      const rows = [...document.querySelectorAll('.crewList .folder')]
+      const source = rows.find(row => row.textContent.includes('Scout'))
+      const target = rows.find(row => row.textContent.includes('Builder'))
+      window.__botDrag = new DataTransfer()
+      source.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: window.__botDrag }))
+      await new Promise(requestAnimationFrame)
+      const bounds = target.getBoundingClientRect()
+      target.dispatchEvent(new DragEvent('dragover', {
+        bubbles: true, cancelable: true, dataTransfer: window.__botDrag, clientY: bounds.bottom - 1
+      }))
+      await new Promise(requestAnimationFrame)
+      return target.classList.contains('drop-after')
+    })()`)
+    await wait('document.querySelector(".crewList .folder.drop-after")?.textContent.includes("Builder")')
+    await screenshot('s23-bot-reorder-light')
+    await setTheme('dark')
+    await screenshot('s23-bot-reorder-dark')
+    await evaluate(`(() => {
+      const target = [...document.querySelectorAll('.crewList .folder')]
+        .find(row => row.textContent.includes('Builder'))
+      const source = [...document.querySelectorAll('.crewList .folder')]
+        .find(row => row.textContent.includes('Scout'))
+      target.dispatchEvent(new DragEvent('drop', {
+        bubbles: true, cancelable: true, dataTransfer: window.__botDrag
+      }))
+      source.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: window.__botDrag }))
+      delete window.__botDrag
+    })()`)
+    await wait(`(() => {
+      const names = [...document.querySelectorAll('.crewList .agentRow')].map(row => row.textContent)
+      return names.indexOf('Scout') > names.indexOf('Builder')
+    })()`)
+    await setTheme('light')
     await evaluate(
       'Array.from(document.querySelectorAll(".agentRow")).find(row => row.textContent.includes("Scout")).click()'
     )
     await wait('!!document.querySelector(\'textarea[aria-label="Message"]\')')
+    await screenshot('s23-bot-home-light')
+    await setTheme('dark')
+    await screenshot('s23-bot-home-dark')
+    await setTheme('light')
     answers.splice(
       0,
       answers.length,
@@ -1507,9 +1553,14 @@ async function test() {
     await wait('!!document.querySelector(".botReplyBubble table")')
     await wait('!!document.querySelector(".botReplyBubble .messageReactions")')
     assert.ok(await evaluate('document.querySelector(".botReplyBubble strong")?.textContent === "A finished reply"'))
-    await click('header [aria-label="Light"]')
+    await setTheme('light')
     await wait('document.documentElement.dataset.theme === "light"')
     await screenshot('s23-bubbles-light')
+    await click('.botReplyBubble .messageReactions .reactionToggle')
+    await click('.botReplyBubble .reactionPicker [aria-label="React with 👍"]')
+    await wait('!!document.querySelector(".botReplyBubble .reactionPill[aria-label=\\"Remove 👍 reaction\\"]")')
+    await screenshot('s23-reactions-light')
+    await screenshot('s23-bot-chat-chrome-light')
     answers.splice(0, answers.length, '**The second reply**\n\nThis one arrives after typing.')
     const botResponseHeld = holdNextMessageResponse()
     await draft('Please show the typing indicator.')
@@ -1517,9 +1568,12 @@ async function test() {
     await botResponseHeld
     await wait('!!document.querySelector(".botTypingBubble .typingDots")')
     await wait('document.querySelector(".botTypingBubble")?.getAttribute("aria-label") === "Scout is typing"')
-    await click('header [aria-label="Dark"]')
-    await wait('document.documentElement.dataset.theme === "dark"')
+    await screenshot('s23-bot-live-light')
+    await setTheme('dark')
     await screenshot('s23-bubbles-dark')
+    await screenshot('s23-bot-live-dark')
+    await screenshot('s23-reactions-dark')
+    await screenshot('s23-bot-chat-chrome-dark')
     releaseMessageResponse?.()
     await wait('document.querySelectorAll(".botReplyBubble").length >= 2')
     answers.splice(
@@ -1597,13 +1651,16 @@ async function test() {
     })()`)
     assert.ok(cloudLayout.left < 1, `Cloud computer setup and runs left edges differ by ${cloudLayout.left}px`)
     assert.ok(cloudLayout.width < 1, `Cloud computer setup and runs widths differ by ${cloudLayout.width}px`)
-    await click('header [aria-label="Light"]')
+    await setTheme('light')
     await wait('document.documentElement.dataset.theme === "light"')
     await screenshot('s21-cloud-light')
-    await click('header [aria-label="Dark"]')
+    await screenshot('s23-cloud-setup-light')
+    await setTheme('dark')
     await wait('document.documentElement.dataset.theme === "dark"')
     await screenshot('s21-cloud-dark')
-    await click('header [aria-label="System"]')
+    await screenshot('s23-cloud-setup-dark')
+    await setTheme('system')
+    nativeTheme.themeSource = 'dark'
     await wait('document.documentElement.dataset.theme === "system"')
     await screenshot('q-activity')
   }
