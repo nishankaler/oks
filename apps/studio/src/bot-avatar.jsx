@@ -88,6 +88,7 @@ export function BotAvatar({
     responseStart: null,
     working: false,
     doneUntil: 0,
+    introductionComplete: false,
     shape: null,
     change: null,
     pointer: null,
@@ -117,9 +118,9 @@ export function BotAvatar({
     popVelocity: 0,
   })
   const screen = useSyncExternalStore(watchDisplay, display)
-  const [reaction, setReaction] = useState(0)
   const props = useRef(null)
   const draw = useRef(() => {})
+  const loop = useRef({ stop: null, running: null })
   const [inViewport, setInViewport] = useState(true)
   const [visible, setVisible] = useState(() => !document.hidden)
   const [reducedMotion, setReducedMotion] = useState(
@@ -156,8 +157,9 @@ export function BotAvatar({
       }
     }
     const shape = current.value.split('/')[0]
-    const elapsed = current.introduction ? Math.max(0, state.time - 0.35) : state.time
-    if (!animated || !current.introduction) state.change = null
+    const introducing = current.introduction && !state.introductionComplete
+    const elapsed = introducing ? Math.max(0, state.time - 0.35) : state.time
+    if (!animated || !introducing) state.change = null
     else if (state.shape && shape !== state.shape)
       state.change = changeShape(state.shape, shape, elapsed, state.change)
     state.shape = shape
@@ -250,7 +252,7 @@ export function BotAvatar({
       response,
       previousExpression: progress < 1 ? state.previousExpression : undefined,
       expressionProgress: progress,
-      introduction: current.introduction,
+      introduction: animated && introducing,
       change: state.change,
       animate: animated,
       dark: screen < 0,
@@ -413,9 +415,33 @@ export function BotAvatar({
     return () => query.removeEventListener?.('change', changed)
   }, [])
 
+  function startLoop() {
+    const currentLoop = loop.current
+    const running = currentLoop.running
+    if (!running?.()) {
+      draw.current(performance.now(), false)
+      return
+    }
+    if (currentLoop.stop) return
+    const state = clock.current
+    const interval = 1000 / (size < 48 ? 18 : size < 100 ? 24 : 30)
+    draw.current(performance.now(), true)
+    let stop
+    stop = subscribe((now) => {
+      if (!running()) {
+        draw.current(now, false)
+        stop()
+        if (currentLoop.stop === stop) currentLoop.stop = null
+        return
+      }
+      if (state.last !== null && now - state.last < interval - 0.8) return
+      draw.current(now, true)
+    })
+    currentLoop.stop = stop
+  }
+
   useEffect(() => {
     const state = clock.current
-    state.last = null
     const running = () => {
       if (!active || reducedMotion) return false
       const now = performance.now()
@@ -441,16 +467,15 @@ export function BotAvatar({
         state.flickUntil > now
       )
     }
-    draw.current(performance.now(), !!running())
-    if (!running()) return
-    const interval = 1000 / (size < 48 ? 18 : size < 100 ? 24 : 30)
-    const stop = subscribe((now) => {
-      if (state.last !== null && now - state.last < interval - 0.8) return
-      const animate = !!running()
-      draw.current(now, animate)
-      if (!animate) stop()
-    })
-    return stop
+    loop.current.running = running
+    if (running()) startLoop()
+    else draw.current(performance.now(), false)
+    return () => {
+      loop.current.stop?.()
+      loop.current.stop = null
+      loop.current.running = null
+      state.last = null
+    }
   }, [
     active,
     value,
@@ -461,12 +486,12 @@ export function BotAvatar({
     size,
     introduction,
     reducedMotion,
-    reaction,
     screen,
   ])
 
   function updatePointer(event) {
     const state = clock.current
+    state.introductionComplete = true
     const now = performance.now()
     const position = pointerPosition(event.currentTarget, event)
     if (size >= 40 && state.lastPointer) {
@@ -482,6 +507,7 @@ export function BotAvatar({
     state.pointer = position
     state.lastPointer = { ...position, time: now }
     if (reducedMotion) draw.current(now, false)
+    else startLoop()
   }
 
   function releasePointer(event) {
@@ -490,7 +516,7 @@ export function BotAvatar({
     if (event?.pointerId !== undefined && event.currentTarget.hasPointerCapture(event.pointerId))
       event.currentTarget.releasePointerCapture(event.pointerId)
     if (reducedMotion) draw.current(performance.now(), false)
-    setReaction((count) => count + 1)
+    else startLoop()
   }
 
   return (
@@ -512,7 +538,6 @@ export function BotAvatar({
       }}
       onPointerEnter={(event) => {
         updatePointer(event)
-        setReaction((count) => count + 1)
       }}
       onPointerMove={updatePointer}
       onPointerLeave={(event) => {
@@ -521,7 +546,7 @@ export function BotAvatar({
         state.lastPointer = null
         state.pressing = false
         if (reducedMotion) draw.current(performance.now(), false)
-        setReaction((count) => count + 1)
+        else startLoop()
         if (event.pointerId !== undefined && event.currentTarget.hasPointerCapture(event.pointerId))
           event.currentTarget.releasePointerCapture(event.pointerId)
       }}
@@ -545,7 +570,7 @@ export function BotAvatar({
             event.currentTarget.setPointerCapture(event.pointerId)
           } catch {}
         }
-        setReaction((count) => count + 1)
+        else startLoop()
       }}
       onPointerUp={releasePointer}
       onPointerCancel={releasePointer}

@@ -208,6 +208,30 @@ async function test() {
       shot.resize({ width: 1120 }).toPNG()
     )
   }
+  const canvasMetrics = async (label) => {
+    const metrics = await evaluate(`Array.from(document.querySelectorAll('.botAvatar')).flatMap(canvas => {
+      const rect = canvas.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0 || rect.bottom <= 0 || rect.top >= innerHeight) return []
+      const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
+      let opaque = 0
+      for (let index = 3; index < pixels.length; index += 4) if (pixels[index]) opaque++
+      return [{
+        label: canvas.closest('.agentRow')?.textContent.trim() || canvas.closest('.welcome')?.textContent.trim() || canvas.className,
+        opaque, width: canvas.width, height: canvas.height, styleWidth: canvas.style.width,
+        expression: canvas.dataset.expression
+      }]
+    })`)
+    console.log('Bot canvas ' + label + ': ' + JSON.stringify(metrics))
+    return metrics
+  }
+  const assertCanvasPixels = (metrics, label) => {
+    assert.ok(metrics.length, `${label}: no visible BotAvatar canvases`)
+    for (const canvas of metrics)
+      assert.ok(
+        canvas.opaque > (canvas.width > 100 ? 500 : 100),
+        `${label}: ${canvas.label} has ${canvas.opaque} opaque pixels`
+      )
+  }
   const has = (label) => 'document.body.innerText.includes(' + JSON.stringify(label) + ')'
   await setTheme('dark')
   await wait('!!document.querySelector(".modelLabel[data-value=key-test]")')
@@ -1501,6 +1525,8 @@ async function test() {
     )
     await evaluate("window.studio.call('crewCreate', { name: 'Guide', model: 'key-test' })")
     await wait('document.querySelectorAll(".crewList .agentRow").length >= 4')
+    await setTheme('light')
+    assertCanvasPixels(await canvasMetrics('sidebar rest'), 'sidebar rest')
     await screenshot('bot-ui-sidebar-rest', '.crewList')
     const sidebarPoint = await evaluate(`(() => {
       const canvas = [...document.querySelectorAll('.crewList .agentRow canvas.botAvatar')]
@@ -1510,6 +1536,26 @@ async function test() {
     })()`)
     main.webContents.sendInputEvent({ type: 'mouseMove', ...sidebarPoint })
     await screenshot('bot-ui-sidebar-hover', '.crewList', undefined, undefined, 180)
+    assertCanvasPixels(await canvasMetrics('sidebar hover'), 'sidebar hover')
+    main.webContents.sendInputEvent({
+      type: 'mouseDown',
+      button: 'left',
+      clickCount: 1,
+      ...sidebarPoint,
+    })
+    await screenshot('bot-ui-sidebar-ripple', '.crewList', undefined, undefined, 150)
+    assertCanvasPixels(await canvasMetrics('sidebar ripple'), 'sidebar ripple')
+    main.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...sidebarPoint })
+    main.webContents.sendInputEvent({ type: 'mouseMove', x: 20, y: 20 })
+    assertCanvasPixels(await canvasMetrics('sidebar leave'), 'sidebar leave')
+    await wait('!!document.querySelector(".welcome canvas.botAvatar")')
+    const earlyHomePoint = await evaluate(`(() => {
+      const rect = document.querySelector('.welcome canvas.botAvatar').getBoundingClientRect()
+      return { x: rect.left + rect.width * 0.72, y: rect.top + rect.height * 0.4 }
+    })()`)
+    main.webContents.sendInputEvent({ type: 'mouseMove', ...earlyHomePoint })
+    await delay(100)
+    assertCanvasPixels(await canvasMetrics('intro hover'), 'intro hover')
     await setTheme('light')
     await evaluate(`(async () => {
       const rows = [...document.querySelectorAll('.crewList .folder')]
@@ -1526,6 +1572,15 @@ async function test() {
       return target.classList.contains('drop-after')
     })()`)
     await wait('document.querySelector(".crewList .folder.drop-after")?.textContent.includes("Builder")')
+    await wait(`(() => {
+      const canvas = document.querySelector('.welcome canvas.botAvatar')
+      if (!canvas) return true
+      const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
+      let opaque = 0
+      for (let index = 3; index < pixels.length; index += 4) if (pixels[index]) opaque++
+      return opaque > 1000
+    })()`)
+    assertCanvasPixels(await canvasMetrics('sidebar drag'), 'sidebar drag')
     await screenshot('bot-ui-sidebar-drag', '.crewList', undefined, undefined, 0)
     await screenshot('s23-bot-reorder-light')
     await setTheme('dark')
@@ -1550,6 +1605,14 @@ async function test() {
       'Array.from(document.querySelectorAll(".agentRow")).find(row => row.textContent.includes("Scout")).click()'
     )
     await wait('!!document.querySelector(\'textarea[aria-label="Message"]\')')
+    await wait(`(() => {
+      const canvas = document.querySelector('.welcome canvas.botAvatar')
+      const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
+      let opaque = 0
+      for (let index = 3; index < pixels.length; index += 4) if (pixels[index]) opaque++
+      return opaque > 1000
+    })()`)
+    assertCanvasPixels(await canvasMetrics('home rest'), 'home rest')
     const homePoint = await evaluate(`(() => {
       const canvas = document.querySelector('.welcome canvas.botAvatar')
       const rect = canvas.getBoundingClientRect()
@@ -1557,14 +1620,19 @@ async function test() {
     })()`)
     main.webContents.sendInputEvent({ type: 'mouseMove', ...homePoint })
     await screenshot('bot-ui-hover-push', undefined, undefined, undefined, 180)
+    assertCanvasPixels(await canvasMetrics('home hover'), 'home hover')
     const ripplePoint = await evaluate(`(() => {
       const canvas = document.querySelector('.welcome canvas.botAvatar')
       const rect = canvas.getBoundingClientRect()
       return { x: rect.left + rect.width * 0.42, y: rect.top + rect.height * 0.52 }
     })()`)
     main.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...ripplePoint })
-    await screenshot('bot-ui-mid-ripple', undefined, undefined, undefined, 120)
+    await screenshot('bot-ui-mid-ripple', undefined, undefined, undefined, 150)
+    assertCanvasPixels(await canvasMetrics('home ripple'), 'home ripple')
     main.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...ripplePoint })
+    main.webContents.sendInputEvent({ type: 'mouseMove', x: 20, y: 20 })
+    await delay(180)
+    assertCanvasPixels(await canvasMetrics('home leave'), 'home leave')
     await screenshot('s23-bot-home-light')
     await screenshot('bot-ui-home-light')
     await setTheme('dark')
@@ -1614,10 +1682,26 @@ async function test() {
       messages.scrollTop = messages.scrollHeight
     })()`)
     await wait('document.querySelector(".messages").scrollTop > 0')
+    assertCanvasPixels(await canvasMetrics('chat rest'), 'chat rest')
     await setTheme('light')
     await screenshot('bot-ui-ongoing-light')
     await setTheme('dark')
     await screenshot('bot-ui-ongoing-dark')
+    const presencePoint = await evaluate(`(() => {
+      const canvas = document.querySelector('.botPresenceFace canvas.botAvatar')
+      const rect = canvas.getBoundingClientRect()
+      return { x: rect.left + rect.width * 0.72, y: rect.top + rect.height * 0.4 }
+    })()`)
+    main.webContents.sendInputEvent({ type: 'mouseMove', ...presencePoint })
+    await delay(180)
+    assertCanvasPixels(await canvasMetrics('chat hover'), 'chat hover')
+    main.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...presencePoint })
+    await delay(150)
+    assertCanvasPixels(await canvasMetrics('chat ripple'), 'chat ripple')
+    main.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...presencePoint })
+    main.webContents.sendInputEvent({ type: 'mouseMove', x: 20, y: 20 })
+    await delay(180)
+    assertCanvasPixels(await canvasMetrics('chat leave'), 'chat leave')
     await setTheme('light')
     answers.splice(
       0,
@@ -1636,6 +1720,7 @@ async function test() {
     await click('button[title="Send message"]')
     await crewMessageHeld
     await wait('!!document.querySelector(".crewList [title=\\"Bot activity\\"]")')
+    assertCanvasPixels(await canvasMetrics('sidebar working'), 'sidebar working')
     await screenshot('bot-ui-sidebar-working', '.crewList', undefined, undefined, 0)
     await click('.crewList [title="Bot activity"]')
     await wait(

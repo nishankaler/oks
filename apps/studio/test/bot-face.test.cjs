@@ -171,6 +171,7 @@ test('each introduction starts at the same 72 logo dots and retains the three we
     assert.equal(right.x, 68)
     assert.ok(start.eyes.every((eye) => !eye.y && eye.width === 10.7 && eye.height === 10.7 && eye.oval))
     const still = faceFrame({ value, animate: false, introduction: true })
+    assert.equal(still.arrival.opacity, 1)
     assert.deepEqual(
       still.dots.map((dot) => dot.radius),
       ring.dots.map((dot) => dot[2])
