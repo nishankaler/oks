@@ -472,23 +472,126 @@ test('a declined action cannot invoke computer control', async (t) => {
   assert.equal(invoke.mock.callCount(), 0)
 })
 
-test('computer Accessibility failures reach the model and show one non-blocking guidance event', async (t) => {
-  const ctx = await harness(t, [{ studio: 'computer', action: 'apps' }, 'I will ask the user.'])
+test('computer Accessibility failures request access and retry the action once', async (t) => {
+  const ctx = await harness(t, [{ studio: 'computer', action: 'apps' }, 'I have the app list.'])
   const kit = new Toolkit(ctx.dir)
+  let actionCount = 0
+  let requestCount = 0
   kit.computer = new Computer(async () => {
-    throw Error('Allow Accessibility for Studio in System Settings, then try again.')
+    if (actionCount++ === 0)
+      throw Error('Allow Accessibility for Studio in System Settings, then try again.')
+    return []
   })
+  kit.requestComputerAccess = async (kind) => {
+    assert.equal(kind, 'accessibility')
+    requestCount++
+    return true
+  }
   ctx.agent.tools = kit
   const { turn } = await ctx.send({ tags: [{ kind: 'builtin', id: 'computer' }] })
   assert.equal(turn.status, 'completed')
+  assert.equal(actionCount, 2)
+  assert.equal(requestCount, 1)
+  assert.equal(turn.items.find((item) => item.operation === 'computer').status, 'completed')
   assert.match(
-    ctx.actions[1].messages.find((message) => message.role === 'tool').content,
-    /Ask the user to enable it in System Settings/
+    turn.items.find((item) => item.operation === 'computer').progress,
+    /Waiting for macOS Accessibility permission/
   )
   assert.equal(
     ctx.events.filter((event) => event.method === 'computer/accessibility-needed').length,
     1
   )
+})
+
+test('computer Accessibility denial returns the existing guidance to the model', async (t) => {
+  const ctx = await harness(t, [{ studio: 'computer', action: 'apps' }, 'I will ask the user.'])
+  const kit = new Toolkit(ctx.dir)
+  kit.computer = new Computer(async () => {
+    throw Error('Allow Accessibility for Studio in System Settings, then try again.')
+  })
+  let requestCount = 0
+  kit.requestComputerAccess = async (kind) => {
+    assert.equal(kind, 'accessibility')
+    requestCount++
+    return false
+  }
+  ctx.agent.tools = kit
+  const { turn } = await ctx.send({ tags: [{ kind: 'builtin', id: 'computer' }] })
+  assert.equal(turn.status, 'completed')
+  assert.equal(requestCount, 1)
+  assert.match(
+    ctx.actions[1].messages.find((message) => message.role === 'tool').content,
+    /Ask the user to enable it in System Settings/
+  )
+  assert.equal(turn.items.find((item) => item.operation === 'computer').status, 'failed')
+})
+
+test('computer screenshot Screen Recording failures request access and retry once', async (t) => {
+  const ctx = await harness(t, [{ studio: 'computer', action: 'screenshot' }, 'I have the screenshot.'])
+  const kit = new Toolkit(ctx.dir)
+  let actionCount = 0
+  let requestCount = 0
+  kit.computer = new Computer(async () => {
+    if (actionCount++ === 0)
+      throw Error('Allow Screen Recording for Studio in System Settings, then reopen Studio.')
+    return { jpeg: 'fixture-image', width: 1, height: 1 }
+  })
+  kit.requestComputerAccess = async (kind) => {
+    assert.equal(kind, 'screen')
+    requestCount++
+    return true
+  }
+  ctx.agent.tools = kit
+  const { turn } = await ctx.send({ tags: [{ kind: 'builtin', id: 'computer' }] })
+  assert.equal(turn.status, 'completed')
+  assert.equal(actionCount, 2)
+  assert.equal(requestCount, 1)
+  const item = turn.items.find((row) => row.operation === 'computer')
+  assert.equal(item.status, 'completed')
+  assert.match(item.progress, /Waiting for macOS Screen Recording permission/)
+  assert.equal(ctx.events.filter((event) => event.method === 'computer/accessibility-needed').length, 0)
+})
+
+test('concurrent computer Accessibility failures share one permission request', async (t) => {
+  const ctx = await harness(t, [])
+  const kit = new Toolkit(ctx.dir)
+  let actionCount = 0
+  let requestCount = 0
+  kit.direct = async () => {
+    if (actionCount++ < 2)
+      throw Error('Allow Accessibility for Studio in System Settings, then try again.')
+    return 'Computer result'
+  }
+  kit.requestComputerAccess = async (kind) => {
+    assert.equal(kind, 'accessibility')
+    requestCount++
+    await new Promise((resolve) => setImmediate(resolve))
+    return true
+  }
+  ctx.agent.tools = kit
+  ctx.agent.engine.run = async (options) => {
+    const definitions = options.tools()
+    await Promise.all(
+      ['first', 'second'].map((messageID) =>
+        options.execute(
+          'computer',
+          { action: 'apps' },
+          definitions,
+          messageID
+        )
+      )
+    )
+  }
+  const { turn } = await ctx.send({ tags: [{ kind: 'builtin', id: 'computer' }] })
+  assert.equal(turn.status, 'completed')
+  assert.equal(actionCount, 4)
+  assert.equal(requestCount, 1)
+  assert.equal(
+    ctx.events.filter((event) => event.method === 'computer/accessibility-needed').length,
+    1
+  )
+  assert.equal(turn.items.filter((item) => item.operation === 'computer').length, 2)
+  assert.ok(turn.items.filter((item) => item.operation === 'computer').every((item) => item.status === 'completed'))
 })
 
 test('the browser stays available on later turns, while MCP needs selecting and read only blocks both', async (t) => {

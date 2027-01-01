@@ -21,6 +21,7 @@ let configuredKey = takeConfiguredKey(
 if (process.env.STUDIO_DATA_DIR) configuredKey = ''
 const path = require('node:path')
 const fs = require('node:fs')
+const { setTimeout: delay } = require('node:timers/promises')
 const { Integrations } = require('./integrations.cjs')
 const {
   Library,
@@ -101,6 +102,31 @@ const { LocalCommands } = require('./cli.cjs')
 let cli, extra
 let screenLocked, studioVideo
 const { desktop, log } = require('./desktop.cjs')
+async function requestComputerAccess(kind, signal) {
+  if (!['accessibility', 'screen'].includes(kind)) throw Error('Unknown computer permission.')
+  if (process.platform !== 'darwin') return false
+  const screen = kind === 'screen'
+  const permission = screen ? 'screen' : 'trusted'
+  const requested = await computer(
+    { action: screen ? 'authorizeScreen' : 'authorize' },
+    signal
+  )
+  if (requested[permission]) return true
+  signal?.throwIfAborted()
+  await shell.openExternal(
+    screen
+      ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'
+      : 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'
+  )
+  const deadline = Date.now() + 120000
+  while (Date.now() < deadline) {
+    await delay(Math.min(2000, deadline - Date.now()), undefined, signal ? { signal } : undefined)
+    signal?.throwIfAborted()
+    const status = await computer({ action: 'status' }, signal)
+    if (status[permission]) return true
+  }
+  return false
+}
 const windows = new Set(),
   closed = [],
   owners = new Map(),
@@ -2262,6 +2288,7 @@ else {
       } catch {}
       if (!Array.isArray(migratedSignIns)) migratedSignIns = []
       tools = new Toolkit(data, connections, integrations)
+      tools.requestComputerAccess = requestComputerAccess
       openBot.tools = tools
       openBot.approve = async (detail) => {
         if (!(await ask('Allow this Agents request?', detail, 'Allow once')))

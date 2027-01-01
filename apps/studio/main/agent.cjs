@@ -1046,6 +1046,7 @@ class Agent {
     // remainder of this turn without opening more approval dialogs.
     let approvals = Promise.resolve()
     const webfetchApprovals = new Map()
+    const computerAccessRequests = new Map()
     const approve = (...args) => {
       const request = approvals.then(() => review(...args))
       approvals = request.catch(() => {})
@@ -1973,19 +1974,73 @@ class Agent {
             append({ ...item, status: 'stopped' })
             throw e
           }
+          const message = String(e?.message || e)
           const accessibility =
             op.studio === 'computer' &&
-            /accessibility/i.test(e.message) &&
-            /allow|enable|permission|privacy/i.test(e.message)
-          if (accessibility)
-            this.emit({ method: 'computer/accessibility-needed', params: {} })
-          item.status = e.message === 'Action declined.' ? 'declined' : 'failed'
-          result =
-            item.status === 'declined'
-              ? 'Action declined by the user.'
-              : accessibility
-                ? 'Studio needs Accessibility to control apps. Ask the user to enable it in System Settings → Privacy & Security → Accessibility.'
-                : String(e.message)
+            /accessibility/i.test(message) &&
+            /allow|enable|permission|privacy/i.test(message)
+          const screen =
+            op.studio === 'computer' &&
+            op.action === 'screenshot' &&
+            /screen recording/i.test(message)
+          const permission = accessibility ? 'accessibility' : screen ? 'screen' : null
+          let retried = false
+          if (permission) {
+            let pending = computerAccessRequests.get(permission)
+            if (!pending) {
+              if (accessibility)
+                this.emit({ method: 'computer/accessibility-needed', params: {} })
+              if (typeof this.tools.requestComputerAccess === 'function') {
+                pending = Promise.resolve().then(() =>
+                  this.tools.requestComputerAccess(permission, signal)
+                )
+                computerAccessRequests.set(permission, pending)
+              }
+            }
+            if (pending) {
+              const waiting =
+                'Waiting for macOS ' +
+                (permission === 'screen' ? 'Screen Recording' : 'Accessibility') +
+                ' permission…'
+              item.progress = waiting
+              output(waiting + '\n')
+              try {
+                const granted = await pending
+                signal.throwIfAborted()
+                if (granted) {
+                  try {
+                    result = await direct(op)
+                    retried = true
+                  } catch (retryError) {
+                    if (signal.aborted) throw retryError
+                    e = retryError
+                  }
+                }
+              } catch (accessError) {
+                if (signal.aborted) {
+                  append({ ...item, status: 'stopped' })
+                  throw accessError
+                }
+              } finally {
+                if (computerAccessRequests.get(permission) === pending)
+                  computerAccessRequests.delete(permission)
+              }
+            }
+          }
+          if (!retried) {
+            const failure = String(e?.message || e)
+            const needsAccessibility =
+              op.studio === 'computer' &&
+              /accessibility/i.test(failure) &&
+              /allow|enable|permission|privacy/i.test(failure)
+            item.status = failure === 'Action declined.' ? 'declined' : 'failed'
+            result =
+              item.status === 'declined'
+                ? 'Action declined by the user.'
+                : needsAccessibility
+                  ? 'Studio needs Accessibility to control apps. Ask the user to enable it in System Settings → Privacy & Security → Accessibility.'
+                  : failure
+          }
         }
         result = redacted(String(result)).slice(0, limit)
         if (item.status === 'inProgress') item.status = 'completed'
