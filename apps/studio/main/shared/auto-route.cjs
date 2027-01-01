@@ -75,8 +75,10 @@ function chooseAutoRow(rows, route) {
   const groups = { quick: [], standard: [], deep: [] }
   for (const row of rows || []) {
     if (!row?.id || isAbliteratedModel(row)) continue
-    if (!Number.isFinite(row.context) || row.context < route.tokens + 4096) continue
-    groups[route.tier === 'quick' && row.local ? 'quick' : family(row)].push(row)
+    const minimumContext = route.tokens + 4096
+    const knownContext = Number.isFinite(row.context)
+    if (knownContext ? row.context < minimumContext : minimumContext > 32000) continue
+    groups[family(row)].push(row)
   }
   const order =
     route.tier === 'quick'
@@ -87,7 +89,9 @@ function chooseAutoRow(rows, route) {
   for (const tier of order) {
     if (!groups[tier].length) continue
     return groups[tier].sort((left, right) => {
-      if (tier === 'quick' && !!left.local !== !!right.local) return left.local ? -1 : 1
+      const leftKnownContext = Number.isFinite(left.context)
+      const rightKnownContext = Number.isFinite(right.context)
+      if (leftKnownContext !== rightKnownContext) return leftKnownContext ? -1 : 1
       if (left.protocol === 'chatgpt' || right.protocol === 'chatgpt') {
         const paid = Number(right.protocol === 'chatgpt') - Number(left.protocol === 'chatgpt')
         if (paid) return paid
@@ -98,7 +102,7 @@ function chooseAutoRow(rows, route) {
         if (a === null && b !== null) return 1
         if (a !== null && b === null) return -1
       } else if (a !== b) return tier === 'deep' ? b - a : a - b
-      return tier === 'deep' ? right.context - left.context : 0
+      return tier === 'deep' ? (right.context || 0) - (left.context || 0) : 0
     })[0]
   }
   return null

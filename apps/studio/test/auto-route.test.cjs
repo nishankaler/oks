@@ -25,7 +25,7 @@ test('Studio Auto classifies quick, standard, and deep requests', () => {
   assert.equal(route('```\n' + 'line\n'.repeat(41) + '```').tier, 'deep')
 })
 
-test('Studio Auto orders eligible rows by tier, plan, locality, and cost', () => {
+test('Studio Auto orders eligible rows by tier, plan, and cost', () => {
   const rows = [
     { id: 'metered-mini', model: 'gpt-5-mini', context: 400000, input: 2, output: 1 },
     { id: 'cheap-haiku', model: 'claude-3-haiku', context: 400000, input: 1, output: 1 },
@@ -35,7 +35,7 @@ test('Studio Auto orders eligible rows by tier, plan, locality, and cost', () =>
     { id: 'abliterated', model: 'abliterated-gpt-5', context: 500000, input: 0, output: 0 },
     { id: 'small', model: 'gpt-5', context: 8000, input: 0, output: 0 },
   ]
-  assert.equal(chooseAutoRow(rows, route('hi')).id, 'local-mini')
+  assert.equal(chooseAutoRow(rows, route('hi')).id, 'chatgpt-mini')
   assert.equal(
     chooseAutoRow(rows.filter((row) => !row.local && row.protocol !== 'chatgpt'), route('hi')).id,
     'cheap-haiku'
@@ -58,4 +58,58 @@ test('Studio Auto orders eligible rows by tier, plan, locality, and cost', () =>
   assert.equal(chooseAutoRow(rows, route('x'.repeat(72000))).id, 'strong')
   assert.equal(chooseAutoRow(rows.filter((row) => row.id === 'abliterated'), route('hi')), null)
   assert.equal(chooseAutoRow([], route('hi')), null)
+})
+
+test('Studio Auto ignores ChatGPT local-login metadata when choosing quick families', () => {
+  const rows = [
+    {
+      id: 'chatgpt-gpt-5',
+      model: 'gpt-5',
+      protocol: 'chatgpt',
+      local: true,
+      context: 400000,
+      input: 1,
+      output: 1,
+    },
+    {
+      id: 'chatgpt-gpt-5-mini',
+      model: 'gpt-5-mini',
+      protocol: 'chatgpt',
+      context: 400000,
+      input: 100,
+      output: 100,
+    },
+  ]
+  assert.equal(chooseAutoRow(rows, route('hi')).id, 'chatgpt-gpt-5-mini')
+})
+
+test('Studio Auto allows unknown context only under 32K required context and ranks it last', () => {
+  assert.equal(
+    chooseAutoRow([{ id: 'unknown', model: 'gpt-4o' }], route('hi')).id,
+    'unknown'
+  )
+  assert.equal(chooseAutoRow([{ id: 'unknown', model: 'gpt-4o' }], route('x'.repeat(120000))), null)
+  assert.equal(
+    chooseAutoRow(
+      [
+        {
+          id: 'unknown-mini',
+          model: 'gpt-5-mini',
+          protocol: 'chatgpt',
+          input: 0,
+          output: 0,
+        },
+        {
+          id: 'known-mini',
+          model: 'gpt-5-mini',
+          protocol: 'chatgpt',
+          context: 32000,
+          input: 100,
+          output: 100,
+        },
+      ],
+      route('hi')
+    ).id,
+    'known-mini'
+  )
 })
