@@ -2162,6 +2162,7 @@ else {
       powerMonitor.on('lock-screen', () => setScreenLocked(true))
       powerMonitor.on('unlock-screen', () => setScreenLocked(false))
       const recording = (wc, p) => p === 'media' && microphones.has(trusted(wc))
+      const clipboardWrite = (wc, p) => p === 'clipboard-sanitized-write' && !!trusted(wc)
       if (!process.env.STUDIO_DATA_DIR) {
         const network = session.fromPartition('openkey-api', { cache: false })
         network.setPermissionRequestHandler((_window, _permission, reply) => reply(false))
@@ -2171,10 +2172,17 @@ else {
         !screenLocked && [...windows].some((win) => !win.isDestroyed() && win.webContents.mainFrame === frame)
       )
       session.defaultSession.setPermissionRequestHandler((wc, p, cb, d) =>
-        cb(studioVideo.permits(wc, p) || (recording(wc, p) && d.mediaTypes?.join() === 'audio'))
+        cb(
+          studioVideo.permits(wc, p) ||
+            clipboardWrite(wc, p) ||
+            (recording(wc, p) && d.mediaTypes?.join() === 'audio')
+        )
       )
       session.defaultSession.setPermissionCheckHandler(
-        (wc, p, _origin, d) => studioVideo.permits(wc, p) || (recording(wc, p) && d.mediaType === 'audio')
+        (wc, p, _origin, d) =>
+          studioVideo.permits(wc, p) ||
+          clipboardWrite(wc, p) ||
+          (recording(wc, p) && d.mediaType === 'audio')
       )
       Menu.setApplicationMenu(
         Menu.buildFromTemplate([
