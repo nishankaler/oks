@@ -124,7 +124,7 @@ class PhoneActivities {
       turn.step = next
     } else if (!['approval', 'approval/resolved', 'turn/started'].includes(message.method)) return
     for (const row of this.rows.values()) {
-      if (row.thread !== params.threadId) continue
+      if (row.thread !== params.threadId || row.completed) continue
       if (row.turn !== turn) {
         this.remove(row.device.id)
         continue
@@ -132,6 +132,22 @@ class PhoneActivities {
       if (!finished) {
         this.schedule(row)
         continue
+      }
+      if (outcome === 'completed' && id === turn.id) {
+        const offer = this.phone.replies.activity(row, params.turn)
+        if (offer && this.publish(row, outcome, offer)) {
+          // Ending an activity immediately removes it from the Island.
+          // Keep the final update interactive, then explicitly end it.
+          row.completed = true
+          clearTimeout(row.timer)
+          row.timer = setTimeout(() => {
+            if (this.rows.get(row.device.id) !== row) return
+            this.publish(row, 'completed')
+            this.remove(row.device.id)
+          }, 75000)
+          row.timer.unref?.()
+          continue
+        }
       }
       if (outcome && id === turn.id) this.publish(row, outcome === 'interrupted' ? 'stopped' : outcome)
       this.remove(row.device.id)
@@ -147,6 +163,7 @@ class PhoneActivities {
   // Coalesce tool bursts, keep a long-running turn fresh, and let the phone
   // drive foreground updates over SSE without consuming the APNs budget.
   schedule(row) {
+    if (row.completed) return
     if (!this.authorized(row) || this.current(row.thread) !== row.turn) return this.remove(row.device.id)
     if (this.phone.streams.get(row.device.id)?.size) {
       clearTimeout(row.timer)
@@ -175,35 +192,43 @@ class PhoneActivities {
     return [...this.phone.approvals.values()].includes(row.thread) ? 'attention' : row.turn.step
   }
 
-  publish(row, end) {
+  publish(row, end, offer) {
     const phone = this.phone
-    if (!this.authorized(row) || this.current(row.thread) !== row.turn || phone.streams.get(row.device.id)?.size) return
+    if (!this.authorized(row) || (!row.completed && this.current(row.thread) !== row.turn) ||
+        phone.streams.get(row.device.id)?.size) return false
     row.sent = phone.now()
     // An end arriving during the same second must supersede its update.
     const timestamp = Math.max(Math.floor(row.sent / 1000), (row.timestamp || 0) + 1)
     row.timestamp = timestamp
+    const previous = row.last
     row.last = this.stage(row)
+    if (previous && previous !== row.last && previous !== 'attention') row.previous = previous
     const attention = row.last === 'attention'
     const state = {
       startedAt: row.startedAt,
       count: end ? 0 : 1,
       phase: end || (attention ? 'attention' : 'working'),
       ...(!end && !attention && { step: row.turn.step }),
+      ...(!end && !attention && row.push.replyScope && row.previous && row.previous !== row.last &&
+        { priorStep: row.previous }),
+      ...offer,
     }
     const aps = {
       timestamp,
-      event: end ? 'end' : 'update',
+      event: end && !offer ? 'end' : 'update',
       'content-state': state,
-      ...(end ? { 'dismissal-date': timestamp + 8 } : { 'stale-date': timestamp + 120 }),
+      ...(offer ? { 'stale-date': timestamp + 75 }
+        : end ? { 'dismissal-date': timestamp + (row.completed ? 0 : 8) } : { 'stale-date': timestamp + 120 }),
     }
     const current = () => this.rows.get(row.device.id) === row
     const retry = () => this.authorized(row) && !phone.streams.get(row.device.id)?.size &&
-      (end ? !this.rows.has(row.device.id) : current() && this.current(row.thread) === row.turn)
+      (offer ? current() : end ? !this.rows.has(row.device.id) : current() && this.current(row.thread) === row.turn)
     phone.apns.send(row.target, { aps }, 'liveactivity', retry)
       .then((result) => {
         if (current() && [400, 410].includes(result.status)) this.remove(row.device.id)
       })
       .catch(() => {})
+    return true
   }
 }
 

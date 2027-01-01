@@ -333,3 +333,112 @@ test('APNs uses the ActivityKit topic and priority through a provider refresh, w
   assert.equal(requests[3]['apns-topic'], 'com.nrth.openkey')
   assert.equal(requests[3]['apns-push-type'], 'alert')
 })
+
+async function replyFixture(t, previews = false) {
+  const phoneState = await fixture(t)
+  const { phone, call, start, emit, body, deliveries, live } = phoneState
+  const replyScope = randomUUID()
+  const sent = []
+  const history = []
+  phone.agent.history = () => history
+  phone.crew.phoneSend = (to, value) => { sent.push({ to, ...value }); return threadId }
+  const settings = { ...registration, replyScope, replyPreviews: previews }
+  assert.equal((await call('/push', settings)).status, 200)
+  assert.ok((await call('/hello')).data.capabilities.includes('agentReplies'))
+  const complete = async (activity = false, extras = {}) => {
+    start()
+    if (activity) assert.equal((await call(route, body)).status, 200)
+    const turn = {
+      id: 'current', status: 'completed', items: [
+        { type: 'userMessage', text: 'private question' },
+        { type: 'commandExecution', output: 'private tool data' },
+        { type: 'agentMessage', text: 'Your\nanswer\u202e arrived 🥳' },
+      ], ...extras,
+    }
+    history.push(turn)
+    emit('turn/completed', { turn })
+    phone.agent.active.delete(threadId)
+    const alert = deliveries.filter((row) => row.payload.event === 'agent/completed').at(-1).payload
+    return { alert, action: { replyScope, replyId: alert.replyId, threadId, text: '  Please explain  ' },
+      activity: live().at(-1)?.payload.aps }
+  }
+  return { ...phoneState, complete, settings, sent, history }
+}
+
+test('One private reply can be sent from either agent surface, never both', async (t) => {
+  const { call, complete, sent, body, tick, live, phone } = await replyFixture(t)
+  const { alert, activity, action } = await complete(true)
+  assert.equal(alert.aps.category, 'openkey.studio.answer')
+  assert.equal(alert.replyId, body.registrationId.toLowerCase())
+  assert.equal(activity.event, 'update')
+  assert.equal(activity['content-state'].replyID, alert.replyId)
+  assert.equal(activity['content-state'].phase, 'completed')
+  assert.equal(activity['stale-date'], activity.timestamp + 75)
+  assert.doesNotMatch(JSON.stringify([activity, alert]), /private question|private tool data|arrived|202e/i)
+  assert.doesNotMatch(JSON.stringify(activity), /private-thread|private-agent|private name|replyScope/i)
+  assert.equal((await call('/push/reply', action)).status, 202)
+  assert.equal((await call('/push/reply', action)).status, 409)
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].text, 'Please explain')
+  assert.equal(sent[0].permission, 'read-only')
+  assert.equal(sent[0].mode, 'read')
+  assert.equal(sent[0].to, 'private-agent')
+  tick(75001)
+  assert.equal(live().at(-1).payload.aps.event, 'end')
+  assert.equal(live().at(-1).payload.aps['content-state'].replyID, undefined)
+  assert.equal(phone.activities.rows.size, 0)
+})
+
+test('Preview consent applies only to a sanitized final answer', async (t) => {
+  const { complete, call, settings, sent } = await replyFixture(t, true)
+  const { alert, activity, action } = await complete(true)
+  assert.equal(alert.aps.alert.body, 'Your answer arrived 🥳')
+  assert.equal(activity['content-state'].excerpt, 'Your answer arrived 🥳')
+  assert.doesNotMatch(JSON.stringify([activity, alert]), /private question|private tool data/i)
+  assert.equal((await call('/push', { ...settings, replyPreviews: false })).status, 200)
+  assert.equal((await call('/push/reply', action)).status, 202)
+  assert.equal(sent.length, 1)
+  const next = await complete()
+  assert.doesNotMatch(JSON.stringify(next.alert), /arrived/i)
+})
+
+test('Stale, unbound, expired and busy Studio replies never dispatch', async (t) => {
+  const { complete, call, sent, phone, history, tick, settings, device } = await replyFixture(t)
+  const { action } = await complete()
+  for (const patch of [{ permission: 'full-access' }, { text: '  ' }, { text: 'a\0b' },
+    { text: '🥬'.repeat(4100) }, { threadId: 'different' }, { replyId: randomUUID() }, { replyScope: randomUUID() }]) {
+    assert.ok([400, 409].includes((await call('/push/reply', { ...action, ...patch })).status))
+  }
+  history.push({ id: 'other', status: 'completed' })
+  assert.equal((await call('/push/reply', action)).status, 409)
+  history.pop()
+  phone.agent.active.set(threadId, {})
+  assert.equal((await call('/push/reply', action)).status, 409)
+  phone.agent.active.delete(threadId)
+  phone.approvals.set('approval', threadId)
+  assert.equal((await call('/push/reply', action)).status, 409)
+  phone.approvals.clear()
+  tick(3600001)
+  assert.equal((await call('/push/reply', action)).status, 409)
+  const next = await complete()
+  assert.equal((await call('/push', { ...settings, replyScope: randomUUID() })).status, 200)
+  assert.equal((await call('/push/reply', next.action)).status, 409)
+  phone.removePushRegistration(device.id)
+  assert.equal((await call('/push/reply', next.action)).status, 403)
+  assert.equal(sent.length, 0)
+})
+
+test('Interrupted, failed and non-answer events never offer an unintended agent reply or preview', async (t) => {
+  const { complete, call, settings } = await replyFixture(t, true)
+  for (const status of ['failed', 'interrupted']) {
+    const { alert, activity } = await complete(true, { status })
+    assert.equal(alert.aps.category, undefined)
+    assert.equal(alert.replyId, undefined)
+    assert.equal(activity.event, 'end')
+    assert.doesNotMatch(JSON.stringify([alert, activity]), /arrived/)
+  }
+  const { alert, activity } = await complete(true, { items: [{ type: 'commandExecution', text: 'never preview me' }] })
+  assert.doesNotMatch(JSON.stringify([alert, activity]), /never preview me/)
+  assert.equal((await call('/push', { ...settings, replyScope: 'not a UUID' })).status, 400)
+  assert.equal((await call('/push', { ...settings, replyPreviews: 'yes' })).status, 400)
+})

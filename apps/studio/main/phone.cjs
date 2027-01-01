@@ -18,6 +18,7 @@ const { modelSpecs } = require('./shared/model-specs.cjs')
 const { supportsEffort } = require('./shared/effort.cjs')
 const { isAbliteratedModel } = require('./shared/model-access.cjs')
 const { APNs } = require('./apns.cjs')
+const { PhoneReplies } = require('./phone-replies.cjs')
 const { PhoneActivities } = require('./phone-activities.cjs')
 const { validAppearance } = require('./bot-data.cjs')
 const { PhoneAccount } = require('./phone-account.cjs')
@@ -201,6 +202,7 @@ class Phone {
     this.eventId = 0
     this.turns = new WeakMap()
     this.activities = new PhoneActivities(this)
+    this.replies = new PhoneReplies(this)
     this.pending = new Map()
     this.approvals = new Map()
     this.photos = new Map()
@@ -339,6 +341,7 @@ class Phone {
     this.save(this.settingsFile, this.settings)
     this.pushKey = key
     this.activities.clear()
+    this.replies.clear()
     this.apns?.close()
     this.apns = new APNs({ privateKey: key, keyId })
     this.changed()
@@ -346,6 +349,7 @@ class Phone {
   }
   removePushKey() {
     this.activities.clear()
+    this.replies.clear()
     this.apns?.close()
     this.apns = null
     this.pushKey = ''
@@ -368,6 +372,7 @@ class Phone {
       throw failure(400, 'Choose valid notification events.')
     if (body.apnsToken === null && body.events.length === 0) {
       this.activities.remove(device.id)
+      this.replies.forget(device)
       delete device.push
       this.save(this.devicesFile, this.devices)
       return {}
@@ -380,8 +385,13 @@ class Phone {
       !/^[\da-f]+$/i.test(body.apnsToken)
     )
       throw failure(400, 'Choose a valid Apple push token.')
+    const preferences = this.replies.registration(body)
+    if (!preferences) throw failure(400, 'Choose valid reply preferences.')
+    if (preferences.replyScope !== device.push?.replyScope || body.environment !== device.push?.environment)
+      this.replies.forget(device)
     this.activities.remove(device.id)
     device.push = {
+      ...preferences,
       token: body.apnsToken.toLowerCase(),
       environment: body.environment,
       events: body.events.slice(),
@@ -393,17 +403,18 @@ class Phone {
     const device = this.devices.find((row) => row.id === deviceId)
     if (!device?.push) return
     this.activities.remove(deviceId)
+    this.replies.forget(device)
     delete device.push
     this.save(this.devicesFile, this.devices)
   }
-  sendPush(event, payload) {
+  sendPush(event, payload, answer) {
     if (!this.pushConfigured()) return
     for (const device of this.devices) {
       if (this.account.denial(device)) continue
       if (!device.push?.events.includes(event) || this.streams.get(device.id)?.size) continue
       const registration = device.push
       this.apns
-        .send(registration, payload)
+        .send(registration, answer ? this.replies.alert(device, payload, answer) : payload)
         .then((result) => {
           if (!this.devices.includes(device) || device.push !== registration) return
           if (result.status === 410 || (result.status === 400 && result.reason === 'BadDeviceToken'))
@@ -565,6 +576,7 @@ class Phone {
   async stop(quitting = false) {
     this.stopAdvertiser()
     this.activities.clear()
+    this.replies.clear()
     clearInterval(this.catalogTimer)
     clearInterval(this.photoTimer)
     this.catalogTimer = null
@@ -745,6 +757,7 @@ class Phone {
     const service = this.account.service
     if ((accountPair || cancelPair) && !this.account.live(service)) return send(404)
     const pushRoute = route === 'POST /v1/push' && this.pushConfigured()
+    const replyRoute = route === 'POST /v1/push/reply' && this.pushConfigured()
     const activityRoute = route === 'POST /v1/push/activity' && this.pushConfigured()
     const known = [
       'GET /v1/hello', 'GET /v1/catalog', 'GET /v1/chats', 'GET /v1/events', 'GET /v1/approvals',
@@ -768,7 +781,7 @@ class Phone {
     const appearanceRoute = req.method === 'PATCH' && typeof this.crew?.update === 'function' &&
       /^\/v1\/agents\/[A-Za-z0-9_-]+\/appearance$/.test(pathName)
     const agentRunsRoute = /^\/v1\/agents\/[^/]+\/runs$/.test(pathName)
-    if (!known.includes(route) && !detail && !chatAction && !approvalAction && !photoChunk && !pushRoute && !activityRoute &&
+    if (!known.includes(route) && !detail && !chatAction && !approvalAction && !photoChunk && !pushRoute && !activityRoute && !replyRoute &&
       !chatPatch && !chatBranch && !chatRetry && !chatCompare && !appearanceRoute && !conversationRoute &&
       !(agentRunsRoute && ['GET', 'POST'].includes(req.method)))
       return send(404)
@@ -795,7 +808,7 @@ class Phone {
         this.rate.set(auth.row.id, requests)
         this.save(this.devicesFile, this.devices)
       }
-      const registration = activityRoute && auth.row.push
+      const registration = (activityRoute || replyRoute) && auth.row.push
       const body = ['POST', 'PATCH'].includes(req.method) ? await this.body(req, cancelPair) : {}
       if (denial()) return send(401)
       if (['POST', 'PATCH'].includes(req.method) && !body) return send(415)
@@ -842,6 +855,7 @@ class Phone {
       }
       const { row } = auth
       if (pushRoute) return send(200, this.registerPush(row, body))
+      if (replyRoute) return send(this.replies.send(row, registration, body))
       if (activityRoute) return send(this.activities.register(row, registration, body))
       if (route === 'GET /v1/hello')
         return send(200, {
@@ -850,7 +864,7 @@ class Phone {
           capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', 'turnOptions', 'chatOrganization', 'chatBranches', 'followUps', 'pendingApprovals', 'questions', 'agentRuns', 'agentPermissions',
             ...(typeof this.crew?.update === 'function' ? ['agentAppearance'] : []),
             ...(typeof this.crew?.openConversation === 'function' ? ['agentConversation'] : []),
-            'usage', 'modelDetails', 'turnUsage', ...(this.agent.codexCloud?.available() ? ['codexCloud'] : []), ...(this.pushConfigured() ? ['push', 'liveActivityPush'] : [])],
+            'usage', 'modelDetails', 'turnUsage', ...(this.agent.codexCloud?.available() ? ['codexCloud'] : []), ...(this.pushConfigured() ? ['push', 'liveActivityPush', 'agentReplies'] : [])],
         })
       if (route === 'GET /v1/catalog') {
         const catalog = await this.refreshCatalog()
@@ -1449,6 +1463,7 @@ class Phone {
         else if (this.turns.has(active) && this.turns.get(active).id !== id) return
       }
     }
+    if (message.method === 'turn/started') this.replies.invalidate(message.params?.threadId)
     if (outcome && this.crew) {
       const threadId = message.params?.threadId
       const chat = threadId && this.library.chat(threadId)
@@ -1460,7 +1475,7 @@ class Phone {
           event: 'agent/completed',
           threadId,
           status: outcome,
-        })
+        }, { turn: message.params.turn, chat, bot })
       }
     }
     const methods = ['turn/started', 'turn/completed', 'item/started', 'item/completed', 'item/agentMessage/delta', 'item/commandExecution/outputDelta', 'approval', 'approval/resolved', 'chat/updated', 'crew/changed', 'catalog/changed']
