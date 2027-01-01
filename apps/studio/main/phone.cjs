@@ -440,23 +440,37 @@ class Phone {
     }
     return local
   }
-  async certificate() {
-    const keyFile = path.join(this.dir, 'server.key')
-    const certFile = path.join(this.dir, 'server.crt')
-    if (!fs.existsSync(keyFile) || !fs.existsSync(certFile)) {
+  async certificate(named = fs.existsSync(path.join(this.dir, 'server-named.crt'))) {
+    const stem = path.join(this.dir, named ? 'server-named' : 'server')
+    const keyFile = stem + '.key'
+    const certFile = stem + '.crt'
+    const existing = fs.existsSync(keyFile) && fs.existsSync(certFile)
+    if (!existing) {
       execFileSync('openssl', [
         'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1',
+        '-pkeyopt', 'ec_param_enc:named_curve',
         '-keyout', keyFile, '-out', certFile, '-days', '3650', '-nodes', '-subj', '/CN=OpenKey Studio',
       ], { stdio: 'ignore' })
     }
     fs.chmodSync(keyFile, 0o600)
     fs.chmodSync(certFile, 0o600)
     const cert = fs.readFileSync(certFile)
+    const key = fs.readFileSync(keyFile)
+    // LibreSSL previously wrote explicit parameters that Electron cannot
+    // decode. Retain all working pins and leave the original files intact.
+    if (existing && !named && !this.devices.length) {
+      try {
+        require('node:tls').createSecureContext({ key, cert })
+      } catch (error) {
+        if (error.message.includes('DECODE_ERROR')) return this.certificate(true)
+        throw error
+      }
+    }
     const der = cert.toString().match(/-----BEGIN CERTIFICATE-----([\s\S]+?)-----END CERTIFICATE-----/)
     if (!der) throw Error('Phone certificate is invalid.')
     const bytes = Buffer.from(der[1].replace(/\s/g, ''), 'base64')
     return {
-      key: fs.readFileSync(keyFile),
+      key,
       cert,
       fingerprint: createHash('sha256').update(bytes).digest('hex'),
     }

@@ -1705,3 +1705,23 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
     404
   )
 })
+
+test('Phone uses a named curve accepted by Electron and keeps the certificate on restart', async (t) => {
+  const { phone } = statusPhone(t)
+  phone.devices = []
+  const first = await phone.certificate()
+  const description = execFileSync('openssl', ['x509', '-text', '-noout'], { input: first.cert, encoding: 'utf8' })
+  assert.match(description, /ASN1 OID: prime256v1/)
+  require('node:tls').createSecureContext(first)
+  assert.equal((await phone.certificate()).fingerprint, first.fingerprint)
+  const tls = require('node:tls')
+  const incompatible = t.mock.method(tls, 'createSecureContext', () => { throw Error('DECODE_ERROR') })
+  phone.devices = [{ id: 'trusted' }]
+  assert.equal((await phone.certificate()).fingerprint, first.fingerprint)
+  phone.devices = []
+  const replacement = await phone.certificate()
+  incompatible.mock.restore()
+  assert.notEqual(replacement.fingerprint, first.fingerprint)
+  assert.equal((await phone.certificate()).fingerprint, replacement.fingerprint)
+  assert.deepEqual(fs.readFileSync(path.join(phone.dir, 'server.crt')), first.cert)
+})
