@@ -28,6 +28,7 @@ class Queue {
       !options.model ||
       options.shell ||
       options.goal ||
+      options.answerDetail ||
       options.tags?.length ||
       options.refs?.length ||
       options.images?.length ||

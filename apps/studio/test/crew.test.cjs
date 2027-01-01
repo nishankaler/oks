@@ -357,10 +357,11 @@ test('Limitless requires an abliterated model, removes chain and daily caps, and
 
 test('notification replies start immediately with read-only access on the exact agent model', async (t) => {
   const { crew, a, chat, agent, sent } = team(t)
-  const input = { text: 'Summarize', permission: 'read-only', mode: 'read', model: 'm' }
+  const input = { text: 'Summarize', permission: 'read-only', mode: 'read', model: 'm', answerDetail: 'brief' }
   crew.update(a.id, { full: true })
   assert.equal(await crew.phoneSend(a.id, input, chat.id), chat.id)
   assert.equal(crew.mail.length, 0)
+  assert.equal(sent[0].answerDetail, 'brief')
   assert.equal(sent[0].mode, 'read')
   assert.equal(sent[0].limited, true)
   assert.equal(sent[0].model, 'm')

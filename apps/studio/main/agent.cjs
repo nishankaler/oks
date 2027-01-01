@@ -903,6 +903,7 @@ class Agent {
     this.loop({
       candidate,
       preloadRequested: !!options.preload,
+      answerDetail: options.answerDetail,
       chat,
       access,
       root: folder,
@@ -939,6 +940,7 @@ class Agent {
     speculation,
     candidate,
     preloadRequested,
+    answerDetail,
     chat,
     access,
     root,
@@ -1199,6 +1201,8 @@ class Agent {
       const updates = progressUpdates && !child && (!noFolder || tags.length > 0)
       const guidance = [
         'Permission mode: ' + mode,
+        answerDetail === 'brief' ? 'Unless the user requests otherwise, answer briefly. Lead with the result and keep only essential context.'
+          : answerDetail === 'thorough' ? 'Unless the user requests otherwise, give a thorough answer. Check assumptions and include useful examples or caveats when relevant.' : '',
         writing ? 'Answer writing requests directly in Markdown unless external work is necessary.' : '',
         fileOnly
           ? 'Work only in the attached project, without shell or external actions.'

@@ -562,6 +562,7 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   assert.ok(hello.capabilities.includes('photos'))
   assert.equal(hello.capabilities.filter((value) => value === 'agentPermissions').length, 1)
   assert.ok(hello.capabilities.includes('turnOptions'))
+  assert.ok(hello.capabilities.includes('answerDetail'))
   assert.ok(hello.capabilities.includes('chatOrganization'))
   assert.ok(hello.capabilities.includes('chatBranches'))
   assert.ok(hello.capabilities.includes('followUps'))
@@ -814,6 +815,11 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   modelName = 'Updated'
   phone.event({ method: 'models/updated', params: {} })
   assert.equal(phone.events.at(-1).method, 'catalog/changed')
+  for (const fields of [{ answerDetail: null }, { answerDetail: 'use tools' },
+    { answerDetail: 'thorough', effort: 'high' }, { answerDetail: ['brief'] }]) {
+    const denied = await request('https://' + host + '/v1/chats', 'POST', deviceToken, { text: 'Hi', ...fields })
+    assert.equal(denied.status, 422)
+  }
   modelEfforts.push('low', 'medium', 'high')
   const deniedEffort = await request(`https://${host}/v1/chats`, 'POST', deviceToken, { text: 'Hello', effort: 'xhigh' })
   assert.equal(deniedEffort.status, 422)
@@ -841,6 +847,12 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
     { kind: 'plugin', id: 'plugin-review', name: 'Review' },
     { kind: 'skill', id: 'Studio/skills/review.md' },
   ])
+  const detail = await request('https://' + host + '/v1/chats/chat-1/messages', 'POST', deviceToken, {
+    text: 'Short reply', answerDetail: 'brief',
+  })
+  assert.equal(detail.status, 202)
+  assert.equal(sentOptions.at(-1).answerDetail, 'brief')
+  assert.equal(sentOptions.at(-1).text, 'Short reply')
   const invalidTurn = await request(`https://${host}/v1/chats/chat-1/messages`, 'POST', deviceToken, {
     text: 'Invalid plugin',
     pluginIds: ['not-installed'],
