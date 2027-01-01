@@ -39,3 +39,16 @@ sends. Because of those added cases, the table is evidence of behavior and timin
 performance claim against an identical workload. Cross-scenario count quantiles can hide rare
 intentional effects: the edited-draft case asserts one write and exactly one send, while both
 negative cases assert zero successful sends.
+
+## Mac routing follow-up, 1 January 2027
+
+Ran `node scripts/replay-bench.cjs --runs=30 --latency-ms=2` on Darwin arm64 with the scripted local provider. All 51 cases passed 30 times on each revision. Times below are the median of per-case medians in milliseconds. They include the artificial provider delay.
+
+| Revision | First text, 48 cases | First tool result, 36 cases | Final, 51 cases |
+| --- | ---: | ---: | ---: |
+| 4115a384763daa18809cd62bdd93e48f81386dd4 | 6 | 3 | 6 |
+| a80f905c259403570136ca5c90183f7460c6774a | 6 | 4 | 7 |
+
+The full replay showed no overall latency win. The 1 ms increases warrant repeated controlled measurement before attributing a cause. Separately, a synthetic 96-model catalog benchmark measured 0.204 ms before and 0.123 ms after reusing normalized model specs, median of nine alternating batches of 60 decisions. Neither experiment measured real provider response time.
+
+The direct Calendar test makes one consented fixture read with no provider calls. The long-context fixture avoids a separate compaction call when an eligible target can fit the full input. The loopback plugin test exercises selection from a paired-phone request, one approved dispatch, and zero calls on rejection or revocation.

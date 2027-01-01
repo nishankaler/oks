@@ -1,4 +1,15 @@
-# Studio PR 1 status
+# Studio checkpoint · 1 January 2027
+
+PR 1 merged. The following work continues on the Studio release branch. Keep the earlier PR 1 report below as historical evidence.
+
+- **Verified on Mac** — The saved Full Access bot caused a blank renderer in 0.8.23. A disposable bot reproduces the crash. The 0.8.24 signed app opens the composer on the existing profile and loads Plugins. The real account shows automatic sync and the nearby phone service enabled. First computer control needs approval.
+- **Local tests** — 849 passed, five optional MLX cases skipped. Thirteen packaged Electron suites passed after correcting stale setup fixtures, theme controls, window lifecycle and protected sign-in expectations. See [measurements](benchmarks.md) and [coverage](coverage.csv).
+- **Routing** — Auto checks effort, speed, tools, images and context. A short, eligible request can use a configured loopback model. Limitless favors enough context for the whole handoff. Auto uses a versioned, closed Calendar plan only after Send in an eligible Mac project. Explicit models, attachments, selected connections and composite requests stay on the normal route. No personal calendar was queried for testing.
+- **Plugins** — The shared toolkit handles partial availability and rechecks current service metadata, draft restrictions and grants. The phone-to-MCP test uses a local test server. Live third-party OAuth, a physical iPhone and every plugin combination remain unverified.
+- **Release** — Developer ID signature verified. Public distribution depends on Apple notarization and Gatekeeper approval. Use the release procedure in the [Studio guide](../../README.md). Production licensing must cover the pinned Preemptive Prompter and OpenBot assets.
+- **Next** — Test physical-device reconnect and revocation, live Calendar consent and cancellation, then extend the narrow plan contract and evaluate scoped catalog caching and cross-host recovery. Avoid inferring a full infrastructure migration from the loopback results.
+
+## Historical PR 1 status
 
 The PR 1 implementation is on `devin/1798803372-studio-reply-traces`. The benchmarked code head is
 `c2101902056d98aae04482d4e3d4d527e0c70d26`; Studio remains local and has not been pushed.
