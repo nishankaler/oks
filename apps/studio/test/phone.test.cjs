@@ -61,6 +61,7 @@ test('Phone separates account labels from models and publishes only supported ef
     { id: 'limited', model: 'gpt-5', protocol: 'chat', efforts: ['medium', 'xhigh'] },
   ]
   const { models } = phone.catalog()
+  assert.deepEqual(models.filter((row) => row.chatGPT).map((row) => row.id), ['one', 'two', 'three'])
   assert.deepEqual(models.slice(0, 3).map((row) => row.name), ['alpha', 'beta', 'gpt-5'])
   assert.equal(models[0].provider, account.label)
   assert.equal(models[0].defaultEffort, 'high')

@@ -163,16 +163,22 @@ function authAddress(address) {
     throw Error('Codex returned an invalid ChatGPT sign-in link.')
   }
 }
-async function login(server, open, signal) {
+async function login(server, open, signal, onDeviceCode) {
   // Use Codex's standard browser callback. The hosted success page is a
   // handoff to another desktop app and cannot return the user to Studio.
-  const result = await server.request('account/login/start', { type: 'chatgpt' })
-  if (typeof result?.loginId !== 'string' || !result.loginId || result.type !== 'chatgpt')
-    throw Error('Could not start browser sign-in.')
+  const type = onDeviceCode ? 'chatgptDeviceCode' : 'chatgpt'
+  const result = await server.request('account/login/start', { type })
+  if (typeof result?.loginId !== 'string' || !result.loginId || result.type !== type)
+    throw Error('Could not start ChatGPT sign-in.')
   const loginId = result.loginId
   try {
     signal.throwIfAborted()
-    const url = authAddress(result.authUrl)
+    // Only Codex handles the OAuth exchange. The paired client may see
+    // the user-facing code, never the login identifier or a callback URL.
+    if (onDeviceCode && (result.verificationUrl !== 'https://auth.openai.com/codex/device' ||
+        typeof result.userCode !== 'string' || !/^[A-Z0-9]{4}-?[A-Z0-9]{4}$/.test(result.userCode)))
+      throw Error('Codex returned invalid device sign-in instructions.')
+    const url = onDeviceCode ? undefined : authAddress(result.authUrl)
     await new Promise((resolve, reject) => {
       const stop = () => finish(Error('ChatGPT sign-in stopped.'))
       const abort = () => finish(signal.reason)
@@ -196,7 +202,10 @@ async function login(server, open, signal) {
       server.once('stopped', stop)
       signal.addEventListener('abort', abort, { once: true })
       Promise.resolve()
-        .then(() => open(url))
+        .then(() => {
+          signal.throwIfAborted()
+          return onDeviceCode ? onDeviceCode(result.userCode) : open(url)
+        })
         .catch(() => finish(Error('Could not open your browser for ChatGPT.')))
     })
   } catch (error) {
@@ -412,7 +421,7 @@ class ChatGPTAccount {
     if (!this.executable() || !fs.existsSync(this.codexHome)) return
     return this.refresh(false, { discover: explicit ? 'manual' : 'auto' }).catch(() => {})
   }
-  async refresh(interactive = false, { sessionOnly = false, discover, onReturn } = {}) {
+  async refresh(interactive = false, { sessionOnly = false, discover, onReturn, onDeviceCode, cancel } = {}) {
     if (this.busy) throw Error('ChatGPT is already updating.')
     if (!interactive && !this.enabled && !this.sessionOnly && !this.local && !discover) return this.status()
     if (discover) this.local = true
@@ -426,7 +435,7 @@ class ChatGPTAccount {
     }
     this.offerSession = false
     const controller = (this.busy = new AbortController())
-    const signal = controller.signal
+    const signal = cancel ? AbortSignal.any([controller.signal, cancel]) : controller.signal
     const epoch = this.epoch
     this.emit('connecting', '')
     try {
@@ -460,7 +469,7 @@ class ChatGPTAccount {
       if (!account && interactive && !this.local) {
         this.emit('browser', '')
         try {
-          await login(rpc, this.open, signal)
+          await login(rpc, this.open, signal, onDeviceCode)
         } finally {
           if (!signal.aborted) onReturn?.()
         }
