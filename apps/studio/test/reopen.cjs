@@ -186,7 +186,9 @@ async function test() {
   win.close()
   await delay(100)
   assert.ok(!win.isDestroyed())
-  win.emit('show')
+  // A synthetic show event leaves the page hidden. Chromium then skips
+  // intersection callbacks for saved media that scroll into the viewport.
+  win.showInactive()
   await checkHome()
   await selectThread()
   win.emit('show')

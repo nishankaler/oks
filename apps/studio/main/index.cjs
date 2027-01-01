@@ -600,7 +600,8 @@ const handlers = {
   },
   engineStatus: () => agent.engine.status(),
   prepareOpenKey(projectId, modelId, composing) {
-    if (typeof modelId !== 'string' || !/^(key|cli|provider|chatgpt)-/.test(modelId)) return
+    // Auto chooses a provider at Send. Its local engine can start now.
+    if (typeof modelId !== 'string' || (modelId !== 'studio:auto' && !/^(key|cli|provider|chatgpt)-/.test(modelId))) return
     const project = library.project(projectId)
     // Warming is opportunistic. No draft, attachments or credentials enter it.
     agent.engine.warm(project.root).catch(() => {})
