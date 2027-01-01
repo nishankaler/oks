@@ -734,15 +734,25 @@ input::placeholder {
 .botPresence {
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: 5;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  margin: 0 auto 18px;
-  padding: 6px 0 0;
+  gap: 2px;
+  width: 100%;
+  height: 80px;
+  min-height: 80px;
+  margin: 0 0 4px;
+  padding: 0;
   overflow: visible;
   text-align: center;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  box-shadow:
+    inset 0 1px 0 light-dark(#ffffffd9, #ffffff24),
+    0 5px 18px color-mix(in srgb, var(--fg) 10%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  backdrop-filter: blur(18px) saturate(180%);
 }
 .botPresenceFace {
   display: grid;
@@ -759,30 +769,34 @@ input::placeholder {
   backdrop-filter: blur(18px) saturate(180%);
 }
 .botPresence .botNameGlass {
-  padding: 4px 10px;
+  padding: 3px 10px;
   font-size: 12px;
-}
-.botReplyAvatar {
-  margin: 12px 0;
 }
 .botReplyRow {
   display: flex;
-  align-items: flex-start;
+  align-items: flex-end;
   gap: 8px;
-  max-width: 90%;
-  margin: 14px 0 20px;
+  width: 100%;
 }
-.botReplyRow > .botAvatar {
+.botReplyRow > .botAvatar,
+.botReplyAvatarSpacer {
   flex: none;
-  margin-top: 7px;
+  width: 28px;
+  height: 28px;
+}
+.botReplyContent {
+  position: relative;
+  min-width: 0;
+  max-width: calc(70% - 36px);
 }
 .agentMsg.botReplyBubble {
   width: fit-content;
-  max-width: calc(100% - 32px);
+  max-width: 100%;
   margin: 0;
-  padding: 10px 14px;
+  padding: 9px 14px;
   border-radius: 18px;
-  background: var(--soft);
+  background: light-dark(#e9e9eb, #262628);
+  color: var(--fg);
 }
 .agentMsg.botReplyPop {
   animation: botReplyPop 180ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
@@ -798,14 +812,18 @@ input::placeholder {
   }
 }
 .botTypingBubble {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  position: relative;
   width: fit-content;
-  margin: 12px 0 18px;
-  padding: 5px 12px 5px 6px;
+  padding: 8px 13px;
   border-radius: 18px;
-  background: var(--soft);
+  background: light-dark(#e9e9eb, #262628);
+  color: var(--fg);
+}
+.botTypingRow {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  width: 100%;
 }
 .typingDots {
   display: inline-flex;
@@ -854,6 +872,181 @@ input::placeholder {
   color: light-dark(#17345d, #e5edff);
   padding: 9px 16px;
   white-space: pre-wrap;
+}
+.botChat .messages {
+  padding: 0 0 10px;
+}
+.botChat .botUserMessage {
+  position: relative;
+  width: 100%;
+  margin: 0;
+}
+.botChat .botUserBubble {
+  position: relative;
+  width: fit-content;
+  max-width: 70%;
+  margin: 0 0 0 auto;
+  border-radius: 18px;
+  padding: 9px 16px;
+  background: #0b84ff;
+  color: #fff;
+}
+.botChat .botReplyBubble {
+  position: relative;
+  background: light-dark(#e9e9eb, #262628);
+  color: var(--fg);
+}
+.botChat .messageGroupStart {
+  margin-top: 12px;
+}
+.botChat .messageGroupContinue {
+  margin-top: 2px;
+}
+.botChat .messageGroupEnd {
+  margin-bottom: 12px;
+}
+.botChat .botUserMessage[data-group-last='true'] .botUserBubble::after,
+.botChat .botReplyRow[data-group-last='true'] .botReplyBubble::after,
+.botChat .botTypingBubble::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  width: 12px;
+  height: 14px;
+}
+.botChat .botUserMessage[data-group-last='true'] .botUserBubble::after {
+  right: -6px;
+  background: #0b84ff;
+  clip-path: polygon(0 0, 100% 100%, 0 78%);
+}
+.botChat .botReplyRow[data-group-last='true'] .botReplyBubble::after,
+.botChat .botTypingBubble::after {
+  left: -6px;
+  background: light-dark(#e9e9eb, #262628);
+  clip-path: polygon(100% 0, 0 100%, 100% 78%);
+}
+.botChat .botUserMessage:is(:hover, :focus-within) .tapbackPill,
+.botChat .botReplyRow:is(:hover, :focus-within) .tapbackPill {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+.botChat .messageInteractions {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.botChat .tapbackPill {
+  position: absolute;
+  z-index: 2;
+  top: -34px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid color-mix(in srgb, var(--line) 82%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  box-shadow:
+    inset 0 1px 0 light-dark(#ffffffd9, #ffffff24),
+    0 4px 14px color-mix(in srgb, var(--fg) 14%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  backdrop-filter: blur(18px) saturate(180%);
+  opacity: 0;
+  transform: translateY(4px);
+  transition:
+    opacity 120ms ease,
+    transform 120ms ease;
+  pointer-events: none;
+}
+.botChat .botUserMessage .tapbackPill {
+  right: 8px;
+}
+.botChat .botReplyContent .tapbackPill {
+  left: 0;
+}
+.botChat .tapbackPill button,
+.botChat .messageReactionBadge {
+  display: grid;
+  flex: none;
+  width: 27px;
+  height: 27px;
+  place-items: center;
+  border-radius: 50%;
+  font-size: 16px;
+}
+.botChat .tapbackPill button[aria-pressed='true'] {
+  background: var(--selected);
+}
+.botChat .tapbackPill button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.botChat .tapbackPill .tapbackCopy {
+  border-left: 1px solid var(--line);
+  border-radius: 0 999px 999px 0;
+  margin-left: 2px;
+  padding-left: 4px;
+}
+.botChat .tapbackCopy svg {
+  width: 15px;
+  height: 15px;
+}
+.botChat .messageReactionBadges {
+  position: absolute;
+  z-index: 1;
+  top: -12px;
+  display: flex;
+  gap: 2px;
+  pointer-events: auto;
+}
+.botChat .botUserMessage .messageReactionBadges {
+  right: 12px;
+}
+.botChat .botReplyContent .messageReactionBadges {
+  left: 12px;
+}
+.botChat .messageReactionBadge {
+  background: var(--surface);
+  box-shadow: 0 2px 8px #0003;
+}
+.botChat .turnActivity {
+  margin: 5px 0;
+}
+.botChat .activityToggle {
+  width: fit-content;
+  min-height: 22px;
+  font-size: 11px;
+}
+.botChat .activityToggle::after {
+  display: none;
+}
+.botChat .activitySteps {
+  color: var(--secondary);
+  font-size: 11px;
+}
+.botChat .toolActivity .toolHeader {
+  min-height: 22px;
+  font-size: 11px;
+}
+.botChat .toolActivity summary:hover {
+  background: transparent;
+}
+.botChat .composer {
+  border-radius: 22px;
+}
+.botChat .send:not([title='Stop']):not(:disabled) {
+  background: #0b84ff;
+  color: #fff;
+}
+.botChat .send:not([title='Stop']):not(:disabled):hover {
+  background: #0b84ff;
+  opacity: 0.86;
+}
+@media (prefers-reduced-motion: reduce) {
+  .botChat .botReplyPop {
+    animation: none;
+  }
 }
 .activityToggle.botActivityToggle {
   min-height: 24px;

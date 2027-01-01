@@ -244,15 +244,39 @@ export function Question({ request, resolve }) {
     </form>
   )
 }
-export function UserMessage({ item, renderTagIcon, command, reuse, allowFork, allowUndo = allowFork }) {
+export function UserMessage({
+  item,
+  renderTagIcon,
+  command,
+  reuse,
+  allowFork,
+  allowUndo = allowFork,
+  bot = false,
+  botActions,
+  group = { first: true, last: true },
+}) {
   const tags = item.tags || []
   const mentions = item.mentions || []
   const text = item.text || ''
   const rendered = messageText(text, tags, mentions, renderTagIcon)
   const trailingTags = tags.filter((tag) => !rendered.inlineTags.has(messageTagKey(tag)))
   return (
-    <div className="userBlock" data-message={item.id}>
-      <div className="userMsg" dir={markdownProseDirection(item.text)}>
+    <div
+      className={
+        bot
+          ? 'userBlock botUserMessage ' +
+            (group.first ? 'messageGroupStart' : 'messageGroupContinue') +
+            (group.last ? ' messageGroupEnd' : '')
+          : 'userBlock'
+      }
+      data-message={item.id}
+      data-group-last={bot ? group.last : undefined}
+    >
+      <div
+        className={bot ? 'userMsg botUserBubble' : 'userMsg'}
+        dir={markdownProseDirection(item.text)}
+        tabIndex={bot ? 0 : undefined}
+      >
         {!!item.images?.length && (
           <div className="row imageStrip">
             {item.images.map((img, i) => (
@@ -274,27 +298,31 @@ export function UserMessage({ item, renderTagIcon, command, reuse, allowFork, al
         )}
         {!!item.refs?.length && <small>{item.refs.join(' · ')}</small>}
       </div>
-      <div className="row messageControls">
-        <Icon title="Copy prompt" onClick={() => navigator.clipboard.writeText(item.text)}>
-          <Clipboard />
-        </Icon>
-        <Icon title="Copy prompt link" onClick={() => command('copy-prompt-link', item.text)}>
-          <Link2 />
-        </Icon>
-        <Icon title="Reuse prompt" onClick={() => reuse(item)}>
-          <RotateCcw />
-        </Icon>
-        {allowUndo && !item.steer && (
-          <Icon title="Undo from this prompt" onClick={() => command('undo', item.id)}>
-            <Undo2 />
+      {bot ? (
+        botActions
+      ) : (
+        <div className="row messageControls">
+          <Icon title="Copy prompt" onClick={() => navigator.clipboard.writeText(item.text)}>
+            <Clipboard />
           </Icon>
-        )}
-        {allowFork && (
-          <Icon title="Fork after this turn" onClick={() => command('fork', item.id)}>
-            <GitFork />
+          <Icon title="Copy prompt link" onClick={() => command('copy-prompt-link', item.text)}>
+            <Link2 />
           </Icon>
-        )}
-      </div>
+          <Icon title="Reuse prompt" onClick={() => reuse(item)}>
+            <RotateCcw />
+          </Icon>
+          {allowUndo && !item.steer && (
+            <Icon title="Undo from this prompt" onClick={() => command('undo', item.id)}>
+              <Undo2 />
+            </Icon>
+          )}
+          {allowFork && (
+            <Icon title="Fork after this turn" onClick={() => command('fork', item.id)}>
+              <GitFork />
+            </Icon>
+          )}
+        </div>
+      )}
     </div>
   )
 }

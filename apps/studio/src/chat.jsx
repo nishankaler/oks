@@ -228,9 +228,9 @@ function useThrottledMessageText(text, live) {
   return displayed
 }
 const reactionEmojis = ['👍', '❤️', '😂', '😮', '😢', '👎']
-function MessageReactions({ item, chatId, notice }) {
-  const [open, setOpen] = useState(false)
+function MessageReactions({ item, chatId, notice, text }) {
   const [pending, setPending] = useState(false)
+  const [copied, setCopied] = useState(false)
   const reactions = Array.isArray(item.reactions) ? item.reactions : []
   const selected = new Set(reactions.map((reaction) => reaction.emoji))
   async function toggle(emoji) {
@@ -238,46 +238,32 @@ function MessageReactions({ item, chatId, notice }) {
     setPending(true)
     try {
       await call('react', chatId, item.id, emoji)
-      setOpen(false)
     } catch (error) {
       notice(error.message, true)
     } finally {
       setPending(false)
     }
   }
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1600)
+    } catch (error) {
+      notice(error.message, true)
+    }
+  }
   return (
-    <div className="messageReactions">
-      {reactions.map(({ emoji }) => (
-        <button
-          key={emoji}
-          type="button"
-          className="reactionPill"
-          aria-label={`Remove ${emoji} reaction`}
-          aria-pressed="true"
-          disabled={pending}
-          onClick={() => toggle(emoji)}
-        >
-          {emoji} <small>1</small>
-        </button>
-      ))}
-      <button
-        type="button"
-        className="reactionToggle"
-        aria-label="React to this message"
-        aria-expanded={open}
-        disabled={pending}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <Plus />
-      </button>
-      {open && (
-        <div className="reactionPicker" role="group" aria-label="Choose a reaction">
-          {reactionEmojis.map((emoji) => (
+    <div className="messageInteractions">
+      {!!reactions.length && (
+        <div className="messageReactionBadges">
+          {reactions.map(({ emoji }) => (
             <button
               key={emoji}
               type="button"
-              aria-label={`React with ${emoji}`}
-              aria-pressed={selected.has(emoji)}
+              className="messageReactionBadge"
+              title={`Remove ${emoji} reaction`}
+              aria-label={`Remove ${emoji} reaction`}
               disabled={pending}
               onClick={() => toggle(emoji)}
             >
@@ -286,6 +272,29 @@ function MessageReactions({ item, chatId, notice }) {
           ))}
         </div>
       )}
+      <div className="tapbackPill" role="toolbar" aria-label="Message actions">
+        {reactionEmojis.map((emoji) => (
+          <button
+            key={emoji}
+            type="button"
+            aria-label={`React with ${emoji}`}
+            aria-pressed={selected.has(emoji)}
+            disabled={pending}
+            onClick={() => toggle(emoji)}
+          >
+            {emoji}
+          </button>
+        ))}
+        <button
+          type="button"
+          className="tapbackCopy"
+          title={copied ? 'Copied message' : 'Copy message'}
+          aria-label={copied ? 'Copied message' : 'Copy message'}
+          onClick={copy}
+        >
+          {copied ? <Check /> : <Clipboard />}
+        </button>
+      </div>
     </div>
   )
 }
@@ -302,6 +311,7 @@ const Message = memo(function Message({
   interim,
   check,
   canUndo,
+  group = { first: true, last: true },
 }) {
   const result = item.turn?.result?.answer === item.id ? item.turn.result : null
   const [copied, set] = useState(false)
@@ -313,49 +323,74 @@ const Message = memo(function Message({
     wasLive.current = item.live
   }, [item.live, bot])
   if (item.type === 'tasks') return <Tasks entries={item.entries} />
-  if (item.type === 'agentMessage' || item.type === 'plan')
-    return (
-      item.text && (
-        bot && item.type === 'agentMessage' && item.live ? null : (
-          <div className={bot && item.type === 'agentMessage' ? 'botReplyRow' : undefined}>
-            {bot && item.type === 'agentMessage' && <BotAvatar value={bot.appearance} size={32} />}
-            <div
-              data-message={item.id}
-              dir={markdownProseDirection(item.text)}
-              className={
-                bot && item.type === 'agentMessage'
-                  ? 'agentMsg botReplyBubble' + (fresh ? ' botReplyPop' : '')
-                  : item.live
-                    ? 'agentMsg live'
-                    : interim
-                      ? 'agentMsg progressUpdate'
-                      : 'agentMsg'
-              }
-            >
-              {result?.preview && <PreviewResult preview={result.preview} />}
-              <Markdown remarkPlugins={[gfm]} components={markdown}>
-                {displayedText}
-              </Markdown>
-              {result?.edits && <EditResult edits={result.edits} command={command} canUndo={canUndo} />}
-              <Icon
-                title="Copy message"
-                onClick={async () => {
-                  await navigator.clipboard.writeText(item.text)
-                  set(true)
-                  setTimeout(() => set(false), 1600)
-                }}
-              >
-                {copied ? <Check /> : <Clipboard />}
-              </Icon>
-              {!item.live && !interim && bot && item.type === 'agentMessage' && (
-                <MessageReactions item={item} chatId={threadId} notice={notice} />
-              )}
-              {!item.live && !interim && !bot && <ReplyControls command={command} text={item.text} />}
-            </div>
-          </div>
-        )
-      )
+  if (item.type === 'agentMessage' || item.type === 'plan') {
+    if (!item.text || (bot && item.type === 'agentMessage' && item.live)) return null
+    const content = (
+      <>
+        {result?.preview && <PreviewResult preview={result.preview} />}
+        <Markdown remarkPlugins={[gfm]} components={markdown}>
+          {displayedText}
+        </Markdown>
+        {result?.edits && <EditResult edits={result.edits} command={command} canUndo={canUndo} />}
+        {(!bot || item.type !== 'agentMessage') && (
+          <Icon
+            title="Copy message"
+            onClick={async () => {
+              await navigator.clipboard.writeText(item.text)
+              set(true)
+              setTimeout(() => set(false), 1600)
+            }}
+          >
+            {copied ? <Check /> : <Clipboard />}
+          </Icon>
+        )}
+        {!item.live && !interim && !bot && <ReplyControls command={command} text={item.text} />}
+      </>
     )
+    const botReply = bot && item.type === 'agentMessage'
+    const bubble = (
+      <div
+        data-message={item.id}
+        dir={markdownProseDirection(item.text)}
+        className={
+          botReply
+            ? 'agentMsg botReplyBubble' + (fresh ? ' botReplyPop' : '')
+            : item.live
+              ? 'agentMsg live'
+              : interim
+                ? 'agentMsg progressUpdate'
+                : 'agentMsg'
+        }
+        tabIndex={botReply ? 0 : undefined}
+      >
+        {content}
+      </div>
+    )
+    if (botReply)
+      return (
+        <div
+          className={
+            'botReplyRow ' +
+            (group.first ? 'messageGroupStart' : 'messageGroupContinue') +
+            (group.last ? ' messageGroupEnd' : '')
+          }
+          data-group-last={group.last}
+        >
+          {group.last ? (
+            <BotAvatar value={bot.appearance} size={28} />
+          ) : (
+            <span className="botReplyAvatarSpacer" aria-hidden="true" />
+          )}
+          <div className="botReplyContent">
+            {bubble}
+            {!item.live && !interim && (
+              <MessageReactions item={item} chatId={threadId} notice={notice} text={item.text} />
+            )}
+          </div>
+        </div>
+      )
+    return <div className={undefined}>{bubble}</div>
+  }
   if (item.type === 'summary')
     return (
       <details className="action modelSummary" open={!!thinking}>
@@ -1659,6 +1694,21 @@ export function Chat({
     return () => obs.disconnect()
   }, [home])
   const inline = running && !request && last?.status === 'inProgress' && last.operation !== 'connect'
+  const messageGroups = useMemo(() => {
+    const speaker = (item) =>
+      item?.type === 'userMessage' ? 'user' : item?.type === 'agentMessage' ? 'bot' : null
+    const groups = new Map()
+    if (!bot) return groups
+    rows.forEach((item, index) => {
+      const current = speaker(item)
+      if (!current) return
+      groups.set(item.id, {
+        first: speaker(rows[index - 1]) !== current,
+        last: speaker(rows[index + 1]) !== current,
+      })
+    })
+    return groups
+  }, [rows, bot])
   async function resolve(allow) {
     try {
       await call('respond', request.id, allow)
@@ -1714,6 +1764,18 @@ export function Chat({
       <Prompt
         key={item.id}
         item={item}
+        bot={!!bot}
+        group={messageGroups.get(item.id) || { first: true, last: true }}
+        botActions={
+          bot && (
+            <MessageReactions
+              item={item}
+              chatId={active?.id}
+              notice={notice}
+              text={item.text || ''}
+            />
+          )
+        }
         renderTagIcon={(tag) => <TagIcon tag={tag} />}
         command={messageCommand}
         reuse={reuseMessage}
@@ -1726,6 +1788,7 @@ export function Chat({
         item={item}
         detailed={level === 'detailed'}
         bot={bot}
+        group={messageGroups.get(item.id) || { first: true, last: true }}
         threadId={active?.id}
         notice={notice}
         canUndo={!running && !project.noFolder && item.turn?.id === last?.turn?.id}
@@ -1740,7 +1803,7 @@ export function Chat({
   }
   const chat = (
     <div
-      className={'chat ' + (home ? 'home' : 'conversation')}
+      className={'chat ' + (home ? 'home' : 'conversation') + (bot ? ' botChat' : '')}
       data-limitless-phase={limitlessPhase || undefined}
       data-limitless-direction={limitlessDirection || undefined}
     >
@@ -1767,7 +1830,7 @@ export function Chat({
         </div>
       ) : (
         <div
-          className="scroll messages"
+          className={'scroll messages' + (bot ? ' botMessages' : '')}
           tabIndex={0}
           onKeyDown={(e) => {
             if (
@@ -1791,15 +1854,15 @@ export function Chat({
             if (el.scrollTop < 60 && !stick.current && first) earlier()
           }}
         >
-          <div className="measure">
-            {bot && (
-              <div className="botPresence">
-                <div className="botPresenceFace">
-                  <BotAvatar value={bot.appearance} size={44} {...botPortrait(session)} />
-                </div>
-                <strong className="botNameGlass">{bot.name}</strong>
+          {bot && (
+            <div className="botPresence">
+              <div className="botPresenceFace">
+                <BotAvatar value={bot.appearance} size={44} {...botPortrait(session)} />
               </div>
-            )}
+              <strong className="botNameGlass">{bot.name}</strong>
+            </div>
+          )}
+          <div className="measure">
             {concise && (
               <button
                 className="link"
@@ -1822,7 +1885,17 @@ export function Chat({
               </button>
             )}
             <CodeActions.Provider value={predict.codeActions}>{rows.map(renderRow)}</CodeActions.Provider>
-            {pending && !session.busy && <div className="userMsg">{pending}</div>}
+            {pending && !session.busy &&
+              (bot ? (
+                <div
+                  className="userBlock botUserMessage messageGroupStart messageGroupEnd"
+                  data-group-last="true"
+                >
+                  <div className="userMsg botUserBubble">{pending}</div>
+                </div>
+              ) : (
+                <div className="userMsg">{pending}</div>
+              ))}
             {session.error &&
               (/^(Step|Action) limit reached\./.test(session.error) &&
               !active?.memoryOff &&
@@ -1903,13 +1976,19 @@ export function Chat({
                 !thinking &&
                 (!inline || !!bot) &&
                 (bot && session.busy ? (
-                  <div className="botTypingBubble" role="status" aria-label={bot.name + ' is typing'}>
-                    <BotAvatar value={bot.appearance} size={32} {...botPortrait(session)} />
-                    <span className="typingDots" aria-hidden="true">
-                      <i />
-                      <i />
-                      <i />
-                    </span>
+                  <div
+                    className="botTypingRow messageGroupStart messageGroupEnd"
+                    role="status"
+                    aria-label={bot.name + ' is typing'}
+                  >
+                    <BotAvatar value={bot.appearance} size={28} {...botPortrait(session)} />
+                    <div className="botTypingBubble">
+                      <span className="typingDots" aria-hidden="true">
+                        <i />
+                        <i />
+                        <i />
+                      </span>
+                    </div>
                   </div>
                 ) : (
                   <Activity session={session} />
@@ -2156,8 +2235,10 @@ export function Chat({
                       ? fullAccess
                         ? 'Enter a command to run immediately…'
                         : 'Enter a command to review and run…'
-                      : home
-                        ? 'Ask anything, @ for plugins and context, / for commands'
+                      : bot
+                        ? 'Message ' + bot.name
+                        : home
+                          ? 'Ask anything, @ for plugins and context, / for commands'
                         : steerOnEnter
                           ? 'Steer the current reply…'
                           : running

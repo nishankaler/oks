@@ -165,6 +165,15 @@ async function test() {
       throw new Error(`${error.message}\n${errors.slice(errorsBefore).join('\n')}`, { cause: error })
     }
   }
+  const pointerClick = async (selector) => {
+    const point = await evaluate(`(() => {
+      const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect()
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+    })()`)
+    main.webContents.sendInputEvent({ type: 'mouseMove', ...point })
+    main.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...point })
+    main.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...point })
+  }
   const setTheme = async (theme) => {
     const mode = theme === 'system' ? 'dark' : theme
     await evaluate(
@@ -1653,25 +1662,63 @@ async function test() {
     await screenshot('s23-bot-home-dark')
     await screenshot('bot-ui-home-dark')
     await setTheme('light')
+    await wait('document.querySelector(\'textarea[aria-label="Message"]\')?.placeholder === "Message Scout"')
     const botMarkdown =
       '**A finished reply**\n\n- one item\n- another item\n\n| Column | Value |\n| --- | --- |\n| Markdown | rendered |'
     answers.splice(0, answers.length, botMarkdown)
     await draft('Please reply with Markdown.')
+    await screenshot('imessage-composer')
     await click('button[title="Send message"]')
     await wait('!!document.querySelector(".botReplyBubble table")')
-    await wait('!!document.querySelector(".botReplyBubble .messageReactions")')
+    await wait('!!document.querySelector(".botReplyRow .messageInteractions")')
     assert.ok(await evaluate('document.querySelector(".botReplyBubble strong")?.textContent === "A finished reply"'))
+    assert.equal(
+      await evaluate('getComputedStyle(document.querySelector(".botUserBubble"), "::after").content !== "none"'),
+      true
+    )
+    assert.equal(
+      await evaluate('getComputedStyle(document.querySelector(".botReplyBubble"), "::after").content !== "none"'),
+      true
+    )
     const clipboard = require('electron').clipboard
-    await click('button[title="Copy message"]')
-    for (let attempt = 0; attempt < 80 && clipboard.readText() !== botMarkdown; attempt++) await delay(50)
-    assert.equal(clipboard.readText(), botMarkdown)
+    const replyPoint = await evaluate(`(() => {
+      const rect = document.querySelector('.botReplyBubble').getBoundingClientRect()
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+    })()`)
+    main.webContents.sendInputEvent({ type: 'mouseMove', ...replyPoint })
+    await wait('getComputedStyle(document.querySelector(".botReplyRow .tapbackPill")).opacity === "1"')
+    await screenshot('imessage-tapback')
+    await pointerClick('.botReplyRow .tapbackPill button[title="Copy message"]')
+    await wait('document.querySelector(".botReplyRow .tapbackCopy")?.title === "Copied message"')
+    for (let attempt = 0; attempt < 80; attempt++) {
+      if ((await clipboard.readText()) === botMarkdown) break
+      await delay(50)
+    }
+    assert.equal(await clipboard.readText(), botMarkdown)
+    const userPoint = await evaluate(`(() => {
+      const rect = document.querySelector('.botUserBubble').getBoundingClientRect()
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+    })()`)
+    main.webContents.sendInputEvent({ type: 'mouseMove', ...userPoint })
+    await wait('getComputedStyle(document.querySelector(".botUserMessage .tapbackPill")).opacity === "1"')
+    await click('.botUserMessage .tapbackPill button[title="Copy message"]')
+    await wait('document.querySelector(".botUserMessage .tapbackCopy")?.title === "Copied message"')
+    for (let attempt = 0; attempt < 80; attempt++) {
+      if ((await clipboard.readText()) === 'Please reply with Markdown.') break
+      await delay(50)
+    }
+    assert.equal(await clipboard.readText(), 'Please reply with Markdown.')
+    main.webContents.sendInputEvent({ type: 'mouseMove', ...replyPoint })
+    await wait('getComputedStyle(document.querySelector(".botReplyRow .tapbackPill")).opacity === "1"')
     await setTheme('light')
     await wait('document.documentElement.dataset.theme === "light"')
     await screenshot('s23-bubbles-light')
-    await click('.botReplyBubble .messageReactions .reactionToggle')
-    await click('.botReplyBubble .reactionPicker [aria-label="React with 👍"]')
-    await wait('!!document.querySelector(".botReplyBubble .reactionPill[aria-label=\\"Remove 👍 reaction\\"]")')
+    await click('.botReplyRow .tapbackPill [aria-label="React with 👍"]')
+    await wait('!!document.querySelector(".botReplyRow .messageReactionBadge[aria-label=\\"Remove 👍 reaction\\"]")')
     await screenshot('s23-reactions-light')
+    assert.equal(await evaluate('document.body.innerText.includes("setOpen is not defined")'), false)
+    await click('.botReplyRow .messageReactionBadge[aria-label="Remove 👍 reaction"]')
+    await wait('!document.querySelector(".botReplyRow .messageReactionBadge[aria-label=\\"Remove 👍 reaction\\"]")')
     await screenshot('s23-bot-chat-chrome-light')
     answers.splice(
       0,
@@ -1684,7 +1731,8 @@ async function test() {
     await click('button[title="Send message"]')
     await botResponseHeld
     await wait('!!document.querySelector(".botTypingBubble .typingDots")')
-    await wait('document.querySelector(".botTypingBubble")?.getAttribute("aria-label") === "Scout is typing"')
+    await wait('document.querySelector(".botTypingRow")?.getAttribute("aria-label") === "Scout is typing"')
+    await screenshot('imessage-typing')
     await screenshot('s23-bot-live-light')
     await setTheme('dark')
     await screenshot('s23-bubbles-dark')
@@ -1695,14 +1743,23 @@ async function test() {
     await wait('document.querySelectorAll(".botReplyBubble").length >= 2')
     await evaluate(`(() => {
       const messages = document.querySelector('.messages')
-      messages.scrollTop = messages.scrollHeight
+      messages.scrollTop = 100
     })()`)
-    await wait('document.querySelector(".messages").scrollTop > 0')
+    await wait('document.querySelector(".messages").scrollTop >= 60')
     assertCanvasPixels(await canvasMetrics('chat rest'), 'chat rest')
     assert.equal(await evaluate('!!document.querySelector(".botPresence .botNameGlass")'), true)
+    assert.equal(await evaluate('getComputedStyle(document.querySelector(".botPresence")).position'), 'sticky')
+    assert.equal(
+      await evaluate(
+        'Math.round(document.querySelector(".botPresence").getBoundingClientRect().top - document.querySelector(".messages").getBoundingClientRect().top)'
+      ),
+      0
+    )
     await setTheme('light')
+    await screenshot('imessage-chat-light')
     await screenshot('bot-ui-ongoing-light')
     await setTheme('dark')
+    await screenshot('imessage-chat-dark')
     await screenshot('bot-ui-ongoing-dark')
     const presencePoint = await evaluate(`(() => {
       const canvas = document.querySelector('.botPresenceFace canvas.botAvatar')
