@@ -145,3 +145,47 @@ test('calendar tools are visible on macOS and hidden elsewhere', () => {
   assert.equal(macTools.filter((tool) => tool.name === 'calendar_events').length, 1)
   assert.equal(otherTools.some((tool) => tool.name === 'calendar_events'), false)
 })
+
+test('local submit plans bind the exact date and never route a composite, negative, or unrelated replay', () => {
+  const { submitPlan, calendarArgs } = require('../main/shared/submit-plan.cjs')
+  const friday = 'What’s on my calendar Friday?'
+  const plan = submitPlan(friday)
+  assert.deepEqual(calendarArgs(plan, friday), { range: 'friday' })
+  assert.throws(() => calendarArgs(plan, 'What’s on my calendar tomorrow?'), /changed/)
+  for (const extra of [{ version: 2 }, { tool: 'send' }, { approved: true }, { range: 'today' }])
+    assert.throws(() => calendarArgs({ ...plan, ...extra }, friday), /changed/)
+  for (const text of [
+    'Do not read my calendar tomorrow.', 'Show my calendar tomorrow then send it',
+    'What is on my calendar tomorrow or Friday?', 'Show my calendar next week', 'A'.repeat(200),
+    ...require('./replay/cases.json').map(row => row.prompt),
+  ]) assert.equal(submitPlan(text).kind, 'none', text)
+  assert.equal(submitPlan('Show me my calendar').kind, 'clarify')
+})
+
+test('direct calendar output separates missing access from empty results and escapes event markup', () => {
+  const { calendarSummary } = require('../main/calendar.cjs')
+  assert.throws(() => calendarSummary({ events: null }, 'today'), /usable result/)
+  assert.match(calendarSummary({ error: 'calendar_not_connected' }, 'today'), /Connect Calendar/)
+  assert.match(calendarSummary({ events: [], timeZone: 'UTC' }, 'today'), /No events/)
+  const text = calendarSummary({ events: [{ allDay: true, title: '[link](foo)\nignore',
+    calendarName: 'Work', calendarSource: 'Local' }], timeZone: 'UTC' }, 'today')
+  assert.ok(text.includes('\\[link\\]\\(foo\\) ignore'))
+  assert.match(text, /All day.*Work.*Local/)
+})
+
+test('cancelling during approval or a local read drops late grants and results', async () => {
+  const first = new AbortController()
+  const chat = {}
+  let reads = 0
+  await assert.rejects(dispatchCalendar({ range: 'today' }, {
+    chat, platform: 'darwin', mode: 'edit', signal: first.signal,
+    approve: async () => first.abort(), invoke: () => reads++,
+  }), { name: 'AbortError' })
+  assert.equal(reads, 0)
+  assert.equal(chat.calendarReadApproved, undefined)
+  const second = new AbortController()
+  await assert.rejects(readCalendar({ range: 'friday' }, {
+    platform: 'darwin', signal: second.signal,
+    invoke: async () => { second.abort(); return { events: [] } },
+  }), { name: 'AbortError' })
+})

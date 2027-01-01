@@ -2631,3 +2631,44 @@ test('a named custom profile survives tool-free turns but stays out of an ordina
   assert.match(ctx.actions[0].messages[0].content, /"Tidal"[\s\S]*Plan walks[\s\S]*Stay on signed trails\./)
   assert.doesNotMatch(ctx.actions[1].messages[0].content, /Tidal|Plan walks|signed trails/)
 })
+
+test('Auto reads an explicit Mac calendar day once after consent and uses no provider', {
+  skip: process.platform !== 'darwin',
+}, async (t) => {
+  const ctx = await harness(t, [])
+  const control = require('../main/control.cjs')
+  const read = t.mock.method(control, 'computer', async ({ action, start }) => {
+    assert.equal(action, 'calendar')
+    assert.equal(new Date(start).getDay(), 5)
+    return { timeZone: 'UTC', events: [{ title: 'Review', calendarName: 'Work',
+      start: '2027-01-01T11:00:00Z', end: '2027-01-01T12:00:00Z' }] }
+  })
+  const auth = t.mock.method(ctx.agent.vault, 'forRequest', () => { throw Error('Unexpected provider') })
+  const model = 'studio:auto'
+  await ctx.agent.preview({ project: ctx.agent.library.data.current, model,
+    mode: 'edit', text: "What's on my calendar tomorrow?" }, {})
+  const clarification = await ctx.send({ model, text: 'Show my calendar' })
+  assert.match(clarification.turn.items.at(-1).text, /Which day/)
+  assert.equal(read.mock.callCount(), 0)
+  const { turn } = await ctx.send({ model, text: "What's on my calendar Friday?" })
+  assert.equal(turn.status, 'completed', turn.error?.message)
+  assert.match(turn.items.at(-1).text, /EventKit.*UTC[\s\S]*Review.*Work/)
+  assert.equal(ctx.events.filter(event => event.method === 'approval').length, 1)
+  assert.equal(read.mock.callCount(), 1)
+  assert.equal(auth.mock.callCount(), 0)
+  const record = traces.list().find(row => row.runId === turn.runId)
+  assert.equal(record.modelCalls, 0)
+  assert.equal(record.toolCalls, 1)
+})
+
+test('declining a direct Calendar read never calls the helper or retries via a model', {
+  skip: process.platform !== 'darwin',
+}, async (t) => {
+  const ctx = await harness(t, [], false)
+  const read = t.mock.method(require('../main/control.cjs'), 'computer', async () => ({}))
+  const { turn } = await ctx.send({ model: 'studio:auto', text: 'List my calendar events today.' })
+  assert.equal(turn.status, 'failed')
+  assert.match(turn.error.message, /declined/)
+  assert.equal(read.mock.callCount(), 0)
+  assert.equal(ctx.actions.length, 0)
+})

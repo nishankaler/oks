@@ -1,5 +1,6 @@
 const { randomUUID } = require('node:crypto')
 const { cardGuidance } = require('./phone-cards.cjs')
+const { submitPlan, calendarArgs } = require('./shared/submit-plan.cjs')
 const { traces: replyTraces } = require('./traces.cjs')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -780,6 +781,7 @@ class Agent {
   async preview(options, speculation) {
     const { id, text, model, project, mode, plan, effort, fast, progressUpdates } = options
     const { root, noFolder } = this.library.project(project)
+    if (model === 'studio:auto' && submitPlan(text).kind !== 'none') return
     const fullAccess = options.accessToken !== undefined
     if (fullAccess && !this.validGrant(options, chatMode, noFolder)) return
     const current = id
@@ -1067,7 +1069,13 @@ class Agent {
       throw Error('Full access is unavailable. Enable it again for this chat and model.')
     if (handoff) chat.handoff = handoff
     if (fullAccess && !bot && handoff && grant) grant.model = model
-    if (shouldCompact(this, autoRequested ? { ...options, model } : options, chat, turns)) {
+    // Route only a final, foreground Auto request with the existing Mac tool scope.
+    const localPlan = autoRequested && process.platform === 'darwin' && !scheduledName &&
+      !shell && !noFolder && !limited && !unattendedEdits && !goal && !chat.goal &&
+      profile === chatMode && !tags.length && !refs.length && !images.length &&
+      !candidate?.response && submitPlan(text)
+    const directCalendar = localPlan && localPlan.kind !== 'none' ? localPlan : undefined
+    if (!directCalendar && shouldCompact(this, autoRequested ? { ...options, model } : options, chat, turns)) {
       // A generated reply depends on the old transcript. Local file reads
       // depend on the draft and are version-checked again in loop().
       if (candidate?.response) candidate.cancel()
@@ -1123,6 +1131,7 @@ class Agent {
     })
     replyTraces.mark(replyTrace.runId, 'routed', replyTrace.routedAt)
     this.loop({
+      directCalendar,
       candidate,
       preloadRequested: !!options.preload,
       answerDetail: options.answerDetail,
@@ -1163,6 +1172,7 @@ class Agent {
     return chat
   }
   async loop({
+    directCalendar,
     speculation,
     candidate,
     preloadRequested,
@@ -1305,7 +1315,7 @@ class Agent {
         // Only release ordinary tool reviews. Questions and account links still need input.
         steering.accept?.()
       }
-    if (!shell && !speculation) this.steering.set(threadId, steering)
+    if (!shell && !speculation && !directCalendar) this.steering.set(threadId, steering)
     emit('turn/started', { turn })
     append({
       id: randomUUID(),
@@ -1317,6 +1327,42 @@ class Agent {
       mentions: mentionTags.map(({ kind, id }) => ({ kind, id })),
     })
     try {
+      if (directCalendar && !speculation) {
+        signal.throwIfAborted()
+        turn.local = true
+        let answer = 'Which day should I check? Try “What’s on my calendar tomorrow?”'
+        if (directCalendar.kind === 'read') {
+          const { dispatchCalendar, calendarSummary } = require('./calendar.cjs')
+          const input = calendarArgs(directCalendar, text)
+          const item = { id: randomUUID(), type: 'commandExecution', operation: 'calendar_events',
+            command: 'Read Mac Calendar · ' + input.range, status: 'inProgress', started: Date.now() }
+          emit('item/started', { item: { ...item } })
+          replyTraces.toolCall(turn.runId)
+          replyTraces.mark(turn.runId, 'firstToolDispatch')
+          try {
+            const result = JSON.parse(await dispatchCalendar(input, {
+              chat, mode, fullAccess, limitless, approve, signal,
+              persist: () => {
+                this.library.save()
+                emit('chat/updated', { chat })
+              },
+            }))
+            signal.throwIfAborted()
+            replyTraces.mark(turn.runId, 'firstToolResult')
+            answer = calendarSummary(result, input.range)
+            item.aggregatedOutput = result.error || 'Read Mac Calendar'
+            item.status = result.error ? 'failed' : 'completed'
+          } catch (error) {
+            item.status = signal.aborted ? 'stopped' : 'failed'
+            throw error
+          } finally {
+            append(item)
+          }
+        }
+        append({ id: randomUUID(), type: 'agentMessage', text: redacted(answer) })
+        turn.status = 'completed'
+        return
+      }
       if (shell) {
         const item = {
           id: randomUUID(),
