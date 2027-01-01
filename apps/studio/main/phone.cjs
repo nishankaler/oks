@@ -17,6 +17,7 @@ const { validateImages } = require('./context.cjs')
 const { modelSpecs } = require('./shared/model-specs.cjs')
 const { isAbliteratedModel } = require('./shared/model-access.cjs')
 const { APNs } = require('./apns.cjs')
+const { validAppearance } = require('./bot-data.cjs')
 const { PhoneAccount } = require('./phone-account.cjs')
 
 function phoneUsage(status = {}, profile = {}) {
@@ -716,9 +717,13 @@ class Phone {
     const chatBranch = req.method === 'POST' && /^\/v1\/chats\/[^/]+\/branches$/.test(pathName)
     const chatRetry = req.method === 'POST' && /^\/v1\/chats\/[^/]+\/retry$/.test(pathName)
     const chatCompare = req.method === 'POST' && /^\/v1\/chats\/[^/]+\/compare$/.test(pathName)
+    const conversationRoute = req.method === 'POST' && typeof this.crew?.openConversation === 'function' &&
+      /^\/v1\/agents\/[A-Za-z0-9_-]+\/conversation$/.test(pathName)
+    const appearanceRoute = req.method === 'PATCH' && typeof this.crew?.update === 'function' &&
+      /^\/v1\/agents\/[A-Za-z0-9_-]+\/appearance$/.test(pathName)
     const agentRunsRoute = /^\/v1\/agents\/[^/]+\/runs$/.test(pathName)
     if (!known.includes(route) && !detail && !chatAction && !approvalAction && !photoChunk && !pushRoute &&
-      !chatPatch && !chatBranch && !chatRetry && !chatCompare &&
+      !chatPatch && !chatBranch && !chatRetry && !chatCompare && !appearanceRoute && !conversationRoute &&
       !(agentRunsRoute && ['GET', 'POST'].includes(req.method)))
       return send(404)
     try {
@@ -793,7 +798,10 @@ class Phone {
         return send(200, {
           protocol: 1,
           studio: { name: safeText(this.library.data.name || 'OpenKey Studio', 150), version: this.version },
-          capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', 'turnOptions', 'chatOrganization', 'chatBranches', 'followUps', 'pendingApprovals', 'questions', 'agentRuns', 'agentPermissions', 'usage', 'modelDetails', 'turnUsage', ...(this.agent.codexCloud?.available() ? ['codexCloud'] : []), ...(this.pushConfigured() ? ['push'] : [])],
+          capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', 'turnOptions', 'chatOrganization', 'chatBranches', 'followUps', 'pendingApprovals', 'questions', 'agentRuns', 'agentPermissions',
+            ...(typeof this.crew?.update === 'function' ? ['agentAppearance'] : []),
+            ...(typeof this.crew?.openConversation === 'function' ? ['agentConversation'] : []),
+            'usage', 'modelDetails', 'turnUsage', ...(this.agent.codexCloud?.available() ? ['codexCloud'] : []), ...(this.pushConfigured() ? ['push'] : [])],
         })
       if (route === 'GET /v1/catalog') {
         const catalog = await this.refreshCatalog()
@@ -830,6 +838,26 @@ class Phone {
           ...(typeof usage.balanceUSD === 'number' && Number.isFinite(usage.balanceUSD) && usage.balanceUSD >= 0 && { balanceUSD: usage.balanceUSD }),
           ...(models.length && { models }),
         })
+      }
+      if (conversationRoute) {
+        if (typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) return send(400)
+        const id = pathName.split('/')[3]
+        if (!this.crew.list().some((row) => row.id === id)) return send(404)
+        return send(200, { chatId: this.crew.openConversation(id).id })
+      }
+      if (appearanceRoute) {
+        // A trusted phone may change only the portrait. Never forward the
+        // request body to Crew, which also owns permissions and instructions.
+        const { previous, value } = body
+        if (Object.keys(body).length !== 2 || !validAppearance(previous) || !validAppearance(value))
+          return send(400)
+        const agent = this.crew.list().find((row) => row.id === pathName.split('/')[3])
+        if (!agent) return send(404)
+        if (agent.appearance !== value) {
+          if (agent.appearance !== previous) return send(409)
+          this.crew.update(agent.id, { appearance: value })
+        }
+        return send(200, { appearance: value })
       }
       if (agentRunsRoute) {
         const agentId = decodeURIComponent(pathName.split('/')[3])
@@ -1181,7 +1209,8 @@ class Phone {
     ))
   }
   catalog() {
-    const models = this.models().map((row) => {
+    const available = this.models()
+    const models = available.map((row) => {
       const specs = modelSpecs(row)
       const contextLimit = specs.context || specs.maxInput
       const inputUSDPerMillion = row.inputUSDPerMillion ?? row.specs?.inputUSDPerMillion
@@ -1197,16 +1226,20 @@ class Phone {
         ...(Number.isFinite(outputUSDPerMillion) && outputUSDPerMillion >= 0 && { outputUSDPerMillion }),
       }
     })
-    const agents = this.crew.list().map((row) => ({
-      id: row.id, name: safeText(row.name, 100), model: safeText(row.model || this.crew.conversation(row)?.model || '', 150),
-      chatId: this.crew.conversation(row)?.id || '', busy: row.working,
-      fullAccess: row.full === true || row.permission === 'full-access' || row.permission === 'limitless',
-      limitless:
-        row.permission === 'limitless' &&
-        isAbliteratedModel(
-          this.models().find((model) => model.id === (row.model || this.crew.conversation(row)?.model))
-        ),
-    }))
+    const agents = this.crew.list().map((row) => {
+      const chat = this.crew.conversation(row)
+      const model = row.model || chat?.model
+      return {
+        id: row.id,
+        name: safeText(row.name, 100),
+        model: safeText(model || '', 150),
+        chatId: chat?.id || '',
+        busy: row.working,
+        ...(validAppearance(row.appearance) && { appearance: row.appearance }),
+        fullAccess: row.full === true || row.permission === 'full-access' || row.permission === 'limitless',
+        limitless: row.permission === 'limitless' && isAbliteratedModel(available.find((entry) => entry.id === model)),
+      }
+    })
     const plugins = this.plugins().map((row) => ({
       id: row.id, name: safeText(row.name, 100), icon: typeof row.icon === 'string' && row.icon.startsWith('data:') && Buffer.byteLength(row.icon) <= 8192 ? row.icon : null,
       enabled: row.installed !== false && row.disabled !== true,

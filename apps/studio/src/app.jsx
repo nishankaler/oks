@@ -30,6 +30,7 @@ import { quoteMessage } from './writing.mjs'
 import { ExternalAgent } from './external-agent'
 import { LocalAgents } from './local-agents'
 import { BotAvatar } from './bot-avatar'
+import { botPortrait } from './bot-work-state.mjs'
 import { Pairs } from './pairs'
 import {
   stored,
@@ -1787,6 +1788,7 @@ function App() {
       {editingAgent && (
         <CrewEditor
           agent={editingAgent}
+          savedAppearance={crew.find((row) => row.id === editingAgent.id)?.appearance}
           models={models}
           close={() => editAgent(null)}
           created={(agent) => switchTo(agent.project)}
@@ -1867,7 +1869,7 @@ function App() {
               )}
               {headerTitle && (
                 <>
-                  {agentProject && agent && <BotAvatar value={agent.appearance} size={20} />}
+                  {agentProject && agent && <BotAvatar value={agent.appearance} size={20} {...botPortrait(session, { error: agent.error })} />}
                   <b>{headerTitle}</b>
                 </>
               )}

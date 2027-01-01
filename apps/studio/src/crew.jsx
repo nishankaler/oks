@@ -7,7 +7,7 @@ import { PluginMenu } from './plugin-menu'
 import { BotAvatar } from './bot-avatar'
 import { AppearanceEditor } from './account-avatar'
 import { blank, rules, templates } from './bot-templates.mjs'
-import { botWorkState } from './bot-work-state.mjs'
+import { botPortrait } from './bot-work-state.mjs'
 import './crew.css'
 
 export function useCrew() {
@@ -30,18 +30,8 @@ function agentState(chats, sessions) {
 }
 
 function avatarState(agent, chats, sessions) {
-  const { waiting, working, live } = agentState(chats, sessions)
-  const latest = [...(live?.items || [])].reverse()
-  const current = latest.find((item) => item.status === 'inProgress' && item.operation)
-  return {
-    working,
-    attention: waiting,
-    expression: agent.error
-      ? 'concerned'
-      : current
-        ? botWorkState({ busy: true, operation: current.operation })
-        : undefined,
-  }
+  const { waiting, live } = agentState(chats, sessions)
+  return botPortrait(live || sessions[chats[0]?.id], { pending: waiting, error: agent.error })
 }
 
 function CrewFiles({ agent, working }) {
@@ -141,11 +131,10 @@ export function CrewActivity({ agents, chats, sessions, open, edit, close }) {
           const steps = latest.filter((item) => item.operation || item.step).slice(0, 3).reverse()
           const last = latest[0]
           const lastStep = steps.at(-1)
-          const status = agent.error ? 'Error' : waiting ? 'Waiting for approval' : working ? 'Working' :
-            last?.type === 'agentMessage' &&
-            (last.status === 'completed' || last.turn?.status === 'completed')
-              ? 'Done'
-              : 'Idle'
+          const pose = botPortrait(session, { pending: waiting, error: agent.error })
+          const status = waiting ? 'Waiting for approval' : working ? 'Working' :
+            pose.completed ? 'Done' : pose.expression === 'sad' ? 'Error' :
+            pose.expression === 'sleepy' ? 'Stopped' : pose.expression === 'concerned' ? 'Interrupted' : 'Idle'
           const duration =
             status === 'Done' ? last?.turn?.duration : session?.started ? now - session.started : undefined
           const time = Number.isFinite(duration)
@@ -165,7 +154,7 @@ export function CrewActivity({ agents, chats, sessions, open, edit, close }) {
             <section className="crewCard" key={agent.id} aria-label={agent.name}>
               <div className="row crewCardHeader">
                 <span className="crewAvatar">
-                  <BotAvatar value={agent.appearance} {...avatarState(agent, own, sessions)} size={36} />
+                  <BotAvatar value={agent.appearance} {...pose} size={36} />
                 </span>
                 <b className="grow">{agent.name}</b>
                 {agent.model && <ModelIcon model={agent.model} />}
@@ -338,12 +327,18 @@ export function CrewList({ agents, chats, sessions, unread, active, open, edit, 
   )
 }
 
-export function CrewEditor({ agent, models, close, created }) {
+export function CrewEditor({ agent, savedAppearance, models, close, created }) {
   const [form, set] = useState({
     ...blank,
     model: models[0]?.id,
     ...agent,
   })
+  // Let a phone update the live preview until a local appearance edit begins.
+  // Other form changes should never write back a stale portrait.
+  const [previousAppearance, beginAppearance] = useState()
+  const saved = savedAppearance || agent.appearance
+  const appearance = agent.id && !previousAppearance ? saved : form.appearance
+  const conflict = previousAppearance && saved !== previousAppearance && appearance !== saved
   const [choosingTemplate, chooseTemplate] = useState(!agent.id)
   const [error, fail] = useState('')
   const [busy, wait] = useState(false)
@@ -361,7 +356,8 @@ export function CrewEditor({ agent, models, close, created }) {
   }
   function save(event) {
     event.preventDefault()
-    const { name, instructions, tags, model, daily, appearance, rules: selectedRules, customRules } = form
+    if (conflict) return
+    const { name, instructions, tags, model, daily, rules: selectedRules, customRules } = form
     const input = {
       name,
       instructions,
@@ -370,7 +366,8 @@ export function CrewEditor({ agent, models, close, created }) {
       daily,
       rules: selectedRules,
       customRules,
-      ...(appearance ? { appearance } : {}),
+      ...(!agent.id && appearance && { appearance }),
+      ...(agent.id && previousAppearance && appearance !== saved && { appearance, previousAppearance }),
     }
     run(async () => {
       if (agent.id) return call('crewUpdate', agent.id, input)
@@ -468,11 +465,22 @@ export function CrewEditor({ agent, models, close, created }) {
         <AppearanceEditor
           target="bot"
           label="Bot appearance"
-          value={form.appearance || 'ring/graphite'}
-          onChange={(appearance) => change({ appearance })}
+          value={appearance || 'ring/graphite'}
+          onChange={(next) => {
+            if (agent.id) beginAppearance(next === saved ? undefined : previousAppearance || saved)
+            change({ appearance: next })
+          }}
           pending={busy}
           inline
         />
+        {conflict && (
+          <div className="row">
+            <BotAvatar value={saved} size={40} />
+            <small role="status" className="grow">Appearance changed on another device.</small>
+            <button type="button" onClick={() => beginAppearance(undefined)}>Use saved look</button>
+            <button type="button" onClick={() => beginAppearance(saved)}>Keep my edits</button>
+          </div>
+        )}
         <fieldset className="botRuleChoices">
           <legend>Rules</legend>
           {Object.entries(rules).map(([id, text]) => (
@@ -518,7 +526,7 @@ export function CrewEditor({ agent, models, close, created }) {
             </button>
           )}
           <span className="grow" />
-          <button className="button primary" disabled={busy || !form.name.trim()}>
+          <button className="button primary" disabled={busy || !!conflict || !form.name.trim()}>
             {agent.id ? 'Save' : 'Create bot'}
           </button>
         </div>

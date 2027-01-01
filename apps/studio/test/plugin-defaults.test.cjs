@@ -32,7 +32,10 @@ test('fresh profiles get the account-free catalog offline with no implicit selec
     ['t3-contribution-triage', 'oc-issues', 'oc-pull-request']
   )
   for (const row of catalog) assert.equal(row.installed, !row.provider, row.id)
-  assert.equal(await kit.context([], dir), '')
+  // A project gets Git guidance even with no selected plugins. Keep
+  // checking that there is no implicit plugin context in either case.
+  assert.equal(await kit.context([], null), '')
+  assert.match(await kit.context([], dir), /^A folder without Git [^\n]+action init [^\n]+$/)
   assert.match(await kit.context([{ kind: 'plugin', id: 'review' }], dir), /Review the changed code/)
   const rows = connections.list()
   assert.deepEqual(

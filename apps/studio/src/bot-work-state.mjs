@@ -3,6 +3,7 @@ const operations = new Map([
   ['delegate', 'researching'],
   ['orchestrate', 'researching'],
   ['websearch', 'researching'],
+  ['webfetch', 'researching'],
   ['search', 'researching'],
   ['sessions', 'researching'],
   ['read', 'reading'],
@@ -17,6 +18,7 @@ const operations = new Map([
   ['check', 'checking'],
   ['test', 'checking'],
   ['edit', 'coding'],
+  ['create', 'coding'],
   ['write', 'coding'],
   ['patch', 'coding'],
   ['format', 'coding'],
@@ -33,13 +35,54 @@ export function operationState(title) {
   return operations.get(token) || 'running'
 }
 
-export function botWorkState({ pending, stopping, busy, operation, error, lastType, lastStatus, turnStatus } = {}) {
-  if (pending || stopping) return 'alert'
-  if (error || lastStatus === 'failed' || turnStatus === 'failed') return 'failed'
-  if (busy) return operation ? operationState(operation) : 'thinking'
-  if (lastStatus === 'stopped' || lastStatus === 'cancelled' || turnStatus === 'interrupted')
+export function botWorkState({
+  pending,
+  stopping,
+  busy,
+  writing,
+  operation,
+  error,
+  lastType,
+  lastStatus,
+  turnStatus,
+} = {}) {
+  if (pending) return 'alert'
+  if (stopping) return 'waiting'
+  if (busy) return operation ? operationState(operation) : writing ? 'writing' : 'thinking'
+  if (turnStatus === 'interrupted' || lastStatus === 'stopped' || lastStatus === 'cancelled')
     return 'stopped'
-  if ((lastType === 'agentMessage' || lastType === 'assistant') && (lastStatus === 'completed' || turnStatus === 'completed'))
+  if (error || lastStatus === 'failed' || turnStatus === 'failed') return 'failed'
+  if (lastStatus === 'partial' || lastStatus === 'interrupted') return 'interrupted'
+  if (
+    (lastType === 'agentMessage' || lastType === 'assistant') &&
+    (lastStatus === 'completed' || turnStatus === 'completed')
+  )
     return 'done'
   return 'idle'
+}
+
+// Match AgentWorkState.expression on iPhone. Use event metadata only. A
+// disappearing busy flag or a restored transcript is not a success signal.
+export function botPortrait(session, { pending, error } = {}) {
+  const last = session?.items?.at(-1)
+  const busy = !!session?.busy
+  const tool = busy && session.items?.findLast((item) => item.status === 'inProgress' && item.operation)
+  const state = botWorkState({
+    pending: pending || session?.requests?.length,
+    stopping: session?.stopping,
+    error: error || session?.error,
+    busy,
+    writing: (last?.live && last.type === 'agentMessage') || last?.type === 'assistant',
+    operation: tool?.operation,
+    lastType: last?.type,
+    lastStatus: last?.status,
+    turnStatus: session?.interrupted ? 'interrupted' : last?.turn?.status,
+  })
+  const expression = { failed: 'sad', stopped: 'sleepy', interrupted: 'concerned', done: null, idle: null }
+  return {
+    attention: state === 'alert',
+    working: busy,
+    completed: state === 'done',
+    expression: Object.hasOwn(expression, state) ? expression[state] : state,
+  }
 }

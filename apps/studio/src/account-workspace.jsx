@@ -3,6 +3,7 @@ import { GitFork, MessageCircle, Palette } from 'lucide-react'
 import { Modal, call } from './ui'
 import { AppearanceEditor } from './account-avatar'
 import { BotAvatar } from './bot-avatar'
+import { botPortrait } from './bot-work-state.mjs'
 import {
   appearance,
   branchRequest,
@@ -362,7 +363,7 @@ export function AccountWorkspace({ owner, close, localChat, initial, drafts }) {
           {record && (
             <div className="row accountHeading">
               {record.kind === 'agent' && (
-                <BotAvatar value={appearance(data.styles, record.id)} working={record.busy} size={30} />
+                <BotAvatar value={appearance(data.styles, record.id)} size={30} {...botPortrait(visible || record)} />
               )}
               <strong className="grow">{record.title}</strong>
               {record.kind === 'agent' && data.styles && (

@@ -91,7 +91,12 @@ export function eyePose(expression, side, time) {
       return { x: scan * 4, y: 4 + 1.2 * Math.cos(line), width: 0.92, height: 0.69 }
     }
     case 'writing':
-      return { x: 2 * Math.sin(time * 5), y: 2 + 3.4 * side * Math.cos(time * 7), width: 0.76, height: 0.91 }
+      return {
+        x: 2 * Math.sin(time * 5),
+        y: 2 + 3.4 * side * Math.cos(time * 7),
+        width: 0.76,
+        height: 0.91,
+      }
     case 'coding':
       return { x: side * Math.sin(time * 4), width: 0.37, height: 0.96, point: -1.02 * side }
     case 'running':
@@ -169,7 +174,11 @@ export function blendEye(from, to, progress) {
   return Object.fromEntries(
     Array.from(new Set([...Object.keys(from), ...Object.keys(to)]), (key) => [
       key,
-      crossfade(from[key] ?? (key === 'width' || key === 'height' ? 1 : 0), to[key] ?? (key === 'width' || key === 'height' ? 1 : 0), progress),
+      crossfade(
+        from[key] ?? (key === 'width' || key === 'height' ? 1 : 0),
+        to[key] ?? (key === 'width' || key === 'height' ? 1 : 0),
+        progress
+      ),
     ])
   )
 }
@@ -288,7 +297,7 @@ export function poseDots(value, time, phase, response = 0) {
           y *= 1 + movement
           break
         case 'butterfly':
-          x *= 1 - movement * Math.abs(restX) / 105
+          x *= 1 - (movement * Math.abs(restX)) / 105
           break
         case 'sprout':
           x += movement * Math.max(0, (-restY - 33) / 70)
@@ -326,9 +335,25 @@ export function poseDots(value, time, phase, response = 0) {
   })
 }
 
+const unfold = 0.65
+const fold = 0.22
+
 export function entranceProgress(elapsed) {
-  const t = elapsed / 0.65
+  const t = elapsed / unfold
   return { eyes: ease(t / 0.66), outline: ease((t - 0.22) / 0.78) }
+}
+
+// Keep the same 72 dots for a shape change. Reverse as much of the
+// entrance as is currently visible, even if the last change is unfinished.
+export function selectionFrame(change, time) {
+  const dt = time - change.midpoint
+  if (dt < 0) return { shape: change.from, elapsed: (-dt / fold) * unfold }
+  return { shape: change.to, elapsed: dt }
+}
+
+export function changeShape(from, to, time, previous) {
+  const current = previous ? selectionFrame(previous, time) : { shape: from, elapsed: time }
+  return { from: current.shape, to, midpoint: time + clamp(current.elapsed / unfold, 0, 1) * fold }
 }
 
 export function arrivalPose(time) {
@@ -358,36 +383,46 @@ export function faceFrame({
   previousExpression,
   expressionProgress = 1,
   introduction = false,
+  change,
   greetingSide = -1,
   animate = true,
   dark = false,
 } = {}) {
-  const [shape] = value.split('/')
-  const layout = formations.get(shape) || ring
+  const [selected, ink] = value.split('/')
   const animatedIntroduction = introduction && animate
   const elapsed = animate ? (animatedIntroduction ? Math.max(0, time - 0.35) : time) : 0
-  const entrance = entranceProgress(animatedIntroduction ? elapsed : 1)
+  const frame = change && animate ? selectionFrame(change, elapsed) : undefined
+  const shape = frame?.shape ?? selected
+  const layout = formations.get(shape) || ring
+  const entrance = entranceProgress(frame?.elapsed ?? (animatedIntroduction ? elapsed : unfold))
+  const interpolate = (start, center, end) =>
+    crossfade(crossfade(start, center, entrance.eyes), end, entrance.outline)
   const phase = animate ? elapsed * swimTempo(expression) + phaseShift : 0
-  const dots = poseDots(value, elapsed, phase, animate ? response : 0).map(([x, y, radius, opacity]) => {
-    const wave = animate ? highlight(expression, x, y, elapsed) : 0
-    const last = previousExpression ? highlight(previousExpression, x, y, elapsed) : wave
-    const signal = crossfade(last, wave, expressionProgress)
-    const scale = !animate
-      ? 1
-      : animatedIntroduction
-        ? 1 + (entrance.outline * (1.8 * Math.sin(2.1 * elapsed) + 2.4 * signal)) / 100
-        : 1 + (1.8 * Math.sin(2.1 * elapsed) + 2.4 * signal) / 100
-    const limit = 113 - radius
-    return {
-      x: clamp(x * scale, -limit, limit),
-      y: clamp(y * scale, -limit, limit),
-      radius,
-      opacity: Math.min(
-        1,
-        opacity + (!animate ? 0 : animatedIntroduction ? 0.31 * signal * entrance.outline : 0.31 * signal)
-      ),
+  const breath = 1.8 * Math.sin(2.1 * elapsed)
+  const dots = poseDots(shape, elapsed, phase, animate ? response : 0).map(
+    ([x, y, radius, opacity], index) => {
+      if (entrance.outline < 1) {
+        const origin = layout.origins[index]
+        const center = ring.dots[index]
+        x = interpolate(origin[0], center[0], x)
+        y = interpolate(origin[1], center[1], y)
+        radius = interpolate(origin[2], center[2], radius)
+        opacity = interpolate(1, ring.alpha[index], opacity)
+      }
+      if (!animate) return { x, y, radius, opacity }
+      const wave = highlight(expression, x, y, elapsed)
+      const last = previousExpression ? highlight(previousExpression, x, y, elapsed) : wave
+      const signal = crossfade(last, wave, expressionProgress)
+      const scale = 1 + (entrance.outline * (breath + 2.4 * signal)) / 100
+      const limit = 113 - radius
+      return {
+        x: clamp(x * scale, -limit, limit),
+        y: clamp(y * scale, -limit, limit),
+        radius,
+        opacity: Math.min(1, opacity + 0.31 * signal * entrance.outline),
+      }
     }
-  })
+  )
   const arrival = arrivalPose(animatedIntroduction ? time : 1.9)
   const blink = animate
     ? Math.max(
@@ -400,22 +435,22 @@ export function faceFrame({
     let eye = eyePose(expression, side, elapsed)
     if (previousExpression && expressionProgress < 1)
       eye = blendEye(eyePose(previousExpression, side, elapsed), eye, expressionProgress)
-    eye.x = side * layout.spacing + 0.88 * (eye.x * (1 - look) + greetingSide * 7 * look)
-    eye.y = layout.eyes + 0.88 * (eye.y * (1 - look) - 5 * look)
+    // A pose only supplies the fields it changes. Missing offsets mean
+    // centered eyes, including when rendering a static or reduced-motion face.
+    eye.x = side * layout.spacing + 0.88 * ((eye.x ?? 0) * (1 - look) + greetingSide * 7 * look)
+    eye.y = layout.eyes + 0.88 * ((eye.y ?? 0) * (1 - look) - 5 * look)
+    eye.heart ??= 0
     eye.width = (eye.width ?? 1) * eyeRadius
     eye.height =
       (eye.height ?? 1) * eyeRadius * (1 - 0.78 * blink * clamp(((eye.height ?? 1) - 0.45) * 2, 0, 1))
     eye.bend = (eye.bend || 0) * eyeRadius
     eye.slope = (eye.slope || 0) * eyeRadius
     eye.point = (eye.point || 0) * eyeRadius
-    if (animatedIntroduction && entrance.outline < 1) {
-      const x = side * 68 + (side * layout.spacing - side * 68) * entrance.eyes
-      const width = 10.7 + (eyeRadius - 10.7) * entrance.eyes
-      const height = 10.7 + (eyeRadius - 10.7) * entrance.eyes
-      eye.x = x + (eye.x - side * layout.spacing) * entrance.outline
+    if (entrance.outline < 1) {
+      eye.x = interpolate(side * 68, side * ring.spacing, eye.x)
       eye.y *= entrance.outline
-      eye.width = width + (eye.width - eyeRadius) * entrance.outline
-      eye.height = height + (eye.height - eyeRadius) * entrance.outline
+      eye.width = interpolate(10.7, eyeRadius, eye.width)
+      eye.height = interpolate(10.7, eyeRadius, eye.height)
       eye.slope *= entrance.outline
       eye.bend *= entrance.outline
       eye.point *= entrance.outline
@@ -423,7 +458,7 @@ export function faceFrame({
     }
     return { ...eye, oval: !eye.slope && !eye.bend && !eye.point && !eye.heart }
   })
-  return { dots, eyes, arrival, color: inkColors(value.split('/')[1], dark) }
+  return { dots, eyes, arrival, color: inkColors(ink, dark) }
 }
 
 export { eyeRadius, perimeter }
