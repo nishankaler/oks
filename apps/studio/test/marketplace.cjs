@@ -17,9 +17,11 @@ const project = path.join(data, 'Demo')
 fs.mkdirSync(project)
 process.argv.push('--project=' + project)
 const links = []
+const signInScopes = []
 shell.openExternal = async (url) => {
   if (url.startsWith('https://openkey.site/studio-login#')) {
     const params = new URLSearchParams(new URL(url).hash.slice(1))
+    signInScopes.push(params.get('workspace'))
     assert.equal(params.get(lockedSession ? 'switch' : 'wallet'), '1')
     const grant = lockedSession ? 's' : 'g'
     app.emit(
@@ -540,7 +542,9 @@ async function run() {
   assert.equal(await evaluate('document.querySelectorAll(".mk-actions [aria-label^=Use]").length'), 0)
   // Discovering account sync is an anonymous GET, including while signed in.
   // Check the requests outside the handler so a fallback cannot hide a failure.
-  assert.ok(discovery.length > 0)
+  // New sign-ins request workspace access even without a discovery round trip.
+  assert.ok(signInScopes.length > 0)
+  assert.ok(signInScopes.every(scope => scope === '1'))
   for (const options of discovery) {
     assert.equal(options.method ?? 'GET', 'GET')
     assert.equal(options.body, undefined)

@@ -34,11 +34,13 @@ library.data.chats = chats
 library.save()
 pictures.seed(dir, chats[0].id)
 const ready = Promise.withResolvers()
-let win
+let win, reveal
 const errors = []
 app.on('browser-window-created', (_, w) => {
+  const show = w.show.bind(w)
   w.show = () => {}
   if (win) return
+  reveal = show
   win = w
   w.webContents.on('console-message', (e) => {
     if (e.level === 'error') errors.push(e.message)
@@ -183,12 +185,22 @@ async function test() {
   await delay(100)
   assert.equal(await run(workspace + '.id'), chats[1].id)
   await run("window.studio.call('hostState','keep',true)")
+  // Keep synthetic hover tests isolated from the desktop cursor, then
+  // exercise the real visible → hidden → visible transition.
+  const initial = once(win, 'show')
+  win.show = reveal
+  win.show()
+  await initial
+  assert.equal(win.isVisible(), true)
+  const hidden = once(win, 'hide')
   win.close()
-  await delay(100)
+  await hidden
   assert.ok(!win.isDestroyed())
   // A synthetic show event leaves the page hidden. Chromium then skips
   // intersection callbacks for saved media that scroll into the viewport.
-  win.showInactive()
+  const shown = once(win, 'show')
+  win.show()
+  await shown
   await checkHome()
   await selectThread()
   win.emit('show')

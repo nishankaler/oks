@@ -380,7 +380,14 @@ async function test() {
     await settings.webContents.executeJavaScript("window.studio.call('keys').then(()=>true,()=>false)"),
     false
   )
-  const selectTheme = (mode) => click('.themeSwitch.compact [aria-label="' + mode + '"]')
+  async function selectTheme(mode) {
+    await click('.bottomnav button')
+    await click('[data-section="appearance"]')
+    await click('.appearance [aria-label="' + mode + '"]')
+    await wait('document.documentElement.dataset.theme === ' + JSON.stringify(mode.toLowerCase()))
+    await click('.settingsBack')
+    await wait('!' + el('.settingsView'))
+  }
   async function childBackground(value) {
     const read = () =>
       settings.webContents.executeJavaScript(
@@ -440,7 +447,9 @@ async function test() {
   await wait(has('review-check'))
   await wait('!' + el('.modal'))
   assert.equal(git('branch', '--show-current').toString().trim(), 'review-check')
-  await click('[title^="Commands"]')
+  await run(
+    'window.dispatchEvent(new KeyboardEvent("keydown",{key:"P",code:"KeyP",shiftKey:true,metaKey:true,bubbles:true}))'
+  )
   await wait(has('Type to filter commands'))
   await screenshot('palette')
   await run(
@@ -505,7 +514,7 @@ async function test() {
   await command('export')
   await wait(has('Conversation saved.'))
   assert.equal(
-    await run('getComputedStyle(' + el('.toast[role="alert"]') + ').backgroundColor'),
+    await run('getComputedStyle(' + el('.toast[role="status"]') + ').backgroundColor'),
     'rgb(22, 22, 22)'
   )
   assert.match(fs.readFileSync(path.join(dir, 'chat.md'), 'utf8'), /Updated the answer/)

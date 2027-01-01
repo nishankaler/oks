@@ -15,6 +15,9 @@ dialog.showErrorBox = (title, message) => {
 app.commandLine.appendSwitch('disable-gpu-shader-disk-cache')
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-desktop-'))
 process.env.STUDIO_DATA_DIR = data
+process.env.HOME = data
+process.env.STUDIO_TEST_MIGRATE_HOME = data
+process.env.STUDIO_TEST_MIGRATE_SUPPORT = data
 const project = path.join(data, 'fixture')
 fs.mkdirSync(project)
 require('node:child_process').execFileSync('git', ['init', '-b', 'main'], { cwd: project })
@@ -289,7 +292,8 @@ async function test() {
   await press('Organize Chat')
   await press('Snooze')
   await wait('!!document.querySelector(\'.folderToggle[aria-label="Collapse Snoozed"]\')')
-  await click('.toast button')
+  await wait('document.querySelector(".toast")?.innerText.includes("Chats snoozed")')
+  await press('Undo')
   await wait(has('Review Group'))
   await click('header [title="Chat options"]')
   await press('Guest Links')

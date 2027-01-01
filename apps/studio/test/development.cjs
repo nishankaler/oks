@@ -104,6 +104,19 @@ async function click(selector) {
   await wait(() => evaluate('!!' + el + ' && !' + el + '.disabled'), selector)
   await evaluate(el + '.click()')
 }
+async function websitePreviews() {
+  if (await visible('[title="Website previews"]')) return click('[title="Website previews"]')
+  // With no open page there is no disclosure button. Use the public /preview command.
+  await evaluate(`{
+    const input = document.querySelector('textarea[aria-label="Message"]')
+    input.focus()
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, '/preview')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  }`)
+  await wait(() => evaluate('document.querySelector(".palette [aria-selected=true] strong")?.innerText === "/preview"'),
+    'Website previews command')
+  await click('.palette [aria-selected=true]')
+}
 const visible = (selector) => evaluate('!!document.querySelector(' + JSON.stringify(selector) + ')')
 const pane = () => main.contentView.children.find((v) => v.webContents?.getURL().startsWith('http://'))
 const page = (prefix) =>
@@ -308,7 +321,7 @@ async function test() {
   await click('[title="Terminal (⌃`)"]')
   assert.equal(read('runs.txt'), 'First\n')
   assert.match(reviews[0].detail, /without another prompt/)
-  await click('[title="Website previews"]')
+  await websitePreviews()
   await wait(() => !pane().getVisible(), 'Hide under modal')
   await click('.siteFolders button:nth-child(2)')
   await click('.deviceChoices [aria-label="Phone"]')
@@ -539,7 +552,7 @@ async function test() {
   await click('[title="Build and run project"]')
   await click('.actionRows [title="node dev.cjs"]')
   await wait(() => evaluate('document.body.innerText.includes("Local: ")'), 'Dev server output')
-  await click('[title="Website previews"]')
+  await websitePreviews()
   await wait(() => visible('.modal input[type=url]'), 'Detected server')
   assert.equal(await evaluate('document.querySelector(".modal input[type=url]").value'), url)
   await shot('open-previews')
@@ -664,7 +677,7 @@ async function liveApps() {
   await evaluate(
     'window.previousTab = document.querySelector(".terminalTab.chosen"); window.dockFlashes = 0'
   )
-  await click('[title="Website previews"]')
+  await websitePreviews()
   await click('.startPreview')
   await wait(() => launchReviews().length === 2, 'Decline a manual launch with a terminal open')
   await wait(
@@ -682,7 +695,7 @@ async function liveApps() {
   console.log(
     'Passed chat, save and cancelled Next.js launch without automatic prompts or terminal flashes.'
   )
-  await click('[title="Website previews"]')
+  await websitePreviews()
   await click('.startPreview')
   await wait(
     async () => pane()?.getVisible() && (await text(pane().webContents)) === 'Local dev app',
