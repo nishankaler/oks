@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { call } from './ui'
-import { draftLimit, shortEditLimit } from '../main/shared/preload.cjs'
+import { draftLimit, shortEditLimit, warmRequest } from '../main/shared/preload.cjs'
 
 const modes = {
   balanced: { threshold: 0.75, delay: 50, pause: 420, pausedThreshold: 0.08 },
@@ -46,7 +46,7 @@ export function usePreemptive(setting, draft, options, earlyCloud) {
     let disposed = false
     call('preemptive', 'configure', setting, earlyCloud)
       .then((enabled) => {
-        if (disposed || !enabled || !earlyCloud) return
+        if (disposed || !enabled) return
         const reader = new Worker('prompter.js')
         worker.current = reader
         reader.onerror = () => {
@@ -145,6 +145,11 @@ export function usePreemptive(setting, draft, options, earlyCloud) {
             document.documentElement.hasAttribute('data-screen-locked')
           )
             return
+          if (!earlyCloud) {
+            // Only the warmup hint crosses IPC. The draft and score stay local.
+            call(...warmRequest(options)).catch(() => {})
+            return
+          }
           started = true
           timer = setTimeout(cancel, 15000)
           call('preemptive', 'start', { ...options, text: draft.trim() })
@@ -210,6 +215,8 @@ export function usePreemptive(setting, draft, options, earlyCloud) {
       selectionStart: field.selectionStart,
       selectionEnd: field.selectionEnd,
     }
+    return !earlyCloud && options && !options.localOnly &&
+      field.value.length <= shortEditLimit && !/[\r\n]/.test(field.value)
   }
   return { early, scoreEdit }
 }

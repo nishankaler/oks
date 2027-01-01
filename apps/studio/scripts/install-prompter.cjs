@@ -5,8 +5,16 @@ const { execFileSync } = require('node:child_process')
 const { createHash } = require('node:crypto')
 const { buildSync } = require('esbuild')
 
-if (!process.argv[2]) throw Error('Provide the path to preemptive-prompter-source-and-weights.zip.')
-const archive = path.resolve(process.argv[2])
+if (!process.argv[2]) throw Error('Provide a source-and-weights zip, or --pinned.')
+const archive = process.argv[2] === '--pinned' ? null : path.resolve(process.argv[2])
+const upstream = 'https://huggingface.co/ecogpt/preemptive-prompter/resolve/8b9858a0bf0758ad251181f411c58b573affc66a/'
+const limit = { maxBuffer: 3 * 1024 * 1024 }
+function download(name, hash) {
+  const bytes = execFileSync('curl', ['--proto', '=https', '--retry', '2', '--max-time', '90',
+    '--max-filesize', String(limit.maxBuffer), '-fsSL', upstream + name], limit)
+  if (createHash('sha256').update(bytes).digest('hex') !== hash) throw Error('Unexpected download ' + name)
+  return bytes
+}
 const output = path.resolve(__dirname, '../.prompter')
 
 // Only read these reviewed files from the archive. Never install or run its package scripts.
@@ -23,9 +31,14 @@ const files = {
 const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-prompter-'))
 try {
   fs.mkdirSync(path.join(stage, 'src'))
+  const source = path.join(stage, 'source.tgz')
+  if (!archive) fs.writeFileSync(source, download('preemptive-prompter-0.1.0.tgz',
+    'ec8bf44fe9c2e3f30d71a3a40ce9118190976449446a1d89dfe9fd0775eb1b9f'))
   for (const [name, hash] of Object.entries(files)) {
     const entry = name === 'params.json' ? name : 'preemptive-prompter/' + name
-    const bytes = execFileSync('/usr/bin/unzip', ['-p', archive, entry], { maxBuffer: 3 * 1024 * 1024 })
+    const bytes = archive ? execFileSync('/usr/bin/unzip', ['-p', archive, entry], limit)
+      : name === 'params.json' ? download(name, hash)
+      : execFileSync('/usr/bin/tar', ['-xOzf', source, 'package/' + name], limit)
     if (createHash('sha256').update(bytes).digest('hex') !== hash)
       throw Error('Unexpected Preemptive Prompter file ' + entry)
     fs.writeFileSync(path.join(stage, name), bytes)

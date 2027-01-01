@@ -1,3 +1,4 @@
+import { preemptiveMode } from '../main/shared/preload.cjs'
 import { Experimental, predictTopics } from './predict'
 import { ModelInfo } from './model-specs'
 import { useEffect, useRef, useState } from 'react'
@@ -599,6 +600,7 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
     useChatDisplay()
   const [media, setMedia] = useStored('mediaModels', {})
   const prompter = useLoad(() => call('prompterInstalled'))
+  const preemptive = preemptiveMode(prefs.preemptive, prompter.data)
   const providers = keys.filter((key) => key.base && ['chat', 'responses'].includes(key.protocol || 'chat'))
   return (
     <>
@@ -662,8 +664,8 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
             <span className="grow">
               <strong>Preemptive generation</strong>
               <small>
-                Enable Preload files in a project to prepare matching code, tests and layout rules locally
-                while you type. Switching windows keeps your draft ready.
+                Studio estimates when you’re ready to send on this Mac and warms the connection.
+                Enable Preload files separately to prepare related code and tests.
               </small>
               <small>
                 Cloud generation waits for Send by default. Open Preload on to see the selected files, model
@@ -672,7 +674,7 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
             </span>
             <select
               aria-label="Preemptive generation"
-              value={prefs.preemptive || 'off'}
+              value={preemptive}
               onChange={(e) => setPrefs({ ...prefs, preemptive: e.target.value })}
             >
               <option value="off">Off</option>
@@ -680,7 +682,7 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
               <option value="aggressive">Aggressive</option>
             </select>
           </label>
-          {['balanced', 'aggressive'].includes(prefs.preemptive) && (
+          {preemptive !== 'off' && (
             <SwitchRow
               label="Early cloud replies for short drafts"
               description="Share short single-line drafts, context and eligible excerpts before Send. Balanced waits for a pause and Aggressive starts sooner. Cancelled drafts may still use quota. Longer drafts and all actions wait for Send."

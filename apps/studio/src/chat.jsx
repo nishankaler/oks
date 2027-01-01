@@ -61,7 +61,8 @@ import {
   Terminal,
   X,
 } from 'lucide-react'
-import { call, Icon, GitHubIcon, Spinner, Link, Modal } from './ui'
+import { preemptiveMode } from '../main/shared/preload.cjs'
+import { call, Icon, GitHubIcon, Spinner, Link, Modal, useLoad } from './ui'
 import { Palette } from './palette'
 import { AppIcon } from './app-icon'
 import { ConnectorIcon } from './connector-icon'
@@ -1318,9 +1319,11 @@ export function Chat({
   })
   const canPrepare =
     project && selected && composing && !predict.open && (!dialog || dialog === 'compose')
+  const prompter = useLoad(() => call('prompterInstalled'))
+  const localMode = preemptiveMode(prefs.preemptive, prompter.data)
   const [filesOn, setFilesOn] = useState(false)
   const fileProject =
-    !bot && !project?.noFolder && !active?.cwd && ['balanced', 'aggressive'].includes(prefs.preemptive)
+    !bot && !project?.noFolder && !active?.cwd && localMode !== 'off'
       ? project?.id
       : undefined
   const canStart = canPrepare && writing
@@ -1336,7 +1339,7 @@ export function Chat({
     !appLink
   )
   const preemptive = usePreemptive(
-    prefs.preemptive,
+    localMode,
     draft,
     canStart
       ? {
@@ -1369,7 +1372,7 @@ export function Chat({
     return () => {
       current = false
     }
-  }, [fileProject, selected?.id, prefs.preemptive, prefs.earlyCloud])
+  }, [fileProject, selected?.id, localMode, prefs.earlyCloud])
   useEffect(() => linkApp(null), [greetingKey])
   async function unlockModel() {
     if (!locked || unlocking) return
@@ -2346,9 +2349,9 @@ export function Chat({
                   historyIndex.current = -1
                   if (e.nativeEvent.inputType !== 'insertFromPaste') collapse(false)
                   predict.edit(e)
-                  preemptive.scoreEdit(e)
+                  const scoring = preemptive.scoreEdit(e)
                   setDraft(e.target.value)
-                  prepareOpenKey(e.target.value)
+                  prepareOpenKey(scoring ? undefined : e.target.value)
                   popup(trigger(e.target.value, e.target.selectionStart, shell, project.noFolder))
                 }}
                 onClick={(e) =>
@@ -2872,9 +2875,9 @@ export function Chat({
             autoFocus
             value={draft}
             onChange={(e) => {
-              preemptive.scoreEdit(e)
+              const scoring = preemptive.scoreEdit(e)
               setDraft(e.target.value)
-              prepareOpenKey(e.target.value)
+              prepareOpenKey(scoring ? undefined : e.target.value)
             }}
             placeholder="Write a message"
           />

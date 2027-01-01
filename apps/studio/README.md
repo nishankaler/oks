@@ -23,7 +23,7 @@ The [local gateway](main/engine/gateway.cjs) sends model requests using the acco
 
 Opening an OpenKey chat prepares the local project and opens one connection to openkey.site. By default, the draft and model key stay local until you send. Studio reuses the API connection for streaming replies. This preparation creates no model requests and does not enable paid priority service.
 
-**Preemptive generation** is an opt-in experiment for builds with [Preemptive Prompter](https://huggingface.co/ecogpt/preemptive-prompter) installed. In **Settings → Chat & voice → Experimental**, choose **Balanced** or **Aggressive** and enable **Preload files** in a project. Both settings keep drafts local by default. Studio can prepare context for long, multi-part requests before you press Send.
+**Preemptive generation** defaults to **Balanced** in builds with [Preemptive Prompter](https://huggingface.co/ecogpt/preemptive-prompter) installed. The on-device score helps time connection warmup. Choose **Off** or **Aggressive** in **Settings → Chat & voice → Experimental**. Enable **Preload files** separately in a project. Both settings keep drafts local by default. Studio can prepare context for long, multi-part requests before you press Send.
 
 **Preload files** searches for matching code, declarations, tests and layout rules. For ambiguous results, an available local model can rank files or group explicitly requested patches. Studio prepares up to six excerpts of seven lines each, capped at 6,000 characters. The selection survives switching apps and idle model unloading. Studio checks file versions in the background, on return and at Send. Changing the request invalidates the old selection. Clearing the draft, turning preload off or locking your Mac releases it. A last-minute edit or paste can trigger a search at Send with a 200 ms time limit. The original prompt stays intact. Local predictions cannot edit files, approve tools or execute project scripts.
 
@@ -411,6 +411,8 @@ npm run test:workbench
 npm run test:development
 npm run test:preview
 ```
+
+For authorized production builds, run `npm run release:mac` on the signing Mac after installing dependencies. This requires a Developer ID Application identity and the `studio-notary` Keychain profile described below. Set `STUDIO_SIGN_IDENTITY` if several identities are installed. The command verifies EcoGPT’s pinned source and weights, includes its notices, builds the engine, tests the packaged app and checks the exported archive with Gatekeeper and stapler. It writes a versioned zip and SHA-256 checksum in `out/`. This path requires permission to distribute Preemptive Prompter.
 
 Run `npm run bundle` to build and verify `out/OpenKey Studio.app` for this Mac. Run `npm run package` for a zip. Both use local ad hoc signing unless you set a signing identity.
 

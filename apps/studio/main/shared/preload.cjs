@@ -62,7 +62,20 @@ function referenceBlocks(content, index, seen, metrics) {
   return offset ? text + content.slice(offset) : content
 }
 
+// Cloud speculation is a separate permission.
+function preemptiveMode(saved, installed) {
+  if (!installed) return 'off'
+  if (saved == null) return 'balanced'
+  return ['balanced', 'aggressive'].includes(saved) ? saved : 'off'
+}
+
+function warmRequest({ project, model }) {
+  return ['prepareOpenKey', project, model, true]
+}
+
 module.exports = {
+  preemptiveMode,
+  warmRequest,
   draftLimit: 100000,
   shortEditLimit: 96,
   excerptLimit: 6,

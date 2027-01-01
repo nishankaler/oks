@@ -22,6 +22,7 @@
     "test:session": "npm run build && electron test/coding-session.cjs",
     "test:browser": "electron test/browser-controls.cjs",
     "test:native": "npm run build && node --test test/native.cjs",
+    "release:mac": "node scripts/release-mac.cjs",
     "package": "npm run build && node scripts/package.cjs",
     "test:chat": "npm run build && electron test/no-folder.cjs",
     "test:chatgpt": "npm run build && electron test/chatgpt.cjs",

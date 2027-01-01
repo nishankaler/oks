@@ -3,6 +3,16 @@ const assert = require('node:assert/strict')
 const { Preemptive } = require('../main/preemptive.cjs')
 const { rules } = require('../main/engine/index.cjs')
 
+test('installed prompter defaults to local warming and leaves an explicit Off intact', () => {
+  const { preemptiveMode, warmRequest } = require('../main/shared/preload.cjs')
+  assert.equal(preemptiveMode(undefined, true), 'balanced')
+  assert.equal(preemptiveMode('off', true), 'off')
+  assert.equal(preemptiveMode('aggressive', true), 'aggressive')
+  assert.equal(preemptiveMode('balanced', false), 'off')
+  assert.deepEqual(warmRequest({ project: 'work', model: 'key-local', text: 'draft', accessToken: 'private',
+    refs: ['file'], tags: ['tool'] }), ['prepareOpenKey', 'work', 'key-local', true])
+})
+
 function fixture({ bot, now = () => Date.UTC(2027, 0, 1, 6, 59), timeZone } = {}) {
   const state = { bot, now }
   const options = {
