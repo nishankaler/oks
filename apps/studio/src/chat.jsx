@@ -800,6 +800,7 @@ export function Chat({
   }, [])
   const running = session.busy || !!pending
   const last = session.items.at(-1)
+  const request = session.requests[0]
   const currentActivity = [...session.items].reverse().find((item) => item.status === 'inProgress' && item.operation)
   const botExpression = botWorkState({
     pending: !!request,
@@ -1668,7 +1669,6 @@ export function Chat({
     obs.observe(el.firstElementChild)
     return () => obs.disconnect()
   }, [home])
-  const request = session.requests[0]
   const inline = running && !request && last?.status === 'inProgress' && last.operation !== 'connect'
   async function resolve(allow) {
     try {
