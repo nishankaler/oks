@@ -61,14 +61,16 @@ test('Phone separates account labels from models and publishes only supported ef
     { id: 'limited', model: 'gpt-5', protocol: 'chat', efforts: ['medium', 'xhigh'] },
   ]
   const { models } = phone.catalog()
-  assert.deepEqual(models.filter((row) => row.chatGPT).map((row) => row.id), ['one', 'two', 'three'])
-  assert.deepEqual(models.slice(0, 3).map((row) => row.name), ['alpha', 'beta', 'gpt-5'])
-  assert.equal(models[0].provider, account.label)
-  assert.equal(models[0].defaultEffort, 'high')
-  assert.equal(models[1].defaultEffort, 'default')
-  assert.equal(models[3].name, 'gpt-5.4-mini')
+  const concrete = models.filter((row) => !row.auto)
+  assert.equal(models[0].id, 'studio:auto')
+  assert.deepEqual(concrete.filter((row) => row.chatGPT).map((row) => row.id), ['one', 'two', 'three'])
+  assert.deepEqual(concrete.slice(0, 3).map((row) => row.name), ['alpha', 'beta', 'gpt-5'])
+  assert.equal(concrete[0].provider, account.label)
+  assert.equal(concrete[0].defaultEffort, 'high')
+  assert.equal(concrete[1].defaultEffort, 'default')
+  assert.equal(concrete[3].name, 'gpt-5.4-mini')
   const normal = ['default', 'low', 'medium', 'high']
-  assert.deepEqual(models.map((row) => row.efforts), [
+  assert.deepEqual(concrete.map((row) => row.efforts), [
     ['default', 'low', 'high'], ['default', 'xhigh'], [], normal, [], [], normal,
     [], [], [], ['default', 'medium'],
   ])
@@ -79,6 +81,31 @@ test('Phone separates account labels from models and publishes only supported ef
   for (const invalid of [null, 1, ['low'], 'medium', 'xhigh', 'unknown'])
     assert.throws(() => phone.turnEffort('one', invalid, previous), { status: 422 })
   assert.throws(() => phone.turnEffort('local', 'high'), { status: 422 })
+})
+
+test('Phone catalog lists Auto first only when a non-abliterated model is available', (t) => {
+  const { phone } = statusPhone(t)
+  phone.models = () => [
+    { id: 'abliterated', model: 'abliterated-qwen', label: 'Uncensored', specs: { inputs: ['text'] } },
+    { id: 'model', model: 'gpt-4o', label: 'GPT-4o', specs: { inputs: ['text'] } },
+  ]
+  const catalog = phone.catalog()
+  assert.deepEqual(catalog.models[0], {
+    id: 'studio:auto',
+    name: 'Auto',
+    provider: 'OpenKey Studio',
+    auto: true,
+    efforts: ['default'],
+    defaultEffort: 'default',
+    images: false,
+    supportsImages: false,
+    abliterated: false,
+  })
+  assert.deepEqual(catalog.models.slice(1).map((row) => row.id), ['abliterated', 'model'])
+  phone.models = () => [
+    { id: 'abliterated', model: 'abliterated-qwen', label: 'Uncensored', specs: { inputs: ['text'] } },
+  ]
+  assert.equal(phone.catalog().models.some((row) => row.id === 'studio:auto'), false)
 })
 
 test('Phone status reports the latest known turn without private error details', (t) => {
@@ -424,6 +451,7 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   const modelEfforts = []
   let imagesEnabled = true
   let agentConversation = false
+  let agentPermission = 'default'
   let now = Date.now()
   const sentOptions = []
   const fakeEngine = { turns: [] }
@@ -535,7 +563,9 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
     ],
     crew: {
       list: () => crewRows,
-      of: () => (agentConversation ? { id: 'agent-1', name: 'Test Agent', model: 'model-1', full: false } : null),
+      of: () => (agentConversation
+        ? { id: 'agent-1', name: 'Test Agent', model: 'model-1', full: false, permission: agentPermission }
+        : null),
       conversation: () => agentConversation ? library.data.chats.find((chat) => chat.id === 'chat-1') : null,
       phoneSend: (id, input) => {
         crewMessages.push({ id, input })
@@ -819,6 +849,17 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   assert.equal(JSON.parse(catalog.body).plugins[0].selectable, true)
   assert.deepEqual(JSON.parse(catalog.body).skills, skillRows)
   assert.deepEqual(JSON.parse(catalog.body).models[0], {
+    id: 'studio:auto',
+    name: 'Auto',
+    provider: 'OpenKey Studio',
+    auto: true,
+    efforts: ['default'],
+    defaultEffort: 'default',
+    images: false,
+    supportsImages: false,
+    abliterated: false,
+  })
+  assert.deepEqual(JSON.parse(catalog.body).models[1], {
     id: 'model-1',
     name: 'Test',
     provider: 'model',
@@ -831,7 +872,7 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
     inputUSDPerMillion: 1.5,
     outputUSDPerMillion: 5,
   })
-  assert.deepEqual(JSON.parse(catalog.body).models[1], {
+  assert.deepEqual(JSON.parse(catalog.body).models[2], {
     id: 'model-2',
     name: 'Other',
     provider: 'model',
@@ -879,6 +920,12 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   const created = await request(`https://${host}/v1/chats`, 'POST', deviceToken, { text: 'Hello', effort: 'medium' })
   assert.equal(JSON.parse(created.body).id, 'chat-1')
   assert.equal(sentOptions.at(-1).effort, 'medium')
+  const autoCreated = await request(`https://${host}/v1/chats`, 'POST', deviceToken, {
+    text: 'Route this from the phone',
+    model: 'studio:auto',
+  })
+  assert.equal(autoCreated.status, 201)
+  assert.equal(sentOptions.at(-1).model, 'studio:auto')
   const chatPage = await request(`https://${host}/v1/chats`, 'GET', deviceToken)
   assert.equal(JSON.parse(chatPage.body).chats[0].id, 'chat-1')
   const chatDetail = await request(`https://${host}/v1/chats/chat-1`, 'GET', deviceToken)
@@ -923,6 +970,66 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   })
   assert.equal(blockedLimitless.status, 422)
   assert.deepEqual(JSON.parse(blockedLimitless.body), { error: 'Limitless needs an abliterated model.' })
+  const chat = library.chat('chat-1')
+  chat.limitless = true
+  chat.handoff = { from: 'model-3', to: 'model-1', used: 150000, time: Date.now() }
+  assert.equal(phone.chatPermission(chat), 'limitless')
+  assert.deepEqual(phone.chatSummary(chat).handoff, { from: 'model-3', to: 'model-1', used: 150000 })
+  assert.deepEqual(phone.chatDetail(chat).chat.handoff, { from: 'model-3', to: 'model-1', used: 150000 })
+  const handedOffTurn = await request(`https://${host}/v1/chats/chat-1/messages`, 'POST', deviceToken, {
+    text: 'Continue on the handoff target',
+    model: 'model-1',
+    permission: 'limitless',
+  })
+  assert.equal(handedOffTurn.status, 202)
+  assert.equal(sentOptions.at(-1).limitless, true)
+  agentConversation = true
+  const handoffAgentRow = {
+    id: 'agent-1',
+    name: 'Test Agent',
+    model: 'model-3',
+    permission: 'limitless',
+    full: false,
+    working: false,
+  }
+  crewRows.push(handoffAgentRow)
+  chat.model = 'model-3'
+  delete chat.handoff
+  const beforeHandoffEtag = phone.catalog().etag
+  phone.catalogEtag = beforeHandoffEtag
+  chat.model = 'model-1'
+  chat.handoff = { from: 'model-3', to: 'model-1', used: 150000, time: Date.now() }
+  const handedOffAgent = phone.catalog().agents.find((row) => row.id === 'agent-1')
+  assert.equal(handedOffAgent.model, 'model-1')
+  assert.equal(handedOffAgent.limitless, true)
+  const afterHandoffEtag = phone.catalog().etag
+  assert.notEqual(afterHandoffEtag, beforeHandoffEtag)
+  agentPermission = 'limitless'
+  phone.rate.delete('phone-1')
+  const agentHandoffTurn = await request(`https://${host}/v1/chats/chat-1/messages`, 'POST', deviceToken, {
+    text: 'Agent continues after handoff',
+    model: 'model-1',
+  })
+  assert.equal(agentHandoffTurn.status, 202)
+  assert.equal(crewMessages.at(-1).input.permission, 'limitless')
+  const forwarded = []
+  const catalogChangesBeforeEvent = phone.events.filter((event) => event.method === 'catalog/changed').length
+  phone.streams.set('phone-1', new Set([{ write: (value) => forwarded.push(value) }]))
+  phone.event({
+    method: 'studio/handoff',
+    params: { threadId: 'chat-1', from: 'model-3', to: 'model-1', used: 150000 },
+  })
+  const handoffEvent = phone.events.findLast((event) => event.method === 'studio/handoff')
+  assert.deepEqual(handoffEvent.params, { threadId: 'chat-1', from: 'model-3', to: 'model-1', used: 150000 })
+  assert.ok(forwarded.some((frame) => frame.includes('event: studio/handoff\n')))
+  assert.equal(phone.events.filter((event) => event.method === 'catalog/changed').length, catalogChangesBeforeEvent + 1)
+  phone.streams.delete('phone-1')
+  crewRows.splice(crewRows.indexOf(handoffAgentRow), 1)
+  agentConversation = false
+  agentPermission = 'default'
+  chat.limitless = false
+  chat.model = 'model-1'
+  delete chat.handoff
   modelIdentity = 'abliterated-test'
   const enabledLimitless = await request(`https://${host}/v1/chats/chat-1/messages`, 'POST', deviceToken, {
     text: 'Run without ordinary caps',
@@ -1066,7 +1173,7 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   )
   imagesEnabled = false
   assert.equal(
-    JSON.parse((await request(`https://${host}/v1/catalog`, 'GET', deviceToken)).body).models[0].images,
+    JSON.parse((await request(`https://${host}/v1/catalog`, 'GET', deviceToken)).body).models[1].images,
     false
   )
   const unsupported = await request(`https://${host}/v1/chats`, 'POST', deviceToken, {
@@ -1105,6 +1212,30 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   })
   assert.equal(withMessagePhoto.status, 202)
   assert.equal(sentOptions.at(-1).images[0].mimeType, 'image/png')
+  phone.rate.delete('phone-1')
+  imagesEnabled = false
+  const autoPhoto = await request(`https://${host}/v1/photos`, 'POST', deviceToken, {
+    mimeType: 'image/png',
+    size: png.length,
+  })
+  const autoPhotoId = JSON.parse(autoPhoto.body).id
+  await request(`https://${host}/v1/photos/${autoPhotoId}/chunks`, 'POST', deviceToken, {
+    offset: 0,
+    base64: png.subarray(0, 32768).toString('base64'),
+  })
+  await request(`https://${host}/v1/photos/${autoPhotoId}/chunks`, 'POST', deviceToken, {
+    offset: 32768,
+    base64: png.subarray(32768).toString('base64'),
+  })
+  const autoPhotoTurn = await request(`https://${host}/v1/chats/chat-1/messages`, 'POST', deviceToken, {
+    text: 'Route this photo with Auto',
+    model: 'studio:auto',
+    photoIds: [autoPhotoId],
+  })
+  assert.equal(autoPhotoTurn.status, 202)
+  assert.equal(sentOptions.at(-1).model, 'studio:auto')
+  assert.equal(sentOptions.at(-1).images[0].mimeType, 'image/png')
+  imagesEnabled = true
   phone.rate.delete('phone-1')
   const crewPhoto = await request(`https://${host}/v1/photos`, 'POST', deviceToken, {
     mimeType: 'image/png',

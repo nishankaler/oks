@@ -82,6 +82,7 @@ function phoneUsage(status = {}, profile = {}) {
 
 const token = () => randomBytes(32).toString('base64url')
 const hash = (value) => createHash('sha256').update(value).digest('hex')
+const autoModel = 'studio:auto'
 const photoTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
 const photoLimit = 8 * 1024 * 1024
 const chunkLimit = 32768
@@ -798,8 +799,13 @@ class Phone {
     return { rows, images }
   }
   supportsImages(id) {
+    if (id === autoModel) return true
     const model = this.models().find((row) => row.id === id)
     return !!model && modelSpecs(model).inputs.includes('image')
+  }
+  limitlessModelAllowed(chat, model) {
+    if (chat?.handoff?.to === model || chat?.handoff?.from === model) return true
+    return isAbliteratedModel(this.models().find((row) => row.id === model))
   }
   turnEffort(model, requested, chat) {
     const value = requested === undefined ? (chat?.model === model && chat?.effort) || 'default' : requested
@@ -1231,7 +1237,7 @@ class Phone {
           if (permission === 'full-access' && !bot.full) return send(403, { error: 'Enable Full Access for this agent in Studio.' })
           const model = body.model || bot.model || chat.model || this.models()[0]?.id
           const effort = this.turnEffort(model, body.effort, chat)
-          if (permission === 'limitless' && !isAbliteratedModel(this.models().find((row) => row.id === model)))
+          if (permission === 'limitless' && !this.limitlessModelAllowed(chat, model))
             return send(422, { error: 'Limitless needs an abliterated model.' })
           if (permission === 'limitless' && bot.permission !== 'limitless')
             return send(403, { error: 'Enable Limitless for this agent in Studio.' })
@@ -1262,7 +1268,7 @@ class Phone {
         }
         const model = body.model || chat.model || this.models()[0]?.id
         const effort = this.turnEffort(model, body.effort, chat)
-        if (permission === 'limitless' && !isAbliteratedModel(this.models().find((row) => row.id === model)))
+        if (permission === 'limitless' && !this.limitlessModelAllowed(chat, model))
           return send(422, { error: 'Limitless needs an abliterated model.' })
         if (photos.images.length && !this.supportsImages(model))
           return send(422, { error: 'This model does not accept photos.' })
@@ -1317,10 +1323,11 @@ class Phone {
   chatPermission(chat) {
     const bot = this.crew.of(chat.project)
     const model = this.models().find((row) => row.id === chat.model)
-    if (chat.limitless && isAbliteratedModel(model)) return 'limitless'
+    if (chat.limitless && (isAbliteratedModel(model) || chat.handoff?.to === chat.model)) return 'limitless'
+    const botModel = bot?.model || chat.model
     if (
       bot?.permission === 'limitless' &&
-      isAbliteratedModel(this.models().find((row) => row.id === (bot.model || chat.model)))
+      (isAbliteratedModel(this.models().find((row) => row.id === botModel)) || chat.handoff?.to === botModel)
     )
       return 'limitless'
     const grant = this.agent.grants?.get(chat.id) || this.agent.grants?.get(chat.project)
@@ -1329,6 +1336,19 @@ class Phone {
       : chat.mode === 'read'
         ? 'read-only'
         : 'default'
+  }
+  chatHandoff(chat) {
+    if (
+      typeof chat?.handoff?.from !== 'string' ||
+      typeof chat.handoff.to !== 'string' ||
+      !Number.isFinite(chat.handoff.used)
+    )
+      return
+    return {
+      from: safeText(chat.handoff.from, 150),
+      to: safeText(chat.handoff.to, 150),
+      used: chat.handoff.used,
+    }
   }
   async accessToken(permission, scope, accountScope) {
     if (!['full-access', 'limitless'].includes(permission)) {
@@ -1347,10 +1367,12 @@ class Phone {
   }
   chatSummary(chat) {
     const bot = this.crew.of(chat.project)
+    const handoff = this.chatHandoff(chat)
     return {
       id: chat.id, title: safeText(chat.title || 'New chat', 150), updated: chat.updated || 0,
       busy: this.agent.active.has(chat.id), attention: [...this.approvals.values()].includes(chat.id),
       project: chat.project, agent: bot?.id || null, pinned: !!chat.pinned, archived: !!chat.archived,
+      ...(handoff && { handoff }),
     }
   }
   chatDetail(chat) {
@@ -1366,6 +1388,7 @@ class Phone {
       used: Number(chat.context?.used || reported?.used || 0),
       limit: Number(chat.context?.limit || reported?.size || model?.specs?.context || model?.specs?.maxInput || 0),
     }
+    const handoff = this.chatHandoff(chat)
     const items = turns.flatMap((turn) => {
       const usage = this.turnUsage(turn)
       const lastAssistant = turn.items.findLast((item) => item.type === 'agentMessage')?.id
@@ -1381,7 +1404,7 @@ class Phone {
       id: key, text: safeText(options.text, 200), delivery: 'queue',
     }))
     return {
-      chat: { id: chat.id, title: safeText(chat.title || 'New chat', 150), updated: chat.updated || 0, model: chat.model, effort: chat.effort || 'default', permission: this.chatPermission(chat), busy: this.agent.active.has(chat.id), context, agent: this.crew.of(chat.project)?.id || null },
+      chat: { id: chat.id, title: safeText(chat.title || 'New chat', 150), updated: chat.updated || 0, model: chat.model, effort: chat.effort || 'default', permission: this.chatPermission(chat), busy: this.agent.active.has(chat.id), context, agent: this.crew.of(chat.project)?.id || null, ...(handoff && { handoff }) },
       items, queued,
       ...(status && typeof id === 'string' && /^[\w-]{1,128}$/.test(id) && { turn: { id, status } }),
     }
@@ -1423,9 +1446,21 @@ class Phone {
         ...(Number.isFinite(outputUSDPerMillion) && outputUSDPerMillion >= 0 && { outputUSDPerMillion }),
       }
     })
+    if (available.some((row) => !isAbliteratedModel(row)))
+      models.unshift({
+        id: autoModel,
+        name: 'Auto',
+        provider: 'OpenKey Studio',
+        auto: true,
+        efforts: ['default'],
+        defaultEffort: 'default',
+        images: false,
+        supportsImages: false,
+        abliterated: false,
+    })
     const agents = this.crew.list().map((row) => {
       const chat = this.crew.conversation(row)
-      const model = row.model || chat?.model
+      const model = chat?.handoff?.to || row.model || chat?.model
       return {
         id: row.id,
         name: safeText(row.name, 100),
@@ -1434,7 +1469,9 @@ class Phone {
         busy: row.working,
         ...(validAppearance(row.appearance) && { appearance: row.appearance }),
         fullAccess: row.full === true || row.permission === 'full-access' || row.permission === 'limitless',
-        limitless: row.permission === 'limitless' && isAbliteratedModel(available.find((entry) => entry.id === model)),
+        limitless: row.permission === 'limitless' && (
+          isAbliteratedModel(available.find((entry) => entry.id === model)) || chat?.handoff?.to === model
+        ),
       }
     })
     const plugins = Array.from(phonePlugins(this, safeText).values(), ({ item }) => item)
@@ -1624,7 +1661,7 @@ class Phone {
         }, { turn, chat }, recipient)
       }
     }
-    const methods = ['turn/started', 'turn/completed', 'item/started', 'item/completed', 'item/agentMessage/delta', 'item/commandExecution/outputDelta', 'approval', 'approval/resolved', 'chat/updated', 'crew/changed', 'catalog/changed']
+    const methods = ['turn/started', 'turn/completed', 'item/started', 'item/completed', 'item/agentMessage/delta', 'item/commandExecution/outputDelta', 'approval', 'approval/resolved', 'chat/updated', 'studio/handoff', 'crew/changed', 'catalog/changed']
     if (!methods.includes(message.method)) {
       if (['models/updated', 'model/updated', 'keys/updated', 'plugins/updated', 'plugin/updated', 'connection/updated', 'library/changed', 'project/updated', 'agents/updated', 'agent/updated'].includes(message.method)) {
         const next = this.catalog().etag
