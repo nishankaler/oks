@@ -15,11 +15,38 @@ const {
 const { redact } = require('./stream.cjs')
 const { validateImages } = require('./context.cjs')
 const { modelSpecs } = require('./shared/model-specs.cjs')
+const { supportsEffort } = require('./shared/effort.cjs')
 const { isAbliteratedModel } = require('./shared/model-access.cjs')
 const { APNs } = require('./apns.cjs')
 const { PhoneActivities } = require('./phone-activities.cjs')
 const { validAppearance } = require('./bot-data.cjs')
 const { PhoneAccount } = require('./phone-account.cjs')
+
+// The prepaid endpoint has an ID-only catalog for some allocations. Keep
+// this fallback to the common Chat Completions levels on those exact models.
+const effortModels = new Set([
+  'o1', 'o3', 'o3-mini', 'o4-mini', 'gpt-oss-20b', 'gpt-oss-120b',
+  'gpt-5', 'gpt-5-mini', 'gpt-5-nano', 'gpt-5.1', 'gpt-5.2', 'gpt-5.2-2025-12-11',
+  'gpt-5.4', 'gpt-5.4-mini', 'gpt-5.4-nano', 'gpt-5.5', 'gpt-5.6',
+])
+
+function phoneEfforts(row, specs = modelSpecs(row)) {
+  const protocol = row.protocol || 'chat'
+  if (specs.type !== 'Text' || !['chatgpt', 'chat', 'responses'].includes(protocol)) return []
+  if (Array.isArray(row.efforts)) {
+    const levels = row.efforts.filter((level) =>
+      typeof level === 'string' && level !== 'default' && supportsEffort(row, level))
+    return levels.length ? ['default', ...new Set(levels)] : []
+  }
+  if (protocol === 'chatgpt' || row.local) return []
+  const known = typeof row.model === 'string' && effortModels.has(row.model.replace(/^openai\//, ''))
+  // Never infer custom provider support solely from a familiar model name.
+  const standard = !row.base || row.base === 'https://api.openai.com/v1'
+  if (specs.options.includes('reasoning_effort') ||
+      (standard && known && (!row.specs?.options || (protocol === 'responses' && specs.options.includes('reasoning')))))
+    return ['default', 'low', 'medium', 'high']
+  return []
+}
 
 function phoneUsage(status = {}, profile = {}) {
   const membership = profile?.membership?.id
@@ -667,6 +694,14 @@ class Phone {
     const model = this.models().find((row) => row.id === id)
     return !!model && modelSpecs(model).inputs.includes('image')
   }
+  turnEffort(model, requested, chat) {
+    const value = requested === undefined ? (chat?.model === model && chat?.effort) || 'default' : requested
+    if (value === 'default') return value
+    const row = this.models().find((entry) => entry.id === model)
+    if (row && phoneEfforts(row).includes(value)) return value
+    if (requested === undefined) return 'default'
+    throw failure(422, 'Choose a supported effort for this model.')
+  }
   discardPhoto(id) {
     const photo = this.photos.get(id)
     if (!photo) return
@@ -1020,6 +1055,7 @@ class Phone {
         const project = body.project ? this.library.project(body.project) : this.library.data.projects.find((p) => p.noFolder)
         if (!project) return send(404)
         const model = body.model || this.models()[0]?.id
+        const effort = this.turnEffort(model, body.effort)
         if (body.permission === 'limitless' && !isAbliteratedModel(this.models().find((row) => row.id === model)))
           return send(422, { error: 'Limitless needs an abliterated model.' })
         const turn = await this.turnOptions(body, project, body.permission)
@@ -1029,7 +1065,7 @@ class Phone {
           return send(422, { error: 'This model does not accept photos.' })
         const accessToken = await this.accessToken(body.permission, { project: project.id, model }, row.accountScope)
         if (denial()) return send(401)
-        const chat = await this.queue.send({ project: project.id, text: turn.text, model, effort: body.effort || 'default', mode: turn.mode, plan: turn.plan, accessToken, limitless: body.permission === 'limitless', tags: turn.tags, images: photos.images })
+        const chat = await this.queue.send({ project: project.id, text: turn.text, model, effort, mode: turn.mode, plan: turn.plan, accessToken, limitless: body.permission === 'limitless', tags: turn.tags, images: photos.images })
         this.consumePhotos(photos.rows)
         return send(201, { id: chat.id })
       }
@@ -1058,6 +1094,7 @@ class Phone {
         if (bot) {
           if (permission === 'full-access' && !bot.full) return send(403, { error: 'Enable Full Access for this agent in Studio.' })
           const model = body.model || bot.model || chat.model || this.models()[0]?.id
+          const effort = this.turnEffort(model, body.effort, chat)
           if (permission === 'limitless' && !isAbliteratedModel(this.models().find((row) => row.id === model)))
             return send(422, { error: 'Limitless needs an abliterated model.' })
           if (permission === 'limitless' && bot.permission !== 'limitless')
@@ -1067,7 +1104,7 @@ class Phone {
           if (body.delivery === 'queue') {
             const queuedId = this.queue.enqueue({
               id: chat.id, project: chat.project, text: turn.text, model,
-              effort: body.effort || chat.effort || 'default', mode: turn.mode, plan: turn.plan,
+              effort, mode: turn.mode, plan: turn.plan,
               tags: turn.tags, images: photos.images,
             })
             this.consumePhotos(photos.rows)
@@ -1077,7 +1114,7 @@ class Phone {
           const id = this.crew.phoneSend(bot.id, {
             text: turn.text,
             model,
-            effort: body.effort,
+            effort,
             permission,
             mode: turn.mode,
             plan: turn.plan,
@@ -1088,6 +1125,7 @@ class Phone {
           return send(202, { id })
         }
         const model = body.model || chat.model || this.models()[0]?.id
+        const effort = this.turnEffort(model, body.effort, chat)
         if (permission === 'limitless' && !isAbliteratedModel(this.models().find((row) => row.id === model)))
           return send(422, { error: 'Limitless needs an abliterated model.' })
         if (photos.images.length && !this.supportsImages(model))
@@ -1097,14 +1135,14 @@ class Phone {
         if (body.delivery === 'queue') {
           const queuedId = this.queue.enqueue({
             id: chat.id, project: chat.project, text: turn.text, model,
-            effort: body.effort || chat.effort || 'default', mode: turn.mode, plan: turn.plan,
+            effort, mode: turn.mode, plan: turn.plan,
             accessToken, limitless: permission === 'limitless', tags: turn.tags, images: photos.images,
           })
           this.consumePhotos(photos.rows)
           this.event({ method: 'chat/updated', params: { threadId: chat.id, chat } })
           return send(202, { queuedId })
         }
-        const sent = await this.queue.send({ id: chat.id, project: chat.project, text: turn.text, model, effort: body.effort || chat.effort || 'default', mode: turn.mode, plan: turn.plan, accessToken, limitless: permission === 'limitless', tags: turn.tags, images: photos.images })
+        const sent = await this.queue.send({ id: chat.id, project: chat.project, text: turn.text, model, effort, mode: turn.mode, plan: turn.plan, accessToken, limitless: permission === 'limitless', tags: turn.tags, images: photos.images })
         this.consumePhotos(photos.rows)
         return send(202, { id: sent.id })
       }
@@ -1229,9 +1267,15 @@ class Phone {
       const contextLimit = specs.context || specs.maxInput
       const inputUSDPerMillion = row.inputUSDPerMillion ?? row.specs?.inputUSDPerMillion
       const outputUSDPerMillion = row.outputUSDPerMillion ?? row.specs?.outputUSDPerMillion
+      const efforts = phoneEfforts(row, specs)
+      // ChatGPT and provider labels identify an account, often shared by
+      // every row. The phone needs the concrete model to distinguish them.
+      const account = row.protocol || row.cli || row.id.startsWith('key-')
+      const provider = row.provider || (account && row.label !== row.model && row.label) ||
+        (row.id.startsWith('key-') ? 'OpenKey' : row.id.split('-')[0])
       return {
-        id: row.id, name: safeText(row.label || row.model, 150), provider: safeText(row.provider || row.id.split('-')[0], 80),
-        efforts: row.efforts || [], defaultEffort: row.defaultEffort || 'default',
+        id: row.id, name: safeText(account ? row.model : row.label || row.model, 150), provider: safeText(provider, 80),
+        efforts, defaultEffort: efforts.includes(row.defaultEffort) ? row.defaultEffort : 'default',
         images: specs.inputs.includes('image'),
         supportsImages: specs.inputs.includes('image'),
         abliterated: isAbliteratedModel(row),

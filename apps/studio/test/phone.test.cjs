@@ -44,6 +44,42 @@ function statusPhone(t) {
   return { phone, chat, history, pushes }
 }
 
+test('Phone separates account labels from models and publishes only supported effort levels', (t) => {
+  const { phone } = statusPhone(t)
+  const account = { protocol: 'chatgpt', label: 'ChatGPT · Plus' }
+  phone.models = () => [
+    { ...account, id: 'one', model: 'alpha', efforts: ['low', 'high', 'high', 'unknown'], defaultEffort: 'high' },
+    { ...account, id: 'two', model: 'beta', efforts: ['xhigh'], defaultEffort: 'low' },
+    { ...account, id: 'three', model: 'gpt-5', efforts: [] },
+    { id: 'key-a', model: 'gpt-5.4-mini', label: 'Prepaid' },
+    { id: 'key-b', model: 'gpt-4o', label: 'Prepaid' },
+    { id: 'local', model: 'gpt-5', protocol: 'chat', base: 'http://localhost:8080' },
+    { id: 'provider', model: 'custom', protocol: 'responses', specs: { options: ['reasoning_effort'] } },
+    { id: 'gemini', model: 'native', protocol: 'gemini', efforts: ['low'] },
+    { id: 'messages', model: 'native', protocol: 'messages', efforts: ['high'] },
+    { id: 'fixed', model: 'o3', protocol: 'chat', specs: { options: ['temperature'] } },
+    { id: 'limited', model: 'gpt-5', protocol: 'chat', efforts: ['medium', 'xhigh'] },
+  ]
+  const { models } = phone.catalog()
+  assert.deepEqual(models.slice(0, 3).map((row) => row.name), ['alpha', 'beta', 'gpt-5'])
+  assert.equal(models[0].provider, account.label)
+  assert.equal(models[0].defaultEffort, 'high')
+  assert.equal(models[1].defaultEffort, 'default')
+  assert.equal(models[3].name, 'gpt-5.4-mini')
+  const normal = ['default', 'low', 'medium', 'high']
+  assert.deepEqual(models.map((row) => row.efforts), [
+    ['default', 'low', 'high'], ['default', 'xhigh'], [], normal, [], [], normal,
+    [], [], [], ['default', 'medium'],
+  ])
+  const previous = { model: 'one', effort: 'high' }
+  assert.equal(phone.turnEffort('one', undefined, previous), 'high')
+  assert.equal(phone.turnEffort('two', undefined, previous), 'default')
+  assert.equal(phone.turnEffort('two', 'xhigh', previous), 'xhigh')
+  for (const invalid of [null, 1, ['low'], 'medium', 'xhigh', 'unknown'])
+    assert.throws(() => phone.turnEffort('one', invalid, previous), { status: 422 })
+  assert.throws(() => phone.turnEffort('local', 'high'), { status: 422 })
+})
+
 test('Phone status reports the latest known turn without private error details', (t) => {
   const { phone, chat, history, pushes } = statusPhone(t)
   for (const [status, outcome, verb] of [
@@ -338,6 +374,7 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   }
   let modelName = 'Test'
   let modelIdentity = 'model-1'
+  const modelEfforts = []
   let imagesEnabled = true
   let agentConversation = false
   let now = Date.now()
@@ -429,7 +466,7 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
         id: 'model-1',
         model: modelIdentity,
         label: modelName,
-        efforts: [],
+        efforts: modelEfforts,
         inputUSDPerMillion: 1.5,
         outputUSDPerMillion: 5,
         specs: { context: 8192, inputs: imagesEnabled ? ['text', 'image'] : ['text'] },
@@ -776,8 +813,13 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   modelName = 'Updated'
   phone.event({ method: 'models/updated', params: {} })
   assert.equal(phone.events.at(-1).method, 'catalog/changed')
-  const created = await request(`https://${host}/v1/chats`, 'POST', deviceToken, { text: 'Hello' })
+  modelEfforts.push('low', 'medium', 'high')
+  const deniedEffort = await request(`https://${host}/v1/chats`, 'POST', deviceToken, { text: 'Hello', effort: 'xhigh' })
+  assert.equal(deniedEffort.status, 422)
+  assert.equal(sentOptions.length, 0)
+  const created = await request(`https://${host}/v1/chats`, 'POST', deviceToken, { text: 'Hello', effort: 'medium' })
   assert.equal(JSON.parse(created.body).id, 'chat-1')
+  assert.equal(sentOptions.at(-1).effort, 'medium')
   const chatPage = await request(`https://${host}/v1/chats`, 'GET', deviceToken)
   assert.equal(JSON.parse(chatPage.body).chats[0].id, 'chat-1')
   const chatDetail = await request(`https://${host}/v1/chats/chat-1`, 'GET', deviceToken)
@@ -785,11 +827,13 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   assert.deepEqual(JSON.parse(chatDetail.body).items, [])
   const selectedTurn = await request(`https://${host}/v1/chats/chat-1/messages`, 'POST', deviceToken, {
     text: 'Review this',
+    effort: 'high',
     mode: 'plan',
     pluginIds: ['plugin-review'],
     skillIds: ['Studio/skills/review.md'],
   })
   assert.equal(selectedTurn.status, 202)
+  assert.equal(sentOptions.at(-1).effort, 'high')
   assert.equal(sentOptions.at(-1).mode, 'read')
   assert.equal(sentOptions.at(-1).plan, true)
   assert.deepEqual(sentOptions.at(-1).tags, [
@@ -1012,10 +1056,12 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   agentConversation = true
   const crewReply = await request(`https://${host}/v1/chats/chat-1/messages`, 'POST', deviceToken, {
     text: 'Agent, inspect this',
+    effort: 'low',
     permission: 'default',
     photoIds: [crewPhotoId],
   })
   assert.equal(crewReply.status, 202)
+  assert.equal(crewMessages.at(-1).input.effort, 'low')
   assert.equal(crewMessages.at(-1).input.images[0].mimeType, 'image/png')
   agentConversation = false
   phone.rate.delete('phone-1')
@@ -1292,9 +1338,11 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   phone.rate.delete('phone-1')
   const followUp = await request(`https://${host}/v1/chats/chat-1/messages`, 'POST', deviceToken, {
     text: 'Summarize next',
+    effort: 'high',
     delivery: 'queue',
   })
   assert.equal(followUp.status, 202)
+  assert.equal(queueRows.get('chat-1').items[0].options.effort, 'high')
   assert.deepEqual(JSON.parse(followUp.body), { queuedId: 'queued-1' })
   const queuedDetail = await request(`https://${host}/v1/chats/chat-1`, 'GET', deviceToken)
   assert.deepEqual(JSON.parse(queuedDetail.body).queued, [

@@ -108,6 +108,11 @@
   width: 16px;
   margin: 0 3px;
 }
+.accountRow > svg.accountMain {
+  flex: 0 0 13px;
+  height: 13px;
+  margin: 0;
+}
 .accountBusy {
   width: 7px;
   height: 7px;
