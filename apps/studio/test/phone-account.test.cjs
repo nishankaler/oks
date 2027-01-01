@@ -370,10 +370,12 @@ test('Account approval cannot elevate access and disabling it invalidates delaye
   }
   const pending = await request()
   const dialog = dialogs.at(-1)
-  const sending = call('chats', device.token, turn)
-  await started.promise
+  // A plain turn no longer scans Mac skills. Select a real delayed lookup
+  // so this continues to exercise revocation while a send is in flight.
+  const sending = call('chats', device.token, { ...turn, skillIds: ['delayed'] })
+  await Promise.race([started.promise, sending.then(() => assert.fail('skipped skill lookup'))])
   await toggle(false)
-  prepared.resolve([])
+  prepared.resolve([{ id: 'delayed' }])
   assert.equal((await sending).status, 401)
   assert.equal(queued, 0)
   assert.equal(calls.at(-1).op, 'hideStudio')

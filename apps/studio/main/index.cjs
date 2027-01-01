@@ -1935,6 +1935,7 @@ const handlers = {
     )
       return false
     integrations.change(id, install)
+    emit({ method: 'plugins/updated', params: {} })
     return true
   },
   async importPlugin() {
@@ -1955,6 +1956,7 @@ const handlers = {
     )
       return false
     integrations.importFile(file)
+    emit({ method: 'plugins/updated', params: {} })
     return true
   },
   external,
@@ -2477,6 +2479,16 @@ else {
         models: () => models.list(),
         crew,
         plugins: () => integrations.plugins(),
+        phoneConnections: () => connections.list(),
+        bundledGuides: () => integrations.plugins(true),
+        installGuide: async (id, valid) => {
+          const guide = integrations.plugins(true).find((row) => row.id === id && !row.installed)
+          if (!guide || !(await ask('Install ' + guide.name + ' for this iPhone?',
+            'Studio stores the bundled instructions locally. Selecting this plugin sends its instructions to the model.',
+            'Install')) || !valid()) return false
+          integrations.change(id, true)
+          return true
+        },
         compare: (options) =>
           require('./compare.cjs').compare({ library, models, queue, ask, dir: data }, options),
         sequences: () => sequences,

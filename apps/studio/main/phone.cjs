@@ -1,3 +1,4 @@
+const { phonePlugins } = require('./phone-plugins.cjs')
 const { cardGuidance } = require('./phone-cards.cjs')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -143,6 +144,7 @@ class Phone {
     models,
     crew,
     plugins,
+    phoneConnections, bundledGuides, installGuide,
     compare,
     sequences,
     usage,
@@ -169,6 +171,7 @@ class Phone {
       models,
       crew,
       plugins,
+      phoneConnections, bundledGuides, installGuide,
       compare,
       sequences,
       usage,
@@ -591,6 +594,8 @@ class Phone {
       this.settings.port = actualPort
       this.save(this.settingsFile, this.settings)
       this.catalogTimer = setInterval(async () => {
+        // A fresh GET on connect catches changes while all phones were asleep.
+        if (!this.streams.size || this.catalogRead) return
         try {
           const next = (await this.refreshCatalog()).etag
           if (next !== this.catalogEtag) {
@@ -799,6 +804,7 @@ class Phone {
     const replyRoute = route === 'POST /v1/push/reply' && this.pushConfigured()
     const activityRoute = route === 'POST /v1/push/activity' && this.pushConfigured()
     const known = [
+      ...(this.installGuide ? ['POST /v1/plugins/install'] : []),
       ...(this.chatGPT ? ['GET /v1/chatgpt', 'POST /v1/chatgpt/login'] : []),
       'GET /v1/hello', 'GET /v1/catalog', 'GET /v1/chats', 'GET /v1/events', 'GET /v1/approvals',
       'GET /v1/usage',
@@ -906,10 +912,26 @@ class Phone {
           protocol: 1,
           studio: { name: safeText(this.library.data.name || 'OpenKey Studio', 150), version: this.version },
           capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', 'turnOptions', 'answerDetail', 'answerCards', 'chatOrganization', 'chatBranches', 'followUps', 'pendingApprovals', 'questions', 'agentRuns', 'agentPermissions',
+            ...(this.installGuide ? ['installGuide'] : []),
             ...(typeof this.crew?.update === 'function' ? ['agentAppearance'] : []),
             ...(typeof this.crew?.openConversation === 'function' ? ['agentConversation'] : []),
             'usage', 'modelDetails', 'turnUsage', ...(this.chatGPT ? ['chatGPTLogin'] : []), ...(this.agent.codexCloud?.available() ? ['codexCloud'] : []), ...(this.pushConfigured() ? ['push', 'liveActivityPush', 'agentReplies', 'chatReplies', 'liveReplyUpdates', 'questionReplies'] : [])],
         })
+      if (route === 'POST /v1/plugins/install') {
+        const guide = phonePlugins(this, safeText).get(body?.id)?.item
+        if (!guide?.installable || Object.keys(body).length !== 1) return send(422)
+        if (this.installing) return send(409)
+        this.installing = true
+        try {
+          const valid = () => !res.destroyed && this.devices.includes(row) && !denial() &&
+            phonePlugins(this, safeText).get(guide.id)?.item.installable === true
+          if (!valid() || !(await this.installGuide(guide.id, valid))) return send(409)
+          this.event({ method: 'plugins/updated', params: {} })
+          return send(200)
+        } finally {
+          this.installing = false
+        }
+      }
       if (route === 'GET /v1/catalog') {
         const catalog = await this.refreshCatalog()
         this.catalogEtag = catalog.etag
@@ -1363,11 +1385,7 @@ class Phone {
         limitless: row.permission === 'limitless' && isAbliteratedModel(available.find((entry) => entry.id === model)),
       }
     })
-    const plugins = this.plugins().map((row) => ({
-      id: row.id, name: safeText(row.name, 100), icon: typeof row.icon === 'string' && row.icon.startsWith('data:') && Buffer.byteLength(row.icon) <= 8192 ? row.icon : null,
-      enabled: row.installed !== false && row.disabled !== true,
-      selectable: row.installed !== false && row.disabled !== true,
-    }))
+    const plugins = Array.from(phonePlugins(this, safeText).values(), ({ item }) => item)
     const value = {
       models, permissions: ['read-only', 'default', 'full-access', 'limitless'], agents, plugins,
       chatModes: [
@@ -1381,7 +1399,13 @@ class Phone {
     value.etag = hash(JSON.stringify(value))
     return value
   }
-  async refreshCatalog() {
+  refreshCatalog() {
+    if (!this.catalogRead) {
+      this.catalogRead = this.readCatalog().finally(() => { this.catalogRead = null })
+    }
+    return this.catalogRead
+  }
+  async readCatalog() {
     const roots = this.library.data.projects
       .filter((project) => !project.noFolder)
       .map((project) => project.root)
@@ -1416,22 +1440,21 @@ class Phone {
       new Set(skillIds).size !== skillIds.length
     )
       throw Object.assign(Error('Choose available plugins and skills.'), { status: 422 })
-    const plugins = this.plugins().filter((row) => row.installed !== false && row.disabled !== true)
-    const skills = await this.agent.tools?.skills(project.noFolder ? null : project.root) || []
+    const skills = skillIds.length ? await this.agent.tools?.skills(project.noFolder ? null : project.root) || [] : []
+    const plugins = pluginIds.length ? phonePlugins(this, safeText) : null
+    const chatPermission = mode === 'plan' || mode === 'explore' ? 'read' : this.permission(permission)
     if (
-      pluginIds.some((id) => !plugins.some((row) => row.id === id)) ||
+      pluginIds.some((id) => !plugins.get(id)?.tag) ||
       skillIds.some((id) => !skills.some((row) => row.id === id)) ||
       (mode === 'text-only' && (pluginIds.length || skillIds.length))
     )
       throw Object.assign(Error('Choose available plugins and skills.'), { status: 422 })
     const tags = [
-      ...pluginIds.map((id) => {
-        const { name } = plugins.find((row) => row.id === id)
-        return { kind: 'plugin', id, name }
-      }),
+      ...pluginIds.map((id) => plugins.get(id).tag),
       ...skillIds.map((id) => ({ kind: 'skill', id })),
     ]
-    const chatPermission = mode === 'plan' || mode === 'explore' ? 'read' : this.permission(permission)
+    if (chatPermission === 'read' && tags.some((tag) => tag.kind === 'connection'))
+      throw failure(422, 'Connections need Default permissions. Check your selection.')
     if (tags.length) await this.agent.tools?.context(tags, project.noFolder ? null : project.root, chatPermission)
     return {
       tags,
@@ -1551,7 +1574,7 @@ class Phone {
     }
     const methods = ['turn/started', 'turn/completed', 'item/started', 'item/completed', 'item/agentMessage/delta', 'item/commandExecution/outputDelta', 'approval', 'approval/resolved', 'chat/updated', 'crew/changed', 'catalog/changed']
     if (!methods.includes(message.method)) {
-      if (['models/updated', 'model/updated', 'keys/updated', 'plugins/updated', 'plugin/updated', 'library/changed', 'project/updated', 'agents/updated', 'agent/updated'].includes(message.method)) {
+      if (['models/updated', 'model/updated', 'keys/updated', 'plugins/updated', 'plugin/updated', 'connection/updated', 'library/changed', 'project/updated', 'agents/updated', 'agent/updated'].includes(message.method)) {
         const next = this.catalog().etag
         if (this.catalogEtag && next !== this.catalogEtag) {
           this.catalogEtag = next
@@ -1610,6 +1633,9 @@ class Phone {
         question ? { ...event, params: { ...params, question } } : event
       for (const res of rows) this.writeEvent(res, frame)
     }
+    // Streaming output changes the transcript only. Avoid rebuilding every
+    // plugin, project and model for each token. Turn boundaries still refresh.
+    if (message.method.endsWith('/delta')) return
     const next = this.catalog().etag
     if (this.catalogEtag && next !== this.catalogEtag && message.method !== 'catalog/changed') {
       this.catalogEtag = next
