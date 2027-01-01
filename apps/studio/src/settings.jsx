@@ -175,6 +175,14 @@ const groups = [
           'experimental drafts steps verbosity compact detailed reasoning read aloud speed speech microphone transcription',
       },
       {
+        id: 'performance',
+        Glyph: Gauge,
+        title: 'Reply performance',
+        description: 'Review response timing samples stored in memory on this Mac.',
+        topics: ['Sample count', 'Median response time', '95th percentile', 'Clear traces'],
+        keywords: 'reply response performance latency timing median percentile p95',
+      },
+      {
         id: 'experimental',
         Glyph: FlaskConical,
         title: 'Experimental',
@@ -716,6 +724,67 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
   )
 }
 
+function ReplyPerformance() {
+  const [summary, setSummary] = useState()
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    const stop = window.studio.listen((event) => {
+      if (event.method === 'studio/traces') setSummary(event.params)
+    })
+    call('replyTraces', 'summary')
+      .then((value) => active && setSummary(value))
+      .catch((failure) => active && setError(failure.message))
+    return () => {
+      active = false
+      stop()
+    }
+  }, [])
+  async function clear() {
+    try {
+      setSummary(await call('replyTraces', 'clear'))
+      setError('')
+    } catch (failure) {
+      setError(failure.message)
+    }
+  }
+  const spans = summary?.spans || {}
+  const rows = [
+    ['Acknowledgement', spans.ack],
+    ['First assistant text', spans.firstText],
+    ['First tool result', spans.firstToolResult],
+    ['Final reply', spans.final],
+  ]
+  const duration = (value) => (Number.isFinite(value) ? `${value} ms` : '—')
+  return (
+    <>
+      <h3>Reply performance</h3>
+      <div className="row entry">
+        <span className="grow">
+          <strong>Sample count</strong>
+          <small>Recent turns, stored only in memory on this Mac.</small>
+        </span>
+        <span>{summary?.sampleCount ?? 0}</span>
+      </div>
+      {rows.map(([label, span]) => (
+        <div className="row entry" key={label}>
+          <span className="grow">
+            <strong>{label}</strong>
+            <small>
+              Median {duration(span?.median)} · p95 {duration(span?.p95)}
+            </small>
+          </span>
+          <span>{span?.count ?? 0} samples</span>
+        </div>
+      ))}
+      {error && <p role="status">{error}</p>}
+      <button className="button" type="button" onClick={clear} disabled={!summary?.sampleCount}>
+        Clear
+      </button>
+    </>
+  )
+}
+
 function SettingsContent({
   section,
   modal,
@@ -929,6 +998,8 @@ function SettingsContent({
       )
     case 'browser':
       return <BrowserSettings {...options} />
+    case 'performance':
+      return <ReplyPerformance />
     case 'computer':
       return (
         <>

@@ -434,6 +434,12 @@ function projectContext(id) {
   return { project, root: project.root, dir: app.getPath('userData') }
 }
 const handlers = {
+  replyTraces(action) {
+    const { traces } = require('./traces.cjs')
+    if (action === 'summary') return traces.summary()
+    if (action === 'clear') return traces.clear()
+    throw Error('Choose a reply trace action.')
+  },
   prompterInstalled: () => prompterInstalled,
   async projectReplace(id, action, value) {
     const result = await require('./project-replace.cjs').projectReplace(

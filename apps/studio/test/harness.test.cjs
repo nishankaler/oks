@@ -17,6 +17,7 @@ const { Computer } = require('../main/control.cjs')
 const { validateServer } = require('../main/integrations.cjs')
 const { Vault, request } = require('../main/openkey.cjs')
 const { Agent, edit } = require('../main/agent.cjs')
+const { traces } = require('../main/traces.cjs')
 const { SavedAccess } = require('../main/saved-access.cjs')
 const { Preemptive } = require('../main/preemptive.cjs')
 const { templates } = require('../main/bot-data.cjs')
@@ -133,6 +134,28 @@ async function harness(t, answers, allow = true, native = false) {
   }
   return { a, b, send, actions, events, mock, root, dir, agent }
 }
+
+test('send records privacy-safe reply trace marks and counts', async (t) => {
+  traces.clear()
+  t.after(() => traces.clear())
+  const ctx = await harness(t, ['A traced answer.'])
+  ctx.agent.engine.run = async ({ emit, append, turn }) => {
+    turn.performance.calls++
+    emit('item/agentMessage/delta', { itemId: 'trace-answer', delta: 'A traced answer.' })
+    append({ id: 'trace-answer', type: 'agentMessage', text: 'A traced answer.' })
+  }
+  const { turn } = await ctx.send({ text: 'A short test question?', mode: 'read' })
+  const trace = traces.list().at(-1)
+  assert.equal(turn.runId, trace.runId)
+  assert.equal(trace.route, 'manual')
+  assert.equal(trace.profileKind, 'chat')
+  assert.ok(trace.durations.ack >= 0)
+  assert.ok(trace.durations.firstText >= 0)
+  assert.ok(trace.durations.final >= trace.durations.ack)
+  assert.ok(trace.modelCalls > 0)
+  assert.equal(trace.toolCalls, 0)
+  for (const key of ['text', 'model', 'path', 'threadId']) assert.equal(Object.hasOwn(trace, key), false)
+})
 
 test('Preemptive reuses a text-only early reply for a bot-chat draft', async () => {
   const options = {
