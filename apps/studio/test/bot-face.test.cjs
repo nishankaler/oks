@@ -14,7 +14,7 @@ const {
   swimTempo,
 } = require('../src/bot-face.mjs')
 const { formations } = require('../src/account-dots.mjs')
-const { botWorkState, operationState } = require('../src/bot-work-state.mjs')
+const { botPortrait, botWorkState, operationState } = require('../src/bot-work-state.mjs')
 
 test('bot face uses all shared formations and keeps eye poses shaped by expression', () => {
   assert.equal(formations.size, 24)
@@ -70,6 +70,35 @@ test('bot work states map iOS operations and terminal outcomes', () => {
   assert.equal(botWorkState({ busy: true, operation: 'bash' }), 'running')
   assert.equal(botWorkState({ lastType: 'agentMessage', lastStatus: 'completed' }), 'done')
   assert.equal(botWorkState({ error: true }), 'failed')
+})
+
+test('Studio portraits follow live metadata and reserve celebration for a confirmed reply', () => {
+  const assistant = { type: 'agentMessage', text: 'researching', turn: { status: 'completed' } }
+  assert.equal(botPortrait({ busy: true, items: [assistant] }).expression, 'thinking')
+  assert.equal(botPortrait({ busy: true, items: [{ ...assistant, live: true }] }).expression, 'writing')
+  for (const [operation, expression] of [
+    ['webfetch', 'researching'],
+    ['create', 'coding'],
+    ['test', 'checking'],
+  ]) {
+    const session = { busy: true, items: [assistant, { operation, status: 'inProgress' }] }
+    assert.equal(botPortrait(session).expression, expression)
+    assert.equal(botPortrait(session, { pending: true }).expression, 'alert')
+  }
+  assert.equal(botPortrait({ items: [assistant] }).completed, true)
+  assert.equal(botPortrait({}).completed, false)
+  for (const [session, expression] of [
+    [{ error: 'Failed' }, 'sad'],
+    [{ items: [assistant], interrupted: true }, 'sleepy'],
+    [{ items: [{ type: 'assistant', status: 'partial' }] }, 'concerned'],
+    [{ stopping: true, busy: true }, 'waiting'],
+    [{ busy: true, items: [{ type: 'assistant' }] }, 'writing'],
+  ]) {
+    const view = botPortrait(session)
+    assert.equal(view.expression, expression)
+    assert.ok(expressions.includes(view.expression))
+    assert.equal(view.completed, false)
+  }
 })
 
 test('all expressions keep two finite eyes at rest, in motion and while forming', () => {

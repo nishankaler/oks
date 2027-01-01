@@ -30,6 +30,7 @@ import { quoteMessage } from './writing.mjs'
 import { ExternalAgent } from './external-agent'
 import { LocalAgents } from './local-agents'
 import { BotAvatar } from './bot-avatar'
+import { botPortrait } from './bot-work-state.mjs'
 import { Pairs } from './pairs'
 import {
   stored,
@@ -1868,7 +1869,7 @@ function App() {
               )}
               {headerTitle && (
                 <>
-                  {agentProject && agent && <BotAvatar value={agent.appearance} size={20} />}
+                  {agentProject && agent && <BotAvatar value={agent.appearance} size={20} {...botPortrait(session, { error: agent.error })} />}
                   <b>{headerTitle}</b>
                 </>
               )}

@@ -7,7 +7,7 @@ import { PluginMenu } from './plugin-menu'
 import { BotAvatar } from './bot-avatar'
 import { AppearanceEditor } from './account-avatar'
 import { blank, rules, templates } from './bot-templates.mjs'
-import { botWorkState } from './bot-work-state.mjs'
+import { botPortrait } from './bot-work-state.mjs'
 import './crew.css'
 
 export function useCrew() {
@@ -30,18 +30,8 @@ function agentState(chats, sessions) {
 }
 
 function avatarState(agent, chats, sessions) {
-  const { waiting, working, live } = agentState(chats, sessions)
-  const latest = [...(live?.items || [])].reverse()
-  const current = latest.find((item) => item.status === 'inProgress' && item.operation)
-  return {
-    working,
-    attention: waiting,
-    expression: agent.error
-      ? 'concerned'
-      : current
-        ? botWorkState({ busy: true, operation: current.operation })
-        : undefined,
-  }
+  const { waiting, live } = agentState(chats, sessions)
+  return botPortrait(live || sessions[chats[0]?.id], { pending: waiting, error: agent.error })
 }
 
 function CrewFiles({ agent, working }) {
@@ -141,11 +131,10 @@ export function CrewActivity({ agents, chats, sessions, open, edit, close }) {
           const steps = latest.filter((item) => item.operation || item.step).slice(0, 3).reverse()
           const last = latest[0]
           const lastStep = steps.at(-1)
-          const status = agent.error ? 'Error' : waiting ? 'Waiting for approval' : working ? 'Working' :
-            last?.type === 'agentMessage' &&
-            (last.status === 'completed' || last.turn?.status === 'completed')
-              ? 'Done'
-              : 'Idle'
+          const pose = botPortrait(session, { pending: waiting, error: agent.error })
+          const status = waiting ? 'Waiting for approval' : working ? 'Working' :
+            pose.completed ? 'Done' : pose.expression === 'sad' ? 'Error' :
+            pose.expression === 'sleepy' ? 'Stopped' : pose.expression === 'concerned' ? 'Interrupted' : 'Idle'
           const duration =
             status === 'Done' ? last?.turn?.duration : session?.started ? now - session.started : undefined
           const time = Number.isFinite(duration)
@@ -165,7 +154,7 @@ export function CrewActivity({ agents, chats, sessions, open, edit, close }) {
             <section className="crewCard" key={agent.id} aria-label={agent.name}>
               <div className="row crewCardHeader">
                 <span className="crewAvatar">
-                  <BotAvatar value={agent.appearance} {...avatarState(agent, own, sessions)} size={36} />
+                  <BotAvatar value={agent.appearance} {...pose} size={36} />
                 </span>
                 <b className="grow">{agent.name}</b>
                 {agent.model && <ModelIcon model={agent.model} />}

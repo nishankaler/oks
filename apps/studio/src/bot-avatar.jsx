@@ -52,6 +52,7 @@ export function BotAvatar({
   value = 'ring/graphite',
   expression,
   working = false,
+  completed = false,
   attention = false,
   size = 32,
   introduction = false,
@@ -81,7 +82,7 @@ export function BotAvatar({
     () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
   )
   const active = size >= 20 && inViewport && visible && !reducedMotion
-  props.current = { value, expression, working, attention, size, introduction, reducedMotion }
+  props.current = { value, expression, working, completed, attention, size, introduction, reducedMotion }
 
   draw.current = (now, animated = active) => {
     const element = canvas.current
@@ -114,8 +115,8 @@ export function BotAvatar({
     else if (state.shape && shape !== state.shape)
       state.change = changeShape(state.shape, shape, elapsed, state.change)
     state.shape = shape
-    if (state.working && !current.working && !current.attention && !current.expression && animated)
-      state.doneUntil = state.time + 1.6
+    if (current.working || current.attention || !current.completed || !animated) state.doneUntil = 0
+    else if (state.working && !current.expression) state.doneUntil = state.time + 1.6
     state.working = current.working
     const target = current.attention
       ? 'alert'
@@ -223,9 +224,8 @@ export function BotAvatar({
         introduction ||
         working ||
         attention ||
-        (expression && expression !== 'idle') ||
-        state.working ||
-        (state.doneUntil > 0 && state.time < state.doneUntil + 0.24) ||
+        (expression && !['idle', 'sad', 'sleepy', 'concerned'].includes(expression)) ||
+        (completed && (state.working || (state.doneUntil > 0 && state.time < state.doneUntil + 0.24))) ||
         (state.responseStart !== null && state.time < state.responseStart + 0.88))
     draw.current(performance.now(), !!running())
     if (!running()) return
@@ -237,7 +237,7 @@ export function BotAvatar({
       if (!animate) stop()
     })
     return stop
-  }, [active, value, expression, working, attention, size, introduction, reaction, screen])
+  }, [active, value, expression, working, completed, attention, size, introduction, reaction, screen])
 
   return (
     <canvas

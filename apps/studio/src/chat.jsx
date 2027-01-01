@@ -25,7 +25,7 @@ import { effortLabel, supportsEffort, supportsPriority } from '../main/shared/ef
 import { isAbliteratedModel } from './marketplace/model-access.js'
 import { WelcomeMark } from './logo/WelcomeMark'
 import { BotAvatar } from './bot-avatar'
-import { botWorkState } from './bot-work-state.mjs'
+import { botPortrait } from './bot-work-state.mjs'
 import { nextGreeting, timeOfDay } from './greetings.mjs'
 import { Jump, WebSearch, Help } from './workflows'
 import { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo, memo } from 'react'
@@ -801,17 +801,6 @@ export function Chat({
   const running = session.busy || !!pending
   const last = session.items.at(-1)
   const request = session.requests[0]
-  const currentActivity = [...session.items].reverse().find((item) => item.status === 'inProgress' && item.operation)
-  const botExpression = botWorkState({
-    pending: !!request,
-    stopping: !!session.stopping,
-    busy: session.busy,
-    operation: currentActivity?.operation,
-    error: session.error,
-    lastType: last?.type,
-    lastStatus: last?.status,
-    turnStatus: last?.turn?.status,
-  })
   const thinking = summaries && session.busy && last?.type === 'summary' && last.live
   const [dialog, modal] = useState('')
   const [depth, unpack] = useState(70)
@@ -1909,7 +1898,7 @@ export function Chat({
                 (!inline || !!bot) &&
                 (bot && session.busy ? (
                   <div className="botTypingBubble" role="status" aria-label={bot.name + ' is typing'}>
-                    <BotAvatar value={bot.appearance} size={28} working expression={botExpression} />
+                    <BotAvatar value={bot.appearance} size={28} {...botPortrait(session)} />
                     <span className="typingDots" aria-hidden="true">
                       <i />
                       <i />
