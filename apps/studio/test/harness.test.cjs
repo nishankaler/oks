@@ -2437,3 +2437,69 @@ test('an agent with Full Access never asks, and other agents and chats still do'
   }
   assert.equal(fs.existsSync(path.join(ctx.root, 'note.txt')), false)
 })
+
+test('agent identity survives a rename, model switch, text-only retry and side question', async (t) => {
+  const { Crew } = require('../main/crew.cjs')
+  const ctx = await harness(t, ['First.', '[{"studio":"list"}]', 'Second.', 'Third.', 'Side answer.'])
+  const crew = new Crew(ctx.dir, ctx.agent)
+  ctx.agent.crew = crew
+  const bot = crew.create({
+    name: 'Reef',
+    instructions: 'Plan hikes.',
+    rules: ['tests-before-done'],
+    customRules: 'Report distances in km.',
+  })
+  const first = await ctx.send({ project: bot.project, text: 'Text only: Who are you?' })
+  assert.equal(first.turn.status, 'completed', first.turn.error?.message)
+  const early = ctx.actions[0].messages[0]
+  assert.equal(early.role, 'system')
+  assert.match(early.content, /"Reef"/)
+  assert.match(early.content, /Plan hikes\./)
+  assert.match(early.content, /Report distances in km\./)
+  assert.doesNotMatch(early.content, /MEMORY\.md|Who are you/)
+  crew.update(bot.id, { name: 'Tide', instructions: 'Check walking routes.' })
+  const next = { project: bot.project, id: first.chat.id, model: ctx.a.id }
+  const second = await ctx.send({ ...next, text: 'Write a short note' })
+  assert.equal(second.turn.status, 'completed', second.turn.error?.message)
+  assert.match(ctx.actions[2].messages[0].content, /No tools are available/)
+  const third = await ctx.send({ ...next, text: 'Text only: What do you do?' })
+  assert.equal(third.turn.status, 'completed', third.turn.error?.message)
+  await ctx.agent.consult(first.chat.id, ctx.a.id, 'btw', 'What are your rules?')
+  assert.equal(ctx.actions.length, 5)
+  for (const action of ctx.actions.slice(1)) {
+    const system = action.messages.filter((row) => row.role === 'system').map((row) => row.content).join('\n')
+    assert.match(system, /"Tide"/)
+    assert.match(system, /Check walking routes\./)
+    assert.match(system, /Report distances in km\./)
+    assert.doesNotMatch(system, /"Reef"|Plan hikes\./)
+    assert.ok(!JSON.stringify(action.messages.filter((row) => row.role !== 'system')).includes('Report distances in km.'))
+  }
+})
+
+test('renaming Auto keeps its purpose without a competing name from the template or selected role', async (t) => {
+  const { Crew } = require('../main/crew.cjs')
+  const ctx = await harness(t, ['Ready.'])
+  const crew = (ctx.agent.crew = new Crew(ctx.dir, ctx.agent))
+  const auto = crew.rows.find((row) => row.name === 'Auto')
+  crew.update(auto.id, { name: 'Indigo' })
+  const { turn } = await ctx.send({ project: auto.project, profile: 'build', text: 'Who are you?' })
+  assert.equal(turn.status, 'completed', turn.error?.message)
+  const system = ctx.actions[0].messages[0].content
+  assert.match(system, /"Indigo"/)
+  assert.match(system, /pick the right tools/)
+  assert.match(system, /Run the relevant tests/)
+  assert.doesNotMatch(system, /You are (Auto|Pico)/)
+})
+
+test('a named custom profile survives tool-free turns but stays out of an ordinary chat', async (t) => {
+  const ctx = await harness(t, ['Ready.', 'Hello.'])
+  const dir = path.join(ctx.dir, 'agents')
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'Tidal.md'), '---\ndescription: Plan walks\n---\nStay on signed trails.')
+  for (const profile of ['tidal', undefined]) {
+    const { turn } = await ctx.send({ profile, mode: 'read', text: 'Text only: Who are you?' })
+    assert.equal(turn.status, 'completed', turn.error?.message)
+  }
+  assert.match(ctx.actions[0].messages[0].content, /"Tidal"[\s\S]*Plan walks[\s\S]*Stay on signed trails\./)
+  assert.doesNotMatch(ctx.actions[1].messages[0].content, /Tidal|Plan walks|signed trails/)
+})

@@ -7,8 +7,8 @@ const { isDeepStrictEqual } = require('node:util')
 function prepare(chat, row, history = [], defer = false) {
   const images = []
   const messages = chat.messages
-  const system = messages[0]?.role === 'system' ? messages[0].content : ''
-  for (const message of messages.slice(system ? 1 : 0)) {
+  const system = []
+  for (const message of messages) {
     if (message.role === 'assistant' && message.tool_calls?.length) {
       history.push({
         role: 'assistant',
@@ -24,10 +24,12 @@ function prepare(chat, row, history = [], defer = false) {
     const parts = Array.isArray(message.content)
       ? message.content
       : [{ type: 'text', text: message.content }]
+    const instruction = message.role === 'system' || message.role === 'developer'
     const text = []
     for (const part of parts) {
       if (part.type === 'text' && typeof part.text === 'string') text.push(part.text)
       else if (
+        !instruction &&
         part.type === 'image_url' &&
         /^data:image\/(?:jpeg|png|gif|webp);base64,[a-zA-Z0-9+/]+=*$/.test(part.image_url?.url)
       ) {
@@ -36,6 +38,10 @@ function prepare(chat, row, history = [], defer = false) {
         text.push('[Attached image ' + (images.length + 1) + ']')
         images.push({ type: 'image', url: part.image_url.url })
       } else throw Error('This attachment is unavailable for ChatGPT.')
+    }
+    if (instruction) {
+      system.push(text.join('\n'))
+      continue
     }
     history.push({
       role: message.role,
@@ -52,7 +58,7 @@ function prepare(chat, row, history = [], defer = false) {
       : '',
     // Workspace instructions include the current project and date. Keep the
     // common tool catalog ahead of them without reordering the transcript.
-    typeof system === 'string' ? redact(system) : '',
+    redact(system.join('\n\n')),
   ]
     .filter(Boolean)
     .join('\n\n')

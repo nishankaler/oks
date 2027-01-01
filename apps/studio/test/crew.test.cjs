@@ -268,7 +268,9 @@ function team(t) {
   made.agent.library.data.chats.push(chat)
   return { ...made, sent, a, b, chat }
 }
-const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+// Crew queues delivery with setImmediate. A timer can fire before that
+// queue runs on a busy worker, even when the message was enqueued first.
+const settle = () => new Promise((resolve) => setImmediate(resolve))
 test('an agent without Full Access cannot borrow it through a message', async (t) => {
   const { crew, sent, b, chat } = team(t)
   crew.update(b.id, { full: true })

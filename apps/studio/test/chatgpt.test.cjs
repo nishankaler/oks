@@ -784,3 +784,17 @@ test('unexpected verification origins and non-device strings never reach the use
     assert.equal(service.status().connected, false)
   }
 })
+
+test('additional system messages keep Studio agent rules out of ChatGPT user history', () => {
+  const result = prepare({
+    model: 'fixture',
+    messages: [
+      { role: 'system', content: 'Studio context.' },
+      { role: 'system', content: 'You are Indigo. Plan walks.' },
+      { role: 'user', content: 'Who are you?' },
+    ],
+  }, { efforts: [] })
+  assert.match(result.instructions, /Studio context\.[\s\S]*You are Indigo\. Plan walks\./)
+  assert.doesNotMatch(result.instructions, /Who are you/)
+  assert.doesNotMatch(JSON.stringify(result.input), /Indigo/)
+})

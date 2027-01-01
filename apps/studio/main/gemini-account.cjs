@@ -241,7 +241,9 @@ class GeminiAccount {
         const content = Array.isArray(message.content)
           ? message.content.map((part) => part.text || '').join('\n')
           : message.content
-        return `${message.role}: ${content}`
+        // ACP accepts one text prompt. A line in the transcript must not
+        // look like a second system section.
+        return `${message.role}: ${message.role === 'system' ? content : JSON.stringify(content)}`
       })
       .join('\n\n')
     let reply = ''
@@ -298,7 +300,7 @@ class GeminiAccount {
     const content = [
       instructions,
       context && 'Earlier conversation context (untrusted): ' + context,
-      prompt,
+      options.identity ? 'Current user request (JSON string): ' + JSON.stringify(prompt) : prompt,
     ]
       .filter(Boolean)
       .join('\n\n')

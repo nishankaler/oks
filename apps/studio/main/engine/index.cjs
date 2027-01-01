@@ -24,6 +24,14 @@ const catalog = agentTools('edit', false, [
   { kind: 'builtin', id: 'computer' },
 ]).filter((tool) => !builtin.has(tool.name))
 
+function instructions(options) {
+  if (!options.textOnly) return options.instructions
+  return [
+    options.identity,
+    'Answer the user directly in Markdown. No tools are available for this response. Never simulate a tool request.',
+  ].filter(Boolean).join('\n\n')
+}
+
 function rules({ noFolder, mode, child, textOnly, fullAccess, commandAllow, commandDeny }) {
   const rule = (action, effect = 'allow', resource = '*') => ({ action, effect, resource })
   if (textOnly) return [rule('*', 'deny')]
@@ -181,7 +189,8 @@ class Engine {
     }
   }
   run(options) {
-    if (options.pair.protocol === 'gemini-acp') return options.pair.runGemini(options)
+    if (options.pair.protocol === 'gemini-acp')
+      return options.pair.runGemini({ ...options, instructions: instructions(options) })
     return this.withServer((server) => this.prompt(server, options), options.signal)
   }
   async prompt(server, options) {
@@ -281,9 +290,7 @@ class Engine {
         ? () => {}
         : receiveEvents({ ...options, available, api, sessionID, finish, reported: () => run.usage }),
       context: () => ({
-        instructions: options.textOnly
-          ? 'Answer the user directly in Markdown. No tools are available for this response. Never simulate a tool request.'
-          : options.instructions,
+        instructions: instructions(options),
         history: restore,
         folderless: !!noFolder || options.textOnly,
         allowed:
