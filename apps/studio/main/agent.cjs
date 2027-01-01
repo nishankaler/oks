@@ -13,6 +13,13 @@ const { Engine } = require('./engine/index.cjs')
 const { controls, cloudRequest, builtinControls, controlStatus } = require('./turn-controls.cjs')
 const { checkKind, testCounts } = require('./shared/checks.cjs')
 const { chatEffortNames, supportsEffort, supportsPriority } = require('./shared/effort.cjs')
+const {
+  blocksComputerInput,
+  blocksOutboundTool,
+  error: draftOnlyError,
+  instruction: draftOnlyInstruction,
+  isDraftOnly,
+} = require('./shared/draft-only.cjs')
 const { isAbliteratedModel } = require('./shared/model-access.cjs')
 const { modelLabel } = require('./model-label.cjs')
 const { commandDecision } = require('./command-rules.cjs')
@@ -864,8 +871,9 @@ class Agent {
       typeof text !== 'string' ||
       !text.trim() ||
       text.length > 100000
-    )
+      )
       throw Error('Check the message and permissions.')
+    const draftOnlyTurn = isDraftOnly(text)
     const profile =
       profileId === undefined
         ? plan
@@ -1108,6 +1116,7 @@ class Agent {
       unattendedEdits,
       signal: controller.signal,
       replyTrace,
+      draftOnlyTurn,
     })
       .catch((e) =>
         this.emit({ method: 'error', params: { threadId: chat.id, error: { message: e.message } } })
@@ -1148,6 +1157,7 @@ class Agent {
     unattendedEdits = false,
     signal,
     replyTrace,
+    draftOnlyTurn = false,
   }) {
     const threadId = chat.id
     const project = this.library.project(chat.project)
@@ -1531,6 +1541,7 @@ class Agent {
           new Date().toDateString() +
           ' in ' +
           Intl.DateTimeFormat().resolvedOptions().timeZone,
+        draftOnlyTurn && draftOnlyInstruction,
       ]
         .filter(Boolean)
         .join('\n\n')
@@ -1642,6 +1653,22 @@ class Agent {
             throw Error('No hosted computer connected. Studio will not substitute your Mac.')
           if (noFolder && !chatTools.has(op.studio))
             throw Error('No project folder is attached. Answer directly or ask the user to attach one.')
+          if (draftOnlyTurn && op.studio === 'computer' && blocksComputerInput(op))
+            throw Error(draftOnlyError)
+          if (draftOnlyTurn && ['app', 'mcp'].includes(op.studio)) {
+            const descriptions = [
+              this.tools.connections?.active?.get(op.server)?.tools,
+              this.tools.connections?.chatgptApps?.links?.get(op.server)?.tools,
+            ]
+            const description = descriptions
+              .flat()
+              .find((tool) => tool?.name === op.tool)?.description
+            if (blocksOutboundTool(op.tool, description)) throw Error(draftOnlyError)
+          }
+          if (draftOnlyTurn && op.studio === 'extension') {
+            const description = this.scripts?.rows?.find((row) => row.id === op.id)?.description
+            if (blocksOutboundTool(op.command, description)) throw Error(draftOnlyError)
+          }
           if (
             mode === 'read' &&
             ![

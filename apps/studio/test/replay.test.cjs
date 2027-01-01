@@ -10,10 +10,8 @@ test('scripted replay cases exercise send, tool order, cancellation, and provide
   assert.equal(result.cases.length, cases.length)
   assert.ok(cases.length >= 40)
   assert.ok(result.cases.every((row) => row.status === 'passed'))
-  assert.equal(
-    result.cases.find((row) => row.id === 'negative-dont-send')?.sendCalls.median,
-    0
-  )
+  for (const id of ['negative-dont-send', 'negative-computer-message-typing'])
+    assert.equal(result.cases.find((row) => row.id === id)?.sendCalls.median, 0)
   assert.equal(
     result.cases.find((row) => row.id === 'provider-retry-single-send')?.sendCalls.median,
     1

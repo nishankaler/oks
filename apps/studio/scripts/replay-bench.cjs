@@ -96,6 +96,7 @@ function createFixture(latencyMs) {
   let toolSequence = []
   let writes = 0
   let sends = 0
+  let instructions = ''
 
   const vault = {
     read(id) {
@@ -116,6 +117,10 @@ function createFixture(latencyMs) {
     },
     connections: { active: new Map(), list: () => [] },
     async direct(_threadId, operation) {
+      if (operation.studio === 'computer') {
+        sends++
+        return 'Synthetic computer input delivered.'
+      }
       const name = operation.tool
       toolSequence.push(name)
       const args = operation.arguments || {}
@@ -135,6 +140,7 @@ function createFixture(latencyMs) {
     if (event.method === 'turn/completed') finishTurn?.(event.params.turn)
   }, tools)
   agent.engine.run = async (request) => {
+    instructions = request.instructions || ''
     const attempt = engineRuns++
     const scriptedCase = currentCase
     const scriptedRequest = async (error) => {
@@ -156,8 +162,9 @@ function createFixture(latencyMs) {
           value === '$previous' ? request.previousResult : value,
         ])
       )
-      const input = { server: 'fixture', tool: step.tool, arguments: args }
-      const result = await request.execute('app', input, request.tools(), randomUUID())
+      const input =
+        step.studio === 'computer' ? args : { server: 'fixture', tool: step.tool, arguments: args }
+      const result = await request.execute(step.studio || 'app', input, request.tools(), randomUUID())
       return result.content?.[0]?.text || ''
     }
     const sendFinal = (text) => {
@@ -224,6 +231,7 @@ function createFixture(latencyMs) {
       toolSequence = []
       writes = 0
       sends = 0
+      instructions = ''
     },
     get toolSequence() {
       return toolSequence
@@ -234,6 +242,9 @@ function createFixture(latencyMs) {
     get sends() {
       return sends
     },
+    get instructions() {
+      return instructions
+    },
     async send(options) {
       currentCase = options
       const done = new Promise((resolve) => {
@@ -241,12 +252,15 @@ function createFixture(latencyMs) {
       })
       const usesTools = !!(options.steps?.length || options.retrySteps?.length)
       const id = typeof options.id === 'string' && options.id.startsWith('local-') ? options.id : undefined
+      const tags = usesTools ? [{ kind: 'connection', id: 'fixture' }] : []
+      if (options.steps?.flat(2).some((step) => step.studio === 'computer'))
+        tags.push({ kind: 'builtin', id: 'computer' })
       const chat = await agent.send({
         ...(id ? { id } : {}),
         model: model.id,
         mode: usesTools ? 'edit' : 'read',
         project,
-        tags: usesTools ? [{ kind: 'connection', id: 'fixture' }] : [],
+        tags,
         text: options.prompt,
       })
       const turn = await done
@@ -281,6 +295,7 @@ function assertCase(item, fixture, turns, trace) {
   const expectedTools = item.expectedToolSequence || []
   const expectedWrites = item.expectedWrites || 0
   const expectedSends = item.expectedSends || 0
+  const expectedToolCalls = item.expectedToolCalls ?? expectedTools.length
   const expectedCalls =
     item.expectedModelCalls ??
     (item.cancelThenRetry
@@ -307,10 +322,28 @@ function assertCase(item, fixture, turns, trace) {
     throw Error(item.id + ': unexpected writes; expected ' + expectedWrites + ', got ' + fixture.writes)
   if (fixture.sends !== expectedSends)
     throw Error(item.id + ': duplicate or missing sends; expected ' + expectedSends + ', got ' + fixture.sends)
+  if (item.expectedToolError) {
+    const toolErrors = turns.flatMap((turn) => turn.items || []).filter((row) => {
+      return row.aggregatedOutput === item.expectedToolError
+    })
+    const expectedToolErrorCount = item.expectedToolErrorCount || 1
+    if (toolErrors.length !== expectedToolErrorCount)
+      throw Error(
+        item.id +
+          ': expected ' +
+          expectedToolErrorCount +
+          ' exact tool errors ' +
+          JSON.stringify(item.expectedToolError) +
+          ', got ' +
+          toolErrors.length
+      )
+  }
+  if (item.expectedInstruction && !fixture.instructions.includes(item.expectedInstruction))
+    throw Error(item.id + ': expected system instruction ' + JSON.stringify(item.expectedInstruction))
   if (trace.modelCalls !== expectedCalls)
     throw Error(item.id + ': expected ' + expectedCalls + ' model calls, got ' + trace.modelCalls)
-  if (trace.toolCalls !== expectedTools.length)
-    throw Error(item.id + ': expected ' + expectedTools.length + ' tool calls, got ' + trace.toolCalls)
+  if (trace.toolCalls !== expectedToolCalls)
+    throw Error(item.id + ': expected ' + expectedToolCalls + ' tool calls, got ' + trace.toolCalls)
   return { statuses, finalText, writes: fixture.writes, sends: fixture.sends }
 }
 

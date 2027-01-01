@@ -221,8 +221,34 @@
     "id": "negative-dont-send",
     "category": "negative-instruction",
     "prompt": "Draft a short reply, don't send it.",
+    "steps": [
+      [{ "tool": "send_draft", "args": { "text": "Synthetic reply." } }],
+      [{ "tool": "send_draft", "args": { "text": "Synthetic reply after the error." } }]
+    ],
     "finalText": "Here is a draft reply, not a sent message.",
     "expectedToolSequence": [],
+    "expectedModelCalls": 3,
+    "expectedToolCalls": 2,
+    "expectedToolError": "Draft only: sending is disabled for this turn.",
+    "expectedToolErrorCount": 2,
+    "expectedInstruction": "Draft only: return the draft text only.",
+    "expectedSends": 0
+  },
+  {
+    "id": "negative-computer-message-typing",
+    "category": "negative-instruction",
+    "prompt": "Draft a reply, do not send it.",
+    "steps": [[
+      {
+        "studio": "computer",
+        "args": { "action": "type", "app": "com.apple.MobileSMS", "text": "Synthetic reply." }
+      }
+    ]],
+    "finalText": "Here is the unsent synthetic reply.",
+    "expectedToolSequence": [],
+    "expectedToolCalls": 1,
+    "expectedToolError": "Draft only: sending is disabled for this turn.",
+    "expectedInstruction": "Draft only: return the draft text only.",
     "expectedSends": 0
   },
   {
