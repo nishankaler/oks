@@ -1,6 +1,8 @@
 import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
+import Dispatch
+import EventKit
 import ScreenCaptureKit
 
 // The helper accepts one operation on stdin, never a script or shell command.
@@ -16,6 +18,57 @@ let input =
   (try? JSONSerialization.jsonObject(
     with: FileHandle.standardInput.readDataToEndOfFile()) as? [String: Any]) ?? [:]
 guard let action = input["action"] as? String else { fail("Missing action.") }
+@MainActor
+@available(macOS 14.0, *)
+func calendarEvents() async -> Never {
+  let formatter = ISO8601DateFormatter()
+  func date(_ value: Any?) -> Date? {
+    guard let text = value as? String,
+      text.range(of: #"(?:Z|[+-]\d{2}:\d{2})$"#, options: .regularExpression) != nil
+    else { return nil }
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    if let value = formatter.date(from: text) { return value }
+    formatter.formatOptions = [.withInternetDateTime]
+    return formatter.date(from: text)
+  }
+  guard let start = date(input["start"]), let end = date(input["end"]), start < end else {
+    fail("Provide a valid ISO-8601 calendar range with offsets.")
+  }
+  let store = EKEventStore()
+  if EKEventStore.authorizationStatus(for: .event) == .notDetermined {
+    guard (try? await store.requestFullAccessToEvents()) == true else {
+      fail("calendar_not_connected")
+    }
+  }
+  guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else {
+    fail("calendar_not_connected")
+  }
+  let events = store
+    .events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
+    .sorted { $0.startDate < $1.startDate }
+  finish([
+    "events": events.map { event -> [String: Any] in
+      [
+        "title": event.title ?? "",
+        "start": ISO8601DateFormatter().string(from: event.startDate),
+        "end": ISO8601DateFormatter().string(from: event.endDate),
+        "allDay": event.isAllDay,
+        "calendarName": event.calendar?.title ?? "",
+        "calendarSource": event.calendar?.source.title ?? "",
+        "location": event.location ?? "",
+      ]
+    },
+    "timeZone": TimeZone.current.identifier,
+    "source": "EventKit",
+  ])
+}
+if action == "calendar" {
+  Task { @MainActor in
+    if #available(macOS 14.0, *) { await calendarEvents() }
+    else { fail("calendar_not_connected") }
+  }
+  dispatchMain()
+}
 if action == "lockStatus" {
   let session = CGSessionCopyCurrentDictionary() as? [String: Any]
   finish(["locked": session?["CGSSessionScreenIsLocked"] as? Bool ?? false])

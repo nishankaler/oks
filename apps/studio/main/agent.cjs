@@ -2112,6 +2112,20 @@ class Agent {
                 })
               }
               break
+            case 'calendar_events':
+              result = await require('./calendar.cjs').dispatchCalendar(op, {
+                chat,
+                mode,
+                fullAccess,
+                limitless,
+                approve,
+                signal,
+                persist: () => {
+                  this.library.save()
+                  emit('chat/updated', { chat })
+                },
+              })
+              break
             case 'websearch':
             case 'computer':
             case 'browser':

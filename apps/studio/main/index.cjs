@@ -1146,6 +1146,13 @@ const handlers = {
   websites: () => tools.siteGrants.list(),
   removeWebsite: (host) => tools.siteGrants.remove(host),
   computerStatus: async (request = false) => {
+    if (request === 'calendar') {
+      if (process.platform !== 'darwin') throw Error('Calendar settings require macOS.')
+      await shell.openExternal(
+        'x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars'
+      )
+      return { calendarSettingsOpened: true }
+    }
     const action = request === 'screen' ? 'authorizeScreen' : request === true ? 'authorize' : 'status'
     const result = await computer({ action })
     if (request === true && !result.trusted)
