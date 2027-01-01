@@ -1,0 +1,210 @@
+// The phone owns one Live Activity. Its token is scoped to one execution,
+// independent of the device's ordinary APNs token, and never saved to disk.
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const lifetime = 8 * 3600 * 1000
+const reference = Date.UTC(2001, 0, 1)
+
+// Match AgentWorkState.tool on iOS. Only read Studio's operation identifier.
+// Never use a command, path, argument, title, model output or error message.
+function step(operation) {
+  if (['research', 'delegate', 'orchestrate', 'websearch', 'webfetch', 'search', 'sessions'].includes(operation))
+    return 'researching'
+  if (['read', 'list', 'symbols', 'glob', 'grep', 'find', 'locate', 'session'].includes(operation)) return 'reading'
+  if (['diff', 'check', 'test'].includes(operation)) return 'checking'
+  if (['edit', 'write', 'create', 'patch', 'format'].includes(operation)) return 'coding'
+  if (['plan', 'tasks'].includes(operation)) return 'planning'
+  if (operation === 'connect') return 'connecting'
+  if (operation === 'question') return 'waiting'
+  return 'running'
+}
+
+function progress(turn, method, params) {
+  if (method === 'item/agentMessage/delta') return 'writing'
+  if (method === 'item/commandExecution/outputDelta') return turn.tools?.get(params.itemId) || 'running'
+  const item = params.item
+  if (!item || typeof item.id !== 'string') return
+  if (item.type === 'agentMessage') return 'writing'
+  if (!['commandExecution', 'toolCall', 'fileChange'].includes(item.type)) return
+  const tools = turn.tools ||= new Map()
+  tools.delete(item.id)
+  if (method === 'item/started') {
+    if (tools.size === 16) tools.delete(tools.keys().next().value)
+    tools.set(item.id, step(item.operation))
+  }
+  return [...tools.values()].at(-1) || 'thinking'
+}
+
+class PhoneActivities {
+  constructor(phone) {
+    this.phone = phone
+    this.rows = new Map()
+  }
+
+  current(thread) {
+    return this.phone.turns.get(this.phone.agent.active.get(thread))
+  }
+
+  register(device, push, body) {
+    const phone = this.phone
+    if (!phone.pushConfigured()) return 404
+    if (!phone.devices.includes(device) || phone.account.denial(device)) return 401
+    if (typeof body.registrationId !== 'string' || !uuid.test(body.registrationId)) return 400
+    const id = body.registrationId.toLowerCase()
+    const prior = this.rows.get(device.id)
+    if (body.activityToken === null) {
+      if (Object.keys(body).length !== 2) return 400
+      if (prior?.id === id && prior.device === device) this.remove(device.id)
+      return 200
+    }
+    if (
+      !push || push !== device.push || !push.token || push.environment !== body.environment ||
+      !push.events.includes('approval') || !push.events.includes('agent/completed')
+    ) return 403
+    const now = phone.now()
+    // Swift Codable uses fractional seconds since the Apple reference date.
+    // Forward the original value unchanged, using Unix time for APNs fields.
+    const start = body.startedAt * 1000 + reference
+    if (
+      Object.keys(body).length !== 5 ||
+      typeof body.activityToken !== 'string' || !/^(?:[0-9a-f]{2}){1,512}$/.test(body.activityToken) ||
+      body.activityToken === push.token ||
+      typeof body.threadId !== 'string' || !body.threadId || Buffer.byteLength(body.threadId) > 256 ||
+      !Number.isFinite(body.startedAt) || start > now + 300000 || start + lifetime <= now
+    ) return 400
+    const turn = this.current(body.threadId)
+    if (
+      !turn || turn.ended || typeof turn.id !== 'string' || !/^[\w-]{1,128}$/.test(turn.id) ||
+      !phone.library.chat(body.threadId) ||
+      (prior && prior.startedAt > body.startedAt) ||
+      (prior?.id === id && (prior.turn !== turn || prior.startedAt !== body.startedAt))
+    ) return 409
+    this.remove(device.id)
+    const row = {
+      id, device, push, turn, thread: body.threadId, startedAt: body.startedAt,
+      target: { environment: push.environment, token: body.activityToken },
+      expires: Math.min(now, start) + lifetime,
+    }
+    this.rows.set(device.id, row)
+    row.expiry = setTimeout(() => this.remove(device.id), row.expires - now)
+    row.expiry.unref?.()
+    this.schedule(row)
+    return 200
+  }
+
+  remove(deviceId) {
+    const row = this.rows.get(deviceId)
+    if (!row) return
+    clearTimeout(row.timer)
+    clearTimeout(row.expiry)
+    this.rows.delete(deviceId)
+  }
+
+  clear() {
+    for (const id of this.rows.keys()) this.remove(id)
+  }
+
+  streamChanged(deviceId) {
+    const row = this.rows.get(deviceId)
+    if (row) this.schedule(row)
+  }
+
+  event(message, outcome) {
+    const params = message.params
+    if (!params?.threadId) return
+    const turn = this.current(params.threadId)
+    if (!turn || turn.ended) return
+    const id = params.turnId || params.turn?.id
+    if (id && id !== turn.id) return
+    const finished = message.method === 'turn/completed'
+    if (finished) {
+      turn.ended = true
+    } else if (message.method.startsWith('item/')) {
+      const next = progress(turn, message.method, params)
+      if (!next || next === turn.step) return
+      turn.step = next
+    } else if (!['approval', 'approval/resolved', 'turn/started'].includes(message.method)) return
+    for (const row of this.rows.values()) {
+      if (row.thread !== params.threadId) continue
+      if (row.turn !== turn) {
+        this.remove(row.device.id)
+        continue
+      }
+      if (!finished) {
+        this.schedule(row)
+        continue
+      }
+      if (outcome && id === turn.id) this.publish(row, outcome === 'interrupted' ? 'stopped' : outcome)
+      this.remove(row.device.id)
+    }
+  }
+
+  authorized(row) {
+    const phone = this.phone
+    return phone.now() < row.expires && phone.pushConfigured() &&
+      phone.devices.includes(row.device) && row.device.push === row.push && !phone.account.denial(row.device)
+  }
+
+  // Coalesce tool bursts, keep a long-running turn fresh, and let the phone
+  // drive foreground updates over SSE without consuming the APNs budget.
+  schedule(row) {
+    if (!this.authorized(row) || this.current(row.thread) !== row.turn) return this.remove(row.device.id)
+    if (this.phone.streams.get(row.device.id)?.size) {
+      clearTimeout(row.timer)
+      row.timer = undefined
+      row.last = undefined
+      return
+    }
+    const now = this.phone.now()
+    const unchanged = row.last === this.stage(row)
+    const due = Math.max(now + 300, (row.sent || 0) + (unchanged ? 75000 : 5000))
+    // Keep the first pending deadline during a burst. The callback samples
+    // the latest operation even if several more arrive before then.
+    if (row.timer && !unchanged && row.due <= due) return
+    clearTimeout(row.timer)
+    row.due = due
+    row.timer = setTimeout(() => {
+      if (this.rows.get(row.device.id) !== row) return
+      row.timer = undefined
+      this.publish(row)
+      this.schedule(row)
+    }, due - now)
+    row.timer.unref?.()
+  }
+
+  stage(row) {
+    return [...this.phone.approvals.values()].includes(row.thread) ? 'attention' : row.turn.step
+  }
+
+  publish(row, end) {
+    const phone = this.phone
+    if (!this.authorized(row) || this.current(row.thread) !== row.turn || phone.streams.get(row.device.id)?.size) return
+    row.sent = phone.now()
+    // An end arriving during the same second must supersede its update.
+    const timestamp = Math.max(Math.floor(row.sent / 1000), (row.timestamp || 0) + 1)
+    row.timestamp = timestamp
+    row.last = this.stage(row)
+    const attention = row.last === 'attention'
+    const state = {
+      startedAt: row.startedAt,
+      count: end ? 0 : 1,
+      phase: end || (attention ? 'attention' : 'working'),
+      ...(!end && !attention && { step: row.turn.step }),
+    }
+    const aps = {
+      timestamp,
+      event: end ? 'end' : 'update',
+      'content-state': state,
+      ...(end ? { 'dismissal-date': timestamp + 8 } : { 'stale-date': timestamp + 120 }),
+    }
+    const current = () => this.rows.get(row.device.id) === row
+    const retry = () => this.authorized(row) && !phone.streams.get(row.device.id)?.size &&
+      (end ? !this.rows.has(row.device.id) : current() && this.current(row.thread) === row.turn)
+    phone.apns.send(row.target, { aps }, 'liveactivity', retry)
+      .then((result) => {
+        if (current() && [400, 410].includes(result.status)) this.remove(row.device.id)
+      })
+      .catch(() => {})
+  }
+}
+
+module.exports = { PhoneActivities }
