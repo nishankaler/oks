@@ -3,9 +3,20 @@ const path = require('node:path')
 const { execFile } = require('node:child_process')
 const { promisify } = require('node:util')
 const { repoFromOrigin } = require('./codex-cloud.cjs')
+const { redact } = require('./stream.cjs')
 
 const execute = promisify(execFile)
 const maxTree = 500 * 1024 * 1024
+function repositoryName(name) {
+  return (
+    String(name || '')
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^A-Za-z0-9._-]+/g, '-')
+      .slice(0, 100)
+      .replace(/^[-_.]+|[-_.]+$/g, '') || 'openkey-project'
+  )
+}
 
 async function setupProject(
   root,
@@ -33,11 +44,17 @@ async function setupProject(
         const stat = fs.lstatSync(path.join(root, file))
         return sum + (stat.isFile() ? stat.size : 0)
       }, 0)
-    if (bytes > maxTree)
+    if (bytes > maxTree) {
+      fs.rmSync(path.join(root, '.git'), { recursive: true, force: true })
       throw Error('This project exceeds 500 MB. Remove large or ignored files before setup.')
+    }
     progress('Creating the initial commit')
     await run('git', ['add', '-A'], { cwd: root, timeout: 30000 })
-    await run('git', ['commit', '-m', 'Initial commit'], { cwd: root, timeout: 60000 })
+    try {
+      await run('git', ['commit', '-m', 'Initial commit'], { cwd: root, timeout: 60000 })
+    } catch {
+      throw Error('Set your Git name and email, then try again.')
+    }
     repository = getRepo(root)
   }
   repository ||= getRepo(root)
@@ -51,15 +68,20 @@ async function setupProject(
     try {
       await run(
         'gh',
-        ['repo', 'create', name, '--private', '--source', root, '--push'],
+        ['repo', 'create', repositoryName(name), '--private', '--source', root, '--push'],
         { cwd: root, timeout: 120000 }
       )
-    } catch {
-      throw Error('Could not create or upload the private GitHub repository. Check GitHub access and try again.')
+    } catch (error) {
+      const stderr = Buffer.isBuffer(error.stderr) ? error.stderr.toString('utf8') : String(error.stderr || error.message || '')
+      const detail = redact(stderr.split(/\r?\n/, 1)[0]).slice(0, 200).trim()
+      throw Error(
+        'Could not create or upload the private GitHub repository. Check GitHub access and try again.' +
+          (detail ? ' ' + detail : '')
+      )
     }
   }
   progress('Opening Codex environments')
   return { signIn: false, repository: getRepo(root) }
 }
 
-module.exports = { maxTree, setupProject }
+module.exports = { maxTree, repositoryName, setupProject }

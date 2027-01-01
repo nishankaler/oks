@@ -869,6 +869,46 @@ test('webfetch approval persists by domain only in the chat that allows it', asy
   assert.equal(ctx.agent.library.chat(other.chat.id).webfetchDomains, undefined)
 })
 
+test('Default asks before webfetch, while Full Access and Limitless do not', async (t) => {
+  const ctx = await harness(
+    t,
+    [
+      { studio: 'webfetch', url: 'https://example.test/default' },
+      'Default fetched.',
+      { studio: 'webfetch', url: 'https://example.test/full' },
+      'Full Access fetched.',
+      { studio: 'webfetch', url: 'https://example.test/limitless' },
+      'Limitless fetched.',
+    ]
+  )
+  const { agent, dir, b } = ctx
+  agent.tools = new Toolkit(dir)
+  agent.tools.searchChatGPTAvailable = () => true
+  agent.tools.webfetch = async (url) => url
+  const defaultTurn = await ctx.send()
+  assert.equal(defaultTurn.turn.status, 'completed', defaultTurn.turn.error?.message)
+  assert.equal(ctx.events.filter((event) => event.method === 'approval').length, 1)
+
+  const scope = { project: agent.library.data.current, model: b.id, profile: 'build' }
+  await agent.enableFullAccess(scope, async () => true)
+  const token = agent.grants.get(scope.project).token
+  const fullTurn = await ctx.send({ accessToken: token })
+  assert.equal(fullTurn.turn.status, 'completed', fullTurn.turn.error?.message)
+  assert.equal(ctx.events.filter((event) => event.method === 'approval').length, 1)
+
+  const read = agent.vault.read.bind(agent.vault)
+  agent.vault.read = (id) =>
+    id === b.id ? { ...read(id), upstreamModel: 'abliterated-fixture-model' } : read(id)
+  agent.crew = {
+    of: (project) => ({ id: 'limitless-bot', project, name: 'Limitless', permission: 'limitless', tags: [] }),
+    guidance: () => '',
+    ended: () => {},
+  }
+  const limitlessTurn = await ctx.send({ model: b.id })
+  assert.equal(limitlessTurn.turn.status, 'completed', limitlessTurn.turn.error?.message)
+  assert.equal(ctx.events.filter((event) => event.method === 'approval').length, 1)
+})
+
 test('message reactions persist, toggle, and enter only the next model prompt', async (t) => {
   const answer = 'A'.repeat(140)
   const ctx = await harness(t, [answer, 'Second reply', 'Third reply'])

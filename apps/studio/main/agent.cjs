@@ -1128,7 +1128,7 @@ class Agent {
         mode === 'edit' &&
         !tags.some((t) => t.kind === 'builtin')
       const webAvailable = this.tools?.searchChatGPTAvailable?.() || this.tools?.searchWebAvailable?.()
-      const canOfferWeb = !fileOnly && !child && !cloudOnly && !textOnly && mode !== 'read'
+      const canOfferWeb = !fileOnly && !cloudOnly && !textOnly && mode !== 'read'
       const offered = () => {
         const controls = automatic ? [...tags, ...builtinControls] : [...tags]
         if (canOfferWeb) {
@@ -1894,7 +1894,7 @@ class Agent {
                 throw Error('Read only. Enable default permissions to use this tool.')
               const domain = webfetchDomain(op.url)
               const saved = new Set(chat.webfetchDomains || [])
-              if (mode !== 'full' && !saved.has(domain)) {
+              if (!fullAccess && !limitless && !saved.has(domain)) {
                 let pending = webfetchApprovals.get(domain)
                 if (!pending) {
                   pending = (async () => {
