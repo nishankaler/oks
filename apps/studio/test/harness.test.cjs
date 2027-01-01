@@ -18,6 +18,7 @@ const { validateServer } = require('../main/integrations.cjs')
 const { Vault, request } = require('../main/openkey.cjs')
 const { Agent, edit } = require('../main/agent.cjs')
 const { SavedAccess } = require('../main/saved-access.cjs')
+const { Preemptive } = require('../main/preemptive.cjs')
 const fakeStorage = {
   isEncryptionAvailable: () => true,
   encryptString: (s) => Buffer.from('test-only:' + s),
@@ -131,6 +132,42 @@ async function harness(t, answers, allow = true, native = false) {
   }
   return { a, b, send, actions, events, mock, root, dir, agent }
 }
+
+test('Preemptive reuses a text-only early reply for a bot-chat draft', async () => {
+  const options = {
+    id: 'bot-chat',
+    project: 'bot-project',
+    model: 'fixture',
+    mode: 'edit',
+    text: 'Can you help me today?',
+    plan: false,
+    effort: 'default',
+    fast: false,
+    progressUpdates: true,
+    preload: false,
+  }
+  const pair = { key: 'fixture-key', base: 'https://fixture.invalid', protocol: 'chatgpt', model: 'fixture' }
+  const body = { messages: [{ role: 'user', content: options.text }] }
+  const agent = {
+    preview: async (_options, draft) => {
+      draft.start({ pair, finish: { resolve() {} } }, body, () => Promise.resolve('Early bot answer.'))
+    },
+  }
+  const owner = { allowEarly: true }
+  const preemptive = new Preemptive()
+  assert.ok(await preemptive.start(owner, agent, options))
+  const candidate = preemptive.submit(owner, options)
+  assert.ok(candidate?.response)
+  const run = {
+    pair,
+    chat: { model: options.model },
+    signal: new AbortController().signal,
+    steering: { generation: 0 },
+    metrics: {},
+  }
+  assert.equal(await candidate.take(run, body), 'Early bot answer.')
+  assert.equal(run.metrics.reusedEarly, true)
+})
 test('OpenCode streams shell output before exit and reports the real exit code', async (t) => {
   const ctx = await harness(t, [
     { studio: 'run', argv: 'printf "started\\n" && sleep 0.8 && printf "ending\\n" && exit 7' },

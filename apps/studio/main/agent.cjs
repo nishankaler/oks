@@ -682,8 +682,6 @@ class Agent {
     const { root, noFolder } = this.library.project(project)
     const fullAccess = options.accessToken !== undefined
     if (fullAccess && !this.validGrant(options, chatMode, noFolder)) return
-    // An agent's reply also depends on its notes, plugins and access, so it never starts early.
-    if (this.crew?.of(project)) return
     const current = id
       ? this.library.chat(id)
       : { id: randomUUID(), project, memoryOff: !!this.defaultMemoryOff }

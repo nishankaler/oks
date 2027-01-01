@@ -1272,7 +1272,7 @@ export function Chat({
     blocked: !!(blocked || refs.length),
   })
   const canPrepare =
-    !bot && project && selected && composing && !predict.open && (!dialog || dialog === 'compose')
+    project && selected && composing && !predict.open && (!dialog || dialog === 'compose')
   const [filesOn, setFilesOn] = useState(false)
   const fileProject =
     !bot && !project?.noFolder && !active?.cwd && ['balanced', 'aggressive'].includes(prefs.preemptive)
