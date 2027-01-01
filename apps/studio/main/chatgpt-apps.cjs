@@ -1,4 +1,5 @@
 const { randomUUID } = require('node:crypto')
+const { checkToolInput } = require('./mcp-tools.cjs')
 const { setTimeout: delay } = require('node:timers/promises')
 
 // Use only the hosted connector registration on the dedicated, signed-in app server.
@@ -341,14 +342,16 @@ class ChatGPTApps {
     if (refresh) await this.inspect(link, signal, interactive)
     return { tools: link.tools }
   }
-  async call(id, tool, args, signal, interactive = false) {
+  async call(id, tool, args, signal, interactive = false, policy) {
     const link = this.links.get(id)
     if (!link || link.disabled || !link.tools.some((t) => t.name === tool))
       throw Error('Choose a listed ChatGPT app tool.')
     if (args != null && (typeof args !== 'object' || Array.isArray(args)))
       throw Error('Invalid tool input.')
     const context = await this.inspect(link, signal, interactive)
-    if (!link.tools.some((t) => t.name === tool)) throw Error(unavailable)
+    const selected = link.tools.find((t) => t.name === tool)
+    if (!selected) throw Error(unavailable)
+    checkToolInput(selected, args, policy)
     const result = await request(context, 'mcpServer/tool/call', {
       server: hosted,
       tool,

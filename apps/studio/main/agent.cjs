@@ -158,7 +158,7 @@ const { graphemePrefix } = require('./shared/graphemes.mjs')
 // Set while an agent with Full Access runs an action, so confirmations outside the chat are skipped too.
 const unattended = new (require('node:async_hooks').AsyncLocalStorage)()
 const { compactAt, modelSpecs } = require('./shared/model-specs.cjs')
-const { normalizeLimitlessHandoff, chooseHandoffModel } = require('./shared/limitless-handoff.cjs')
+const { normalizeLimitlessHandoff, chooseHandoffModel, fitsHandoff } = require('./shared/limitless-handoff.cjs')
 const { chooseAutoRow, routeDifficulty } = require('./shared/auto-route.cjs')
 
 function needsCalculation(text) {
@@ -195,9 +195,28 @@ function shouldCompact(agent, options, chat, history) {
   return !!size && usage.used / size >= compactAt / 100
 }
 
-function resolveAutoModel(vault, turns, text, tools, effort, onRoute) {
+function routingHistory(chat, turns) {
+  if (chat.memoryOff) return { recent: [] }
+  const start = chat.compactedThrough || 0
+  const anchor = turns.findLastIndex((turn, index) => index >= start && turn.brief)
+  const recent = turns.slice(Math.max(start, anchor + 1))
+  // Compaction retains two old turns. Their token gauges predate the summary.
+  const context = (start || anchor >= 0) && recent.length <= 2
+    ? undefined
+    : recent.findLast((turn) => !turn.local)?.context
+  return { recent, context, brief: turns[anchor]?.brief }
+}
+
+function resolveAutoModel(vault, chat, turns, text, options, onRoute) {
+  const { noFolder, mode, tags = [], refs = [], images = [], effort = 'default', fast, ultrafast } = options
+  const tools =
+    tags.length + refs.length +
+    (/\b(?:file|files|browser|web|browse|search|website)\b/i.test(text) ? 1 : 0) +
+    (!noFolder && mode === 'edit' ? 1 : 0)
+  const { recent, context, brief } = routingHistory(chat, turns)
   const messages = [
-    ...turns.flatMap((turn) =>
+    ...(brief ? [{ role: 'system', content: brief }] : []),
+    ...recent.flatMap((turn) =>
       (turn.items || [])
         .filter((item) => ['userMessage', 'agentMessage'].includes(item.type))
         .map((item) => ({
@@ -210,7 +229,12 @@ function resolveAutoModel(vault, turns, text, tools, effort, onRoute) {
     ),
     { role: 'user', content: text },
   ]
-  const route = routeDifficulty(messages, tools, effort)
+  const route = {
+    ...routeDifficulty(messages, tools, effort, context?.used),
+    images: !!images.length,
+    fast,
+    ultrafast,
+  }
   onRoute?.(route)
   const rows = []
   for (const row of vault.list()) {
@@ -222,6 +246,7 @@ function resolveAutoModel(vault, turns, text, tools, effort, onRoute) {
       rows.push({
         ...row,
         ...pair,
+        routeSpecs: specs,
         context: specs.context,
         input: row.input ?? pair.input ?? pricing.input ?? pricing.prompt,
         output: row.output ?? pair.output ?? pricing.output ?? pricing.completion,
@@ -764,8 +789,9 @@ class Agent {
       return
     if (!['read', 'edit'].includes(mode) || !Object.hasOwn(chatEffortNames, effort)) return
     const turns = id ? this.history(id) : []
-    const toolCount = !noFolder && mode === 'edit' ? 1 : 0
-    const row = model === 'studio:auto' ? resolveAutoModel(this.vault, turns, text, toolCount, effort) : null
+    const row = model === 'studio:auto'
+      ? resolveAutoModel(this.vault, current, turns, text, { ...options, noFolder })
+      : null
     if (model === 'studio:auto' && !row) throw Error('Connect a model to use Auto.')
     const resolvedModel = row?.id || model
     const access = this.vault.read(resolvedModel)
@@ -914,12 +940,8 @@ class Agent {
     let turns = id ? this.history(id) : []
     let handoff
     if (autoRequested) {
-      const toolCount =
-        tags.length +
-        refs.length +
-        (/\b(?:file|files|browser|web|browse|search|website)\b/i.test(text) ? 1 : 0) +
-        (!noFolder && mode === 'edit' ? 1 : 0)
-      const row = resolveAutoModel(this.vault, turns, text, toolCount, effort, (route) => {
+      const request = { noFolder, mode, tags, refs, images, effort, fast, ultrafast }
+      const row = resolveAutoModel(this.vault, chat, turns, text, request, (route) => {
         replyTrace.route = route.tier
       })
       if (!row) throw Error('Connect a model to use Auto.')
@@ -937,7 +959,7 @@ class Agent {
           effectiveAccessToken !== undefined &&
           this.validGrant(options, profile, noFolder)))
     if (id && canHandoff && isAbliteratedModel(access || model) && !chat.handoff) {
-      const context = turns.findLast((turn) => !turn.local)?.context
+      const { context } = routingHistory(chat, turns)
       const used = context?.used
       const preference = normalizeLimitlessHandoff(options.limitlessHandoff)
       if (
@@ -948,18 +970,31 @@ class Agent {
         const rows = []
         for (const row of this.vault.list()) {
           if (!row?.id || isAbliteratedModel(row)) continue
+          if (preference.model !== 'auto' && preference.model !== row.id) continue
           try {
             const pair = this.vault.read(row.id)
+            const specs = modelSpecs({ ...row, ...pair })
             rows.push({
               ...row,
               upstreamModel: pair.upstreamModel || pair.model,
-              context: modelSpecs({ ...row, ...pair }).context || modelSpecs(row).context,
+              routeSpecs: specs,
+              context: specs.context || modelSpecs(row).context,
+              maxInput: specs.maxInput,
             })
           } catch {}
         }
-        const target = chooseHandoffModel(rows, preference.model)
+        const input = used + Math.ceil(text.length / 3)
+        const limits = {
+          input,
+          context: Math.max(Math.ceil(used * 1.2), input + 4096),
+          effort,
+          fast,
+          ultrafast,
+          images: !!images.length,
+        }
+        const target = chooseHandoffModel(rows, preference.model, limits)
         if (target && target.id !== model) {
-          if (!(target.context >= used * 1.2)) {
+          if (!fitsHandoff(target, limits)) {
             replyTrace.modelCalls++
             await this.consult(id, target.id, 'compact')
             turns = this.history(id)
@@ -1643,7 +1678,8 @@ class Agent {
               if (!p.step) return output(redacted(String(p.message || p.progress)) + '\n')
               item.step = JSON.parse(redacted(JSON.stringify(p.step)))
               emit('item/started', { item: { ...item } })
-            }
+            },
+            { draftOnly: draftOnlyTurn }
           )
         try {
           if (call) nativeTools.validateCall(tools, call)

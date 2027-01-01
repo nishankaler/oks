@@ -34,3 +34,17 @@ test('Auto handoff prefers the largest ChatGPT context, then Claude, OpenKey Aut
   assert.equal(chooseHandoffModel(rows, 'largest').id, 'largest')
   assert.equal(chooseHandoffModel([rows.at(-1)], 'abliterated'), null)
 })
+
+test('Automatic handoff avoids unnecessary compaction while retaining an explicit target', () => {
+  const rows = [
+    { id: 'embedding', type: 'Embedding', protocol: 'chatgpt', context: 1000000 },
+    { id: 'narrow', model: 'gpt-5', protocol: 'chatgpt', context: 250000, maxInput: 120000 },
+    { id: 'large', model: 'claude-opus', context: 250000 },
+  ]
+  const limits = { input: 151000, context: 180000 }
+  assert.equal(chooseHandoffModel(rows, 'auto', limits).id, 'large')
+  assert.equal(chooseHandoffModel(rows, 'narrow', limits).id, 'narrow')
+  assert.equal(chooseHandoffModel(rows.slice(0, 2), 'auto', limits).id, 'narrow')
+  assert.equal(chooseHandoffModel(rows, 'embedding', limits), null)
+  assert.equal(chooseHandoffModel(rows, 'gone', limits), null)
+})

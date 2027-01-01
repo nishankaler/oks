@@ -216,8 +216,10 @@ class Toolkit extends WorkspaceTools {
     return redact(combined.slice(0, limit))
   }
   async list(query, tags, mode, signal, approve, options = {}) {
+    signal.throwIfAborted()
     const rows = []
     const q = query.trim().toLowerCase()
+    const terms = q.match(/[\p{L}\p{N}]+/gu) || []
     // The text adapter asks for selected tools before acting. Include native
     // controls here as well as in the prompt, without requiring an MCP server.
     if (!options.server && (mode === 'edit' || mode === 'full')) {
@@ -241,10 +243,18 @@ class Toolkit extends WorkspaceTools {
         rows.push({ tool, builtin: true, description })
       }
     }
-    for (const row of this.connections?.list() || []) {
-      if (row.disabled || !selected(tags, 'connection', row.id)) continue
-      if (options.server && options.server !== row.id) continue
+    const servers = (this.connections?.list() || []).filter((row) =>
+      !row.disabled && selected(tags, 'connection', row.id) && (!options.server || options.server === row.id)
+    )
+    const unavailable = []
+    for (const row of servers) {
       const all = !q || [row.id, row.name, row.app].some((s) => s?.toLowerCase().includes(q))
+      // Match "Notes recent documents" against the selected Notes server
+      // and find_recent_documents. Never infer an unselected connection.
+      const identity = [row.name, row.app].join(' ').toLowerCase()
+      const words = terms.filter((term) => !identity.includes(term))
+      const matches = (label) => all || label.includes(q) ||
+        (terms.length > 1 && terms.length <= 16 && words.every((word) => label.includes(word)))
       // Recheck live clients on each iteration. Another connection can close
       // while a previous one is waiting for review.
       // ChatGPT sessions keep only selected tool metadata here. Calls still go through direct().
@@ -256,7 +266,7 @@ class Toolkit extends WorkspaceTools {
           !all &&
           !publicApp(row) &&
           row.tools.length &&
-          !row.tools.some((t) => t.toLowerCase().includes(q))
+          !row.tools.some((t) => matches(t.toLowerCase()))
         )
           continue
         await approve(
@@ -264,7 +274,18 @@ class Toolkit extends WorkspaceTools {
         )
         signal.throwIfAborted()
       }
-      const entry = await this.connections.get(row.id, false, signal, reconnect)
+      let entry
+      try {
+        entry = await this.connections.get(row.id, false, signal, reconnect)
+      } catch (error) {
+        signal.throwIfAborted()
+        if (servers.length === 1 || error.name === 'AbortError' || /cancelled|declined|stopped/i.test(error.message))
+          throw error
+        // Only isolate catalog reads. Approval failures above still stop the
+        // search, and no action is redirected to another provider.
+        unavailable.push({ server: row.id, unavailable: true, note: 'Check this connection in Plugins.' })
+        continue
+      }
       signal.throwIfAborted()
       for (const t of entry.tools) {
         if (!all) {
@@ -274,7 +295,7 @@ class Toolkit extends WorkspaceTools {
             cached?.name === t.name && cached.description === t.description
               ? cached.label
               : [t.name, t.description].join(' ').toLowerCase()
-          if (!label.includes(q)) continue
+          if (!matches(label)) continue
         }
         rows.push({
           server: row.id,
@@ -285,9 +306,9 @@ class Toolkit extends WorkspaceTools {
         })
       }
     }
-    return toolPage(rows, q, options.offset)
+    return toolPage(rows.concat(unavailable), q, options.offset)
   }
-  async direct(id, op, tags, mode, signal, approve, preview, progress) {
+  async direct(id, op, tags, mode, signal, approve, preview, progress, policy) {
     const fullAccess = mode === 'full'
     if (mode !== 'edit' && !fullAccess)
       throw Error('Read only. Enable default permissions to use this tool.')
@@ -343,7 +364,7 @@ class Toolkit extends WorkspaceTools {
         args.objective = query
       if (schema.required?.some((k) => !Object.hasOwn(args, k)))
         throw Error('This tool requires custom arguments. Select its connection with @ instead.')
-      return this.connections.call(server, tool, args, signal, progress, true)
+      return this.connections.call(server, tool, args, signal, progress, true, policy)
     }
     if (key === 'mcp' || key === 'app') {
       const row = this.connections.list().find((r) => r.id === op.server)
@@ -368,7 +389,7 @@ class Toolkit extends WorkspaceTools {
         row
       )
       signal.throwIfAborted()
-      return this.connections.call(row.id, op.tool, op.arguments, signal, progress, true)
+      return this.connections.call(row.id, op.tool, op.arguments, signal, progress, true, policy)
     }
     if (!Object.hasOwn(descriptions, key) || !selectedControl(tags, key))
       throw Error('Select this tool in the composer first.')

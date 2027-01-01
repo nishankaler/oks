@@ -1,4 +1,5 @@
-const { isAbliteratedModel } = require('./model-access.cjs')
+const { supportsTurn } = require('./auto-route.cjs')
+const { modelSpecs } = require('./model-specs.cjs')
 
 function clampHandoffAt(value) {
   const amount = value == null || value === '' ? 150000 : Number(value)
@@ -24,9 +25,21 @@ function largestContext(rows) {
   return [...rows].sort((a, b) => modelContext(b) - modelContext(a))
 }
 
-function chooseHandoffModel(rows, preferred = 'auto') {
-  const eligible = rows.filter((row) => row?.id && !isAbliteratedModel(row))
-  if (preferred !== 'auto') return eligible.find((row) => row.id === preferred) || null
+function fitsHandoff(row, limits) {
+  return modelContext(row) >= limits.context && (!row.maxInput || row.maxInput >= limits.input)
+}
+
+function chooseHandoffModel(rows, preferred = 'auto', limits = {}) {
+  const candidates = rows.filter((row) => {
+    if (!row?.id || (preferred !== 'auto' && row.id !== preferred)) return false
+    return supportsTurn(row, row.routeSpecs || modelSpecs(row), limits, limits.effort)
+  })
+  if (preferred !== 'auto') return candidates[0] || null
+
+  // Prefer keeping the full transcript to making a separate summary request.
+  // Do not introduce a metered fallback just to avoid compaction.
+  const fitting = candidates.filter((row) => !row.payAsYouGo && fitsHandoff(row, limits))
+  const eligible = fitting.length ? fitting : candidates
 
   const largest = largestContext(eligible)
   const chatgpt = largestContext(eligible.filter((row) => row.protocol === 'chatgpt'))
@@ -45,4 +58,4 @@ function chooseHandoffModel(rows, preferred = 'auto') {
   return openkeyAuto || largest[0] || null
 }
 
-module.exports = { clampHandoffAt, normalizeLimitlessHandoff, chooseHandoffModel }
+module.exports = { clampHandoffAt, normalizeLimitlessHandoff, chooseHandoffModel, fitsHandoff }

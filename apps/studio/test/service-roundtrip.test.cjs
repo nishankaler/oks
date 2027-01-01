@@ -194,3 +194,110 @@ for (const authenticate of [false, true])
       assert.equal(reopened.list().length, 0)
     }
   )
+
+test('a phone selection runs a reviewed tool on the Mac exactly once with its live schema', async (t) => {
+  const { Phone } = require('../main/phone.cjs')
+  const { connections, dir, state, url } = await fixture(t, false)
+  const row = await connections.add({ name: 'Notes', type: 'http', url })
+  const tools = new Toolkit(dir, connections)
+  const phone = new Phone({
+    dir, platform: 'test', library: { data: { projects: [], chats: [] } },
+    agent: { active: new Map(), tools }, models: () => [], crew: { list: () => [] },
+    queue: { rows: new Map() }, plugins: () => [], phoneConnections: () => connections.list(),
+  })
+  t.after(() => phone.dispose())
+  const [plugin] = phone.catalog().plugins
+  assert.ok(plugin.selectable)
+  assert.ok(!JSON.stringify(plugin).includes(url))
+  const select = () => phone.turnOptions(
+    { text: 'Repeat text', pluginIds: [plugin.id] }, { noFolder: true }, 'default'
+  )
+  const { tags, mode } = await select()
+  const [tool] = JSON.parse(await tools.list('Notes echo', tags, mode, t.signal, assert.fail))
+  assert.equal(tool.tool, 'echo')
+  assert.equal(tool.arguments.properties.text.type, 'string')
+  const op = { studio: 'mcp', server: tool.server, tool: tool.tool, arguments: { text: 'once' } }
+  const dispatch = (args, approve) => tools.direct('chat', { ...op, arguments: args }, tags, mode, t.signal, approve)
+  await assert.rejects(dispatch(op.arguments, () => { throw Error('Declined') }), /Declined/)
+  await assert.rejects(dispatch({ text: 7 }, () => {}), /arguments/)
+  assert.deepEqual(state.calls, [])
+  const approvals = []
+  assert.match(await dispatch(op.arguments, (details) => approvals.push(JSON.parse(details))), /once/)
+  assert.equal(approvals.length, 1)
+  assert.deepEqual(approvals[0].arguments, op.arguments)
+  await connections.toggle(row.id)
+  await assert.rejects(select(), { status: 422 })
+  await assert.rejects(dispatch(op.arguments, assert.fail), /Enable/)
+  assert.deepEqual(state.calls, [op.arguments])
+})
+
+test('discovery isolates unreachable servers, reuses local labels and never substitutes a call', async (t) => {
+  const { connections, dir, state, url } = await fixture(t, false)
+  const row = await connections.add({ name: 'Notes', type: 'http', url })
+  const kit = new Toolkit(dir, connections)
+  const entry = connections.active.get(row.id)
+  entry.tools.push({ name: 'find_recent_documents', inputSchema: { type: 'object' } })
+  const saved = { id: 'offline', name: 'Inactive', url: 'https://example.invalid/', tools: [] }
+  connections.rows.unshift(saved)
+  const tags = connections.list().map(({ id }) => ({ kind: 'connection', id }))
+  const get = connections.get.bind(connections)
+  let attempts = 0
+  connections.get = (id, ...args) => {
+    if (id !== saved.id) return get(id, ...args)
+    attempts++
+    throw Error('offline provider details')
+  }
+  kit.prepare(tags, 'edit', 'recent documents')
+  assert.equal(attempts, 0)
+  const list = (approve, signal = t.signal, options) => kit.list('recent documents', tags, 'edit', signal, approve, options)
+  await assert.rejects(list(() => { throw Error('Declined') }), /Declined/)
+  assert.equal(attempts, 0)
+  const controller = new AbortController()
+  await assert.rejects(list(() => controller.abort(), controller.signal), /aborted/)
+  assert.equal(attempts, 0)
+  const results = JSON.parse(await list(() => {}))
+  assert.equal(results[0].tool, 'find_recent_documents')
+  assert.equal(results[1].server, saved.id)
+  assert.equal(results[1].unavailable, true)
+  assert.ok(!JSON.stringify(results).includes('provider details'))
+  assert.equal(attempts, 1)
+  await assert.rejects(list(() => {}, t.signal, { server: saved.id }), /offline/)
+  assert.equal(attempts, 2)
+  assert.deepEqual(state.calls, [])
+})
+
+test('revocation after tool lookup stops dispatch even when a client is still open', async (t) => {
+  const { connections, state, url } = await fixture(t, false)
+  const row = await connections.add({ name: 'Notes', type: 'http', url })
+  const lookup = connections.get.bind(connections)
+  connections.get = async (...args) => {
+    const entry = await lookup(...args)
+    connections.active.delete(row.id)
+    t.after(() => entry.client.close())
+    return entry
+  }
+  await assert.rejects(connections.call(row.id, 'echo', { text: 'once' }, t.signal), /connection changed/)
+  assert.deepEqual(state.calls, [])
+})
+
+test('multi-word lookup preserves paginated schemas and excludes other connections', async (t) => {
+  const { connections, dir, state, url } = await fixture(t, false)
+  const row = await connections.add({ name: 'Notes', type: 'http', url })
+  const kit = new Toolkit(dir, connections)
+  const tools = connections.active.get(row.id).tools
+  for (let i = 0; i < 14; i++) {
+    tools.push({ name: 'list_notes_' + i, inputSchema: { type: 'object' } })
+  }
+  connections.rows.push({ id: 'hidden', name: 'Private', tools: ['list_notes'] })
+  const tags = [{ kind: 'connection', id: row.id }]
+  const list = async (offset) => JSON.parse(
+    await kit.list('list notes', tags, 'edit', t.signal, assert.fail, { offset })
+  )
+  const first = await list(0)
+  const continuation = first.pop()
+  assert.equal(continuation.nextOffset, 12)
+  const results = first.concat(await list(continuation.nextOffset))
+  assert.deepEqual(results.map((item) => item.tool), tools.slice(1).map((item) => item.name))
+  assert.ok(results.every((item) => item.server === row.id && item.arguments.type === 'object'))
+  assert.deepEqual(state.calls, [])
+})

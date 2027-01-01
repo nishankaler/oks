@@ -1,3 +1,26 @@
+const { blocksOutboundTool, error: draftOnlyError } = require('./shared/draft-only.cjs')
+
+// Check the actual entry after any reconnect or catalog refresh. The generic
+// studio_mcp schema covers the envelope, not the selected provider's inputs.
+// Keep provider schemas as data. Complex constraints stay with the provider.
+function checkToolInput(tool, args, policy) {
+  if (policy?.draftOnly && blocksOutboundTool(tool.name, tool.description)) throw Error(draftOnlyError)
+  const input = args ?? {}
+  const schema = tool.inputSchema
+  const invalid = () => Error('Check the tool arguments against the current schema in studio_tools.')
+  if (typeof input !== 'object' || Array.isArray(input)) throw invalid()
+  if (Array.isArray(schema?.required) && schema.required.some((key) => !Object.hasOwn(input, key)))
+    throw invalid()
+  for (const [key, value] of Object.entries(input)) {
+    if (!Object.hasOwn(schema?.properties || {}, key)) continue
+    const field = schema.properties[key]
+    if (!field?.type || (field.nullable && value === null)) continue
+    const types = Array.isArray(field.type) ? field.type : [field.type]
+    const actual = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value
+    if (!types.includes(actual) && !(types.includes('integer') && Number.isInteger(value))) throw invalid()
+  }
+}
+
 async function discover(client, signal) {
   const tools = []
   let cursor
@@ -67,6 +90,7 @@ function toolPage(rows, query, offset = 0) {
   const start = Number.isSafeInteger(offset) && offset > 0 ? offset : 0
   if (query) {
     const rank = (row) => {
+      if (row.unavailable) return 4
       const name = row.tool.toLowerCase()
       return name === query ? 0 : name.startsWith(query) ? 1 : name.includes(query) ? 2 : 3
     }
@@ -111,4 +135,4 @@ function toolPage(rows, query, offset = 0) {
   return '[' + page.join(',') + ']'
 }
 
-module.exports = { discover, toolText, toolPage }
+module.exports = { discover, toolText, toolPage, checkToolInput }

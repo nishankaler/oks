@@ -958,6 +958,38 @@ test('Limitless hands off at the configured context threshold and keeps full too
   )
 })
 
+test('Automatic Limitless handoff preserves a full transcript without a separate summary call', async (t) => {
+  const { agent, send, b, dir } = await harness(t, [])
+  agent.tools = new Toolkit(dir)
+  const project = agent.library.data.current
+  const models = [
+    { id: b.id, model: 'abliterated-fixture-model', specs: { context: 250000 } },
+    { id: 'narrow', model: 'gpt-5', protocol: 'chatgpt', specs: { context: 160000 } },
+    { id: 'fits', model: 'claude-sonnet-4', specs: { context: 250000 } },
+  ]
+  agent.vault.list = () => models
+  agent.vault.read = (id) => models.find((row) => row.id === id)
+  agent.vault.forRequest = (_id, _signal, pair) => pair
+  const requests = []
+  agent.consult = () => assert.fail('The available context can hold the transcript')
+  agent.engine.run = async ({ pair, turn, append, history }) => {
+    requests.push({ id: pair.id, history: history() })
+    turn.context = { model: pair.id, used: 150000 }
+    append({ id: 'answer', type: 'agentMessage', text: 'First reply' })
+  }
+  await agent.enableFullAccess({ project, model: b.id, profile: 'build' }, async () => true)
+  const options = { model: b.id, accessToken: agent.grants.get(project).token, limitless: true }
+  const { chat } = await send({ ...options, text: 'Initial message' })
+  const next = await send({ ...options, id: chat.id, text: 'Continue' })
+  assert.equal(next.turn.status, 'completed', next.turn.error?.message)
+  assert.equal(next.chat.handoff.to, 'fits')
+  assert.equal(requests.length, 2)
+  assert.deepEqual(requests[1], {
+    id: 'fits',
+    history: [{ role: 'user', content: 'Initial message' }, { role: 'assistant', content: 'First reply' }],
+  })
+})
+
 test('Limitless handoff compacts with the target model when context headroom is insufficient', async (t) => {
   const ctx = await harness(t, ['Initial reply.', 'After compacting.'])
   const { agent, b } = ctx
@@ -1069,6 +1101,37 @@ test('chat Limitless handoff carries a saved Full Access grant into later turns'
   assert.equal(changed.chat.model, 'alternate')
   assert.equal(changed.chat.handoff, undefined)
   assert.equal(agent.library.chat(first.chat.id).handoff, undefined)
+})
+
+test('Auto sends once using live usage, then discards compacted or disabled memory for routing', async (t) => {
+  const { agent, send, a, b } = await harness(t, [])
+  const requests = []
+  const models = [
+    { id: a.id, model: 'gpt-5-mini', specs: { context: 32000 } },
+    { id: b.id, model: 'gpt-5', specs: { context: 200000 } },
+  ]
+  agent.vault.list = () => models
+  agent.vault.read = (id) => models.find((row) => row.id === id)
+  agent.vault.forRequest = (_id, _signal, pair) => pair
+  agent.engine.run = async ({ pair, turn, append }) => {
+    requests.push(pair.id)
+    turn.context = { model: pair.id, used: 96000 }
+    append({ id: 'answer', type: 'agentMessage', text: 'Done' })
+  }
+  const options = { model: 'studio:auto', text: 'hi', mode: 'read' }
+  const { chat } = await send(options)
+  const follow = { ...options, id: chat.id }
+  await send(follow)
+  await send(follow)
+  const turns = agent.history(chat.id)
+  turns[0].brief = 'A new concise summary.'
+  agent.saveHistory(chat.id, turns)
+  await send(follow)
+  agent.library.chat(chat.id).memoryOff = true
+  await send(follow)
+  await send({ ...follow, model: b.id })
+  assert.deepEqual(requests, [a.id, b.id, b.id, a.id, a.id, b.id])
+  assert.equal(agent.grants.size, 0)
 })
 
 test('Studio Auto reroutes each turn, keeps its Full Access grant, and refuses Limitless', async (t) => {

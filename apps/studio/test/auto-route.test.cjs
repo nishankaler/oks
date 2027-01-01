@@ -113,3 +113,40 @@ test('Studio Auto allows unknown context only under 32K required context and ran
     'known-mini'
   )
 })
+
+test('Auto prefers a connected loopback provider for quick text only, never a local login flag', () => {
+  const rows = [
+    { id: 'remote', model: 'gpt-5-mini', protocol: 'chatgpt', context: 200000, local: true },
+    { id: 'strong', model: 'gpt-5', protocol: 'chatgpt', context: 200000 },
+    { id: 'similar', model: 'small', base: 'https://localhost.example.com/v1', context: 32000 },
+    { id: 'on-device', model: 'small', base: 'http://127.0.0.1:11434/v1', context: 8192 },
+  ]
+  assert.equal(chooseAutoRow(rows, route('hi')).id, 'on-device')
+  assert.equal(chooseAutoRow(rows.slice(0, 3), route('hi')).id, 'remote')
+  assert.equal(chooseAutoRow(rows, route('implement sorting')).id, 'strong')
+  assert.equal(chooseAutoRow(rows, route('query', 8)).id, 'strong')
+  assert.equal(chooseAutoRow(rows, route('hello', 0, 'high'), 'high'), null)
+})
+
+test('Auto respects input limits, explicit tool exclusions and requested image and speed support', () => {
+  const rows = [
+    { id: 'small', model: 'small', specs: { context: 32000, maxInput: 100 } },
+    { id: 'basic', model: 'basic', context: 32000, inputs: ['text'], capabilities: { tools: false } },
+    { id: 'multimodal', model: 'multimodal', context: 32000, inputs: ['text', 'image'], ultrafast: true },
+  ]
+  const query = route('x'.repeat(600), 1)
+  assert.equal(chooseAutoRow(rows, query).id, 'multimodal')
+  assert.equal(chooseAutoRow(rows, { ...query, images: true }).id, 'multimodal')
+  assert.equal(chooseAutoRow(rows, { ...route('hi'), ultrafast: true }).id, 'multimodal')
+  assert.equal(chooseAutoRow([rows[1]], { ...route('hi'), images: true }), null)
+  assert.equal(chooseAutoRow([rows[1]], route('hi')).id, 'basic')
+})
+
+test('Auto respects provider usage and elevated effort even on a short follow-up', () => {
+  for (const level of ['xhigh', 'max', 'ultra', 'persistent'])
+    assert.equal(route('hi', 0, level).tier, 'deep')
+  const follow = routeDifficulty([{ role: 'user', content: 'go on!' }], 0, 'default', 96000)
+  assert.equal(follow.tokens, 96002)
+  assert.equal(follow.tier, 'deep')
+  assert.equal(chooseAutoRow([{ id: 'tiny', specs: { context: 64000 } }], follow), null)
+})

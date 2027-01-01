@@ -1,5 +1,5 @@
 const { isAbliteratedModel } = require('./model-access.cjs')
-const { chatEffortNames, modelEfforts } = require('./effort.cjs')
+const { chatEffortNames, modelEfforts, supportsPriority } = require('./effort.cjs')
 const { modelSpecs } = require('./model-specs.cjs')
 
 const deepPrompt =
@@ -30,17 +30,22 @@ function hasLongCode(text) {
   )
 }
 
-function routeDifficulty(messages, tools = 0, effort = 'default') {
+function routeDifficulty(messages, tools = 0, effort = 'default', priorUsage = 0) {
   const rows = Array.isArray(messages) ? messages : []
   const texts = rows.map((message) => textContent(message?.content ?? message?.text))
   const lastUser = rows.findLastIndex((message) => message?.role === 'user')
   const lastUserText = lastUser < 0 ? '' : texts[lastUser]
   const count = Number.isFinite(tools) ? Math.max(0, Math.floor(tools)) : 0
-  const tokens = Math.ceil(texts.reduce((total, text) => total + text.length, 0) / 3)
+  // The live engine also retains tool results and instructions missing from the chat transcript.
+  const observed = Number.isSafeInteger(priorUsage) && priorUsage > 0 ? priorUsage : 0
+  const tokens = Math.max(
+    Math.ceil(texts.reduce((total, text) => total + text.length, 0) / 3),
+    observed + Math.ceil(lastUserText.length / 3)
+  )
   const deep =
     tokens > 24000 ||
     count >= 8 ||
-    String(effort).toLowerCase() === 'high' ||
+    ['high', 'xhigh', 'max', 'ultra', 'persistent'].includes(String(effort).toLowerCase()) ||
     deepPrompt.test(lastUserText) ||
     hasLongCode(lastUserText)
   return {
@@ -50,6 +55,7 @@ function routeDifficulty(messages, tools = 0, effort = 'default') {
         ? 'quick'
         : 'standard',
     tokens,
+    tools: count,
   }
 }
 
@@ -73,11 +79,29 @@ function price(row, tokens) {
     : null
 }
 
-function eligible(row, specs, context, tokens) {
-  if (!row?.id || row.id === 'studio:auto' || isAbliteratedModel(row)) return false
+function supportsTurn(row, specs, request = {}, effort = 'default') {
+  if (!row?.id || row.id === 'studio:auto' || row.disabled || row.needsSync || isAbliteratedModel(row)) return false
   if (specs.type !== 'Text' || (specs.inputs.length && !specs.inputs.includes('text'))) return false
+  if (request.tools && (row.supportsTools === false || row.capabilities?.tools === false)) return false
+  if (request.images && specs.inputs.length && !specs.inputs.includes('image')) return false
+  if (request.ultrafast && !row.ultrafast) return false
+  if (request.fast && !supportsPriority(row)) return false
+  return effort === 'default' || modelEfforts(row, specs).includes(effort)
+}
+
+function fitsInput(specs, context, tokens) {
+  if (specs.maxInput && tokens > specs.maxInput) return false
   const minimum = tokens + 4096
   return Number.isFinite(context) ? context >= minimum : minimum <= 32000
+}
+
+// "local" can also mean a cloud account discovered on this Mac. Only prioritize a
+// connected loopback endpoint for a short, tool-free request with no speed override.
+function quickEndpoint(row) {
+  if (!row.base || row.protocol === 'chatgpt' || row.payAsYouGo) return false
+  const url = URL.parse(row.base)
+  return !!url && ['http:', 'https:'].includes(url.protocol) &&
+    ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
 }
 
 // A catalog cannot know the size of the next turn. Offer a level only if a
@@ -88,7 +112,7 @@ function autoEfforts(rows, specifications) {
   for (const [index, row] of rows.entries()) {
     if (!row?.id) continue
     const specs = specifications?.[index] || modelSpecs(row)
-    if (!eligible(row, specs, specs.context, 1)) continue
+    if (!supportsTurn(row, specs) || !fitsInput(specs, specs.context, 1)) continue
     offered.add('default')
     for (const level of modelEfforts(row, specs)) offered.add(level)
   }
@@ -96,17 +120,19 @@ function autoEfforts(rows, specifications) {
 }
 
 function chooseAutoRow(rows, route, effort = 'default') {
-  const groups = { quick: [], standard: [], deep: [] }
+  const groups = { loopback: [], quick: [], standard: [], deep: [] }
   for (const row of rows || []) {
     if (!row?.id) continue
-    const specs = modelSpecs(row)
-    if (!eligible(row, specs, row.context, route.tokens)) continue
-    if (effort !== 'default' && !modelEfforts(row, specs).includes(effort)) continue
-    groups[family(row)].push(row)
+    const specs = row.routeSpecs || modelSpecs(row)
+    if (!supportsTurn(row, specs, route, effort)) continue
+    if (!fitsInput(specs, row.context ?? row.specs?.context, route.tokens)) continue
+    const local = route.tier === 'quick' && !route.images && !route.fast && !route.ultrafast &&
+      effort === 'default' && quickEndpoint(row)
+    groups[local ? 'loopback' : family(row)].push(row)
   }
   const order =
     route.tier === 'quick'
-      ? ['quick', 'standard', 'deep']
+      ? ['loopback', 'quick', 'standard', 'deep']
       : route.tier === 'deep'
         ? ['deep', 'standard', 'quick']
         : ['standard', 'deep', 'quick']
@@ -132,4 +158,4 @@ function chooseAutoRow(rows, route, effort = 'default') {
   return null
 }
 
-module.exports = { routeDifficulty, chooseAutoRow, autoEfforts }
+module.exports = { routeDifficulty, chooseAutoRow, autoEfforts, supportsTurn }

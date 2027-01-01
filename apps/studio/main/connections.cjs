@@ -4,7 +4,7 @@ const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { validateServer } = require('./integrations.cjs')
 const { appSetup } = require('./app-setup.cjs')
-const { discover, toolText } = require('./mcp-tools.cjs')
+const { discover, toolText, checkToolInput } = require('./mcp-tools.cjs')
 const { env } = require('./environment.cjs')
 
 function providerURL(url) {
@@ -657,23 +657,25 @@ class Connections {
     if (!refresh && entry) return entry.stale || entry.updating ? this.refreshTools(row, entry) : entry
     return this.open(row, interactive, signal, row.app)
   }
-  async call(id, tool, args, signal, onprogress, interactive = false) {
+  async call(id, tool, args, signal, onprogress, interactive = false, policy) {
     if (this.unattended?.()) interactive = false
-    if (this.chatgptApps?.has(id)) return this.chatgptApps.call(id, tool, args, signal, interactive)
+    if (this.chatgptApps?.has(id)) return this.chatgptApps.call(id, tool, args, signal, interactive, policy)
     const entry = await this.get(id, false, signal, interactive)
+    signal.throwIfAborted()
+    if (this.active.get(id) !== entry || entry.stale || entry.updating)
+      throw Error('The connection changed. Review its tools again.')
     const { client, tools } = entry
     const selected = tools.find((t) => t.name === tool)
     if (!selected) throw Error('Choose a listed tool.')
+    checkToolInput(selected, args, policy)
     if (client.invoke) return client.invoke(tool, args || {}, signal)
     if (selected.method) {
-      signal.throwIfAborted()
       const result = await client[selected.method](args || {}, { signal, timeout: 30000 })
       // Never forward binary blobs as chat context.
       return JSON.stringify(result, (key, value) =>
         key === 'blob' || (key === 'data' && typeof value === 'string') ? '[binary omitted]' : value
       )
     }
-    signal.throwIfAborted()
     const result = await client
       .callTool({ name: tool, arguments: args || {} }, undefined, {
         signal,
