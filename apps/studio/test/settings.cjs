@@ -479,6 +479,16 @@ async function run() {
   await shot('s23-settings-appearance-dark')
   nativeTheme.themeSource = 'dark'
   await section('phone')
+  // The installed app can already be serving the user's iPhone on 7443.
+  const server = require('node:net').createServer()
+  const port = await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '0.0.0.0', () => {
+      const { port } = server.address()
+      server.close(() => resolve(port))
+    })
+  })
+  await input('[aria-label="Phone HTTPS port"]', String(port))
   await click('.phoneSettings .row button')
   await wait('document.querySelector(".phoneSettings")?.innerText.includes("Pair iPhone")')
   await wait('document.querySelector(".phoneNotifications")?.innerText.includes("Notifications")')
