@@ -22,6 +22,7 @@ const { PhoneReplies } = require('./phone-replies.cjs')
 const { PhoneActivities } = require('./phone-activities.cjs')
 const { validAppearance } = require('./bot-data.cjs')
 const { PhoneAccount } = require('./phone-account.cjs')
+const { PhoneChatGPT } = require('./phone-chatgpt.cjs')
 
 // The prepaid endpoint has an ID-only catalog for some allocations. Keep
 // this fallback to the common Chat Completions levels on those exact models.
@@ -152,6 +153,8 @@ class Phone {
     apns,
     workspace,
     approveAccount,
+    chatgpt,
+    approveChatGPT,
     platform = process.platform,
     execFile = childProcess.execFile,
     spawn = childProcess.spawn,
@@ -203,6 +206,7 @@ class Phone {
     this.turns = new WeakMap()
     this.activities = new PhoneActivities(this)
     this.replies = new PhoneReplies(this)
+    if (chatgpt && approveChatGPT) this.chatGPT = new PhoneChatGPT(this, chatgpt, approveChatGPT)
     this.pending = new Map()
     this.approvals = new Map()
     this.photos = new Map()
@@ -575,6 +579,7 @@ class Phone {
   }
   async stop(quitting = false) {
     this.stopAdvertiser()
+    this.chatGPT?.cancel()
     this.activities.clear()
     this.replies.clear()
     clearInterval(this.catalogTimer)
@@ -760,6 +765,7 @@ class Phone {
     const replyRoute = route === 'POST /v1/push/reply' && this.pushConfigured()
     const activityRoute = route === 'POST /v1/push/activity' && this.pushConfigured()
     const known = [
+      ...(this.chatGPT ? ['GET /v1/chatgpt', 'POST /v1/chatgpt/login'] : []),
       'GET /v1/hello', 'GET /v1/catalog', 'GET /v1/chats', 'GET /v1/events', 'GET /v1/approvals',
       'GET /v1/usage',
       'POST /v1/pair', 'POST /v1/pair/account', 'POST /v1/pair/account/cancel', 'POST /v1/pair/status', 'POST /v1/photos',
@@ -843,6 +849,7 @@ class Phone {
           tokenSha256: hash(deviceToken),
           ...(pending.account && { accountScope: pending.account.session.scope }),
         }
+        this.chatGPT?.cancel(device.id)
         this.activities.remove(device.id)
         for (const res of this.streams.get(device.id) || []) res.end()
         this.streams.delete(device.id)
@@ -854,6 +861,8 @@ class Phone {
         return send(200, { token: deviceToken, deviceId: device.id, studioName: safeText(this.library.data.name || 'OpenKey Studio', 150) })
       }
       const { row } = auth
+      if (route === 'GET /v1/chatgpt') return send(200, this.chatGPT.status())
+      if (route === 'POST /v1/chatgpt/login') return this.chatGPT.action(row, body, send)
       if (pushRoute) return send(200, this.registerPush(row, body))
       if (replyRoute) return send(this.replies.send(row, registration, body))
       if (activityRoute) return send(this.activities.register(row, registration, body))
@@ -864,7 +873,7 @@ class Phone {
           capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', 'turnOptions', 'chatOrganization', 'chatBranches', 'followUps', 'pendingApprovals', 'questions', 'agentRuns', 'agentPermissions',
             ...(typeof this.crew?.update === 'function' ? ['agentAppearance'] : []),
             ...(typeof this.crew?.openConversation === 'function' ? ['agentConversation'] : []),
-            'usage', 'modelDetails', 'turnUsage', ...(this.agent.codexCloud?.available() ? ['codexCloud'] : []), ...(this.pushConfigured() ? ['push', 'liveActivityPush', 'agentReplies'] : [])],
+            'usage', 'modelDetails', 'turnUsage', ...(this.chatGPT ? ['chatGPTLogin'] : []), ...(this.agent.codexCloud?.available() ? ['codexCloud'] : []), ...(this.pushConfigured() ? ['push', 'liveActivityPush', 'agentReplies'] : [])],
         })
       if (route === 'GET /v1/catalog') {
         const catalog = await this.refreshCatalog()
@@ -1289,6 +1298,7 @@ class Phone {
         (row.id.startsWith('key-') ? 'OpenKey' : row.id.split('-')[0])
       return {
         id: row.id, name: safeText(account ? row.model : row.label || row.model, 150), provider: safeText(provider, 80),
+        ...(row.protocol === 'chatgpt' && { chatGPT: true }),
         efforts, defaultEffort: efforts.includes(row.defaultEffort) ? row.defaultEffort : 'default',
         images: specs.inputs.includes('image'),
         supportsImages: specs.inputs.includes('image'),
@@ -1565,6 +1575,7 @@ class Phone {
     this.changed()
   }
   closeDevice(id) {
+    this.chatGPT?.cancel(id)
     this.activities.remove(id)
     for (const res of this.streams.get(id) || []) res.end()
     this.streams.delete(id)

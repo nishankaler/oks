@@ -65,6 +65,13 @@ class Fake extends EventEmitter {
       case 'account/read':
         return this.auth || { account: null }
       case 'account/login/start':
+        if (params.type === 'chatgptDeviceCode') return {
+          type: 'chatgptDeviceCode',
+          loginId: 'private-id',
+          verificationUrl: 'https://auth.openai.com/codex/device',
+          userCode: 'ABCD-1234',
+          ...this.deviceCode,
+        }
         return { loginId: 'one', type: 'chatgpt', authUrl: address }
       case 'account/login/cancel':
         return { status: 'canceled' }
@@ -731,4 +738,49 @@ test('JSONL dispatch handles split unicode, declines server requests and rejects
   child.stdout.write('oops\n')
   await assert.rejects(dead, /response from Codex/)
   assert.equal(rpc.pending.size, 0)
+})
+
+test('managed device login presents only the user code and loads the real Studio catalog', async (t) => {
+  const { server, service, models, events } = setup(t)
+  server.auth = null
+  const codes = []
+  const status = await service.refresh(true, {
+    onDeviceCode: (...values) => {
+      codes.push(values)
+      server.send('account/login/completed', { loginId: 'other', success: false })
+      server.auth = auth
+      server.send('account/login/completed', { loginId: 'private-id', success: true })
+    },
+  })
+  assert.deepEqual(codes, [['ABCD-1234']])
+  assert.equal(status.connected, true)
+  assert.equal(status.limits[0].windows[0].remaining, 60)
+  assert.equal(models.list().find((m) => m.protocol === 'chatgpt').model, item.model)
+  assert.doesNotMatch(JSON.stringify(events), /ABCD-1234|private-id|verificationUrl/)
+  assert.deepEqual(server.calls.filter(([m]) => m === 'account/login/start'), [
+    ['account/login/start', { type: 'chatgptDeviceCode' }],
+  ])
+})
+
+test('closing the phone flow cancels only that Codex login before it returns', async (t) => {
+  const { server, service } = setup(t)
+  server.auth = null
+  const controller = new AbortController()
+  const status = await service.refresh(true, { cancel: controller.signal, onDeviceCode: () => controller.abort() })
+  assert.equal(status.connected, false)
+  assert.equal(status.enabled, false)
+  assert.deepEqual(server.calls.at(-1), ['account/login/cancel', { loginId: 'private-id' }])
+  assert.ok(!server.calls.some(([method]) => method === 'account/logout'))
+})
+
+test('unexpected verification origins and non-device strings never reach the user', async (t) => {
+  const { server, service } = setup(t)
+  server.auth = null
+  for (const deviceCode of [{ verificationUrl: 'https://example.invalid/codex/device' },
+    { verificationUrl: 'https://auth.openai.com/codex/device?test' }, { userCode: 'invalid instructions' }]) {
+    server.deviceCode = deviceCode
+    await assert.rejects(service.refresh(true, { onDeviceCode: assert.fail }), /invalid device sign-in/)
+    assert.deepEqual(server.calls.at(-1), ['account/login/cancel', { loginId: 'private-id' }])
+    assert.equal(service.status().connected, false)
+  }
 })

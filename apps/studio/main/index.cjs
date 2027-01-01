@@ -142,6 +142,7 @@ function setScreenLocked(locked) {
   predict.locked = locked
   if (locked) {
     phone?.account.cancel()
+    phone?.chatGPT?.cancel()
     predict.controller?.abort()
     predict.stop()
   }
@@ -2486,6 +2487,22 @@ else {
         version: app.getVersion(),
         storage: require('./credentials.cjs').quietStorage(safeStorage),
         workspace: accountSync.workspace,
+        chatgpt,
+        approveChatGPT: async (code, signal) => {
+          const owner = window
+          if (screenLocked || signal.aborted || !owner || owner.isDestroyed()) return false
+          owner.show()
+          const { response } = await dialog.showMessageBox(owner, {
+            type: 'question',
+            message: 'Sign in to ChatGPT from your iPhone?',
+            detail: 'Only allow if your iPhone shows ' + code + '. Finish on OpenAI’s site on your iPhone. Studio will keep the ChatGPT connection on this Mac and paired devices can use the plan. Studio may download Codex to continue.',
+            buttons: ['Cancel', 'Allow'],
+            defaultId: 0,
+            cancelId: 0,
+            signal,
+          })
+          return response === 1 && !screenLocked && !signal.aborted && !owner.isDestroyed()
+        },
         // Never delegate trust to ask(), which supports unattended tasks.
         approveAccount: async (code, signal) => {
           const owner = window
