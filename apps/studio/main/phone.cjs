@@ -1,3 +1,4 @@
+const { cardGuidance } = require('./phone-cards.cjs')
 const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
@@ -904,7 +905,7 @@ class Phone {
         return send(200, {
           protocol: 1,
           studio: { name: safeText(this.library.data.name || 'OpenKey Studio', 150), version: this.version },
-          capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', 'turnOptions', 'answerDetail', 'chatOrganization', 'chatBranches', 'followUps', 'pendingApprovals', 'questions', 'agentRuns', 'agentPermissions',
+          capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', 'turnOptions', 'answerDetail', 'answerCards', 'chatOrganization', 'chatBranches', 'followUps', 'pendingApprovals', 'questions', 'agentRuns', 'agentPermissions',
             ...(typeof this.crew?.update === 'function' ? ['agentAppearance'] : []),
             ...(typeof this.crew?.openConversation === 'function' ? ['agentConversation'] : []),
             'usage', 'modelDetails', 'turnUsage', ...(this.chatGPT ? ['chatGPTLogin'] : []), ...(this.agent.codexCloud?.available() ? ['codexCloud'] : []), ...(this.pushConfigured() ? ['push', 'liveActivityPush', 'agentReplies', 'chatReplies', 'liveReplyUpdates', 'questionReplies'] : [])],
@@ -1125,7 +1126,7 @@ class Phone {
           return send(422, { error: 'This model does not accept photos.' })
         const accessToken = await this.accessToken(body.permission, { project: project.id, model }, row.accountScope)
         if (denial()) return send(401)
-        const chat = await this.queue.send({ project: project.id, text: turn.text, model, effort, mode: turn.mode, plan: turn.plan, ...(turn.answerDetail && { answerDetail: turn.answerDetail }), accessToken, limitless: body.permission === 'limitless', tags: turn.tags, images: photos.images })
+        const chat = await this.queue.send({ project: project.id, text: turn.text, model, effort, mode: turn.mode, plan: turn.plan, ...turn.presentation, accessToken, limitless: body.permission === 'limitless', tags: turn.tags, images: photos.images })
         this.replies.started(row, chat)
         this.consumePhotos(photos.rows)
         return send(201, { id: chat.id })
@@ -1165,7 +1166,7 @@ class Phone {
           if (body.delivery === 'queue') {
             const queuedId = this.queue.enqueue({
               id: chat.id, project: chat.project, text: turn.text, model,
-              effort, mode: turn.mode, plan: turn.plan, ...(turn.answerDetail && { answerDetail: turn.answerDetail }),
+              effort, mode: turn.mode, plan: turn.plan, ...turn.presentation,
               tags: turn.tags, images: photos.images,
             })
             this.consumePhotos(photos.rows)
@@ -1178,7 +1179,7 @@ class Phone {
             effort,
             permission,
             mode: turn.mode,
-            plan: turn.plan, ...(turn.answerDetail && { answerDetail: turn.answerDetail }),
+            plan: turn.plan, ...turn.presentation,
             tags: turn.tags,
             images: photos.images,
           })
@@ -1196,7 +1197,7 @@ class Phone {
         if (body.delivery === 'queue') {
           const queuedId = this.queue.enqueue({
             id: chat.id, project: chat.project, text: turn.text, model,
-            effort, mode: turn.mode, plan: turn.plan, ...(turn.answerDetail && { answerDetail: turn.answerDetail }),
+            effort, mode: turn.mode, plan: turn.plan, ...turn.presentation,
             accessToken, limitless: permission === 'limitless', tags: turn.tags, images: photos.images,
           })
           this.consumePhotos(photos.rows)
@@ -1204,7 +1205,7 @@ class Phone {
           return send(202, { queuedId })
         }
         const idle = !this.agent.active.has(chat.id) && !this.queue.rows.has(chat.id)
-        const sent = await this.queue.send({ id: chat.id, project: chat.project, text: turn.text, model, effort, mode: turn.mode, plan: turn.plan, ...(turn.answerDetail && { answerDetail: turn.answerDetail }), accessToken, limitless: permission === 'limitless', tags: turn.tags, images: photos.images })
+        const sent = await this.queue.send({ id: chat.id, project: chat.project, text: turn.text, model, effort, mode: turn.mode, plan: turn.plan, ...turn.presentation, accessToken, limitless: permission === 'limitless', tags: turn.tags, images: photos.images })
         if (idle) this.replies.started(row, sent)
         this.consumePhotos(photos.rows)
         return send(202, { id: sent.id })
@@ -1395,6 +1396,9 @@ class Phone {
   }
   async turnOptions(body, project, permission) {
     const mode = body.mode
+    if (body.answerCard !== undefined &&
+        (!cardGuidance(body.answerCard) || body.delivery === 'steer' || mode === 'text-only'))
+      throw failure(422, 'Choose a supported answer format.')
     if (body.answerDetail !== undefined &&
         (!['brief', 'thorough'].includes(body.answerDetail) || body.delivery === 'steer' ||
          (body.effort !== undefined && body.effort !== 'default')))
@@ -1433,7 +1437,10 @@ class Phone {
       tags,
       plan: mode === 'plan',
       mode: chatPermission,
-      ...(body.answerDetail && { answerDetail: body.answerDetail }),
+      presentation: {
+        ...(body.answerCard && { answerCard: body.answerCard }),
+        ...(body.answerDetail && { answerDetail: body.answerDetail }),
+      },
       text: mode === 'text-only' ? 'Text only: ' + body.text : body.text,
     }
   }

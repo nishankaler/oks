@@ -29,6 +29,7 @@ class Queue {
       options.shell ||
       options.goal ||
       options.answerDetail ||
+      options.answerCard ||
       options.tags?.length ||
       options.refs?.length ||
       options.images?.length ||

@@ -1,4 +1,5 @@
 const { randomUUID } = require('node:crypto')
+const { cardGuidance } = require('./phone-cards.cjs')
 const fs = require('node:fs')
 const path = require('node:path')
 const { execFile } = require('node:child_process')
@@ -904,6 +905,7 @@ class Agent {
       candidate,
       preloadRequested: !!options.preload,
       answerDetail: options.answerDetail,
+      answerCard: options.answerCard,
       chat,
       access,
       root: folder,
@@ -941,6 +943,7 @@ class Agent {
     candidate,
     preloadRequested,
     answerDetail,
+    answerCard,
     chat,
     access,
     root,
@@ -1201,6 +1204,7 @@ class Agent {
       const updates = progressUpdates && !child && (!noFolder || tags.length > 0)
       const guidance = [
         'Permission mode: ' + mode,
+        cardGuidance(answerCard),
         answerDetail === 'brief' ? 'Unless the user requests otherwise, answer briefly. Lead with the result and keep only essential context.'
           : answerDetail === 'thorough' ? 'Unless the user requests otherwise, give a thorough answer. Check assumptions and include useful examples or caveats when relevant.' : '',
         writing ? 'Answer writing requests directly in Markdown unless external work is necessary.' : '',

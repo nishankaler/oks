@@ -563,6 +563,7 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   assert.equal(hello.capabilities.filter((value) => value === 'agentPermissions').length, 1)
   assert.ok(hello.capabilities.includes('turnOptions'))
   assert.ok(hello.capabilities.includes('answerDetail'))
+  assert.ok(hello.capabilities.includes('answerCards'))
   assert.ok(hello.capabilities.includes('chatOrganization'))
   assert.ok(hello.capabilities.includes('chatBranches'))
   assert.ok(hello.capabilities.includes('followUps'))
@@ -815,6 +816,10 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   modelName = 'Updated'
   phone.event({ method: 'models/updated', params: {} })
   assert.equal(phone.events.at(-1).method, 'catalog/changed')
+  for (const fields of [{ answerCard: null }, { answerCard: '__proto__' }, { answerCard: ['recipe'] },
+    { answerCard: 'bar', mode: 'text-only' }]) {
+    await assert.rejects(phone.turnOptions({ text: 'Hi', ...fields }, { noFolder: true }, 'read-only'), { status: 422 })
+  }
   for (const fields of [{ answerDetail: null }, { answerDetail: 'use tools' },
     { answerDetail: 'thorough', effort: 'high' }, { answerDetail: ['brief'] }]) {
     const denied = await request('https://' + host + '/v1/chats', 'POST', deviceToken, { text: 'Hi', ...fields })
@@ -848,10 +853,11 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
     { kind: 'skill', id: 'Studio/skills/review.md' },
   ])
   const detail = await request('https://' + host + '/v1/chats/chat-1/messages', 'POST', deviceToken, {
-    text: 'Short reply', answerDetail: 'brief',
+    text: 'Short reply', answerDetail: 'brief', answerCard: 'recipe',
   })
   assert.equal(detail.status, 202)
   assert.equal(sentOptions.at(-1).answerDetail, 'brief')
+  assert.equal(sentOptions.at(-1).answerCard, 'recipe')
   assert.equal(sentOptions.at(-1).text, 'Short reply')
   const invalidTurn = await request(`https://${host}/v1/chats/chat-1/messages`, 'POST', deviceToken, {
     text: 'Invalid plugin',
