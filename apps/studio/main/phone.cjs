@@ -17,6 +17,7 @@ const { validateImages } = require('./context.cjs')
 const { modelSpecs } = require('./shared/model-specs.cjs')
 const { isAbliteratedModel } = require('./shared/model-access.cjs')
 const { APNs } = require('./apns.cjs')
+const { PhoneActivities } = require('./phone-activities.cjs')
 const { validAppearance } = require('./bot-data.cjs')
 const { PhoneAccount } = require('./phone-account.cjs')
 
@@ -172,6 +173,7 @@ class Phone {
     this.events = []
     this.eventId = 0
     this.turns = new WeakMap()
+    this.activities = new PhoneActivities(this)
     this.pending = new Map()
     this.approvals = new Map()
     this.photos = new Map()
@@ -309,12 +311,14 @@ class Phone {
     this.settings = { ...this.settings, pushKeyId: keyId }
     this.save(this.settingsFile, this.settings)
     this.pushKey = key
+    this.activities.clear()
     this.apns?.close()
     this.apns = new APNs({ privateKey: key, keyId })
     this.changed()
     return this.status()
   }
   removePushKey() {
+    this.activities.clear()
     this.apns?.close()
     this.apns = null
     this.pushKey = ''
@@ -336,6 +340,7 @@ class Phone {
     )
       throw failure(400, 'Choose valid notification events.')
     if (body.apnsToken === null && body.events.length === 0) {
+      this.activities.remove(device.id)
       delete device.push
       this.save(this.devicesFile, this.devices)
       return {}
@@ -348,6 +353,7 @@ class Phone {
       !/^[\da-f]+$/i.test(body.apnsToken)
     )
       throw failure(400, 'Choose a valid Apple push token.')
+    this.activities.remove(device.id)
     device.push = {
       token: body.apnsToken.toLowerCase(),
       environment: body.environment,
@@ -359,6 +365,7 @@ class Phone {
   removePushRegistration(deviceId) {
     const device = this.devices.find((row) => row.id === deviceId)
     if (!device?.push) return
+    this.activities.remove(deviceId)
     delete device.push
     this.save(this.devicesFile, this.devices)
   }
@@ -367,9 +374,11 @@ class Phone {
     for (const device of this.devices) {
       if (this.account.denial(device)) continue
       if (!device.push?.events.includes(event) || this.streams.get(device.id)?.size) continue
+      const registration = device.push
       this.apns
-        .send(device.push, payload)
+        .send(registration, payload)
         .then((result) => {
+          if (!this.devices.includes(device) || device.push !== registration) return
           if (result.status === 410 || (result.status === 400 && result.reason === 'BadDeviceToken'))
             this.removePushRegistration(device.id)
         })
@@ -528,6 +537,7 @@ class Phone {
   }
   async stop(quitting = false) {
     this.stopAdvertiser()
+    this.activities.clear()
     clearInterval(this.catalogTimer)
     clearInterval(this.photoTimer)
     this.catalogTimer = null
@@ -700,6 +710,7 @@ class Phone {
     const service = this.account.service
     if ((accountPair || cancelPair) && !this.account.live(service)) return send(404)
     const pushRoute = route === 'POST /v1/push' && this.pushConfigured()
+    const activityRoute = route === 'POST /v1/push/activity' && this.pushConfigured()
     const known = [
       'GET /v1/hello', 'GET /v1/catalog', 'GET /v1/chats', 'GET /v1/events', 'GET /v1/approvals',
       'GET /v1/usage',
@@ -722,7 +733,7 @@ class Phone {
     const appearanceRoute = req.method === 'PATCH' && typeof this.crew?.update === 'function' &&
       /^\/v1\/agents\/[A-Za-z0-9_-]+\/appearance$/.test(pathName)
     const agentRunsRoute = /^\/v1\/agents\/[^/]+\/runs$/.test(pathName)
-    if (!known.includes(route) && !detail && !chatAction && !approvalAction && !photoChunk && !pushRoute &&
+    if (!known.includes(route) && !detail && !chatAction && !approvalAction && !photoChunk && !pushRoute && !activityRoute &&
       !chatPatch && !chatBranch && !chatRetry && !chatCompare && !appearanceRoute && !conversationRoute &&
       !(agentRunsRoute && ['GET', 'POST'].includes(req.method)))
       return send(404)
@@ -749,6 +760,7 @@ class Phone {
         this.rate.set(auth.row.id, requests)
         this.save(this.devicesFile, this.devices)
       }
+      const registration = activityRoute && auth.row.push
       const body = ['POST', 'PATCH'].includes(req.method) ? await this.body(req, cancelPair) : {}
       if (denial()) return send(401)
       if (['POST', 'PATCH'].includes(req.method) && !body) return send(415)
@@ -783,6 +795,7 @@ class Phone {
           tokenSha256: hash(deviceToken),
           ...(pending.account && { accountScope: pending.account.session.scope }),
         }
+        this.activities.remove(device.id)
         for (const res of this.streams.get(device.id) || []) res.end()
         this.streams.delete(device.id)
         this.devices = [...this.devices.filter((row) => row.id !== device.id), device]
@@ -794,6 +807,7 @@ class Phone {
       }
       const { row } = auth
       if (pushRoute) return send(200, this.registerPush(row, body))
+      if (activityRoute) return send(this.activities.register(row, registration, body))
       if (route === 'GET /v1/hello')
         return send(200, {
           protocol: 1,
@@ -801,7 +815,7 @@ class Phone {
           capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', 'turnOptions', 'chatOrganization', 'chatBranches', 'followUps', 'pendingApprovals', 'questions', 'agentRuns', 'agentPermissions',
             ...(typeof this.crew?.update === 'function' ? ['agentAppearance'] : []),
             ...(typeof this.crew?.openConversation === 'function' ? ['agentConversation'] : []),
-            'usage', 'modelDetails', 'turnUsage', ...(this.agent.codexCloud?.available() ? ['codexCloud'] : []), ...(this.pushConfigured() ? ['push'] : [])],
+            'usage', 'modelDetails', 'turnUsage', ...(this.agent.codexCloud?.available() ? ['codexCloud'] : []), ...(this.pushConfigured() ? ['push', 'liveActivityPush'] : [])],
         })
       if (route === 'GET /v1/catalog') {
         const catalog = await this.refreshCatalog()
@@ -1168,7 +1182,7 @@ class Phone {
     // The current turn only enters history on completion. Tie its ID to the
     // actual execution controller so a later reply cannot inherit that ID.
     const active = this.agent.active.get(chat.id)
-    const id = active ? this.turns.get(active) : turns.at(-1)?.id
+    const id = active ? this.turns.get(active)?.id : turns.at(-1)?.id
     const status = active ? 'inProgress' : turnOutcome(turns.at(-1))
     const model = this.models().find((row) => row.id === chat.model)
     const reported = turns.findLast((turn) => turn.context)?.context
@@ -1353,12 +1367,16 @@ class Phone {
     const rows = this.streams.get(deviceId) || new Set()
     rows.add(res)
     this.streams.set(deviceId, rows)
+    this.activities.streamChanged(deviceId)
     this.changed()
     const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), 15000)
     res.on('close', () => {
       clearInterval(heartbeat)
       rows.delete(res)
-      if (!rows.size && this.streams.get(deviceId) === rows) this.streams.delete(deviceId)
+      if (!rows.size && this.streams.get(deviceId) === rows) {
+        this.streams.delete(deviceId)
+        this.activities.streamChanged(deviceId)
+      }
       this.changed()
     })
   }
@@ -1383,8 +1401,8 @@ class Phone {
       const active = this.agent.active.get(message.params?.threadId)
       const id = message.params?.turnId || message.params?.turn?.id
       if (active && typeof active === 'object' && id) {
-        if (message.method === 'turn/started') this.turns.set(active, id)
-        else if (this.turns.has(active) && this.turns.get(active) !== id) return
+        if (message.method === 'turn/started') this.turns.set(active, { id, step: 'thinking' })
+        else if (this.turns.has(active) && this.turns.get(active).id !== id) return
       }
     }
     if (outcome && this.crew) {
@@ -1414,6 +1432,7 @@ class Phone {
     }
     if (message.method === 'approval') this.approvals.set(message.id, message.params?.threadId)
     if (message.method === 'approval/resolved') this.approvals.delete(message.params?.requestId)
+    this.activities.event(message, outcome)
     const input = message.params || {}
     let params
     if (message.method === 'turn/started' || message.method === 'turn/completed') {
@@ -1487,6 +1506,7 @@ class Phone {
     this.changed()
   }
   closeDevice(id) {
+    this.activities.remove(id)
     for (const res of this.streams.get(id) || []) res.end()
     this.streams.delete(id)
     for (const [photoId, photo] of this.photos) if (photo.deviceId === id) this.discardPhoto(photoId)

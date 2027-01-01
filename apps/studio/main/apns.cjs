@@ -54,16 +54,18 @@ class APNs {
     row.timer = setTimeout(() => row.session.close(), this.idle)
     row.timer.unref?.()
   }
-  async request(environment, apnsToken, payload) {
+  async request(environment, apnsToken, payload, type) {
     const row = this.session(environment)
+    const activity = type === 'liveactivity'
+    const update = activity && payload.aps.event === 'update'
     return new Promise((resolve, reject) => {
       const request = row.session.request({
         ':method': 'POST',
         ':path': '/3/device/' + apnsToken,
-        'apns-topic': 'com.nrth.openkey',
-        'apns-push-type': 'alert',
-        'apns-priority': '10',
-        'apns-expiration': String(Math.floor(this.now() / 1000) + 3600),
+        'apns-topic': activity ? 'com.nrth.openkey.push-type.liveactivity' : 'com.nrth.openkey',
+        'apns-push-type': activity ? 'liveactivity' : 'alert',
+        'apns-priority': update ? '5' : '10',
+        'apns-expiration': update ? '0' : String(Math.floor(this.now() / 1000) + (activity ? 120 : 3600)),
         authorization: 'bearer ' + this.jwt(),
         'content-type': 'application/json',
       })
@@ -88,15 +90,16 @@ class APNs {
       request.end(JSON.stringify(payload))
     })
   }
-  async send(registration, payload) {
-    const result = await this.request(registration.environment, registration.token, payload)
+  async send(registration, payload, type, canRetry) {
+    const result = await this.request(registration.environment, registration.token, payload, type)
     if (
       result.status === 403 &&
-      ['ExpiredProviderToken', 'InvalidProviderToken'].includes(result.reason)
+      ['ExpiredProviderToken', 'InvalidProviderToken'].includes(result.reason) &&
+      (!canRetry || canRetry())
     ) {
       this.providerToken = ''
       this.providerTokenExpires = 0
-      return this.request(registration.environment, registration.token, payload)
+      return this.request(registration.environment, registration.token, payload, type)
     }
     return result
   }
