@@ -1499,7 +1499,17 @@ async function test() {
     const builder = await evaluate(
       "window.studio.call('crewCreate', { name: 'Builder', model: 'key-test' })"
     )
-    await wait('document.querySelectorAll(".agentRow").length >= 2')
+    await evaluate("window.studio.call('crewCreate', { name: 'Guide', model: 'key-test' })")
+    await wait('document.querySelectorAll(".crewList .agentRow").length >= 4')
+    await screenshot('bot-ui-sidebar-rest', '.crewList')
+    const sidebarPoint = await evaluate(`(() => {
+      const canvas = [...document.querySelectorAll('.crewList .agentRow canvas.botAvatar')]
+        .find(element => element.closest('.agentRow')?.textContent.includes('Scout'))
+      const rect = canvas.getBoundingClientRect()
+      return { x: rect.left + rect.width * 0.72, y: rect.top + rect.height * 0.5 }
+    })()`)
+    main.webContents.sendInputEvent({ type: 'mouseMove', ...sidebarPoint })
+    await screenshot('bot-ui-sidebar-hover', '.crewList', undefined, undefined, 180)
     await setTheme('light')
     await evaluate(`(async () => {
       const rows = [...document.querySelectorAll('.crewList .folder')]
@@ -1516,6 +1526,7 @@ async function test() {
       return target.classList.contains('drop-after')
     })()`)
     await wait('document.querySelector(".crewList .folder.drop-after")?.textContent.includes("Builder")')
+    await screenshot('bot-ui-sidebar-drag', '.crewList', undefined, undefined, 0)
     await screenshot('s23-bot-reorder-light')
     await setTheme('dark')
     await screenshot('s23-bot-reorder-dark')
@@ -1539,9 +1550,26 @@ async function test() {
       'Array.from(document.querySelectorAll(".agentRow")).find(row => row.textContent.includes("Scout")).click()'
     )
     await wait('!!document.querySelector(\'textarea[aria-label="Message"]\')')
+    const homePoint = await evaluate(`(() => {
+      const canvas = document.querySelector('.welcome canvas.botAvatar')
+      const rect = canvas.getBoundingClientRect()
+      return { x: rect.left + rect.width * 0.72, y: rect.top + rect.height * 0.4 }
+    })()`)
+    main.webContents.sendInputEvent({ type: 'mouseMove', ...homePoint })
+    await screenshot('bot-ui-hover-push', undefined, undefined, undefined, 180)
+    const ripplePoint = await evaluate(`(() => {
+      const canvas = document.querySelector('.welcome canvas.botAvatar')
+      const rect = canvas.getBoundingClientRect()
+      return { x: rect.left + rect.width * 0.42, y: rect.top + rect.height * 0.52 }
+    })()`)
+    main.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...ripplePoint })
+    await screenshot('bot-ui-mid-ripple', undefined, undefined, undefined, 120)
+    main.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...ripplePoint })
     await screenshot('s23-bot-home-light')
+    await screenshot('bot-ui-home-light')
     await setTheme('dark')
     await screenshot('s23-bot-home-dark')
+    await screenshot('bot-ui-home-dark')
     await setTheme('light')
     answers.splice(
       0,
@@ -1561,7 +1589,12 @@ async function test() {
     await wait('!!document.querySelector(".botReplyBubble .reactionPill[aria-label=\\"Remove 👍 reaction\\"]")')
     await screenshot('s23-reactions-light')
     await screenshot('s23-bot-chat-chrome-light')
-    answers.splice(0, answers.length, '**The second reply**\n\nThis one arrives after typing.')
+    answers.splice(
+      0,
+      answers.length,
+      '**The second reply**\n\nThis one arrives after typing.\n\n' +
+        'A scrollable Studio conversation keeps its floating bot presence visible.\n\n'.repeat(18)
+    )
     const botResponseHeld = holdNextMessageResponse()
     await draft('Please show the typing indicator.')
     await click('button[title="Send message"]')
@@ -1576,6 +1609,16 @@ async function test() {
     await screenshot('s23-bot-chat-chrome-dark')
     releaseMessageResponse?.()
     await wait('document.querySelectorAll(".botReplyBubble").length >= 2')
+    await evaluate(`(() => {
+      const messages = document.querySelector('.messages')
+      messages.scrollTop = messages.scrollHeight
+    })()`)
+    await wait('document.querySelector(".messages").scrollTop > 0')
+    await setTheme('light')
+    await screenshot('bot-ui-ongoing-light')
+    await setTheme('dark')
+    await screenshot('bot-ui-ongoing-dark')
+    await setTheme('light')
     answers.splice(
       0,
       answers.length,
@@ -1593,6 +1636,7 @@ async function test() {
     await click('button[title="Send message"]')
     await crewMessageHeld
     await wait('!!document.querySelector(".crewList [title=\\"Bot activity\\"]")')
+    await screenshot('bot-ui-sidebar-working', '.crewList', undefined, undefined, 0)
     await click('.crewList [title="Bot activity"]')
     await wait(
       'document.querySelector(".crewMessage")?.textContent.includes("Scout") && document.querySelector(".crewMessage")?.textContent.includes("Builder")'

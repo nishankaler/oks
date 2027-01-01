@@ -469,10 +469,41 @@ header b {
   display: flex;
   flex-direction: column;
   align-items: center;
+  overflow: visible;
 }
 .welcome {
   margin-bottom: 26px;
   gap: 1px;
+}
+.botNameGlass {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: calc(100vw - 48px);
+  padding: 6px 15px;
+  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--soft) 76%, transparent);
+  box-shadow:
+    inset 0 1px 0 light-dark(#ffffffd9, #ffffff24),
+    0 8px 22px color-mix(in srgb, var(--fg) 12%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  backdrop-filter: blur(18px) saturate(180%);
+  animation: botNameFloat 4s ease-in-out infinite;
+}
+@keyframes botNameFloat {
+  0%,
+  100% {
+    transform: translateY(2px);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .botNameGlass {
+    animation: none;
+  }
 }
 .welcome h1 {
   max-width: calc(100% - 32px);
@@ -509,6 +540,7 @@ header b {
 .measure {
   width: min(760px, calc(100% - 70px));
   margin: 0 auto;
+  overflow: visible;
 }
 .composer {
   background: var(--composer-bg);
@@ -700,11 +732,15 @@ input::placeholder {
   display: flow-root;
 }
 .botPresence {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
   margin: 0 auto 28px;
+  overflow: visible;
   text-align: center;
 }
 .botReplyAvatar {

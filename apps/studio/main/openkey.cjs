@@ -89,6 +89,7 @@ const errors = {
   409: 'No provider fits this key’s price limit right now. Choose another model or try again later.',
   413: 'This request is too large for OpenKey. Compact the chat or reduce the attached images.',
   429: 'Rate limit reached. Wait before sending another message.',
+  502: "OpenKey's model service is temporarily unavailable. Try again shortly or choose another model.",
   503: 'OpenKey is temporarily unavailable. Try again shortly.',
   504: 'OpenKey timed out. Check usage before sending another message.',
 }

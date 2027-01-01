@@ -10,6 +10,7 @@ const {
   expressions,
   faceFrame,
   highlight,
+  perimeter,
   poseDots,
   swimTempo,
 } = require('../src/bot-face.mjs')
@@ -115,6 +116,41 @@ test('all expressions keep two finite eyes at rest, in motion and while forming'
           assert.ok(eye.width > 0 && eye.height > 0)
           assert.equal(Math.sign(eye.x), index ? 1 : -1)
         }
+      }
+    }
+  }
+})
+
+test('all shapes and expressions keep two positive, separate eyes within face bounds through blink phases', () => {
+  const samples = Array.from({ length: 121 }, (_, index) => index * 0.05)
+  for (const shape of formations.keys()) {
+    for (const [expressionIndex, expression] of expressions.entries()) {
+      const previousExpression = expressions[(expressionIndex + expressions.length - 1) % expressions.length]
+      for (const time of samples) {
+        const frame = faceFrame({
+          value: shape + '/lagoon',
+          expression,
+          previousExpression,
+          expressionProgress: 0.68,
+          time,
+        })
+        assert.equal(frame.eyes.length, 2, `${shape} ${expression} ${time}`)
+        const boxes = frame.eyes.map((eye) => {
+          assert.ok(eye.width > 0 && eye.height > 0, `${shape} ${expression} ${time}`)
+          const points = perimeter.map((sample) => eyeEdge(eye, sample))
+          const xs = points.map(([x]) => x)
+          const ys = points.map(([, y]) => y)
+          const box = {
+            left: Math.min(...xs),
+            right: Math.max(...xs),
+            top: Math.min(...ys),
+            bottom: Math.max(...ys),
+          }
+          assert.ok(box.left >= -115 && box.right <= 115, `${shape} ${expression} ${time} x`)
+          assert.ok(box.top >= -115 && box.bottom <= 115, `${shape} ${expression} ${time} y`)
+          return box
+        })
+        assert.ok(boxes[0].right < boxes[1].left, `${shape} ${expression} ${time} overlap`)
       }
     }
   }

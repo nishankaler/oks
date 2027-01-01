@@ -318,7 +318,7 @@ const Message = memo(function Message({
       item.text && (
         bot && item.type === 'agentMessage' && item.live ? null : (
           <div className={bot && item.type === 'agentMessage' ? 'botReplyRow' : undefined}>
-            {bot && item.type === 'agentMessage' && <BotAvatar value={bot.appearance} size={24} />}
+            {bot && item.type === 'agentMessage' && <BotAvatar value={bot.appearance} size={32} />}
             <div
               data-message={item.id}
               dir={markdownProseDirection(item.text)}
@@ -1747,7 +1747,7 @@ export function Chat({
       {home ? (
         <div className="welcome">
           {bot && !warning && (!showLimitless || limitlessPhase === 'settle') ? (
-            <BotAvatar value={bot.appearance} introduction size={96} />
+            <BotAvatar value={bot.appearance} introduction size={144} />
           ) : (
             <WelcomeMark
               idle={prefs.motion !== false && !draft}
@@ -1758,7 +1758,14 @@ export function Chat({
               limitlessStart={limitlessStart}
             />
           )}
-          {greetingKey !== null && <h1>{bot ? bot.name : <Greeting key={greetingKey} idle={!draft} />}</h1>}
+          {greetingKey !== null &&
+            (bot ? (
+              <h1 className="botNameGlass">{bot.name}</h1>
+            ) : (
+              <h1>
+                <Greeting key={greetingKey} idle={!draft} />
+              </h1>
+            ))}
           {bot?.instructions && <p className="agentJob">{bot.instructions}</p>}
         </div>
       ) : (
@@ -1790,8 +1797,8 @@ export function Chat({
           <div className="measure">
             {bot && (
               <div className="botPresence">
-                <BotAvatar value={bot.appearance} size={64} />
-                <strong>{bot.name}</strong>
+                <BotAvatar value={bot.appearance} size={104} {...botPortrait(session)} />
+                <strong className="botNameGlass">{bot.name}</strong>
               </div>
             )}
             {concise && (
@@ -1898,7 +1905,7 @@ export function Chat({
                 (!inline || !!bot) &&
                 (bot && session.busy ? (
                   <div className="botTypingBubble" role="status" aria-label={bot.name + ' is typing'}>
-                    <BotAvatar value={bot.appearance} size={28} {...botPortrait(session)} />
+                    <BotAvatar value={bot.appearance} size={32} {...botPortrait(session)} />
                     <span className="typingDots" aria-hidden="true">
                       <i />
                       <i />
