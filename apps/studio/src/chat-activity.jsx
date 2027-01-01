@@ -107,10 +107,13 @@ export function elapsed(ms) {
   return seconds < 60 ? seconds + 's' : Math.floor(seconds / 60) + 'm ' + (seconds % 60) + 's'
 }
 
-export function ActivityGroup({ group, open, toggle, children }) {
+export function ActivityGroup({ group, open, toggle, children, bot = false }) {
   const { duration, status, performance, tokens, input, cached, output } = group.turn
   const count = group.steps.length
   const steps = count === 1 ? '1 step' : count + ' steps'
+  const web = group.steps.some((step) => ['websearch', 'webfetch'].includes(step.operation))
+  const browser = group.steps.some((step) => step.operation === 'browser')
+  const summary = web ? 'Searched the web' : browser ? 'Used the browser' : 'Used tools'
   const prefix =
     status === 'interrupted' ? 'Stopped after ' : status === 'failed' ? 'Failed after ' : 'Worked for '
   const timed = Number.isFinite(duration) && duration >= 1000
@@ -118,12 +121,12 @@ export function ActivityGroup({ group, open, toggle, children }) {
     <div className="turnActivity">
       <button
         type="button"
-        className="activityToggle"
+        className={'activityToggle' + (bot ? ' botActivityToggle' : '')}
         aria-expanded={open}
         aria-controls={'steps-' + group.id}
         onClick={toggle}
       >
-        {timed ? prefix + elapsed(duration) : steps}
+        {bot ? summary + ' · ' + steps : timed ? prefix + elapsed(duration) : steps}
         <ChevronDown aria-hidden="true" />
       </button>
       <div id={'steps-' + group.id} className="activitySteps" hidden={!open}>

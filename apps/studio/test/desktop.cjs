@@ -59,9 +59,18 @@ const answers = [{ studio: 'computer', action: 'apps' }]
 let holdCrewMessage = false
 let releaseCrewMessage
 let signalCrewMessageHeld
+let holdMessageResponse = false
+let releaseMessageResponse
+let signalMessageResponseHeld
 const crewMessageHeld = new Promise((resolve) => {
   signalCrewMessageHeld = resolve
 })
+function holdNextMessageResponse() {
+  holdMessageResponse = true
+  return new Promise((resolve) => {
+    signalMessageResponseHeld = resolve
+  })
+}
 require(path.join(source, 'main/engine/runtime.cjs'))
 global.fetch = async (url, options) => {
   assert.equal(url, 'https://openkey.site/v1/chat/completions')
@@ -71,6 +80,13 @@ global.fetch = async (url, options) => {
     await new Promise((resolve) => {
       releaseCrewMessage = resolve
       signalCrewMessageHeld()
+    })
+  }
+  if (holdMessageResponse) {
+    holdMessageResponse = false
+    await new Promise((resolve) => {
+      releaseMessageResponse = resolve
+      signalMessageResponseHeld()
     })
   }
   return Response.json({
@@ -1429,6 +1445,37 @@ async function test() {
   if (process.env.STUDIO_TEST_PREVIEWS) {
     await evaluate('document.querySelector(".modal [title=\\"Close\\"]")?.click()')
     await wait('!document.querySelector(".modal")')
+    main.webContents.send('studio:event', { method: 'chat/new', params: {} })
+    await wait('!!document.querySelector(\'textarea[aria-label="Message"]\')')
+    answers.splice(0, answers.length, '## Final response\n\n**Rendered Markdown**')
+    const liveResponseHeld = holdNextMessageResponse()
+    await draft('Check live Markdown rendering.')
+    await click('button[title="Send message"]')
+    await liveResponseHeld
+    const liveChatId = await evaluate(
+      'window.studio.call("library").then(data => data.chats.find(chat => chat.project === data.current)?.id)'
+    )
+    assert.ok(liveChatId)
+    main.webContents.send('studio:event', {
+      method: 'item/started',
+      params: {
+        threadId: liveChatId,
+        item: { id: 'desktop-live-markdown', type: 'agentMessage', text: '', messageID: 'live-markdown' },
+      },
+    })
+    main.webContents.send('studio:event', {
+      method: 'item/agentMessage/delta',
+      params: {
+        threadId: liveChatId,
+        itemId: 'desktop-live-markdown',
+        delta: '## Live Markdown\n\n**Bold** text is still rendered.\n\n- one\n- two',
+      },
+    })
+    await wait('document.querySelector(".agentMsg.live strong")?.textContent === "Bold"')
+    await wait('document.querySelectorAll(".agentMsg.live li").length === 2')
+    await screenshot('s23-live-markdown')
+    releaseMessageResponse?.()
+    await wait('!document.querySelector(".agentMsg.live")')
     await wait('Array.from(document.querySelectorAll(".crewList .agentRow")).some(row => row.textContent.includes("Auto"))')
     await screenshot('s21-bots-list', '.crewList', 420, 220)
     await click('.crewList [title="New bot"]')
@@ -1450,6 +1497,31 @@ async function test() {
       'Array.from(document.querySelectorAll(".agentRow")).find(row => row.textContent.includes("Scout")).click()'
     )
     await wait('!!document.querySelector(\'textarea[aria-label="Message"]\')')
+    answers.splice(
+      0,
+      answers.length,
+      '**A finished reply**\n\n- one item\n- another item\n\n| Column | Value |\n| --- | --- |\n| Markdown | rendered |'
+    )
+    await draft('Please reply with Markdown.')
+    await click('button[title="Send message"]')
+    await wait('!!document.querySelector(".botReplyBubble table")')
+    await wait('!!document.querySelector(".botReplyBubble .messageReactions")')
+    assert.ok(await evaluate('document.querySelector(".botReplyBubble strong")?.textContent === "A finished reply"'))
+    await click('header [aria-label="Light"]')
+    await wait('document.documentElement.dataset.theme === "light"')
+    await screenshot('s23-bubbles-light')
+    answers.splice(0, answers.length, '**The second reply**\n\nThis one arrives after typing.')
+    const botResponseHeld = holdNextMessageResponse()
+    await draft('Please show the typing indicator.')
+    await click('button[title="Send message"]')
+    await botResponseHeld
+    await wait('!!document.querySelector(".botTypingBubble .typingDots")')
+    await wait('document.querySelector(".botTypingBubble")?.getAttribute("aria-label") === "Scout is typing"')
+    await click('header [aria-label="Dark"]')
+    await wait('document.documentElement.dataset.theme === "dark"')
+    await screenshot('s23-bubbles-dark')
+    releaseMessageResponse?.()
+    await wait('document.querySelectorAll(".botReplyBubble").length >= 2')
     answers.splice(
       0,
       answers.length,
