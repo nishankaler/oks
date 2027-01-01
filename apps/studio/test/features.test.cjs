@@ -549,6 +549,85 @@ test('search is bound to a selected server and only invokes the reviewed tool', 
   assert.deepEqual(calls[0].slice(0, 3), ['one', tool, { query: 'example' }])
 })
 
+test('automatic web search falls back from ChatGPT to Responses and reports both failures', async (t) => {
+  const { dir } = fixture(t)
+  const { Toolkit } = require('../main/toolkit.cjs')
+  const kit = new Toolkit(dir)
+  kit.searchChatGPTAvailable = () => true
+  kit.searchWebAvailable = () => 'responses-provider'
+  let responseCalls = 0
+  kit.searchChatGPT = async () => {
+    throw Error('ChatGPT usage limit reached')
+  }
+  kit.searchWeb = async (provider) => {
+    assert.equal(provider, 'responses-provider')
+    responseCalls++
+    return 'Responses result'
+  }
+  const tags = [{ kind: 'builtin', id: 'websearch' }]
+  const operation = { studio: 'websearch', query: 'current weather' }
+  const signal = new AbortController().signal
+  assert.equal(
+    await kit.direct('id', operation, tags, 'edit', signal, allow),
+    'Responses result'
+  )
+  assert.equal(responseCalls, 1)
+
+  kit.searchWeb = async () => {
+    throw Error('Responses provider failed')
+  }
+  await assert.rejects(
+    kit.direct('id', operation, tags, 'edit', signal, allow),
+    /Web search failed: ChatGPT usage limit reached · Responses provider failed/
+  )
+})
+
+test('automatic web search does not fall through after an abort', async (t) => {
+  const { dir } = fixture(t)
+  const { Toolkit } = require('../main/toolkit.cjs')
+  const kit = new Toolkit(dir)
+  kit.searchChatGPTAvailable = () => true
+  kit.searchWebAvailable = () => 'responses-provider'
+  let responseCalls = 0
+  kit.searchChatGPT = async () => {
+    throw Object.assign(Error('ChatGPT search aborted'), { name: 'AbortError' })
+  }
+  kit.searchWeb = async () => {
+    responseCalls++
+    return 'Responses result'
+  }
+  await assert.rejects(
+    kit.direct(
+      'id',
+      { studio: 'websearch', query: 'current weather' },
+      [{ kind: 'builtin', id: 'websearch' }],
+      'edit',
+      new AbortController().signal,
+      allow
+    ),
+    /ChatGPT search aborted/
+  )
+  assert.equal(responseCalls, 0)
+})
+
+test('proactive web guidance appears only when websearch is offered', async (t) => {
+  const { dir } = fixture(t)
+  const { Toolkit } = require('../main/toolkit.cjs')
+  const kit = new Toolkit(dir)
+  const websearch = [{ kind: 'builtin', id: 'websearch' }]
+  const guidance = await kit.context(websearch, null, 'edit')
+  assert.match(guidance, /You have live web access/)
+  assert.match(guidance, /current or changing information \(news, prices, weather, scores, releases/)
+  assert.match(guidance, /Never scrape search engines with shell commands\./)
+  assert.match(guidance, /\{"studio":"websearch","query":"search terms"\}/)
+
+  const readOnly = await kit.context(websearch, null, 'read')
+  assert.doesNotMatch(readOnly, /You have live web access/)
+  const fetchOnly = await kit.context([{ kind: 'builtin', id: 'webfetch' }], null, 'edit')
+  assert.match(fetchOnly, /Use webfetch with a public HTTP or HTTPS URL/)
+  assert.doesNotMatch(fetchOnly, /You have live web access/)
+})
+
 test('undo from a prompt reverses a range and redo restores one turn at a time', async (t) => {
   const { root, agent, chat } = fixture(t)
   const target = path.join(root, 'a')

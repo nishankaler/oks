@@ -15,6 +15,8 @@ async function searchWithChatGPT(server, query, signal) {
       let turnId
       let finalText = ''
       let stream = ''
+      let webSearchCount = 0
+      const searches = new Set()
       let active
       let started = false
       let completed
@@ -32,9 +34,17 @@ async function searchWithChatGPT(server, query, signal) {
         signal?.removeEventListener('abort', abort)
         if (error) return reject(error)
         if (completed?.status !== 'completed') return reject(Error('ChatGPT web search failed.'))
+        if (!webSearchCount) return reject(Error('ChatGPT answered without searching the web.'))
         const text = finalText || stream
         if (!text.trim()) return reject(Error('ChatGPT returned no search results.'))
-        resolve(redact(text).slice(0, 16000))
+        const evidence = [...searches].slice(0, 10)
+        if (!evidence.length) evidence.push(query.trim())
+        resolve(
+          redact(text + '\n\nSearched:\n' + evidence.map((value) => '- ' + value).join('\n')).slice(
+            0,
+            16000
+          )
+        )
       }
       function stopped(error) {
         finish(error || Error('ChatGPT stopped.'))
@@ -55,6 +65,13 @@ async function searchWithChatGPT(server, query, signal) {
         const item = params.item
         if (method === 'item/started' && item?.type === 'agentMessage')
           active = !item.phase || item.phase === 'final_answer' ? item.id : undefined
+        if (method === 'item/completed' && item?.type === 'webSearch') {
+          webSearchCount++
+          for (const value of [item.query, item.action?.url]) {
+            if (typeof value === 'string' && value.trim()) searches.add(redact(value.trim()).slice(0, 1000))
+          }
+          return
+        }
         if (method === 'item/completed' && item?.type === 'agentMessage') {
           if (!item.phase || item.phase === 'final_answer') finalText = item.text || finalText
           if (active === item.id) active = undefined

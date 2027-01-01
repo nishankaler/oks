@@ -100,6 +100,23 @@ class Toolkit extends WorkspaceTools {
     if (selectedControl(tags, 'browser') && !selected(tags, 'builtin', 'browser'))
       tags = [...tags, { kind: 'builtin', id: 'browser' }]
     for (const { kind, id } of tags) {
+      if (kind === 'builtin' && id === 'websearch') {
+        if (mode !== 'edit' && !fullAccess) {
+          notes.push(
+            'websearch is unavailable in read-only mode. Ask the user to switch to default permissions.'
+          )
+          continue
+        }
+        const search = native
+          ? 'call studio_websearch'
+          : 'use {"studio":"websearch","query":"search terms"}'
+        notes.push(
+          'You have live web access. ' +
+            search +
+            ' first, without asking, whenever the answer depends on current or changing information (news, prices, weather, scores, releases, people, companies, laws, schedules), when you are not certain of a fact, or when the user asks you to look something up. Then read the best sources with webfetch and answer with the facts and their URLs. Never say you lack internet access. Never scrape search engines with shell commands.'
+        )
+        continue
+      }
       if (kind === 'builtin' && id === 'webfetch') {
         notes.push(
           'Use webfetch with a public HTTP or HTTPS URL to read a page. Default asks before each domain; allow it for this chat when appropriate. Never fetch private or local addresses.'
@@ -274,10 +291,25 @@ class Toolkit extends WorkspaceTools {
     if (key === 'websearch') {
       const tag = tags.find((t) => t.kind === 'web')
       if (!tag && selectedControl(tags, 'websearch')) {
-        if (this.searchChatGPTAvailable?.() && this.searchChatGPT)
-          return this.searchChatGPT(op.query, signal)
+        const failures = []
+        if (this.searchChatGPTAvailable?.() && this.searchChatGPT) {
+          try {
+            return await this.searchChatGPT(op.query, signal)
+          } catch (error) {
+            if (signal.aborted || error?.name === 'AbortError') throw signal.reason || error
+            failures.push(redact(error?.message || String(error)))
+          }
+        }
         const provider = this.searchWebAvailable?.()
-        if (provider && this.searchWeb) return this.searchWeb(provider, op.query, signal)
+        if (provider && this.searchWeb) {
+          try {
+            return await this.searchWeb(provider, op.query, signal)
+          } catch (error) {
+            if (signal.aborted || error?.name === 'AbortError') throw signal.reason || error
+            failures.push(redact(error?.message || String(error)))
+          }
+        }
+        if (failures.length) throw Error('Web search failed: ' + failures.join(' · '))
         throw Error('No web search backend is configured.')
       }
       if (!tag || typeof op.query !== 'string' || !op.query.trim() || op.query.length > 1200)
