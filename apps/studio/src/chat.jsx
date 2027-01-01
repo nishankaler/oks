@@ -1342,7 +1342,13 @@ export function Chat({
       ? {
           ...message,
           preload,
-          accessToken: fullAccess ? grant.token : undefined,
+          botId: bot?.id,
+          refs,
+          tags,
+          hasImages: images.length > 0,
+          accessToken: fullAccess && !bot ? grant.token : undefined,
+          limitless: limitless && fullAccess && abliteratedModel,
+          autoEdit: !fullAccess && autoEdit && !shell && mode === 'edit' && !plan,
           autoCompact: !!prefs.autoCompact,
           compactWhen: prefs.compactWhen,
         }
@@ -1446,6 +1452,7 @@ export function Chat({
         text: draft.trim(),
         refs: paths,
         images,
+        botId: bot?.id,
         accessToken: fullAccess && !bot ? grant.token : undefined,
         limitless: limitless && fullAccess && abliteratedModel,
         autoEdit: !fullAccess && autoEdit && !shell && mode === 'edit' && !plan,

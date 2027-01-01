@@ -15,6 +15,32 @@ export function usePreemptive(setting, draft, options, earlyCloud) {
   const worker = useRef()
   const edit = useRef()
   const revision = useRef(0)
+  const attachmentKey = JSON.stringify([
+    options?.refs || [],
+    !!options?.hasImages,
+    options?.tags || [],
+  ])
+
+  useLayoutEffect(() => {
+    if (!options) return
+    let disposed = false
+    let timer
+    const schedule = () => {
+      const now = new Date()
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+      timer = setTimeout(() => {
+        setEarly(false)
+        call('preemptive', 'cancel').catch(() => {})
+        if (!disposed) schedule()
+      }, Math.max(1, midnight.getTime() - now.getTime() + 25))
+    }
+    schedule()
+    return () => {
+      disposed = true
+      clearTimeout(timer)
+    }
+  }, [options?.id, options?.project])
+
   useLayoutEffect(() => {
     if (!mode) return
     let disposed = false
@@ -75,7 +101,7 @@ export function usePreemptive(setting, draft, options, earlyCloud) {
     options?.model,
     options?.id,
     options?.mode,
-    options?.localOnly && JSON.stringify([options.refs, options.tags]),
+    attachmentKey,
   ])
 
   useLayoutEffect(() => {
@@ -153,13 +179,19 @@ export function usePreemptive(setting, draft, options, earlyCloud) {
     earlyCloud,
     draft,
     options?.localOnly,
-    options?.localOnly && JSON.stringify([options.refs, options.tags]),
+    attachmentKey,
     options?.preload,
     options?.project,
     options?.id,
+    options?.botId,
     options?.model,
     options?.mode,
     options?.accessToken,
+    options?.limitless,
+    options?.autoEdit,
+    options?.ultrafast,
+    options?.limitlessHandoff,
+    options?.reasoningSummary,
     options?.plan,
     options?.fast,
     options?.effort,

@@ -1215,6 +1215,7 @@ class Agent {
           : chat.mode
     let allowEdits = unattendedEdits || (autoEdit && !child)
     const review = async (command, local = false, patch = false, always = false, app) => {
+      if (speculation) throw Error('Preemptive drafts cannot request approval.')
       signal.throwIfAborted()
       if ((silent && !always) || (!always && (fullAccess || (patch && allowEdits)))) return
       // Nobody is there to answer. Refuse so the task can continue without this action.
@@ -2314,22 +2315,25 @@ class Agent {
         instructions,
         identity: [identity, role].filter(Boolean).join('\n\n'),
         updates,
-        selected: offered().length > 0,
+        selected: !speculation && offered().length > 0,
         last: previous.at(-1)?.id,
         tools: () =>
-          nativeTools
-            .agentTools(mode, child, offered(), unattendedEdits, fullAccess || limitless)
-            .filter(
-              (tool) =>
-                !fileOnly ||
-                ['diff', 'symbols', 'locate', 'compute', 'tasks', 'question'].includes(tool.name)
-            )
-            .filter((tool) => tool.name !== 'codex_cloud' || this.codexCloud?.toolAvailable(root))
-            .filter((tool) => tool.name !== 'locate' || (locate && (!excerpts || preload.partial)))
-            .filter((tool) =>
-              noFolder ? chatTools.has(tool.name) : allowDelegation || !researchTools.has(tool.name)
-            ),
+          speculation
+            ? []
+            : nativeTools
+                .agentTools(mode, child, offered(), unattendedEdits, fullAccess || limitless)
+                .filter(
+                  (tool) =>
+                    !fileOnly ||
+                    ['diff', 'symbols', 'locate', 'compute', 'tasks', 'question'].includes(tool.name)
+                )
+                .filter((tool) => tool.name !== 'codex_cloud' || this.codexCloud?.toolAvailable(root))
+                .filter((tool) => tool.name !== 'locate' || (locate && (!excerpts || preload.partial)))
+                .filter((tool) =>
+                  noFolder ? chatTools.has(tool.name) : allowDelegation || !researchTools.has(tool.name)
+                ),
         execute: async (name, input, tools, messageID) => {
+          if (speculation) throw Error('Preemptive drafts cannot execute tools.')
           replyTraces.toolCall(replyTrace?.runId)
           replyTraces.mark(replyTrace?.runId, 'firstToolDispatch')
           const outcome = await unattended.run(silent, () =>
