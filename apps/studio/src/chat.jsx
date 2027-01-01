@@ -23,6 +23,7 @@ import { cool, warm } from './cold.mjs'
 import { chatEffortNames, Presets, useChatDisplay, useStored } from './studio'
 import { effortLabel, supportsEffort, supportsPriority } from '../main/shared/effort.cjs'
 import { isAbliteratedModel } from './marketplace/model-access.js'
+import { modelLabel } from '../main/model-label.cjs'
 import { WelcomeMark } from './logo/WelcomeMark'
 import { BotAvatar } from './bot-avatar'
 import { botPortrait } from './bot-work-state.mjs'
@@ -688,6 +689,9 @@ export function Chat({
     pickModel(id)
     if (track) setRecent((v) => [id, ...v.filter((k) => k !== id)].slice(0, 20))
   }
+  useEffect(() => {
+    if (active?.handoff?.to && modelId !== active.handoff.to) model(active.handoff.to, false)
+  }, [active?.handoff?.to, modelId])
   function apply(i) {
     const row = presets[i]
     if (!row || !models.some((m) => m.id === row.model)) return modal('presets')
@@ -1095,7 +1099,9 @@ export function Chat({
   const fullAccess = bot
     ? (!!bot.full || ['full-access', 'limitless'].includes(bot.permission)) && !plan
     : !!grant &&
-      (grant.model === selected?.id || downgradeFromLimitless) &&
+      (grant.model === selected?.id ||
+        active?.handoff?.to === selected?.id ||
+        downgradeFromLimitless) &&
       grant.profile === 'build' &&
       !plan
   const accessMode = limitless && fullAccess ? 'limitless' : fullAccess ? 'full' : plan ? 'read' : mode
@@ -1120,7 +1126,7 @@ export function Chat({
     }
   }, [grant, fullAccess, threadId, limitless, downgradeFromLimitless, selected?.id])
   useEffect(() => {
-    if (!limitless || !selected || abliteratedModel) return
+    if (!limitless || !selected || abliteratedModel || active?.handoff?.to === selected.id) return
     setLimitless(false)
     setDowngradeFromLimitless(!!grant && !bot)
     if (bot?.permission === 'limitless')
@@ -1238,6 +1244,7 @@ export function Chat({
     effort,
     fast,
     ultrafast,
+    limitlessHandoff: prefs.limitlessHandoff,
     reasoningSummary: prefs.reasoningSummary || 'auto',
     progressUpdates: updates,
     mode,
@@ -1810,6 +1817,8 @@ export function Chat({
       />
     )
   }
+  const handoff = active?.handoff || session.handoff
+  const handoffModel = handoff && models.find((model) => model.id === handoff.to)
   const chat = (
     <div
       className={'chat ' + (home ? 'home' : 'conversation') + (bot ? ' botChat' : '')}
@@ -1872,6 +1881,12 @@ export function Chat({
             </div>
           )}
           <div className="measure">
+            {handoff && (
+              <div className="handoffNote" role="status">
+                Moved to {modelLabel(handoffModel?.model || handoff.to)} at{' '}
+                {Math.round(handoff.used / 1000)}K tokens to keep going.
+              </div>
+            )}
             {concise && (
               <button
                 className="link"

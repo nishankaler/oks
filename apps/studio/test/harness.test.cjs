@@ -758,8 +758,14 @@ test('Limitless falls back on ordinary models and keeps Stop and secret redactio
   const ordinary = { project, model: b.id, profile: 'build' }
   await agent.enableFullAccess(ordinary, async () => true)
   let token = agent.grants.get(project).token
-  const fallback = await ctx.send({ model: b.id, accessToken: token, limitless: true })
+  const fallback = await ctx.send({
+    model: b.id,
+    accessToken: token,
+    limitless: true,
+    handoff: { to: b.id },
+  })
   assert.equal(fallback.chat.limitless, false)
+  assert.equal(fallback.chat.handoff, undefined)
   assert.equal(agent.grants.get(fallback.chat.id)?.model, b.id)
 
   const model = b.id
@@ -799,6 +805,183 @@ test('Limitless falls back on ordinary models and keeps Stop and secret redactio
   })
   assert.equal(redacted.turn.status, 'completed', redacted.turn.error?.message)
   assert.doesNotMatch(JSON.stringify(redacted.turn), new RegExp(secret))
+})
+
+test('Limitless hands off at the configured context threshold and keeps full tools', async (t) => {
+  const ctx = await harness(t, [
+    'Initial reply.',
+    'Below threshold.',
+    { studio: 'webfetch', url: 'https://example.test/limitless-handoff' },
+    'Finished after handoff.',
+  ])
+  const { agent, b } = ctx
+  const project = agent.library.data.current
+  agent.crew = {
+    of: (id) =>
+      id === project
+        ? { id: 'limitless-bot', project, name: 'Limitless', permission: 'limitless', tags: [] }
+        : null,
+    guidance: () => '',
+    ended: () => {},
+  }
+  agent.tools = new Toolkit(ctx.dir)
+  agent.tools.searchChatGPTAvailable = () => true
+  const fetched = []
+  agent.tools.webfetch = async (url) => {
+    fetched.push(url)
+    return url
+  }
+  const read = agent.vault.read.bind(agent.vault)
+  const target = {
+    key: keyB,
+    model: 'gpt-5',
+    protocol: 'chat',
+    specs: { context: 250000 },
+  }
+  agent.vault.list = () => [
+    { id: b.id, model: 'abliterated-fixture-model', specs: { context: 250000 } },
+    { id: 'target', model: 'gpt-5', protocol: 'chat', specs: { context: 250000 } },
+  ]
+  agent.vault.read = (id) =>
+    id === 'target'
+      ? target
+      : id === b.id
+        ? { ...read(id), upstreamModel: 'abliterated-fixture-model' }
+        : read(id)
+  agent.vault.forRequest = (id, signal, pair) => pair || agent.vault.read(id)
+
+  const first = await ctx.send({ model: b.id, limitless: true })
+  const threadId = first.chat.id
+  let turns = agent.history(threadId)
+  turns.at(-1).context = { model: b.id, used: 149999 }
+  agent.saveHistory(threadId, turns)
+
+  const below = await ctx.send({
+    id: threadId,
+    model: b.id,
+    limitless: true,
+    limitlessHandoff: { model: 'target', at: 150000 },
+  })
+  assert.equal(below.chat.model, b.id)
+  assert.equal(below.chat.handoff, undefined)
+
+  turns = agent.history(threadId)
+  turns.at(-1).context = { model: b.id, used: 150000 }
+  agent.saveHistory(threadId, turns)
+  const handedOff = await ctx.send({
+    id: threadId,
+    model: b.id,
+    limitless: true,
+    limitlessHandoff: { model: 'target', at: 150000 },
+  })
+
+  assert.equal(handedOff.turn.status, 'completed', handedOff.turn.error?.message)
+  assert.equal(handedOff.chat.model, 'target')
+  assert.equal(handedOff.chat.limitless, true)
+  assert.deepEqual(
+    { from: handedOff.chat.handoff.from, to: handedOff.chat.handoff.to, used: handedOff.chat.handoff.used },
+    { from: b.id, to: 'target', used: 150000 }
+  )
+  assert.equal(agent.library.chat(threadId).handoff.to, 'target')
+  assert.equal(ctx.actions.at(-1).model, 'gpt-5')
+  assert.deepEqual(fetched, ['https://example.test/limitless-handoff'])
+  assert.equal(ctx.events.filter((event) => event.method === 'approval').length, 0)
+  assert.deepEqual(
+    ctx.events.findLast((event) => event.method === 'studio/handoff').params,
+    { threadId, from: b.id, to: 'target', used: 150000 }
+  )
+})
+
+test('Limitless handoff compacts with the target model when context headroom is insufficient', async (t) => {
+  const ctx = await harness(t, ['Initial reply.', 'After compacting.'])
+  const { agent, b } = ctx
+  const project = agent.library.data.current
+  agent.tools = new Toolkit(ctx.dir)
+  agent.crew = {
+    of: (id) =>
+      id === project
+        ? { id: 'limitless-bot', project, name: 'Limitless', permission: 'limitless', tags: [] }
+        : null,
+    guidance: () => '',
+    ended: () => {},
+  }
+  const read = agent.vault.read.bind(agent.vault)
+  agent.vault.list = () => [
+    { id: b.id, model: 'abliterated-fixture-model', specs: { context: 250000 } },
+    { id: 'target', model: 'gpt-5', specs: { context: 150000 } },
+  ]
+  agent.vault.read = (id) =>
+    id === 'target'
+      ? { key: keyB, model: 'gpt-5', specs: { context: 150000 } }
+      : id === b.id
+        ? { ...read(id), upstreamModel: 'abliterated-fixture-model' }
+        : read(id)
+  agent.vault.forRequest = (id, signal, pair) => pair || agent.vault.read(id)
+  const compacted = []
+  agent.consult = async (...args) => compacted.push(args)
+
+  const first = await ctx.send({ model: b.id, limitless: true })
+  const turns = agent.history(first.chat.id)
+  turns.at(-1).context = { model: b.id, used: 150000 }
+  agent.saveHistory(first.chat.id, turns)
+  const result = await ctx.send({
+    id: first.chat.id,
+    model: b.id,
+    limitless: true,
+    limitlessHandoff: { model: 'target', at: 150000 },
+  })
+
+  assert.equal(result.turn.status, 'completed', result.turn.error?.message)
+  assert.deepEqual(compacted, [[first.chat.id, 'target', 'compact']])
+  assert.equal(result.chat.model, 'target')
+})
+
+test('chat Limitless handoff carries a saved Full Access grant into later turns', async (t) => {
+  const ctx = await harness(t, ['Initial reply.', 'After handoff.', 'Still on target.'])
+  const { agent, b } = ctx
+  const project = agent.library.data.current
+  agent.tools = new Toolkit(ctx.dir)
+  const read = agent.vault.read.bind(agent.vault)
+  agent.vault.list = () => [
+    { id: b.id, model: 'abliterated-fixture-model', specs: { context: 250000 } },
+    { id: 'target', model: 'gpt-5', specs: { context: 250000 } },
+  ]
+  agent.vault.read = (id) =>
+    id === 'target'
+      ? { key: keyB, model: 'gpt-5', specs: { context: 250000 } }
+      : id === b.id
+        ? { ...read(id), upstreamModel: 'abliterated-fixture-model' }
+        : read(id)
+  agent.vault.forRequest = (id, signal, pair) => pair || agent.vault.read(id)
+  await agent.enableFullAccess({ project, model: b.id, profile: 'build' }, async () => true)
+  const token = agent.grants.get(project).token
+  const first = await ctx.send({ model: b.id, accessToken: token, limitless: true })
+  const turns = agent.history(first.chat.id)
+  turns.at(-1).context = { model: b.id, used: 150000 }
+  agent.saveHistory(first.chat.id, turns)
+
+  const handedOff = await ctx.send({
+    id: first.chat.id,
+    model: b.id,
+    accessToken: token,
+    limitless: true,
+    limitlessHandoff: { model: 'target', at: 150000 },
+  })
+  assert.equal(handedOff.chat.model, 'target')
+  assert.equal(handedOff.chat.limitless, true)
+  assert.equal(agent.grants.get(first.chat.id).model, 'target')
+
+  const later = await ctx.send({
+    id: first.chat.id,
+    model: b.id,
+    accessToken: token,
+    limitless: true,
+  })
+  assert.equal(later.turn.status, 'completed', later.turn.error?.message)
+  assert.equal(later.chat.model, 'target')
+  assert.equal(later.chat.limitless, true)
+  assert.equal(ctx.actions.at(-1).model, 'gpt-5')
+  assert.equal(ctx.events.filter((event) => event.method === 'approval').length, 0)
 })
 
 test('printed operations after a native call stop the turn without a paid retry or an edit', async (t) => {

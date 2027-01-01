@@ -38,6 +38,8 @@ import { Keys, openOnWeb } from './keys'
 import { ModelIcon } from './model-icon'
 import { modelLabel } from '../main/model-label.cjs'
 import { compactAt } from '../main/shared/model-specs.cjs'
+import { clampHandoffAt, normalizeLimitlessHandoff } from '../main/shared/limitless-handoff.cjs'
+import { isAbliteratedModel } from './marketplace/model-access.js'
 import { projectName } from './palette.mjs'
 import { AllowedApps, AllowedWebsites, ControlStatus } from './services'
 import {
@@ -737,6 +739,14 @@ function SettingsContent({
   chooseShell,
 }) {
   const options = { prefs, set: setPrefs, notice }
+  const handoff = normalizeLimitlessHandoff(prefs.limitlessHandoff)
+  const handoffModels = (keys || []).filter(
+    (key) => key?.id && !key.needsSync && key.disabled !== true && !isAbliteratedModel(key)
+  )
+  const handoffModel =
+    handoff.model === 'auto' || handoffModels.some((key) => key.id === handoff.model)
+      ? handoff.model
+      : 'auto'
   const toggle = (name) => <PreferenceSwitch name={name} {...options} />
   const action = (id, title, hint, needsProject = false) => {
     const disabled = needsProject && (!project || (needsProject === 'folder' && project.noFolder))
@@ -938,6 +948,49 @@ function SettingsContent({
               <option value="full">Full Access</option>
               <option value="limitless">Limitless (abliterated models only)</option>
             </select>
+          </label>
+          <label className="row entry">
+            <span className="grow">
+              <strong>Limitless handoff model</strong>
+              <small>Switch models when a Limitless chat reaches its context threshold.</small>
+            </span>
+            <select
+              aria-label="Limitless handoff model"
+              value={handoffModel}
+              onChange={(e) =>
+                setPrefs({
+                  ...prefs,
+                  limitlessHandoff: { ...handoff, model: e.target.value },
+                })
+              }
+            >
+              <option value="auto">Auto (best available)</option>
+              {handoffModels.map((key) => (
+                <option key={key.id} value={key.id}>
+                  {key.label || modelLabel(key.model || key.id)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="row entry">
+            <span className="grow">
+              <strong>Limitless handoff threshold</strong>
+              <small>{Math.round(handoff.at / 1000)}K tokens</small>
+            </span>
+            <input
+              aria-label="Limitless handoff threshold"
+              type="range"
+              min="100000"
+              max="200000"
+              step="1000"
+              value={handoff.at}
+              onChange={(e) =>
+                setPrefs({
+                  ...prefs,
+                  limitlessHandoff: { ...handoff, at: clampHandoffAt(e.target.value) },
+                })
+              }
+            />
           </label>
           <label className="row entry commandRulesEntry">
             <span className="grow">

@@ -212,6 +212,8 @@ function update(session, { id, method, kind, params: p }) {
         context: p.context ?? session.context,
         compacted: p.context ? false : session.compacted,
       }
+    case 'studio/handoff':
+      return { ...session, handoff: p }
     case 'turn/completed': {
       const turn = finished(p.turn)
       return {

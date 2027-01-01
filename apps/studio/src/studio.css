@@ -176,6 +176,12 @@ button.icon:disabled {
 .messages:focus-visible {
   outline: none;
 }
+.handoffNote {
+  margin: 14px auto;
+  color: var(--secondary);
+  font-size: 12px;
+  text-align: center;
+}
 .chatRow .accessMark {
   width: 15px;
   height: 15px;

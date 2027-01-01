@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { effortNames, chatEffortNames } from '../main/shared/effort.cjs'
+import { normalizeLimitlessHandoff } from '../main/shared/limitless-handoff.cjs'
 import {
   ArrowRight,
   Check,
@@ -751,11 +752,22 @@ export function shortcutLabel(binding) {
     .replace('Period', '.')
     .replaceAll('+', ' ')
 }
-const initialPrefs = { restore: true, text: 'system', motion: true, keepAwake: 'off' }
+const initialPrefs = {
+  restore: true,
+  text: 'system',
+  motion: true,
+  keepAwake: 'off',
+  limitlessHandoff: { model: 'auto', at: 150000 },
+}
 function readPreferences() {
   const saved = stored('prefs', initialPrefs)
-  if (['off', 'agents', 'always'].includes(saved.keepAwake)) return saved
-  const migrated = { ...saved, keepAwake: saved.awake === true ? 'agents' : 'off' }
+  const normalized = { ...saved, limitlessHandoff: normalizeLimitlessHandoff(saved.limitlessHandoff) }
+  if (['off', 'agents', 'always'].includes(saved.keepAwake)) {
+    if (JSON.stringify(normalized.limitlessHandoff) !== JSON.stringify(saved.limitlessHandoff))
+      localStorage.setItem('studio.prefs', JSON.stringify(normalized))
+    return normalized
+  }
+  const migrated = { ...normalized, keepAwake: saved.awake === true ? 'agents' : 'off' }
   delete migrated.awake
   localStorage.setItem('studio.prefs', JSON.stringify(migrated))
   return migrated

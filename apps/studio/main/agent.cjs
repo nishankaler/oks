@@ -135,6 +135,7 @@ const { graphemePrefix } = require('./shared/graphemes.mjs')
 // Set while an agent with Full Access runs an action, so confirmations outside the chat are skipped too.
 const unattended = new (require('node:async_hooks').AsyncLocalStorage)()
 const { compactAt, modelSpecs } = require('./shared/model-specs.cjs')
+const { normalizeLimitlessHandoff, chooseHandoffModel } = require('./shared/limitless-handoff.cjs')
 
 function needsCalculation(text) {
   if (
@@ -714,7 +715,6 @@ class Agent {
     const {
       id,
       text,
-      model,
       mode,
       accessToken,
       plan = false,
@@ -733,6 +733,7 @@ class Agent {
       limited = false,
       limitless: requestedLimitless = false,
     } = options
+    let model = options.model
     let project = options.project
     let effectiveAccessToken = accessToken
     let { tags = [] } = options
@@ -784,8 +785,6 @@ class Agent {
       text.length > 100000
     )
       throw Error('Check the message and permissions.')
-    const access = shell ? undefined : this.vault.read(model)
-    if (!supportsChatEffort(access, effort)) throw Error('Choose a supported effort.')
     const profile =
       profileId === undefined
         ? plan
@@ -803,6 +802,10 @@ class Agent {
           memoryOff: !!this.defaultMemoryOff,
           title: scheduledName || graphemePrefix(redacted(text.replace(/\s+/g, ' ')).trim(), 68),
         }
+    if (chat.handoff?.to && chat.handoff.to !== model) {
+      model = chat.handoff.to
+      options = { ...options, model }
+    }
     const folder = chat.cwd ? await cwd(root, chat.cwd) : root
     if (this.active.has(id) || this.consults.has(id)) throw Error('Wait for the current reply.')
     if (chat.project !== project) throw Error('Chat belongs to another project.')
@@ -813,6 +816,56 @@ class Agent {
     )
       throw Error('Check attached files.')
     const images = validateImages(options.images)
+    let turns = id ? this.history(id) : []
+    let handoff
+    let access = shell ? undefined : this.vault.read(model)
+    const canHandoff =
+      !shell &&
+      !scheduledName &&
+      !profile.readOnly &&
+      mode === 'edit' &&
+      (bot?.permission === 'limitless' ||
+        (!bot &&
+          requestedLimitless &&
+          effectiveAccessToken !== undefined &&
+          this.validGrant(options, profile, noFolder)))
+    if (id && canHandoff && isAbliteratedModel(access || model) && !chat.handoff) {
+      const context = turns.findLast((turn) => !turn.local)?.context
+      const used = context?.used
+      const preference = normalizeLimitlessHandoff(options.limitlessHandoff)
+      if (
+        Number.isFinite(used) &&
+        (!context.model || context.model === model) &&
+        used >= preference.at
+      ) {
+        const rows = []
+        for (const row of this.vault.list()) {
+          if (!row?.id || isAbliteratedModel(row)) continue
+          try {
+            const pair = this.vault.read(row.id)
+            rows.push({
+              ...row,
+              upstreamModel: pair.upstreamModel || pair.model,
+              context: modelSpecs({ ...row, ...pair }).context || modelSpecs(row).context,
+            })
+          } catch {}
+        }
+        const target = chooseHandoffModel(rows, preference.model)
+        if (target && target.id !== model) {
+          if (!(target.context >= used * 1.2)) {
+            await this.consult(id, target.id, 'compact')
+            turns = this.history(id)
+            options = { ...options, autoCompact: false }
+          }
+          handoff = { from: model, to: target.id, used, time: Date.now() }
+          model = target.id
+          access = this.vault.read(model)
+          options = { ...options, model }
+          candidate?.cancel()
+        }
+      }
+    }
+    if (!supportsChatEffort(access, effort)) throw Error('Choose a supported effort.')
     if (shell) {
       if (
         profile.readOnly ||
@@ -832,13 +885,14 @@ class Agent {
         throw Error('Ultrafast speed requires a compatible ChatGPT model.')
     }
     const grant = this.grants.get(id || project)
+    const handoffModel = handoff?.to === model || chat.handoff?.to === model
     // An agent's own setting decides. The renderer cannot grant it with a chat message.
-    if (bot?.permission === 'limitless' && !isAbliteratedModel(access || model))
+    if (bot?.permission === 'limitless' && !isAbliteratedModel(access || model) && !handoffModel)
       this.crew.update(bot.id, { permission: 'full-access' })
     const agentLimitless =
       !!bot &&
       bot.permission === 'limitless' &&
-      isAbliteratedModel(access || model) &&
+      (isAbliteratedModel(access || model) || handoffModel) &&
       !scheduledName &&
       !profile.readOnly &&
       mode === 'edit'
@@ -851,7 +905,9 @@ class Agent {
           mode === 'edit')
       : effectiveAccessToken !== undefined
     const limitless =
-      bot ? agentLimitless : requestedLimitless && fullAccess && isAbliteratedModel(access || model)
+      bot
+        ? agentLimitless
+        : requestedLimitless && fullAccess && (isAbliteratedModel(access || model) || handoffModel)
     if (shell && mode === 'edit' && commandDecision(text, '', commandDeny) === 'deny')
       throw Error('Command refused by a deny prefix.')
     const commandPolicy =
@@ -859,9 +915,15 @@ class Agent {
         ? commandDecision(text, commandAllow, commandDeny)
         : 'ask'
     if (commandPolicy === 'deny') throw Error('Command refused by a deny prefix.')
-    if (fullAccess && !bot && (scheduledName || !this.validGrant(options, profile, noFolder)))
+    if (
+      fullAccess &&
+      !bot &&
+      (scheduledName ||
+        !this.validGrant(handoff ? { ...options, model: handoff.from } : options, profile, noFolder))
+    )
       throw Error('Full access is unavailable. Enable it again for this chat and model.')
-    const turns = id ? this.history(id) : []
+    if (handoff) chat.handoff = handoff
+    if (fullAccess && !bot && handoff && grant) grant.model = model
     if (shouldCompact(this, options, chat, turns)) {
       // A generated reply depends on the old transcript. Local file reads
       // depend on the draft and are version-checked again in loop().
@@ -893,6 +955,13 @@ class Agent {
     })
     this.library.data.chats = [chat, ...this.library.data.chats.filter((c) => c.id !== chat.id)]
     this.library.save()
+    if (handoff) {
+      this.emit({ method: 'chat/updated', params: { threadId: chat.id, chat } })
+      this.emit({
+        method: 'studio/handoff',
+        params: { threadId: chat.id, from: handoff.from, to: handoff.to, used: handoff.used },
+      })
+    }
     if (fullAccess && !bot && !id) {
       this.setGrant(project, null)
       this.setGrant(chat.id, grant)
