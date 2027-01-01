@@ -147,8 +147,8 @@ const writable = [
   ),
   tool(
     'worktrees',
-    'Manage Git worktrees.',
-    { action: choice('list', 'create', 'remove'), branch: str, folder: str },
+    'Manage Git worktrees. Use action init only when the user asks to set up Git in a folder that has no repository.',
+    { action: choice('init', 'list', 'create', 'remove'), branch: str, folder: str },
     ['action']
   ),
   tool(

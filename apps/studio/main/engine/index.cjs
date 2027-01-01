@@ -37,6 +37,9 @@ function rules({ noFolder, mode, child, textOnly, fullAccess, commandAllow, comm
   if (child) {
     list.push(rule('edit', fullAccess ? 'allow' : 'ask'))
     if (fullAccess) list.push(rule('shell', 'allow'))
+    for (const prefix of commandPrefixes(commandDeny)) {
+      list.push(rule('shell', 'deny', prefix), rule('shell', 'deny', prefix + ' *'))
+    }
     for (const pattern of [...secrets, '.git', '.git/*', '*/.git', '*/.git/*'])
       list.push(rule('edit', 'deny', pattern))
   } else {

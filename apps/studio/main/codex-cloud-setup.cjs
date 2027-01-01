@@ -4,9 +4,9 @@ const { execFile } = require('node:child_process')
 const { promisify } = require('node:util')
 const { repoFromOrigin } = require('./codex-cloud.cjs')
 const { redact } = require('./stream.cjs')
+const { maxTree, checkTreeSize } = require('./tree-size.cjs')
 
 const execute = promisify(execFile)
-const maxTree = 500 * 1024 * 1024
 function repositoryName(name) {
   return (
     String(name || '')
@@ -36,17 +36,11 @@ async function setupProject(
       ['ls-files', '--others', '--exclude-standard', '-z'],
       { cwd: root, timeout: 15000, encoding: 'buffer' }
     )
-    const bytes = stdout
-      .toString('utf8')
-      .split('\0')
-      .filter(Boolean)
-      .reduce((sum, file) => {
-        const stat = fs.lstatSync(path.join(root, file))
-        return sum + (stat.isFile() ? stat.size : 0)
-      }, 0)
-    if (bytes > maxTree) {
+    try {
+      checkTreeSize(root, stdout)
+    } catch (error) {
       fs.rmSync(path.join(root, '.git'), { recursive: true, force: true })
-      throw Error('This project exceeds 500 MB. Remove large or ignored files before setup.')
+      throw error
     }
     progress('Creating the initial commit')
     await run('git', ['add', '-A'], { cwd: root, timeout: 30000 })

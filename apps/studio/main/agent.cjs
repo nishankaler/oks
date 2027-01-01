@@ -395,7 +395,17 @@ class Agent {
       steer: true,
     })
   }
-  async delegate(chat, op, root, approve, signal, item, inheritedAccess = false, limitless = false) {
+  async delegate(
+    chat,
+    op,
+    root,
+    approve,
+    signal,
+    item,
+    inheritedAccess = false,
+    limitless = false,
+    commandDeny = ''
+  ) {
     const projectRoot = this.library.project(chat.project).root
     const existing = op.id ? this.library.chat(op.id) : null
     if (
@@ -477,6 +487,7 @@ class Agent {
       child: true,
       fullAccess: inheritedAccess,
       limitless,
+      commandDeny,
       signal: AbortSignal.any([signal, controller.signal]),
     }).finally(() => {
       this.active.delete(child.id)
@@ -842,6 +853,8 @@ class Agent {
       : effectiveAccessToken !== undefined
     const limitless =
       bot ? agentLimitless : requestedLimitless && fullAccess && isAbliteratedModel(access || model)
+    if (shell && mode === 'edit' && commandDecision(text, '', commandDeny) === 'deny')
+      throw Error('Command refused by a deny prefix.')
     const commandPolicy =
       shell && mode === 'edit' && (limitless || !fullAccess)
         ? commandDecision(text, commandAllow, commandDeny)
@@ -1563,7 +1576,8 @@ class Agent {
                 tags,
                 approve,
                 signal,
-                fullAccess || limitless
+                fullAccess || limitless,
+                mode
               )
               break
             case 'artifact': {
@@ -1706,7 +1720,8 @@ class Agent {
                 signal,
                 item,
                 fullAccess || limitless,
-                limitless
+                limitless,
+                commandDeny
               )
               break
             case 'sessions':

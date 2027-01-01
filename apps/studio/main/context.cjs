@@ -1,4 +1,4 @@
-const { files, preview, changes, diff, isGitRepository, ensureGitRepository } = require('./library.cjs')
+const { files, preview, changes, diff, isGitRepository, noGitRepository } = require('./library.cjs')
 const { digest } = require('./checkpoints.cjs')
 const { redact } = require('./stream.cjs')
 const ignored = new Set([
@@ -50,16 +50,7 @@ async function grep(root, query, signal, pattern) {
   return { results, truncated: !!queue.length }
 }
 async function projectDiff(root, rel, items = [], options = {}) {
-  if (!(await isGitRepository(root, undefined, options.signal))) {
-    if (options.mode === 'read')
-      return "This folder isn't a Git repository. Switch to Default permissions to initialize Git and create an initial commit."
-    const initialized = await ensureGitRepository(root, {
-      approve: options.approve,
-      fullAccess: options.fullAccess,
-      signal: options.signal,
-    })
-    if (initialized) return 'Initialized Git and created an initial commit.'
-  }
+  if (!(await isGitRepository(root, undefined, options.signal))) return noGitRepository
   if (rel)
     return diff(root, rel, 'all', async () => {
       // The UI previews untracked files. For a model checking an edit, a

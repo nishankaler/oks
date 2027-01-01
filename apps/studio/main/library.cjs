@@ -7,7 +7,10 @@ const { randomUUID } = require('node:crypto')
 const { promisify } = require('node:util')
 const run = promisify(require('node:child_process').execFile)
 const { env } = require('./environment.cjs')
+const { checkTreeSize } = require('./tree-size.cjs')
 
+const noGitRepository =
+  "This folder isn't a Git repository. Use worktrees with action init to set one up."
 class Library {
   constructor(dir) {
     this.file = path.join(dir, 'workspace.json')
@@ -191,6 +194,9 @@ async function ensureGitRepository(root, { approve, fullAccess = false, signal, 
   try {
     await run(root, ['init', '-b', 'main'], 15000, signal)
     initialized = true
+    stage = 'size'
+    const files = await run(root, ['ls-files', '--others', '--exclude-standard', '-z'], 15000, signal)
+    checkTreeSize(root, files)
     stage = 'add'
     await run(root, ['add', '-A'], 30000, signal)
     stage = 'commit'
@@ -360,6 +366,7 @@ module.exports = {
   hidden,
   git,
   ensureGitRepository,
+  noGitRepository,
   isGitRepository,
   branches,
   switchBranch,

@@ -93,6 +93,10 @@ class Toolkit extends WorkspaceTools {
   async context(tags, root, mode, strict = false, native = false) {
     const fullAccess = mode === 'full'
     const notes = []
+    if (root)
+      notes.push(
+        'A folder without Git is not initialized by diff or worktrees list/create. Use worktrees with action init only when the user asks to set up Git.'
+      )
     if (selectedControl(tags, 'browser') && !selected(tags, 'builtin', 'browser'))
       tags = [...tags, { kind: 'builtin', id: 'browser' }]
     for (const { kind, id } of tags) {

@@ -8,6 +8,8 @@ const { Library, files, preview, branch, diff, changes, repoName } = require('..
 const { Toolkit } = require('../main/toolkit.cjs')
 const { ensureGitRepository } = require('../main/library.cjs')
 const { projectDiff } = require('../main/context.cjs')
+const { action } = require('../main/actions.cjs')
+const { commandDecision } = require('../main/command-rules.cjs')
 const { searchHistory } = require('../main/project.cjs')
 const { agentTools } = require('../main/agent-tools.cjs')
 const { rules } = require('../main/engine/index.cjs')
@@ -784,7 +786,7 @@ test('a chat can request a catalog app, get approval and continue with the linke
   assert.ok(approvals[0], JSON.stringify({ items: turn.items, events: ctx.events }))
   assert.equal(approvals[0].params.connectApp, 'Vercel')
   assert.equal(approvals.length, 2)
-  assert.match(ctx.actions[1].messages.at(-1).content, /Vercel connected.*verified/)
+  assert.match(ctx.actions[1].messages.at(-1).content, /Vercel connected[\s\S]*verified/)
   await ctx.send({ id: chat.id })
   assert.equal(link.mock.callCount(), 1)
   assert.equal(call.mock.callCount(), 1)
@@ -808,7 +810,7 @@ test('in-chat connections resolve a saved name by ID and review the target befor
   assert.match(review.reason, /https:\/\/warehouse.example\/mcp/)
   assert.equal(get.mock.callCount(), 1)
   assert.deepEqual(get.mock.calls[0].arguments.slice(0, 2), ['stored', true])
-  assert.match(ctx.actions[1].messages.at(-1).content, /Warehouse connected.*stored/)
+  assert.match(ctx.actions[1].messages.at(-1).content, /Warehouse connected[\s\S]*stored/)
 })
 
 test('Full Access and Limitless connect without Studio approval and link the selected app', async (t) => {
@@ -1016,10 +1018,10 @@ function nativeHarness(t, answers, allow) {
 
 test('a missing Git repository reports clearly and initializes only with the appropriate permission', async (t) => {
   const root = temp(t)
-  assert.match(
-    await projectDiff(root, null, [], { mode: 'read' }),
-    /^This folder isn't a Git repository\./
-  )
+  const missing = "This folder isn't a Git repository. Use worktrees with action init to set one up."
+  assert.equal(await projectDiff(root, null, [], { mode: 'read' }), missing)
+  assert.equal(await projectDiff(root, null, [], { mode: 'full' }), missing)
+  assert.equal(fs.existsSync(path.join(root, '.git')), false)
 
   const calls = []
   const run = async (_root, args) => {
@@ -1039,8 +1041,9 @@ test('a missing Git repository reports clearly and initializes only with the app
     true
   )
   assert.equal(prompts, 1)
-  assert.deepEqual(calls.slice(-3), [
+  assert.deepEqual(calls.slice(-4), [
     ['init', '-b', 'main'],
+    ['ls-files', '--others', '--exclude-standard', '-z'],
     ['add', '-A'],
     ['commit', '-m', 'Initial commit'],
   ])
@@ -1062,6 +1065,66 @@ test('a missing Git repository reports clearly and initializes only with the app
   )
 })
 
+test('worktree listing and creation do not initialize a folder without Git', async (t) => {
+  const root = temp(t)
+  const agent = { library: { project: () => ({ root }) }, home: root }
+  const chat = { project: 'project' }
+  const signal = new AbortController().signal
+  const missing = "This folder isn't a Git repository. Use worktrees with action init to set one up."
+  for (const name of ['list', 'create']) {
+    assert.equal(
+      await action(
+        agent,
+        chat,
+        { studio: 'worktrees', action: name },
+        [],
+        assert.fail,
+        signal,
+        true,
+        'full'
+      ),
+      missing
+    )
+    assert.equal(fs.existsSync(path.join(root, '.git')), false)
+  }
+  await assert.rejects(
+    action(
+      agent,
+      chat,
+      { studio: 'worktrees', action: 'init' },
+      [],
+      assert.fail,
+      signal,
+      false,
+      'read'
+    ),
+    /Read only/
+  )
+  assert.equal(fs.existsSync(path.join(root, '.git')), false)
+
+  const definition = agentTools('edit', false, []).find((tool) => tool.name === 'worktrees')
+  assert.ok(definition.inputSchema.properties.action.enum.includes('init'))
+  assert.match(await new Toolkit(temp(t)).context([], root, 'edit'), /action init/)
+})
+
+test('Git initialization refuses oversized trees before staging and removes its new repository', async (t) => {
+  const root = temp(t)
+  const large = path.join(root, 'large.bin')
+  fs.writeFileSync(large, '')
+  fs.truncateSync(large, 500 * 1024 * 1024 + 1)
+  const calls = []
+  const run = async (_root, args) => {
+    calls.push(args)
+    if (args[0] === 'rev-parse') throw Error('fatal: not a git repository')
+    if (args[0] === 'init') fs.mkdirSync(path.join(root, '.git'))
+    if (args[0] === 'ls-files') return 'large.bin\0'
+    return ''
+  }
+  await assert.rejects(ensureGitRepository(root, { fullAccess: true, run }), /exceeds 500 MB/)
+  assert.equal(calls.some(([name]) => name === 'add'), false)
+  assert.equal(fs.existsSync(path.join(root, '.git')), false)
+})
+
 test('Full Access and Limitless children inherit writable tools and shell permission', async (t) => {
   for (const limitless of [false, true]) {
     const ctx = await harness(t, ['Parent done.', 'Child done.'])
@@ -1069,6 +1132,12 @@ test('Full Access and Limitless children inherit writable tools and shell permis
     ctx.agent.tools.searchChatGPTAvailable = () => true
     ctx.agent.tools.searchWebAvailable = () => false
     const { chat } = await ctx.send()
+    const childRuns = []
+    const loop = ctx.agent.loop.bind(ctx.agent)
+    ctx.agent.loop = (options) => {
+      childRuns.push(options)
+      return loop(options)
+    }
     const result = await ctx.agent.delegate(
       chat,
       { agent: 'build', prompt: 'Inspect and fix the project.' },
@@ -1077,7 +1146,8 @@ test('Full Access and Limitless children inherit writable tools and shell permis
       new AbortController().signal,
       {},
       true,
-      limitless
+      limitless,
+      'rm -rf'
     )
     const child = ctx.agent.library.chat(JSON.parse(result).id)
     assert.equal(child.mode, 'edit')
@@ -1087,9 +1157,32 @@ test('Full Access and Limitless children inherit writable tools and shell permis
     assert.ok(names.includes('studio_websearch'), names)
     assert.ok(names.includes('studio_webfetch'), names)
     assert.ok(
-      rules({ noFolder: false, mode: 'edit', child: true, fullAccess: true }).some(
+      rules({ noFolder: false, mode: 'edit', child: true, fullAccess: true, commandDeny: 'rm -rf' }).some(
         (entry) => entry.action === 'shell' && entry.effect === 'allow'
       )
+    )
+    assert.equal(childRuns.at(-1).commandDeny, 'rm -rf')
+    assert.equal(commandDecision('rm -rf /tmp/project', '', childRuns.at(-1).commandDeny), 'deny')
+    const childRules = rules({
+      noFolder: false,
+      mode: 'edit',
+      child: true,
+      fullAccess: true,
+      commandDeny: childRuns.at(-1).commandDeny,
+    })
+    assert.ok(childRules.some((entry) => entry.action === 'shell' && entry.effect === 'deny' && entry.resource === 'rm -rf'))
+    assert.ok(childRules.some((entry) => entry.action === 'edit' && entry.effect === 'deny' && entry.resource === '*.env'))
+    await assert.rejects(
+      ctx.agent.send({
+        text: 'rm -rf /tmp/project',
+        model: ctx.b.id,
+        mode: 'edit',
+        project: chat.project,
+        accessToken: 'fixture',
+        shell: true,
+        commandDeny: 'rm -rf',
+      }),
+      /Command refused by a deny prefix/
     )
   }
   const inherited = agentTools(

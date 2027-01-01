@@ -1,8 +1,8 @@
 const { trees, createTree, removeTree } = require('./workspaces.cjs')
 const { redact } = require('./stream.cjs')
-const { ensureGitRepository } = require('./library.cjs')
+const { ensureGitRepository, isGitRepository, noGitRepository } = require('./library.cjs')
 
-async function action(agent, chat, op, tags, approve, signal, fullAccess = false) {
+async function action(agent, chat, op, tags, approve, signal, fullAccess = false, mode = 'edit') {
   const { library, schedules } = agent
   const root = library.project(chat.project).root
   switch (op.studio) {
@@ -75,14 +75,21 @@ async function action(agent, chat, op, tags, approve, signal, fullAccess = false
       return 'Schedule updated.'
     }
     case 'worktrees': {
-      await ensureGitRepository(root, {
-        approve: async (title) => {
-          await approve(title)
-          return true
-        },
-        fullAccess,
-        signal,
-      })
+      if (op.action === 'init') {
+        if (mode === 'read') throw Error('Read only. Ask the user to enable edits.')
+        const initialized = await ensureGitRepository(root, {
+          approve: async (title) => {
+            await approve(title)
+            return true
+          },
+          fullAccess,
+          signal,
+        })
+        return initialized
+          ? 'Initialized Git and created an initial commit.'
+          : 'This folder is already a Git repository.'
+      }
+      if (!(await isGitRepository(root, undefined, signal))) return noGitRepository
       if (op.action === 'list') {
         await approve('Send this project’s local Git worktree paths and branches to this model?')
         return JSON.stringify(await trees(root, agent.home))
