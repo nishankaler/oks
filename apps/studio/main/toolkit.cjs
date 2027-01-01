@@ -1,6 +1,7 @@
 const { WorkspaceTools } = require('./workspace-tools.cjs')
 const { Computer, Browsers, descriptions, browserURL, loopback } = require('./control.cjs')
 const { redact } = require('./stream.cjs')
+const { phoneCheck } = require('./phone-plugins.cjs')
 const { toolPage, reviewPolicy } = require('./mcp-tools.cjs')
 const { publicApp } = require('./shared/apps.cjs')
 const { fetchWebpage } = require('./webfetch.cjs')
@@ -217,6 +218,8 @@ class Toolkit extends WorkspaceTools {
   }
   async list(query, tags, mode, signal, approve, options = {}) {
     signal.throwIfAborted()
+    const validate = phoneCheck(tags)
+    validate?.()
     const rows = []
     const q = query.trim().toLowerCase()
     const terms = q.match(/[\p{L}\p{N}]+/gu) || []
@@ -270,10 +273,12 @@ class Toolkit extends WorkspaceTools {
         )
           continue
         await approve(
-          redact('Connect to ' + row.name + ' to list tools\n' + this.connections.target(row.id))
+          redact('Connect to ' + row.name + ' to list tools\n' + this.connections.target(row.id)),
+          false, false, !!validate
         )
         signal.throwIfAborted()
       }
+      validate?.()
       let entry
       try {
         entry = await this.connections.get(row.id, false, signal, reconnect)
@@ -287,6 +292,7 @@ class Toolkit extends WorkspaceTools {
         continue
       }
       signal.throwIfAborted()
+      validate?.()
       for (const t of entry.tools) {
         if (!all) {
           // Schemas and permission decisions are always live.
@@ -313,9 +319,12 @@ class Toolkit extends WorkspaceTools {
     if (mode !== 'edit' && !fullAccess)
       throw Error('Read only. Enable default permissions to use this tool.')
     signal.throwIfAborted()
+    const validate = phoneCheck(tags)
+    validate?.()
+    if (validate) policy = { ...policy, validate }
     const key = op.studio
     const review = (details, row) =>
-      approve(redact(JSON.stringify(details, null, 2)), false, false, !!row?.chatgpt)
+      approve(redact(JSON.stringify(details, null, 2)), false, false, !!row?.chatgpt || !!(row && validate))
     if (key === 'websearch') {
       const tag = tags.find((t) => t.kind === 'web')
       if (!tag && selectedControl(tags, 'websearch')) {
@@ -393,6 +402,7 @@ class Toolkit extends WorkspaceTools {
         row
       )
       signal.throwIfAborted()
+      validate?.()
       return this.connections.call(row.id, tool, args, signal, progress, true, checked)
     }
     if (!Object.hasOwn(descriptions, key) || !selectedControl(tags, key))

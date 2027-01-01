@@ -14,6 +14,9 @@ function reviewPolicy(tools, name, policy) {
 }
 
 function resolveTool(tools, name, args, policy, unavailable = 'Choose a listed tool.') {
+  // Recheck after asynchronous reconnection or hosted tool discovery,
+  // immediately before handing the operation to the selected provider.
+  policy?.validate?.()
   const matches = tools.filter((tool) => tool.name === name)
   if (!matches.length) throw Error(unavailable)
   if (matches.length !== 1) throw Error('Ambiguous tool name. Refresh the connection in Plugins.')

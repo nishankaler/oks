@@ -44,6 +44,7 @@ async function fixture(t, configured = true) {
     fs.rmSync(dir, { recursive: true, force: true })
   })
   phone.addresses = () => []
+  phone.opening = {} // Simulate the lifetime of the listener serving the authenticated request.
   phone.pushKey = configured ? 'fixture' : ''
   phone.settings.pushKeyId = 'fixture'
   const bearer = 'x'.repeat(43)

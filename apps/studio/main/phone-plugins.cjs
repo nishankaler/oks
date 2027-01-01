@@ -1,5 +1,18 @@
 const { createHash } = require('node:crypto')
 
+// Device authority belongs only to the original in-memory turn. A copied
+// tag, model input or serialized chat must never carry a validation function.
+const checks = new WeakMap()
+function bindPhoneTurn(tags, validate) {
+  for (const tag of tags) checks.set(tag, validate)
+}
+function phoneCheck(tags) {
+  for (const tag of tags) {
+    const validate = checks.get(tag)
+    if (validate) return validate
+  }
+}
+
 // Advertise a selector, never a server target, connected identity, URL,
 // environment variable, tool schema, local path or plugin instructions.
 // A changed connection/tool list gets a new selector. Resolve again on Send.
@@ -43,7 +56,12 @@ function phonePlugins(phone, clean) {
   for (const row of phone.phoneConnections?.() || []) {
     if (!row?.id || !row.name || typeof row.id !== 'string' || !Array.isArray(row.tools)) continue
     const selector = createHash('sha256')
-      .update(JSON.stringify([row.id, row.name, row.app, row.provider, row.tools])).digest('hex')
+      .update(JSON.stringify([
+        phone.fingerprint, row.id, row.name, row.app, row.provider, row.account,
+        // A fresh hosted inventory can reorder identical tools. Keep duplicate
+        // names in the digest so ambiguity and actual inventory changes still invalidate it.
+        row.connectorId, row.phoneRevision, row.tools.toSorted(),
+      ])).digest('hex')
     const enabled = !row.disabled && (!row.chatgpt || row.tools.length > 0)
     add({
       id: 'app-' + selector, name: clean(row.name, 100), enabled, selectable: enabled, kind: 'connection',
@@ -53,4 +71,4 @@ function phonePlugins(phone, clean) {
   return choices
 }
 
-module.exports = { phonePlugins }
+module.exports = { phonePlugins, bindPhoneTurn, phoneCheck }

@@ -1,4 +1,4 @@
-const { phonePlugins } = require('./phone-plugins.cjs')
+const { phonePlugins, bindPhoneTurn } = require('./phone-plugins.cjs')
 const { cardGuidance } = require('./phone-cards.cjs')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -844,7 +844,10 @@ class Phone {
     for (const [id, photo] of this.photos) if (photo.expires <= now) this.discardPhoto(id)
   }
   queuedCheck(device, opening, selectors, tags) {
-    return () => {
+    const until = this.now() + 15 * 60_000
+    const validate = () => {
+      if (selectors?.length && this.now() >= until)
+        throw Error('Phone plugin selection expired. Select the plugins again.')
       // A re-paired device can have the same ID. Require the original
       // approval and listener lifetime, including after a manual resume.
       if (!opening || this.opening !== opening || !this.devices.includes(device) || this.account.denial(device))
@@ -858,6 +861,8 @@ class Phone {
           throw Error('Phone plugins changed. Review the queued message and reselect its plugins.')
       }
     }
+    if (selectors?.length) bindPhoneTurn(tags, validate)
+    return validate
   }
   async handle(req, res) {
     const opening = this.opening
@@ -1274,6 +1279,8 @@ class Phone {
           return send(422, { error: 'This model does not accept photos.' })
         const accessToken = await this.accessToken(body.permission, { project: project.id, model }, row.accountScope)
         if (denial()) return send(401)
+        const validate = this.queuedCheck(row, opening, body.pluginIds, turn.tags)
+        validate()
         const chat = await this.queue.send({ project: project.id, text: turn.text, model, effort, mode: turn.mode, plan: turn.plan, ...turn.presentation, accessToken, limitless: body.permission === 'limitless', tags: turn.tags, images: photos.images })
         this.replies.started(row, chat)
         this.consumePhotos(photos.rows)
@@ -1301,6 +1308,7 @@ class Phone {
           }
         }
         const validate = this.queuedCheck(row, opening, body.pluginIds, turn.tags)
+        validate()
         const bot = this.crew.of(chat.project)
         if (bot) {
           if (permission === 'full-access' && !bot.full) return send(403, { error: 'Enable Full Access for this agent in Studio.' })
@@ -1343,6 +1351,7 @@ class Phone {
           return send(422, { error: 'This model does not accept photos.' })
         const accessToken = await this.accessToken(permission, { project: chat.project, id: chat.id, model, profile: chat.profile || 'build' }, row.accountScope)
         if (denial()) return send(401)
+        validate()
         if (body.delivery === 'queue') {
           const queuedId = this.queue.enqueue({
             id: chat.id, project: chat.project, text: turn.text, model,

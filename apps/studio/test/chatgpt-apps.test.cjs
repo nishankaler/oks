@@ -424,3 +424,22 @@ test('same-name ChatGPT tool changes during approval require a new review', asyn
   await direct(() => {})
   assert.equal(requests.filter((r) => r.method === call).length, 1)
 })
+
+test('a private connector beyond 5000 apps is discovered without relaxing tool or cursor bounds', async (t) => {
+  const { apps, handlers, app, requests } = fixture(t)
+  handlers['app/list'] = ({ cursor }) => {
+    const page = Number(cursor)
+    if (page === 50) return { data: [app], nextCursor: null }
+    const data = Array.from({ length: 100 }, (_, i) => ({
+      id: 'catalog-' + (page * 100 + i), name: 'Public', isEnabled: true, isAccessible: true,
+    }))
+    return { data, nextCursor: String(page + 1) }
+  }
+  const rows = await apps.refresh()
+  assert.equal(rows.length, 5001)
+  assert.equal(rows.at(-1).available, true)
+  assert.ok(rows.slice(0, -1).every(row => !row.available))
+  assert.equal(requests.filter(r => r.params.forceRefetch).length, 1)
+  handlers['app/list'] = () => ({ data: [], nextCursor: 'stuck' })
+  await assert.rejects(apps.refresh(), /unavailable/)
+})

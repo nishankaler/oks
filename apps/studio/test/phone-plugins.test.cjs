@@ -215,3 +215,74 @@ test('joining catalog reads and streaming output avoid rescanning installed tool
   phone.event({ method: 'connection/updated', params: {} })
   assert.equal(phone.events.at(-1).method, 'catalog/changed')
 })
+
+test('identical private catalogs on different Macs or accounts cannot share selectors', async (t) => {
+  const { phone, connections, send } = fixture(t)
+  const row = { id: 'local', name: 'Work', account: 'private-owner', tools: ['read', 'list'] }
+  connections.rows.push(row)
+  phone.fingerprint = 'mac-one'
+  const item = () => phone.catalog().plugins.find(p => p.kind === 'connection')
+  const original = item()
+  assert.doesNotMatch(JSON.stringify(original), /mac-one|private-owner|local/)
+  row.tools.reverse()
+  assert.equal(item().id, original.id)
+  assert.deepEqual(row.tools, ['list', 'read'])
+  await send([original.id])
+  row.tools.push('read')
+  await assert.rejects(send([original.id]), { status: 422 })
+  row.tools.pop()
+  phone.fingerprint = 'mac-two'
+  assert.notEqual(item().id, original.id)
+  await assert.rejects(send([original.id]), { status: 422 })
+  phone.fingerprint = 'mac-one'
+  row.account = 'another-owner'
+  await assert.rejects(send([original.id]), { status: 422 })
+})
+
+test('phone approval stays pinned through dispatch, reconnect, expiry and revoke then enable', async (t) => {
+  const { Connections } = require('../main/connections.cjs')
+  const { phone, tools, send } = fixture(t)
+  const links = tools.connections = new Connections(phone.dir, null, assert.fail, {})
+  phone.phoneConnections = () => links.phoneRows()
+  phone.opening = {}
+  const row = { id: 'local', name: 'Work', command: 'fixture', args: [], tools: ['read'] }
+  links.rows.push(row)
+  const op = { studio: 'mcp', server: row.id, tool: 'read', arguments: {} }
+  let calls = 0, clock = 10
+  phone.now = () => clock
+  const entry = {
+    client: { invoke: () => ++calls, close: async () => {} },
+    tools: [{ name: 'read', inputSchema: { type: 'object', properties: {} } }],
+  }
+  const signal = AbortSignal.timeout(5000)
+  for (const change of ['none', 'device', 'expiry', 'reconnect', 'toggle']) {
+    links.active.set(row.id, entry)
+    const selector = phone.catalog().plugins.find(p => p.kind === 'connection').id
+    const { tags } = await send([selector])
+    phone.queuedCheck(phone.devices[0], phone.opening, [selector], tags)
+    const run = () => tools.direct('chat', op, [...tags], 'full', signal, async (_, shell, edit, required) => {
+      assert.equal(required, true)
+      if (change === 'device') phone.devices = [{ ...phone.devices[0] }]
+      if (change === 'expiry') clock += 15 * 60000
+      if (change === 'reconnect') links.get = async () => { phone.opening = {}; return entry }
+      if (change === 'toggle') {
+        await links.toggle(row.id)
+        await links.toggle(row.id)
+      }
+    })
+    if (change === 'none') assert.equal(await run(), 1)
+    else await assert.rejects(run(), /Phone (access changed|plugin selection expired|plugins changed)/)
+    assert.equal(calls, 1)
+  }
+})
+
+test('a phone plugin waiting more than fifteen minutes needs a new selection', async (t) => {
+  const { phone, submit, run, queue, sent } = queuedFixture(t)
+  let now = 10
+  phone.now = () => now
+  await submit()
+  now += 15 * 60000
+  await run()
+  assert.equal(sent.length, 0)
+  assert.equal(queue.rows.get('chat').paused, true)
+})

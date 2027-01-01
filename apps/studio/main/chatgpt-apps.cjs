@@ -41,7 +41,7 @@ async function request({ rpc, threadId, signal }, method, params) {
       { threadId, ...params },
       {
         signal,
-        timeout: invoke ? 90000 : 30000,
+        timeout: invoke || (method === 'app/list' && !params.cursor) ? 90000 : 30000,
       }
     )
     signal.throwIfAborted()
@@ -55,9 +55,13 @@ async function request({ rpc, threadId, signal }, method, params) {
 async function pages(context, method, params = {}) {
   const rows = []
   const seen = new Set()
+  // The public app directory exceeds 5,000 entries. Keep discovery bounded
+  // separately from per-connector tool inventories and discard heavy metadata.
+  const directory = method === 'app/list'
+  const limit = directory ? 20000 : 5000
   let cursor = null
   do {
-    if (seen.has(cursor) || seen.size >= 50) throw Error(unavailable)
+    if (seen.has(cursor) || seen.size >= limit / 100) throw Error(unavailable)
     seen.add(cursor)
     const page = await request(context, method, {
       ...params,
@@ -65,8 +69,14 @@ async function pages(context, method, params = {}) {
       limit: 100,
       ...(method === 'app/list' && !cursor ? { forceRefetch: true } : {}),
     })
-    if (!Array.isArray(page?.data) || rows.length + page.data.length > 5000) throw Error(unavailable)
-    rows.push(...page.data)
+    if (!Array.isArray(page?.data) || rows.length + page.data.length > limit) throw Error(unavailable)
+    for (const row of page.data) {
+      if (!directory) rows.push(row)
+      else {
+        const { id, name, description, installUrl, isAccessible, isEnabled } = row || {}
+        rows.push({ id, name, description, installUrl, isAccessible, isEnabled })
+      }
+    }
     cursor = page.nextCursor
     if (cursor != null && (typeof cursor !== 'string' || !cursor || cursor.length > 4096))
       throw Error(unavailable)

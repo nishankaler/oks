@@ -2478,7 +2478,7 @@ else {
         models: () => models.list(),
         crew,
         plugins: () => integrations.plugins(),
-        phoneConnections: () => connections.list(),
+        phoneConnections: () => connections.phoneRows(),
         bundledGuides: () => integrations.plugins(true),
         installGuide: async (id, valid) => {
           const guide = integrations.plugins(true).find((row) => row.id === id && !row.installed)

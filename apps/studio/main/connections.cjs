@@ -64,6 +64,7 @@ class Connections {
     this.active = new Map()
     this.pending = new Map()
     this.linking = new Map()
+    this.phoneRevisions = new Map()
   }
   save(rows = this.rows) {
     fs.writeFileSync(this.file + '.tmp', JSON.stringify(rows), { mode: 0o600 })
@@ -132,6 +133,9 @@ class Connections {
     )
     // ChatGPT selections are scoped to a signed-in session, never to the saved MCP file.
     return this.chatgptApps ? rows.concat(this.chatgptApps.rows()) : rows
+  }
+  phoneRows() {
+    return this.list().map(row => ({ ...row, phoneRevision: this.phoneRevisions.get(row.id) }))
   }
   target(id) {
     if (this.chatgptApps?.has(id)) return this.chatgptApps.target(id)
@@ -715,11 +719,13 @@ class Connections {
   async toggle(id) {
     if (this.chatgptApps?.has(id)) {
       this.chatgptApps.toggle(id)
+      this.phoneRevisions.set(id, randomUUID())
       return this.list()
     }
     const row = this.rows.find((r) => r.id === id)
     if (!row || this.pending.has(id)) throw Error('Connection unavailable or busy.')
     row.disabled = !row.disabled
+    this.phoneRevisions.set(id, randomUUID())
     this.save()
     if (row.disabled) {
       const entry = this.active.get(id)
@@ -729,6 +735,7 @@ class Connections {
     return this.list()
   }
   async remove(id) {
+    this.phoneRevisions.delete(id)
     if (this.chatgptApps?.has(id)) return this.chatgptApps.remove(id)
     if (this.pending.has(id)) throw Error('Connection in progress.')
     if (!this.rows.some((row) => row.id === id)) return
