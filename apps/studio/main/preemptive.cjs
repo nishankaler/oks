@@ -13,10 +13,43 @@ function eligible(options) {
     !options.shell &&
     !options.goal &&
     options.profile === undefined &&
+    !options.hasImages &&
     !options.images?.length &&
     !options.refs?.length &&
     !options.tags?.length
   )
+}
+
+function copyArray(value) {
+  return Array.isArray(value) ? structuredClone(value) : []
+}
+
+function attachmentSnapshot(options) {
+  return {
+    refs: copyArray(options.refs),
+    images: !!options.hasImages || !!options.images?.length,
+    tags: copyArray(options.tags),
+  }
+}
+
+function permissionSnapshot(options) {
+  return {
+    accessToken: options.accessToken,
+    mode: options.mode,
+    plan: !!options.plan,
+    profile: options.profile,
+    limited: !!options.limited,
+    limitless: !!options.limitless,
+    botId: options.botId,
+    autoEdit: !!options.autoEdit,
+    shell: !!options.shell,
+    goal: !!options.goal,
+  }
+}
+
+function botSnapshot(agent, project) {
+  const bot = agent?.crew?.of(project)
+  return bot ? structuredClone(bot) : undefined
 }
 
 function standalone(text) {
@@ -42,8 +75,14 @@ class Draft {
   controller = new AbortController()
   timer = setTimeout(() => this.cancel(), 15000).unref()
 
-  constructor(options) {
-    this.options = options
+  constructor(options, agent, localDay) {
+    this.options = { ...options }
+    this.attachments = attachmentSnapshot(options)
+    this.permissions = permissionSnapshot(options)
+    this.agent = agent
+    this.localDay = localDay
+    this.day = this.localDay()
+    this.bot = botSnapshot(this.agent, options.project)
   }
   cancel() {
     clearTimeout(this.timer)
@@ -57,21 +96,34 @@ class Draft {
         'id',
         'project',
         'text',
+        'botId',
         'model',
         'mode',
-        'accessToken',
         'plan',
         'effort',
         'fast',
+        'ultrafast',
         'progressUpdates',
-      ].every((key) => this.options[key] === options[key])
+        'limitlessHandoff',
+        'reasoningSummary',
+      ].every((key) => this.options[key] === options[key]) &&
+      isDeepStrictEqual(this.attachments, attachmentSnapshot(options)) &&
+      isDeepStrictEqual(this.permissions, permissionSnapshot(options)) &&
+      this.day === this.localDay() &&
+      isDeepStrictEqual(this.bot, botSnapshot(this.agent, options.project))
     )
   }
   start(run, body, request) {
     this.controller.signal.throwIfAborted()
     if (this.response) throw Error('Draft already started.')
-    this.pair = run.pair
-    this.body = comparable(run, body)
+    this.pair = {
+      key: run.pair.key,
+      base: run.pair.base,
+      protocol: run.pair.protocol,
+      model: run.pair.model,
+    }
+    this.resolvedModel = run.chat?.model || run.pair.model
+    this.body = structuredClone(comparable(run, body))
     this.started = performance.now()
     this.response = request(this.controller.signal)
     // A ChatGPT reply resolves in full. For streaming APIs the fetch resolves
@@ -91,7 +143,12 @@ class Draft {
       !this.response ||
       this.controller.signal.aborted ||
       run.steering.generation ||
-      this.options.model !== run.chat.model ||
+      !this.matches(this.submittedOptions || this.options) ||
+      this.resolvedModel !== run.chat.model ||
+      this.options.effort !== run.chat.effort ||
+      this.options.mode !== run.chat.mode ||
+      !!this.options.plan !== !!run.chat.plan ||
+      !!this.options.fast !== !!run.chat.fast ||
       this.pair.key !== pair.key ||
       this.pair.base !== pair.base ||
       this.pair.protocol !== pair.protocol ||
@@ -116,6 +173,30 @@ class Draft {
 
 class Preemptive {
   drafts = new Map()
+
+  constructor({
+    now = () => Date.now(),
+    timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+  } = {}) {
+    this.now = now
+    this.timeZone = timeZone
+  }
+
+  localDay() {
+    const zone = this.timeZone()
+    const parts = Object.fromEntries(
+      new Intl.DateTimeFormat('en', {
+        timeZone: zone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      })
+        .formatToParts(new Date(this.now()))
+        .map(({ type, value }) => [type, value])
+    )
+    return parts.year + '-' + parts.month + '-' + parts.day + '@' + zone
+  }
+
   cancel(owner) {
     this.drafts.get(owner)?.cancel()
     this.drafts.delete(owner)
@@ -131,7 +212,7 @@ class Preemptive {
       /[\r\n]/.test(options.text)
     )
       return
-    const draft = new Draft(options)
+    const draft = new Draft(options, agent, () => this.localDay())
     this.drafts.set(owner, draft)
     draft.controller.signal.addEventListener(
       'abort',
@@ -183,7 +264,15 @@ class Preemptive {
     const draft = this.drafts.get(owner)
     this.drafts.delete(owner)
     const early = draft?.response && draft.matches(options)
-    if (early) draft.sent = sent
+    if (early) {
+      draft.sent = sent
+      draft.submittedOptions = {
+        ...options,
+        refs: copyArray(options.refs),
+        tags: copyArray(options.tags),
+        hasImages: !!options.hasImages || !!options.images?.length,
+      }
+    }
     if (early && !options.preload) return draft
     // Send can beat the speculative request even when local retrieval finished.
     if (
@@ -197,7 +286,7 @@ class Preemptive {
     // resulting provider body, including any new or reranked excerpts.
     if (!early) draft?.cancel()
     const preload = owner.preload.pick(options, true)
-    const pending = early ? draft : new Draft(options)
+    const pending = early ? draft : new Draft(options, draft?.agent, () => this.localDay())
     pending.preload = preload?.text === options.text ? preload : undefined
     if (pending.preload) return pending
     pending.preparing =

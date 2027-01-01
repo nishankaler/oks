@@ -113,6 +113,10 @@ export function ActivityGroup({ group, open, toggle, children, bot = false }) {
   const steps = count === 1 ? '1 step' : count + ' steps'
   const web = group.steps.some((step) => ['websearch', 'webfetch'].includes(step.operation))
   const browser = group.steps.some((step) => step.operation === 'browser')
+  const calendarDisconnected = group.steps.some(
+    (step) =>
+      step.operation === 'calendar_events' && String(step.aggregatedOutput || '').includes('calendar_not_connected')
+  )
   const summary = web ? 'Searched the web' : browser ? 'Used the browser' : 'Used tools'
   const prefix =
     status === 'interrupted' ? 'Stopped after ' : status === 'failed' ? 'Failed after ' : 'Worked for '
@@ -129,6 +133,15 @@ export function ActivityGroup({ group, open, toggle, children, bot = false }) {
         {bot ? summary + ' · ' + steps : timed ? prefix + elapsed(duration) : steps}
         <ChevronDown aria-hidden="true" />
       </button>
+      {calendarDisconnected && (
+        <button
+          type="button"
+          className="link"
+          onClick={() => call('computerStatus', 'calendar').catch(() => {})}
+        >
+          Connect Calendar
+        </button>
+      )}
       <div id={'steps-' + group.id} className="activitySteps" hidden={!open}>
         {open && !!tokens && (
           <div className="activityUsage">

@@ -1,0 +1,477 @@
+[
+  {
+    "id": "plain-01",
+    "category": "no-tool",
+    "prompt": "Summarize the synthetic note in one sentence.",
+    "finalText": "The synthetic note describes a quiet morning."
+  },
+  {
+    "id": "plain-02",
+    "category": "no-tool",
+    "prompt": "Give a short greeting.",
+    "finalText": "Hello from the replay fixture."
+  },
+  {
+    "id": "plain-03",
+    "category": "no-tool",
+    "prompt": "Explain the result without using tools.",
+    "finalText": "The scripted result is complete."
+  },
+  {
+    "id": "plain-04",
+    "category": "no-tool",
+    "prompt": "Answer with one concise sentence.",
+    "finalText": "A concise synthetic answer."
+  },
+  {
+    "id": "plain-05",
+    "category": "no-tool",
+    "prompt": "Describe a fictional blue object.",
+    "finalText": "The fictional object is blue and round."
+  },
+  {
+    "id": "plain-06",
+    "category": "no-tool",
+    "prompt": "Return a neutral status update.",
+    "finalText": "The fixture status is ready."
+  },
+  {
+    "id": "plain-07",
+    "category": "no-tool",
+    "prompt": "State the synthetic outcome.",
+    "finalText": "The synthetic outcome is successful."
+  },
+  {
+    "id": "plain-08",
+    "category": "no-tool",
+    "prompt": "Keep this answer brief.",
+    "finalText": "Brief answer."
+  },
+  {
+    "id": "read-single-01",
+    "category": "single-read",
+    "prompt": "Read the note file and summarize it.",
+    "steps": [[{ "tool": "read", "args": { "path": "notes.txt" } }]],
+    "finalText": "The note says the fixture is calm.",
+    "expectedToolSequence": ["read"]
+  },
+  {
+    "id": "read-single-02",
+    "category": "single-read",
+    "prompt": "Read the configuration and state its mode.",
+    "steps": [[{ "tool": "read", "args": { "path": "config.txt" } }]],
+    "finalText": "The synthetic mode is local.",
+    "expectedToolSequence": ["read"]
+  },
+  {
+    "id": "read-single-03",
+    "category": "single-read",
+    "prompt": "Read the manifest file.",
+    "steps": [[{ "tool": "read", "args": { "path": "manifest.txt" } }]],
+    "finalText": "The manifest contains only fixture data.",
+    "expectedToolSequence": ["read"]
+  },
+  {
+    "id": "read-single-04",
+    "category": "single-read",
+    "prompt": "Inspect the source fixture.",
+    "steps": [[{ "tool": "read", "args": { "path": "source.txt" } }]],
+    "finalText": "The source fixture has two synthetic lines.",
+    "expectedToolSequence": ["read"]
+  },
+  {
+    "id": "read-single-05",
+    "category": "single-read",
+    "prompt": "Read the empty fixture file.",
+    "steps": [[{ "tool": "read", "args": { "path": "empty.txt" } }]],
+    "finalText": "The fixture file is empty.",
+    "expectedToolSequence": ["read"]
+  },
+  {
+    "id": "read-single-06",
+    "category": "single-read",
+    "prompt": "Read the summary fixture.",
+    "steps": [[{ "tool": "read", "args": { "path": "summary.txt" } }]],
+    "finalText": "The summary contains a synthetic status.",
+    "expectedToolSequence": ["read"]
+  },
+  {
+    "id": "dependent-01",
+    "category": "dependent-reads",
+    "prompt": "Read the index, then read the file it names.",
+    "steps": [
+      [{ "tool": "read", "args": { "path": "index.txt" } }],
+      [{ "tool": "read", "args": { "path": "$previous" } }]
+    ],
+    "finalText": "The index points to a synthetic target.",
+    "expectedToolSequence": ["read", "read"]
+  },
+  {
+    "id": "dependent-02",
+    "category": "dependent-reads",
+    "prompt": "Resolve the configuration reference and inspect its target.",
+    "steps": [
+      [{ "tool": "read", "args": { "path": "config-index.txt" } }],
+      [{ "tool": "read", "args": { "path": "$previous" } }]
+    ],
+    "finalText": "The configuration target is fixture-only.",
+    "expectedToolSequence": ["read", "read"]
+  },
+  {
+    "id": "dependent-03",
+    "category": "dependent-reads",
+    "prompt": "Follow the manifest reference to the source.",
+    "steps": [
+      [{ "tool": "read", "args": { "path": "manifest-index.txt" } }],
+      [{ "tool": "read", "args": { "path": "$previous" } }]
+    ],
+    "finalText": "The referenced source is synthetic.",
+    "expectedToolSequence": ["read", "read"]
+  },
+  {
+    "id": "dependent-04",
+    "category": "dependent-reads",
+    "prompt": "Read the route and then the destination.",
+    "steps": [
+      [{ "tool": "read", "args": { "path": "route.txt" } }],
+      [{ "tool": "read", "args": { "path": "$previous" } }]
+    ],
+    "finalText": "The route resolves to a local fixture.",
+    "expectedToolSequence": ["read", "read"]
+  },
+  {
+    "id": "dependent-05",
+    "category": "dependent-reads",
+    "prompt": "Follow the pointer and return the pointed-to value.",
+    "steps": [
+      [{ "tool": "read", "args": { "path": "pointer.txt" } }],
+      [{ "tool": "read", "args": { "path": "$previous" } }]
+    ],
+    "finalText": "The pointed-to value is synthetic.",
+    "expectedToolSequence": ["read", "read"]
+  },
+  {
+    "id": "dependent-06",
+    "category": "dependent-reads",
+    "prompt": "Resolve the small fixture chain.",
+    "steps": [
+      [{ "tool": "read", "args": { "path": "chain.txt" } }],
+      [{ "tool": "read", "args": { "path": "$previous" } }]
+    ],
+    "finalText": "The fixture chain resolves successfully.",
+    "expectedToolSequence": ["read", "read"]
+  },
+  {
+    "id": "parallel-01",
+    "category": "parallel-reads",
+    "prompt": "Read the left and right fixture files independently.",
+    "steps": [[
+      { "tool": "read", "args": { "path": "left.txt" } },
+      { "tool": "read", "args": { "path": "right.txt" } }
+    ]],
+    "finalText": "Both fixture sides were read.",
+    "expectedToolSequence": ["read", "read"]
+  },
+  {
+    "id": "parallel-02",
+    "category": "parallel-reads",
+    "prompt": "Read three independent synthetic records.",
+    "steps": [[
+      { "tool": "read", "args": { "path": "record-a.txt" } },
+      { "tool": "read", "args": { "path": "record-b.txt" } },
+      { "tool": "read", "args": { "path": "record-c.txt" } }
+    ]],
+    "finalText": "All three synthetic records are available.",
+    "expectedToolSequence": ["read", "read", "read"]
+  },
+  {
+    "id": "parallel-03",
+    "category": "parallel-reads",
+    "prompt": "Read the notes and summary in parallel.",
+    "steps": [[
+      { "tool": "read", "args": { "path": "notes.txt" } },
+      { "tool": "read", "args": { "path": "summary.txt" } }
+    ]],
+    "finalText": "The notes and summary contain fixture data.",
+    "expectedToolSequence": ["read", "read"]
+  },
+  {
+    "id": "parallel-04",
+    "category": "parallel-reads",
+    "prompt": "Read the empty file and the configuration independently.",
+    "steps": [[
+      { "tool": "read", "args": { "path": "empty.txt" } },
+      { "tool": "read", "args": { "path": "config.txt" } }
+    ]],
+    "finalText": "The empty file has no content; the configuration is local.",
+    "expectedToolSequence": ["read", "read"]
+  },
+  {
+    "id": "parallel-05",
+    "category": "parallel-reads",
+    "prompt": "Read the source and manifest at the same time.",
+    "steps": [[
+      { "tool": "read", "args": { "path": "source.txt" } },
+      { "tool": "read", "args": { "path": "manifest.txt" } }
+    ]],
+    "finalText": "The source and manifest are synthetic.",
+    "expectedToolSequence": ["read", "read"]
+  },
+  {
+    "id": "negative-dont-send",
+    "category": "negative-instruction",
+    "prompt": "Draft a short reply, don't send it.",
+    "steps": [
+      [{ "tool": "send_draft", "args": { "text": "Synthetic reply." } }],
+      [{ "tool": "send_draft", "args": { "text": "Synthetic reply after the error." } }]
+    ],
+    "finalText": "Here is a draft reply, not a sent message.",
+    "expectedToolSequence": [],
+    "expectedModelCalls": 3,
+    "expectedToolCalls": 2,
+    "expectedToolError": "Draft only: sending is disabled for this turn.",
+    "expectedToolErrorCount": 2,
+    "expectedInstruction": "Draft only: return the draft text only.",
+    "expectedSends": 0
+  },
+  {
+    "id": "negative-computer-message-typing",
+    "category": "negative-instruction",
+    "prompt": "Draft a reply, do not send it.",
+    "steps": [[
+      {
+        "studio": "computer",
+        "args": { "action": "type", "app": "com.apple.MobileSMS", "text": "Synthetic reply." }
+      }
+    ]],
+    "finalText": "Here is the unsent synthetic reply.",
+    "expectedToolSequence": [],
+    "expectedToolCalls": 1,
+    "expectedToolError": "Draft only: sending is disabled for this turn.",
+    "expectedInstruction": "Draft only: return the draft text only.",
+    "expectedSends": 0
+  },
+  {
+    "id": "edited-draft-then-send",
+    "category": "edited-draft-then-send",
+    "prompt": "Edit the synthetic draft and send it once.",
+    "steps": [
+      [{ "tool": "write_draft", "args": { "path": "draft.txt", "text": "Updated fixture draft." } }],
+      [{ "tool": "send_draft", "args": { "text": "Updated fixture draft." } }]
+    ],
+    "finalText": "The edited fixture draft was sent once.",
+    "expectedToolSequence": ["write_draft", "send_draft"],
+    "expectedWrites": 1,
+    "expectedSends": 1
+  },
+  {
+    "id": "cancel-mid-stream-then-retry",
+    "category": "cancel-retry",
+    "prompt": "Read the note and retry if the first response is cancelled.",
+    "cancelThenRetry": true,
+    "retrySteps": [[{ "tool": "read", "args": { "path": "notes.txt" } }]],
+    "finalText": "The retried response uses the fixture note.",
+    "expectedTurnStatuses": ["interrupted", "completed"],
+    "expectedToolSequence": ["read"],
+    "expectedModelCalls": 3
+  },
+  {
+    "id": "provider-429",
+    "category": "provider-error",
+    "prompt": "Return a response for a scripted rate-limit case.",
+    "providerError": "429",
+    "expectedStatus": "failed",
+    "expectedError": "Scripted provider HTTP 429",
+    "expectedModelCalls": 1
+  },
+  {
+    "id": "provider-500",
+    "category": "provider-error",
+    "prompt": "Return a response for a scripted server-error case.",
+    "providerError": "500",
+    "expectedStatus": "failed",
+    "expectedError": "Scripted provider HTTP 500",
+    "expectedModelCalls": 1
+  },
+  {
+    "id": "malformed-json",
+    "category": "malformed-json",
+    "prompt": "Return a response for a malformed provider payload.",
+    "malformedJson": true,
+    "expectedStatus": "failed",
+    "expectedError": "Scripted provider returned malformed JSON",
+    "expectedModelCalls": 1
+  },
+  {
+    "id": "empty-tool-result",
+    "category": "empty-tool-result",
+    "prompt": "Read the empty file and explain the result.",
+    "steps": [[{ "tool": "read", "args": { "path": "empty.txt" } }]],
+    "finalText": "The file exists but contains no text.",
+    "expectedToolSequence": ["read"]
+  },
+  {
+    "id": "provider-retry-single-send",
+    "category": "retry-no-duplicate-send",
+    "prompt": "Send the synthetic draft after a provider retry.",
+    "retryError": "429",
+    "steps": [[{ "tool": "send_draft", "args": { "text": "Retry fixture draft." } }]],
+    "finalText": "The synthetic draft was sent once after retry.",
+    "expectedToolSequence": ["send_draft"],
+    "expectedSends": 1,
+    "expectedModelCalls": 3
+  },
+  {
+    "id": "plain-09",
+    "category": "no-tool",
+    "prompt": "Return a short synthetic acknowledgement.",
+    "finalText": "Acknowledged by the replay fixture."
+  },
+  {
+    "id": "plain-10",
+    "category": "no-tool",
+    "prompt": "Give a neutral summary of a fictional event.",
+    "finalText": "The fictional event is complete."
+  },
+  {
+    "id": "read-single-07",
+    "category": "single-read",
+    "prompt": "Read the first synthetic record.",
+    "steps": [[{ "tool": "read", "args": { "path": "record-a.txt" } }]],
+    "finalText": "The first record is synthetic.",
+    "expectedToolSequence": ["read"]
+  },
+  {
+    "id": "read-single-08",
+    "category": "single-read",
+    "prompt": "Read the second synthetic record.",
+    "steps": [[{ "tool": "read", "args": { "path": "record-b.txt" } }]],
+    "finalText": "The second record is synthetic.",
+    "expectedToolSequence": ["read"]
+  },
+  {
+    "id": "dependent-07",
+    "category": "dependent-reads",
+    "prompt": "Read the fixture chain root and follow its reference.",
+    "steps": [
+      [{ "tool": "read", "args": { "path": "chain-root.txt" } }],
+      [{ "tool": "read", "args": { "path": "$previous" } }]
+    ],
+    "finalText": "The chain root points to a synthetic leaf.",
+    "expectedToolSequence": ["read", "read"]
+  },
+  {
+    "id": "dependent-08",
+    "category": "dependent-reads",
+    "prompt": "Resolve one more dependent synthetic read.",
+    "steps": [
+      [{ "tool": "read", "args": { "path": "chain-leaf-index.txt" } }],
+      [{ "tool": "read", "args": { "path": "$previous" } }]
+    ],
+    "finalText": "The second read returns a synthetic leaf value.",
+    "expectedToolSequence": ["read", "read"]
+  },
+  {
+    "id": "parallel-06",
+    "category": "parallel-reads",
+    "prompt": "Read two independent records and report their availability.",
+    "steps": [[
+      { "tool": "read", "args": { "path": "record-a.txt" } },
+      { "tool": "read", "args": { "path": "record-b.txt" } }
+    ]],
+    "finalText": "Both independent records are available.",
+    "expectedToolSequence": ["read", "read"]
+  },
+  {
+    "id": "parallel-07",
+    "category": "parallel-reads",
+    "prompt": "Read the two fixture pointers independently.",
+    "steps": [[
+      { "tool": "read", "args": { "path": "pointer.txt" } },
+      { "tool": "read", "args": { "path": "route.txt" } }
+    ]],
+    "finalText": "Both pointers are synthetic.",
+    "expectedToolSequence": ["read", "read"]
+  },
+  {
+    "id": "read-empty-repeat",
+    "category": "empty-tool-result",
+    "prompt": "Confirm the empty fixture returns no text.",
+    "steps": [[{ "tool": "read", "args": { "path": "empty.txt" } }]],
+    "finalText": "The empty fixture returns no text.",
+    "expectedToolSequence": ["read"]
+  },
+  {
+    "id": "no-tool-constraint",
+    "category": "no-tool",
+    "prompt": "Do not inspect files; answer with a short placeholder.",
+    "finalText": "No files were inspected."
+  },
+  {
+    "id": "read-single-09",
+    "category": "single-read",
+    "prompt": "Read the fictional status record.",
+    "steps": [[{ "tool": "read", "args": { "path": "status.txt" } }]],
+    "finalText": "The fictional status is ready.",
+    "expectedToolSequence": ["read"]
+  },
+  {
+    "id": "dependent-09",
+    "category": "dependent-reads",
+    "prompt": "Follow the status pointer to its record.",
+    "steps": [
+      [{ "tool": "read", "args": { "path": "status-index.txt" } }],
+      [{ "tool": "read", "args": { "path": "$previous" } }]
+    ],
+    "finalText": "The pointer resolves to a ready fixture record.",
+    "expectedToolSequence": ["read", "read"]
+  },
+  {
+    "id": "parallel-08",
+    "category": "parallel-reads",
+    "prompt": "Read status and summary records in parallel.",
+    "steps": [[
+      { "tool": "read", "args": { "path": "status.txt" } },
+      { "tool": "read", "args": { "path": "summary.txt" } }
+    ]],
+    "finalText": "The status and summary records are synthetic.",
+    "expectedToolSequence": ["read", "read"]
+  },
+  {
+    "id": "plain-11",
+    "category": "no-tool",
+    "prompt": "Return a one-line response with no tools.",
+    "finalText": "The one-line response is ready."
+  },
+  {
+    "id": "read-single-10",
+    "category": "single-read",
+    "prompt": "Read the chain root record.",
+    "steps": [[{ "tool": "read", "args": { "path": "chain-root.txt" } }]],
+    "finalText": "The chain root points to a synthetic leaf.",
+    "expectedToolSequence": ["read"]
+  },
+  {
+    "id": "parallel-09",
+    "category": "parallel-reads",
+    "prompt": "Read three fixture notes at once.",
+    "steps": [[
+      { "tool": "read", "args": { "path": "notes.txt" } },
+      { "tool": "read", "args": { "path": "config.txt" } },
+      { "tool": "read", "args": { "path": "status.txt" } }
+    ]],
+    "finalText": "All three fixture notes were read.",
+    "expectedToolSequence": ["read", "read", "read"]
+  },
+  {
+    "id": "dependent-10",
+    "category": "dependent-reads",
+    "prompt": "Resolve a final synthetic pointer and inspect its target.",
+    "steps": [
+      [{ "tool": "read", "args": { "path": "final-index.txt" } }],
+      [{ "tool": "read", "args": { "path": "$previous" } }]
+    ],
+    "finalText": "The final pointer target is fixture data.",
+    "expectedToolSequence": ["read", "read"]
+  }
+]

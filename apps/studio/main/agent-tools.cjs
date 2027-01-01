@@ -22,6 +22,13 @@ const edit = { ...file, before: str, after: str }
 const point = { x: num, y: num, toX: num, toY: num, count: num }
 const connected = { server: str, tool: str, arguments: obj }
 
+const calendar = tool(
+  'calendar_events',
+  'Read events from the user’s Mac calendar for today, tomorrow, a weekday, or YYYY-MM-DD. days is 1–14. Use only when explicitly asked. If the result says calendar_not_connected, offer Connect Calendar and never invent events.',
+  { range: str, days: num },
+  ['range']
+)
+
 const project = [
   tool(
     'locate',
@@ -285,10 +292,11 @@ function projectScope(text) {
 
 // Filter the wire catalog as well as checking permissions at execution time.
 // Rebuild the selection after connect, which can add tools during this reply.
-function agentTools(mode, child, tags, unattendedEdits = false, fullAccess = false) {
+function agentTools(mode, child, tags, unattendedEdits = false, fullAccess = false, platform = process.platform) {
+  const projectTools = platform === 'darwin' ? [...project, calendar] : project
   if (child) {
-    if (!unattendedEdits && !fullAccess) return project
-    const tools = [...project, ...writable]
+    if (!unattendedEdits && !fullAccess) return projectTools
+    const tools = [...projectTools, ...writable]
     const enabled = tags.filter((t) => t.kind === 'builtin').map((t) => t.id)
     if (tags.some((t) => t.kind === 'web') || enabled.includes('websearch')) tools.push(web)
     if (
@@ -299,7 +307,7 @@ function agentTools(mode, child, tags, unattendedEdits = false, fullAccess = fal
       tools.push(webfetch)
     return tools
   }
-  const tools = [...project, ...interactive]
+  const tools = [...projectTools, ...interactive]
   const connected = tags.some((t) => t.kind === 'connection')
   if (connected || mode !== 'read') tools.push(discover)
   if (connected && mode !== 'read') tools.push(...connections)

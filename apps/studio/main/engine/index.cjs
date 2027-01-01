@@ -32,9 +32,9 @@ function instructions(options) {
   ].filter(Boolean).join('\n\n')
 }
 
-function rules({ noFolder, mode, child, textOnly, fullAccess, commandAllow, commandDeny }) {
+function rules({ noFolder, mode, child, textOnly, speculation, fullAccess, commandAllow, commandDeny }) {
   const rule = (action, effect = 'allow', resource = '*') => ({ action, effect, resource })
-  if (textOnly) return [rule('*', 'deny')]
+  if (textOnly || speculation) return [rule('*', 'deny')]
   const list = [rule('*', 'deny'), rule('studio_*')]
   if (noFolder) return list
   list.push(rule('read'), rule('glob'), rule('grep'))
@@ -248,7 +248,7 @@ class Engine {
           content: [{ type: 'text', text: item.content }],
         }))
     const available = () =>
-      options.textOnly
+      options.textOnly || speculation
         ? []
         : options.tools().filter(
             (tool) =>
@@ -294,7 +294,9 @@ class Engine {
         history: restore,
         folderless: !!noFolder || options.textOnly,
         allowed:
-          options.textOnly || (pair.protocol === 'chatgpt' && noFolder && !options.selected)
+          speculation ||
+          options.textOnly ||
+          (pair.protocol === 'chatgpt' && noFolder && !options.selected)
             ? []
             : [
                 ...(!noFolder ? ['read', 'glob', 'grep'] : []),
@@ -309,6 +311,7 @@ class Engine {
               ],
       }),
       execute: async (name, input, messageID) => {
+        if (speculation) throw Error('Preemptive drafts cannot execute tools.')
         signal.throwIfAborted()
         const tools = available()
         if (!tools.some((tool) => tool.name === name))

@@ -101,6 +101,12 @@ class Toolkit extends WorkspaceTools {
     if (selectedControl(tags, 'browser') && !selected(tags, 'builtin', 'browser'))
       tags = [...tags, { kind: 'builtin', id: 'browser' }]
     for (const { kind, id } of tags) {
+      if (kind === 'builtin' && id === 'calendar') {
+        notes.push(
+          'Use calendar_events only when the user explicitly asks about their calendar. If access is not connected, offer the Connect Calendar action and never invent events.'
+        )
+        continue
+      }
       if (kind === 'builtin' && id === 'websearch') {
         if (mode !== 'edit' && !fullAccess) {
           notes.push(

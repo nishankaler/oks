@@ -17,6 +17,7 @@ const { Computer } = require('../main/control.cjs')
 const { validateServer } = require('../main/integrations.cjs')
 const { Vault, request } = require('../main/openkey.cjs')
 const { Agent, edit } = require('../main/agent.cjs')
+const { traces } = require('../main/traces.cjs')
 const { SavedAccess } = require('../main/saved-access.cjs')
 const { Preemptive } = require('../main/preemptive.cjs')
 const { templates } = require('../main/bot-data.cjs')
@@ -134,6 +135,28 @@ async function harness(t, answers, allow = true, native = false) {
   return { a, b, send, actions, events, mock, root, dir, agent }
 }
 
+test('send records privacy-safe reply trace marks and counts', async (t) => {
+  traces.clear()
+  t.after(() => traces.clear())
+  const ctx = await harness(t, ['A traced answer.'])
+  ctx.agent.engine.run = async ({ emit, append, turn }) => {
+    turn.performance.calls++
+    emit('item/agentMessage/delta', { itemId: 'trace-answer', delta: 'A traced answer.' })
+    append({ id: 'trace-answer', type: 'agentMessage', text: 'A traced answer.' })
+  }
+  const { turn } = await ctx.send({ text: 'A short test question?', mode: 'read' })
+  const trace = traces.list().at(-1)
+  assert.equal(turn.runId, trace.runId)
+  assert.equal(trace.route, 'manual')
+  assert.equal(trace.profileKind, 'chat')
+  assert.ok(trace.durations.ack >= 0)
+  assert.ok(trace.durations.firstText >= 0)
+  assert.ok(trace.durations.final >= trace.durations.ack)
+  assert.ok(trace.modelCalls > 0)
+  assert.equal(trace.toolCalls, 0)
+  for (const key of ['text', 'model', 'path', 'threadId']) assert.equal(Object.hasOwn(trace, key), false)
+})
+
 test('Preemptive reuses a text-only early reply for a bot-chat draft', async () => {
   const options = {
     id: 'bot-chat',
@@ -161,13 +184,55 @@ test('Preemptive reuses a text-only early reply for a bot-chat draft', async () 
   assert.ok(candidate?.response)
   const run = {
     pair,
-    chat: { model: options.model },
     signal: new AbortController().signal,
     steering: { generation: 0 },
     metrics: {},
+    chat: {
+      model: options.model,
+      mode: options.mode,
+      effort: options.effort,
+      plan: options.plan,
+      fast: options.fast,
+    },
   }
   assert.equal(await candidate.take(run, body), 'Early bot answer.')
   assert.equal(run.metrics.reusedEarly, true)
+})
+
+test('preemptive replies cannot execute tools or request approval', async (t) => {
+  const ctx = await harness(t, [])
+  const preemptive = new Preemptive()
+  const owner = { allowEarly: true }
+  const options = {
+    project: ctx.agent.library.data.current,
+    model: ctx.b.id,
+    mode: 'edit',
+    text: 'Can you help me today?',
+    plan: false,
+    effort: 'default',
+    fast: false,
+    progressUpdates: true,
+    preload: false,
+  }
+  ctx.agent.engine.run = async (run) => {
+    assert.ok(run.speculation)
+    assert.deepEqual(run.tools(), [])
+    await assert.rejects(
+      run.execute('computer', { action: 'click' }, []),
+      /Preemptive drafts cannot execute tools/
+    )
+    run.speculation.start(
+      { pair: run.pair, chat: run.chat, finish: { resolve() {} } },
+      { messages: [{ role: 'user', content: options.text }] },
+      () => Promise.resolve('Early answer.')
+    )
+  }
+  assert.ok(await preemptive.start(owner, ctx.agent, options))
+  assert.equal(ctx.actions.length, 0)
+  assert.equal(ctx.events.filter((event) => event.method === 'approval').length, 0)
+  const candidate = preemptive.submit(owner, options)
+  assert.ok(candidate?.response)
+  candidate.cancel()
 })
 test('OpenCode streams shell output before exit and reports the real exit code', async (t) => {
   const ctx = await harness(t, [

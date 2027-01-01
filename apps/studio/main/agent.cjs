@@ -1,5 +1,6 @@
 const { randomUUID } = require('node:crypto')
 const { cardGuidance } = require('./phone-cards.cjs')
+const { traces: replyTraces } = require('./traces.cjs')
 const fs = require('node:fs')
 const path = require('node:path')
 const { execFile } = require('node:child_process')
@@ -12,6 +13,13 @@ const { Engine } = require('./engine/index.cjs')
 const { controls, cloudRequest, builtinControls, controlStatus } = require('./turn-controls.cjs')
 const { checkKind, testCounts } = require('./shared/checks.cjs')
 const { chatEffortNames, supportsEffort, supportsPriority } = require('./shared/effort.cjs')
+const {
+  blocksComputerInput,
+  blocksOutboundTool,
+  error: draftOnlyError,
+  instruction: draftOnlyInstruction,
+  isDraftOnly,
+} = require('./shared/draft-only.cjs')
 const { isAbliteratedModel } = require('./shared/model-access.cjs')
 const { modelLabel } = require('./model-label.cjs')
 const { commandDecision } = require('./command-rules.cjs')
@@ -187,7 +195,7 @@ function shouldCompact(agent, options, chat, history) {
   return !!size && usage.used / size >= compactAt / 100
 }
 
-function resolveAutoModel(vault, turns, text, tools, effort) {
+function resolveAutoModel(vault, turns, text, tools, effort, onRoute) {
   const messages = [
     ...turns.flatMap((turn) =>
       (turn.items || [])
@@ -203,6 +211,7 @@ function resolveAutoModel(vault, turns, text, tools, effort) {
     { role: 'user', content: text },
   ]
   const route = routeDifficulty(messages, tools, effort)
+  onRoute?.(route)
   const rows = []
   for (const row of vault.list()) {
     if (!row?.id) continue
@@ -780,7 +789,16 @@ class Agent {
       signal: speculation.controller.signal,
     })
   }
-  async send(options, scheduledName, candidate, unattendedEdits = false) {
+  async send(options, scheduledName, candidate, unattendedEdits = false, inheritedTrace) {
+    const replyTrace =
+      inheritedTrace || {
+        runId: randomUUID(),
+        submitAt: performance.now(),
+        route: 'manual',
+        profileKind: 'chat',
+        modelCalls: 0,
+      }
+    if (!inheritedTrace && candidate?.response) replyTrace.modelCalls++
     const {
       id,
       text,
@@ -853,8 +871,9 @@ class Agent {
       typeof text !== 'string' ||
       !text.trim() ||
       text.length > 100000
-    )
+      )
       throw Error('Check the message and permissions.')
+    const draftOnlyTurn = isDraftOnly(text)
     const profile =
       profileId === undefined
         ? plan
@@ -863,6 +882,8 @@ class Agent {
         : builtin.find((p) => p.id === profileId) ||
           (await profiles(this.home, noFolder ? null : root)).find((p) => p.id === profileId)
     if (!profile) throw Error('Agent unavailable. Choose an agent again.')
+    replyTrace.profileKind =
+      profile.source ? 'custom' : profile.id === 'plan' ? 'plan' : 'chat'
     if (this.active.has(id) || this.consults.has(id)) throw Error('Wait for the current reply.')
     const chat = id
       ? this.library.chat(id)
@@ -898,7 +919,9 @@ class Agent {
         refs.length +
         (/\b(?:file|files|browser|web|browse|search|website)\b/i.test(text) ? 1 : 0) +
         (!noFolder && mode === 'edit' ? 1 : 0)
-      const row = resolveAutoModel(this.vault, turns, text, toolCount, effort)
+      const row = resolveAutoModel(this.vault, turns, text, toolCount, effort, (route) => {
+        replyTrace.route = route.tier
+      })
       if (!row) throw Error('Connect a model to use Auto.')
       model = row.id
     }
@@ -937,6 +960,7 @@ class Agent {
         const target = chooseHandoffModel(rows, preference.model)
         if (target && target.id !== model) {
           if (!(target.context >= used * 1.2)) {
+            replyTrace.modelCalls++
             await this.consult(id, target.id, 'compact')
             turns = this.history(id)
             options = { ...options, autoCompact: false }
@@ -1012,6 +1036,7 @@ class Agent {
       // A generated reply depends on the old transcript. Local file reads
       // depend on the draft and are version-checked again in loop().
       if (candidate?.response) candidate.cancel()
+      replyTrace.modelCalls++
       await this.consult(id, model, 'compact')
       // A summary rewrites history. Revalidate the chat and permissions
       // after that asynchronous change, without compacting twice.
@@ -1019,7 +1044,8 @@ class Agent {
         { ...options, autoCompact: false },
         scheduledName,
         candidate?.response ? undefined : candidate,
-        unattendedEdits
+        unattendedEdits,
+        replyTrace
       )
     }
     if (id && chat.research) delete chat.research
@@ -1054,6 +1080,13 @@ class Agent {
     }
     const controller = new AbortController()
     this.active.set(chat.id, controller)
+    replyTrace.routedAt = performance.now()
+    replyTraces.record(replyTrace.runId, {
+      submitAt: replyTrace.submitAt,
+      route: replyTrace.route,
+      profileKind: replyTrace.profileKind,
+    })
+    replyTraces.mark(replyTrace.runId, 'routed', replyTrace.routedAt)
     this.loop({
       candidate,
       preloadRequested: !!options.preload,
@@ -1082,6 +1115,8 @@ class Agent {
       child: !!scheduledName,
       unattendedEdits,
       signal: controller.signal,
+      replyTrace,
+      draftOnlyTurn,
     })
       .catch((e) =>
         this.emit({ method: 'error', params: { threadId: chat.id, error: { message: e.message } } })
@@ -1121,6 +1156,8 @@ class Agent {
     autoEdit = false,
     unattendedEdits = false,
     signal,
+    replyTrace,
+    draftOnlyTurn = false,
   }) {
     const threadId = chat.id
     const project = this.library.project(chat.project)
@@ -1131,6 +1168,7 @@ class Agent {
     const remember = (c) => (c ? { ...c, path: relative(c.path) } : c)
     const turn = {
       id: randomUUID(),
+      runId: replyTrace?.runId,
       items: [],
       status: 'inProgress',
       profile: profile.id,
@@ -1142,10 +1180,21 @@ class Agent {
       local: !!shell,
     }
     const emit = (method, params) => {
-      if (!speculation) this.emit({ method, params: { threadId, turnId: turn.id, ...params } })
+      if (!speculation) {
+        if (method === 'turn/started') replyTraces.mark(replyTrace?.runId, 'ack')
+        if (
+          method === 'item/agentMessage/delta' &&
+          typeof params?.delta === 'string' &&
+          params.delta.trim()
+        )
+          replyTraces.mark(replyTrace?.runId, 'firstText')
+        this.emit({ method, params: { threadId, turnId: turn.id, ...params } })
+      }
     }
     const append = (item) => {
       if (item.started && item.duration === undefined) item.duration = Date.now() - item.started
+      if (item.type === 'agentMessage' && item.text?.trim())
+        replyTraces.mark(replyTrace?.runId, 'firstText')
       turn.items.splice(messagePosition(turn.items, item), 0, item)
       emit('item/completed', { item })
     }
@@ -1176,6 +1225,7 @@ class Agent {
           : chat.mode
     let allowEdits = unattendedEdits || (autoEdit && !child)
     const review = async (command, local = false, patch = false, always = false, app) => {
+      if (speculation) throw Error('Preemptive drafts cannot request approval.')
       signal.throwIfAborted()
       if ((silent && !always) || (!always && (fullAccess || (patch && allowEdits)))) return
       // Nobody is there to answer. Refuse so the task can continue without this action.
@@ -1491,6 +1541,7 @@ class Agent {
           new Date().toDateString() +
           ' in ' +
           Intl.DateTimeFormat().resolvedOptions().timeZone,
+        draftOnlyTurn && draftOnlyInstruction,
       ]
         .filter(Boolean)
         .join('\n\n')
@@ -1602,6 +1653,22 @@ class Agent {
             throw Error('No hosted computer connected. Studio will not substitute your Mac.')
           if (noFolder && !chatTools.has(op.studio))
             throw Error('No project folder is attached. Answer directly or ask the user to attach one.')
+          if (draftOnlyTurn && op.studio === 'computer' && blocksComputerInput(op))
+            throw Error(draftOnlyError)
+          if (draftOnlyTurn && ['app', 'mcp'].includes(op.studio)) {
+            const descriptions = [
+              this.tools.connections?.active?.get(op.server)?.tools,
+              this.tools.connections?.chatgptApps?.links?.get(op.server)?.tools,
+            ]
+            const description = descriptions
+              .flat()
+              .find((tool) => tool?.name === op.tool)?.description
+            if (blocksOutboundTool(op.tool, description)) throw Error(draftOnlyError)
+          }
+          if (draftOnlyTurn && op.studio === 'extension') {
+            const description = this.scripts?.rows?.find((row) => row.id === op.id)?.description
+            if (blocksOutboundTool(op.command, description)) throw Error(draftOnlyError)
+          }
           if (
             mode === 'read' &&
             ![
@@ -2072,6 +2139,20 @@ class Agent {
                 })
               }
               break
+            case 'calendar_events':
+              result = await require('./calendar.cjs').dispatchCalendar(op, {
+                chat,
+                mode,
+                fullAccess,
+                limitless,
+                approve,
+                signal,
+                persist: () => {
+                  this.library.save()
+                  emit('chat/updated', { chat })
+                },
+              })
+              break
             case 'websearch':
             case 'computer':
             case 'browser':
@@ -2237,6 +2318,7 @@ class Agent {
         }
         return { result, answerImages, screenshot: item.status === 'completed' && screenshot }
       }
+      turn.performance ||= { calls: 0 }
       await this.engine.run({
         speculation,
         candidate,
@@ -2274,25 +2356,31 @@ class Agent {
         instructions,
         identity: [identity, role].filter(Boolean).join('\n\n'),
         updates,
-        selected: offered().length > 0,
+        selected: !speculation && offered().length > 0,
         last: previous.at(-1)?.id,
         tools: () =>
-          nativeTools
-            .agentTools(mode, child, offered(), unattendedEdits, fullAccess || limitless)
-            .filter(
-              (tool) =>
-                !fileOnly ||
-                ['diff', 'symbols', 'locate', 'compute', 'tasks', 'question'].includes(tool.name)
-            )
-            .filter((tool) => tool.name !== 'codex_cloud' || this.codexCloud?.toolAvailable(root))
-            .filter((tool) => tool.name !== 'locate' || (locate && (!excerpts || preload.partial)))
-            .filter((tool) =>
-              noFolder ? chatTools.has(tool.name) : allowDelegation || !researchTools.has(tool.name)
-            ),
+          speculation
+            ? []
+            : nativeTools
+                .agentTools(mode, child, offered(), unattendedEdits, fullAccess || limitless)
+                .filter(
+                  (tool) =>
+                    !fileOnly ||
+                    ['diff', 'symbols', 'locate', 'compute', 'tasks', 'question'].includes(tool.name)
+                )
+                .filter((tool) => tool.name !== 'codex_cloud' || this.codexCloud?.toolAvailable(root))
+                .filter((tool) => tool.name !== 'locate' || (locate && (!excerpts || preload.partial)))
+                .filter((tool) =>
+                  noFolder ? chatTools.has(tool.name) : allowDelegation || !researchTools.has(tool.name)
+                ),
         execute: async (name, input, tools, messageID) => {
+          if (speculation) throw Error('Preemptive drafts cannot execute tools.')
+          replyTraces.toolCall(replyTrace?.runId)
+          replyTraces.mark(replyTrace?.runId, 'firstToolDispatch')
           const outcome = await unattended.run(silent, () =>
             execute({ ...input, studio: name }, { name, input }, tools, messageID)
           )
+          replyTraces.mark(replyTrace?.runId, 'firstToolResult')
           const content = [{ type: 'text', text: outcome.result }]
           for (const img of outcome.answerImages || [])
             content.push({
@@ -2333,7 +2421,12 @@ class Agent {
         try {
           this.saveHistory(threadId, turns)
         } finally {
+          if (replyTrace) {
+            replyTraces.modelCall(replyTrace.runId, replyTrace.modelCalls + (turn.performance?.calls || 0))
+            replyTraces.finish(replyTrace.runId, { cancelled: signal.aborted })
+          }
           emit('turn/completed', { turn })
+          if (replyTrace) this.emit({ method: 'studio/traces', params: replyTraces.summary() })
         }
       }
     }

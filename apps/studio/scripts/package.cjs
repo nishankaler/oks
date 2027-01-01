@@ -47,6 +47,8 @@ async function main() {
           },
         ],
         NSMicrophoneUsageDescription: 'Dictate a draft on this Mac or record a voice draft for your chosen transcription provider.',
+        NSCalendarsFullAccessUsageDescription: 'Studio reads calendar events only when you ask a calendar question.',
+        NSCalendarsUsageDescription: 'Studio reads calendar events only when you ask a calendar question.',
         NSLocalNetworkUsageDescription: 'Let your iPhone find and use Studio agents on this Mac over your local network after you approve access.',
         NSBonjourServices: ['_openkey._tcp'],
       },
