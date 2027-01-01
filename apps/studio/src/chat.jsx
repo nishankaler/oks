@@ -1798,7 +1798,7 @@ export function Chat({
             {bot && (
               <div className="botPresence">
                 <div className="botPresenceFace">
-                  <BotAvatar value={bot.appearance} size={104} {...botPortrait(session)} />
+                  <BotAvatar value={bot.appearance} size={44} {...botPortrait(session)} />
                 </div>
                 <strong className="botNameGlass">{bot.name}</strong>
               </div>

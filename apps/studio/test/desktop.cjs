@@ -232,6 +232,13 @@ async function test() {
         `${label}: ${canvas.label} has ${canvas.opaque} opaque pixels`
       )
   }
+  const canvasPixels = (name) =>
+    evaluate(`(() => {
+      const canvas = [...document.querySelectorAll('.crewList .agentRow canvas.botAvatar')]
+        .find(element => element.closest('.agentRow')?.textContent.includes(${JSON.stringify(name)}))
+      const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
+      return Array.from(pixels).join(',')
+    })()`)
   const has = (label) => 'document.body.innerText.includes(' + JSON.stringify(label) + ')'
   await setTheme('dark')
   await wait('!!document.querySelector(".modelLabel[data-value=key-test]")')
@@ -1534,8 +1541,10 @@ async function test() {
       const rect = canvas.getBoundingClientRect()
       return { x: rect.left + rect.width * 0.72, y: rect.top + rect.height * 0.5 }
     })()`)
+    const sidebarPixelsBeforeHover = await canvasPixels('Scout')
     main.webContents.sendInputEvent({ type: 'mouseMove', ...sidebarPoint })
-    await screenshot('bot-ui-sidebar-hover', '.crewList', undefined, undefined, 180)
+    await screenshot('bot-ui-hover-none', '.crewList', undefined, undefined, 180)
+    assert.equal(await canvasPixels('Scout'), sidebarPixelsBeforeHover, 'hover changed the bot canvas')
     assertCanvasPixels(await canvasMetrics('sidebar hover'), 'sidebar hover')
     main.webContents.sendInputEvent({
       type: 'mouseDown',
@@ -1553,9 +1562,11 @@ async function test() {
       const rect = document.querySelector('.welcome canvas.botAvatar').getBoundingClientRect()
       return { x: rect.left + rect.width * 0.72, y: rect.top + rect.height * 0.4 }
     })()`)
-    main.webContents.sendInputEvent({ type: 'mouseMove', ...earlyHomePoint })
+    main.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...earlyHomePoint })
     await delay(100)
-    assertCanvasPixels(await canvasMetrics('intro hover'), 'intro hover')
+    assertCanvasPixels(await canvasMetrics('intro click'), 'intro click')
+    main.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...earlyHomePoint })
+    main.webContents.sendInputEvent({ type: 'mouseMove', x: 20, y: 20 })
     await setTheme('light')
     await evaluate(`(async () => {
       const rows = [...document.querySelectorAll('.crewList .folder')]
@@ -1619,7 +1630,7 @@ async function test() {
       return { x: rect.left + rect.width * 0.72, y: rect.top + rect.height * 0.4 }
     })()`)
     main.webContents.sendInputEvent({ type: 'mouseMove', ...homePoint })
-    await screenshot('bot-ui-hover-push', undefined, undefined, undefined, 180)
+    await delay(180)
     assertCanvasPixels(await canvasMetrics('home hover'), 'home hover')
     const ripplePoint = await evaluate(`(() => {
       const canvas = document.querySelector('.welcome canvas.botAvatar')
@@ -1627,7 +1638,7 @@ async function test() {
       return { x: rect.left + rect.width * 0.42, y: rect.top + rect.height * 0.52 }
     })()`)
     main.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...ripplePoint })
-    await screenshot('bot-ui-mid-ripple', undefined, undefined, undefined, 150)
+    await screenshot('bot-ui-mid-ripple', undefined, undefined, undefined, 250)
     assertCanvasPixels(await canvasMetrics('home ripple'), 'home ripple')
     main.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...ripplePoint })
     main.webContents.sendInputEvent({ type: 'mouseMove', x: 20, y: 20 })
