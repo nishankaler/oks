@@ -36,7 +36,7 @@ async function fixture(t, automaticAccount = false) {
     dir,
     workspace,
     platform: 'darwin',
-    automaticAccount,
+    automaticAccount: automaticAccount === null ? undefined : automaticAccount,
     now: () => state.now,
     library: { data: { projects: [{ id: 'base', noFolder: true }], chats: [] } },
     agent: {},
@@ -396,7 +396,7 @@ test('Account approval cannot elevate access and disabling it invalidates delaye
 
 
 test('same-account discovery starts with confirmed Mac presence and respects both opt-outs', async (t) => {
-  const f = await fixture(t, true)
+  const f = await fixture(t, null)
   const {phone, state, workspace, dialogs, toggle, request} = f
   assert.equal(phone.status().account.ready, true)
   assert.equal(phone.devices.length, 0)
@@ -421,7 +421,7 @@ test('same-account discovery starts with confirmed Mac presence and respects bot
 })
 
 test('macOS account listener starts without a manual QR session and closes on sign-out', async (t) => {
-  const {phone, workspace} = await fixture(t, true)
+  const {phone, workspace} = await fixture(t, null)
   await phone.stop()
   phone.settings.port = 0
   await workspace.announce()
@@ -429,4 +429,21 @@ test('macOS account listener starts without a manual QR session and closes on si
   assert.equal(phone.settings.enabled, false)
   workspace.disconnect()
   assert.equal(phone.status().enabled, false)
+})
+
+test('a Mac signed in without Wi-Fi offers the account as soon as an interface returns', async (t) => {
+  const { phone, workspace, calls, dialogs } = await fixture(t, null)
+  await phone.stop()
+  phone.settings.port = 0
+  phone.addresses = () => []
+  await workspace.announce()
+  assert.equal(phone.status().account.ready, false)
+  calls.length = 0
+  phone.addresses = () => ['127.0.0.1']
+  await phone.refreshListeners()
+  await tick()
+  assert.equal(phone.status().account.ready, true)
+  assert.deepEqual(calls.map((row) => row.op), ['presence', 'offerStudio'])
+  assert.equal(dialogs.length, 0)
+  assert.equal(phone.devices.length, 0)
 })

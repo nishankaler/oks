@@ -133,7 +133,7 @@ class Phone {
     apns,
     workspace,
     approveAccount,
-    automaticAccount = false,
+    automaticAccount = true,
     chatgpt,
     approveChatGPT,
     platform = process.platform,
@@ -635,7 +635,10 @@ class Phone {
       if (failure && !network.timer && failure.code !== 'EADDRNOTAVAIL') throw failure
     } else if (!previous) {
       if (!this.account.service) this.account.activate()
-      this.account.service?.session.renew()
+      // A Mac signed in before Wi-Fi was ready has no offer yet.
+      // Verify presence now instead of waiting for the next 45-second tick.
+      if (this.account.service || (this.automaticAccount && !this.settings.phoneDisabled &&
+          !this.settings.accountDisabled && !this.account.starting)) this.account.session?.renew()
       this.advertise()
     }
     this.changed()

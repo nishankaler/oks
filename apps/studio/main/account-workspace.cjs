@@ -11,6 +11,7 @@ async function available(signal, history = false) {
     cache: 'no-store',
     signal: AbortSignal.any([signal, AbortSignal.timeout(3500)]),
   })
+  if (response.status >= 500) throw Error('Account sync is temporarily unavailable.')
   if (!response.ok) return false
   const { capabilities } = await response.json()
   return (

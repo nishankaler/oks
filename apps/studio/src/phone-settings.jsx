@@ -64,7 +64,7 @@ export function PhoneSettings() {
   return (
     <section className="phoneSettings">
       <h3>Phone API</h3>
-      <p>Securely pair the OpenKey iPhone app on your LAN or Tailscale network.</p>
+      <p>Sign in to the same OpenKey account on both devices. Nearby iPhones reconnect automatically after you approve access on this Mac.</p>
       <label className="row entry">
         <span className="grow"><strong>HTTPS port</strong><small>Default 7443</small></span>
         <input aria-label="Phone HTTPS port" type="number" min="1024" max="65535" value={port} onChange={(e) => setPort(e.target.value)} />
@@ -81,7 +81,7 @@ export function PhoneSettings() {
             label="Studio bots on iPhone"
             description={status.account.enabled && !status.account.ready
               ? 'Waiting for account sync…'
-              : 'Nearby iPhones on your account connect automatically after you approve each one on this Mac.'}
+              : 'Make this Mac available to your iPhone on the same network.'}
             checked={status.account.enabled}
             change={(enabled) => run('account-access', { session: status.account.session, enabled })}
           />

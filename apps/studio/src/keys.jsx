@@ -379,7 +379,7 @@ export function Keys({
                         minute: '2-digit',
                       })
                     : '')
-                : 'Sign in to sync models automatically on this Mac.')}
+                : 'Sign in to sync models, account chats and bots across your devices.')}
           </small>
         </div>
         <OpenKeyAction account={account} onClick={addKey} />

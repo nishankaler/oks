@@ -9,7 +9,7 @@ Studio brings the OpenCode engine in this repository to [OpenKey](https://openke
 ## Account and computer setup
 
 - Studio automatically checks for existing ChatGPT (Codex), Devin and Claude Code sign-ins on this Mac. Open the model picker to use them or type `/usage` to see reported activity. You can skip OpenKey sign-in.
-- Choose **Sign in with OpenKey** to sync your OpenKey models, wallet and membership.
+- Choose **Sign in with OpenKey** and then **Continue and sync** on both devices using the same account. Account chats, projects and bots sync automatically. For an older models-only sign-in, choose **Settings → Account → Enable sync**. A nearby iPhone asks once for Mac access, then reconnects automatically. Local files and computer access remain separate from account sync.
 - Setup appears once per Studio profile, including across updates. You can skip it or close Studio and finish later in **Settings → Account**. Studio reuses your saved OpenKey session.
 - Manage connections in **Settings → Account** or **Settings → Connections**.
 - **Settings → Computer use → Test browser** opens an isolated page and checks that Studio can find and click a control. The check runs locally without a model, website or Mac permissions. The two Mac permission controls open the relevant System Settings pages when access is denied.

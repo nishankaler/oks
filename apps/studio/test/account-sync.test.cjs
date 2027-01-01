@@ -62,6 +62,7 @@ function fixture(t) {
     })
   }
   t.mock.method(global, 'fetch', async (url, options) => {
+    if (url.endsWith('/workspace/hello')) return Response.json({ capabilities: [] })
     fx.calls.push(url)
     assert.equal(options.redirect, 'error')
     assert.equal(options.cache, 'no-store')
@@ -734,4 +735,41 @@ test('a blocked Keychain read pauses workspace access and leaves the saved grant
   assert.equal(app.workspace.owner, owner)
   assert.deepEqual(ops, ['presence','presence'])
   app.forget()
+})
+
+test('a new sign-in requests sync after a cold start and restores the same account without a second login', async (t) => {
+  const fx = fixture(t)
+  const app = fx.reopen()
+  const owner = 'af4b904e-abcd-4581-b7be-25357ee81dae'
+  const grant = 'oks1.fresh-account-test'
+  let probes = 0
+  const calls = []
+  app.login = async (_open, _signal, options) => {
+    assert.deepEqual(options, { switchAccount: false, wallet: false, workspace: true })
+    fx.opens++
+    return { access_token: grant, refresh_token: grant }
+  }
+  t.mock.method(global, 'fetch', async (url, options) => {
+    if (url.endsWith('/hello')) {
+      if (!probes++) return new Response('', { status: 503 })
+      return Response.json({ capabilities: ['accountSync', 'historySync'] })
+    }
+    assert.equal(options.headers.Authorization, 'Bearer ' + grant)
+    if (url.endsWith('/studio/models'))
+      return Response.json({ accountId: owner, workspace: owner, historySync: true, payments: [], proxyKeys: [] })
+    assert.ok(url.endsWith('/workspace'))
+    calls.push(JSON.parse(options.body).op)
+    return Response.json({})
+  })
+  await app.sync({ interactive: true })
+  assert.equal(app.workspace.owner, owner)
+  assert.equal(app.status().profile.historySync, true)
+  app.workspace.disconnect()
+  const reopened = fx.reopen()
+  await reopened.sync()
+  assert.equal(reopened.workspace.owner, owner)
+  assert.equal(fx.opens, 1)
+  assert.equal(probes, 2)
+  assert.deepEqual(calls, ['presence', 'presence'])
+  reopened.forget()
 })

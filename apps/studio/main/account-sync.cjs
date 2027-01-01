@@ -268,8 +268,12 @@ class AccountSync {
     try {
       let session
       if (browser) {
-        const workspace = (this.login === browserLogin || upgrade || this.profile?.workspace) &&
-          await available(signal, requireHistory).catch(() => false)
+        // Ask for sync on every new sign-in. A cold capability endpoint
+        // shouldn't silently leave a new device with a models-only login.
+        const workspace = await available(signal, requireHistory).catch(() => {
+          signal.throwIfAborted()
+          return available(signal, requireHistory).catch(() => false)
+        })
         signal.throwIfAborted()
         if (!workspace && (upgrade || this.profile?.workspace)) {
           problem = 'Chat sync is unavailable. Your current sign-in is unchanged.'
@@ -337,6 +341,8 @@ class AccountSync {
           }
         },
       })
+      if (browser && !result.profile?.workspace && result.profile?.accountId)
+        result.warning ||= 'Models connected. Chat sync is off. Choose Enable sync in Settings → Account to reconnect.'
       if (browser && !replacing) {
         try {
           this.store.save(session.refresh_token, true)
