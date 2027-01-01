@@ -118,7 +118,7 @@ class Crew {
     if (!this.rows.some((row) => row.name === 'Auto')) {
       this.create({
         name: 'Auto',
-        model: this.agent.vault?.list?.()[0]?.id,
+        model: 'studio:auto',
         instructions: botData.autoInstructions,
         appearance: 'ring/graphite',
         rules: ['ask-before-spending', 'explain-changes', 'tests-before-done'],
@@ -280,7 +280,7 @@ class Crew {
     let model = mail.model || row.model || chat?.model
     if (!model) throw Error('Choose a model for ' + row.name + '.')
     let notice
-    if (typeof this.agent.vault?.read === 'function') {
+    if (model !== 'studio:auto' && typeof this.agent.vault?.read === 'function') {
       const models = this.agent.vault.list?.() || []
       try {
         this.agent.vault.read(model)

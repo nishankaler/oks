@@ -24,6 +24,7 @@ import { chatEffortNames, Presets, useChatDisplay, useStored } from './studio'
 import { effortLabel, supportsEffort, supportsPriority } from '../main/shared/effort.cjs'
 import { isAbliteratedModel } from './marketplace/model-access.js'
 import { modelLabel } from '../main/model-label.cjs'
+import { modelSpecs } from '../main/shared/model-specs.cjs'
 import { WelcomeMark } from './logo/WelcomeMark'
 import { BotAvatar } from './bot-avatar'
 import { botPortrait } from './bot-work-state.mjs'
@@ -670,10 +671,10 @@ export function Chat({
     session.grant?.model ||
       choices?.model ||
       active?.model ||
-      models.find((m) => m.id === bot?.model)?.id ||
+      (bot?.model === 'studio:auto' ? 'studio:auto' : models.find((m) => m.id === bot?.model)?.id) ||
       (!active && models.find((m) => m.id === defaults?.model)?.id) ||
       preferred ||
-      ''
+      'studio:auto'
   )
   const [fast, setFast] = useState(choices?.fast ?? !!active?.fast),
     [ultrafast, setUltrafast] = useState(choices?.ultrafast ?? !!active?.ultrafast),
@@ -690,8 +691,8 @@ export function Chat({
     if (track) setRecent((v) => [id, ...v.filter((k) => k !== id)].slice(0, 20))
   }
   useEffect(() => {
-    if (active?.handoff?.to && modelId !== active.handoff.to) model(active.handoff.to, false)
-  }, [active?.handoff?.to, modelId])
+    if (active?.handoff?.to && modelId === active.handoff.from) model(active.handoff.to, false)
+  }, [active?.handoff?.to, active?.handoff?.from, modelId])
   function apply(i) {
     const row = presets[i]
     if (!row || !models.some((m) => m.id === row.model)) return modal('presets')
@@ -710,6 +711,8 @@ export function Chat({
       : 'edit'
   )
   const [limitless, setLimitless] = useState(choices?.limitless ?? !!active?.limitless)
+  const [manualModelMode, setManualModelMode] = useState(false)
+  useEffect(() => setManualModelMode(false), [threadId])
   const [mentionTags, setMentionTags] = useState(() => new Set())
   const [limitlessPhase, setLimitlessPhase] = useState()
   const [limitlessDirection, setLimitlessDirection] = useState()
@@ -759,9 +762,15 @@ export function Chat({
     localStorage.setItem('modelFavorites', JSON.stringify(list))
   }
   const selected = modelId
-    ? models.find((m) => m.id === modelId)
+    ? modelId === 'studio:auto'
+      ? { id: 'studio:auto', label: 'Auto', model: 'studio:auto' }
+      : models.find((m) => m.id === modelId)
     : models.find((m) => !m.base) || models.find((m) => !active && m.protocol === 'chatgpt' && m.local)
   const abliteratedModel = isAbliteratedModel(selected)
+  const limitlessRows = models
+    .filter((row) => isAbliteratedModel(row))
+    .toSorted((left, right) => (modelSpecs(right).context || 0) - (modelSpecs(left).context || 0))
+  const limitlessTarget = abliteratedModel ? selected : limitlessRows[0]
   const missing = !selected
   const modelOptions = useMemo(
     () => [
@@ -781,9 +790,12 @@ export function Chat({
     [options, missing, account.connected, account.needsSignIn]
   )
   const accountModel = selected?.protocol === 'chatgpt'
-  const allowedEfforts = ['gemini', 'gemini-acp'].includes(selected?.protocol)
-    ? ['default']
-    : effortLevels.filter((level) => supportsEffort(selected, level))
+  const allowedEfforts =
+    selected?.id === 'studio:auto'
+      ? ['default']
+      : ['gemini', 'gemini-acp'].includes(selected?.protocol)
+        ? ['default']
+        : effortLevels.filter((level) => supportsEffort(selected, level))
   const [changing, change] = useState(false)
   const [effort, setEffort] = useState(
     choices?.effort || active?.effort || (!active && defaults?.effort) || 'default'
@@ -794,7 +806,7 @@ export function Chat({
     previousDefaults.current = defaults
     if (active || session.grant || draft || images.length || refs.length || tags.length) return
     if (prior?.model !== defaults?.model)
-      model(models.find((m) => m.id === defaults?.model)?.id || preferred || '', false)
+      model(models.find((m) => m.id === defaults?.model)?.id || preferred || 'studio:auto', false)
     if (prior?.effort !== defaults?.effort) setEffort(defaults?.effort || 'default')
   }, [defaults])
   useEffect(() => {
@@ -1163,9 +1175,9 @@ export function Chat({
     abliteratedModel,
     active?.id,
   ])
-  async function choosePermission(nextMode) {
-    if (changing || !project || nextMode === accessMode) return
-    if (nextMode === 'limitless' && !abliteratedModel)
+  async function choosePermission(nextMode, target = selected) {
+    if (changing || !project || (nextMode === accessMode && target?.id === selected?.id)) return
+    if (nextMode === 'limitless' && !isAbliteratedModel(target))
       return notice('Limitless needs an abliterated model')
     if (bot) {
       change(true)
@@ -1197,11 +1209,11 @@ export function Chat({
         setLimitless(false)
         permission(nextMode)
       } else if (
-        (fullAccess && grant) ||
+        (fullAccess && grant && grant.model === target.id) ||
         (await call('enableFullAccess', {
           project: project.id,
           id: active?.id,
-          model: selected.id,
+          model: target.id,
           profile: 'build',
         }))
       ) {
@@ -1249,6 +1261,30 @@ export function Chat({
     progressUpdates: updates,
     mode,
     plan,
+  }
+  const routedModel = session.items.findLast((item) => item.turn?.routedModel)?.turn?.routedModel
+  const autoLabel =
+    modelId === 'studio:auto' && routedModel
+      ? 'Auto · ' + modelLabel(models.find((row) => row.id === routedModel)?.model || routedModel)
+      : 'Auto'
+  const contextModel =
+    modelId === 'studio:auto' && routedModel
+      ? models.find((row) => row.id === routedModel) || selected
+      : selected
+  const selectModelMode = (next) => {
+    setManualModelMode(false)
+    if (next === 'auto') {
+      model('studio:auto')
+      setLimitless(false)
+      if (bot?.permission === 'limitless')
+        call('crewUpdate', bot.id, { permission: 'full-access' }).catch((e) => notice(e.message, true))
+      chooseModel('studio:auto')
+      return
+    }
+    if (!limitlessTarget) return notice('Limitless needs an abliterated model')
+    model(limitlessTarget.id)
+    chooseModel(limitlessTarget.id)
+    choosePermission('limitless', limitlessTarget)
   }
   const idle = !running && !session.compacting && !session.queue?.length && !historyLoading && !changing
   const composing =
@@ -2555,10 +2591,25 @@ export function Chat({
               {modelOptions.length ? (
                 <ModelControl
                   value={selected?.id || ''}
+                  label={autoLabel}
+                  mode={
+                    manualModelMode
+                      ? ''
+                      : modelId === 'studio:auto'
+                        ? 'auto'
+                        : limitless || active?.handoff?.to === selected?.id
+                          ? 'limitless'
+                          : ''
+                  }
+                  chooseMode={selectModelMode}
+                  limitlessDisabled={!limitlessTarget}
+                  limitlessHint="Limitless needs an abliterated model"
                   choose={(v) => {
                     if (v === 'add') return addKey(account.needsSignIn)
                     if (v === 'market') return browse()
                     if (v === 'provider') return command('provider')
+                    setManualModelMode(true)
+                    setLimitless(false)
                     model(v)
                     chooseModel(v)
                   }}
@@ -2596,7 +2647,7 @@ export function Chat({
               )}
               {!shell && (active || selected) && (
                 <ContextMeter
-                  model={selected}
+                  model={contextModel}
                   {...{ session, active, running, prefs }}
                   fullAccess={fullAccess}
                   limitlessVisible={showLimitless}

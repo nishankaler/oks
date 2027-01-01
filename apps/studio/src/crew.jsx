@@ -384,7 +384,7 @@ export function CrewEditor({ agent, savedAppearance, models, close, created }) {
               className="row botTemplate"
               key={template.id}
               onClick={() => {
-                set({ ...blank, model: models[0]?.id, ...template })
+                set({ ...blank, model: 'studio:auto', ...template })
                 chooseTemplate(false)
               }}
             >
@@ -438,6 +438,7 @@ export function CrewEditor({ agent, savedAppearance, models, close, created }) {
         <label>
           Model
           <select value={form.model || ''} onChange={(e) => change({ model: e.target.value })}>
+            <option value="studio:auto">Auto</option>
             {!models.length && <option value="">Connect a model in Settings</option>}
             {models.map((m) => (
               <option key={m.id} value={m.id}>

@@ -410,7 +410,17 @@ function EffortSlider({
   )
 }
 
-export function ModelControl({ options, value, choose, effort }) {
+export function ModelControl({
+  options,
+  value,
+  choose,
+  effort,
+  label = 'Auto',
+  mode = '',
+  chooseMode = () => {},
+  limitlessDisabled = false,
+  limitlessHint = '',
+}) {
   const id = useId()
   const root = useRef(null)
   const panel = useRef(null)
@@ -509,6 +519,26 @@ export function ModelControl({ options, value, choose, effort }) {
             rows[(rows.indexOf(event.target) + step + rows.length) % rows.length]?.focus()
           }}
         >
+          <div className="modelModeSwitch" role="group" aria-label="Model mode">
+            <button
+              type="button"
+              aria-pressed={mode === 'auto'}
+              onClick={() => chooseMode('auto')}
+            >
+              {label}
+            </button>
+            <button
+              type="button"
+              aria-pressed={mode === 'limitless'}
+              disabled={limitlessDisabled}
+              title={limitlessDisabled ? limitlessHint : undefined}
+              onClick={() => chooseMode('limitless')}
+            >
+              Limitless
+            </button>
+          </div>
+          {limitlessDisabled && <small className="modelModeHint">{limitlessHint}</small>}
+          <div className="modelListTitle">Choose a model</div>
           <div className="modelRows">{models.map(row)}</div>
           <div className="modelActions">{actions.map(row)}</div>
         </div>

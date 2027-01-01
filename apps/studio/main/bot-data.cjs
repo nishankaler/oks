@@ -92,6 +92,7 @@ const templates = [
   {
     id: 'auto',
     name: 'Auto',
+    model: 'studio:auto',
     appearance: 'ring/graphite',
     instructions: autoInstructions,
     rules: ['ask-before-spending', 'explain-changes', 'tests-before-done'],

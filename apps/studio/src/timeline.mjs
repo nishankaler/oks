@@ -130,6 +130,7 @@ function finished(turn) {
     status: turn.status,
     local: turn.local,
     performance: turn.performance,
+    routedModel: turn.routedModel,
     tokens: turn.tokens,
     input: turn.input,
     output: turn.output,

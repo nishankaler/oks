@@ -83,6 +83,48 @@
 .modelPanel[hidden] {
   display: none;
 }
+.modelModeSwitch {
+  display: flex;
+  gap: 3px;
+  margin: 6px 8px 0;
+  padding: 3px;
+  border-radius: 14px;
+  background: var(--soft);
+}
+.modelModeSwitch button {
+  flex: 1;
+  min-width: 0;
+  min-height: 34px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.modelModeSwitch button[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 1px 3px #0002;
+}
+.modelModeSwitch button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.modelModeHint,
+.modelListTitle {
+  display: block;
+  padding: 4px 12px 0;
+  color: var(--secondary);
+  font-size: 10px;
+}
+.modelListTitle {
+  padding-top: 8px;
+}
 .modelRows {
   max-height: min(280px, 38vh);
   padding: 6px 8px 0;

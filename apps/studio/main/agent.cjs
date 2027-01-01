@@ -136,6 +136,7 @@ const { graphemePrefix } = require('./shared/graphemes.mjs')
 const unattended = new (require('node:async_hooks').AsyncLocalStorage)()
 const { compactAt, modelSpecs } = require('./shared/model-specs.cjs')
 const { normalizeLimitlessHandoff, chooseHandoffModel } = require('./shared/limitless-handoff.cjs')
+const { chooseAutoRow, routeDifficulty } = require('./shared/auto-route.cjs')
 
 function needsCalculation(text) {
   if (
@@ -169,6 +170,41 @@ function shouldCompact(agent, options, chat, history) {
   const size =
     usage.size || modelSpecs(agent.vault.list().find((model) => model.id === options.model)).context
   return !!size && usage.used / size >= compactAt / 100
+}
+
+function resolveAutoModel(vault, turns, text, tools, effort) {
+  const messages = [
+    ...turns.flatMap((turn) =>
+      (turn.items || [])
+        .filter((item) => ['userMessage', 'agentMessage'].includes(item.type))
+        .map((item) => ({
+          role: item.type === 'userMessage' ? 'user' : 'assistant',
+          content:
+            item.type === 'userMessage'
+              ? [...(item.content || []), ...(item.refs || [])]
+              : item.text,
+        }))
+    ),
+    { role: 'user', content: text },
+  ]
+  const route = routeDifficulty(messages, tools, effort)
+  const rows = []
+  for (const row of vault.list()) {
+    if (!row?.id) continue
+    try {
+      const pair = vault.read(row.id)
+      const specs = modelSpecs({ ...row, ...pair })
+      const pricing = row.pricing || pair.pricing || {}
+      rows.push({
+        ...row,
+        ...pair,
+        context: specs.context,
+        input: row.input ?? pair.input ?? pricing.input ?? pricing.prompt,
+        output: row.output ?? pair.output ?? pricing.output ?? pricing.completion,
+      })
+    } catch {}
+  }
+  return chooseAutoRow(rows, route)
 }
 
 // Resolve only trusted catalog entries and exact saved names. The model never
@@ -259,7 +295,10 @@ class Agent {
   async enableFullAccess({ project, id, model, profile }, confirm) {
     const reply = this.active.get(id)
     const { root, noFolder } = this.library.project(project)
-    const selected = this.vault.list().find((m) => m.id === model)
+    const selected =
+      model === 'studio:auto'
+        ? { id: model, model, label: 'Auto' }
+        : this.vault.list().find((m) => m.id === model)
     const agent =
       profile === chatMode.id
         ? chatMode
@@ -690,15 +729,21 @@ class Agent {
     if (current.project !== project || current.archived || this.active.has(id) || this.consults.has(id))
       return
     if (!['read', 'edit'].includes(mode) || !Object.hasOwn(chatEffortNames, effort)) return
-    const access = this.vault.read(model)
-    if (!supportsChatEffort(access, effort)) return
-    const folder = current.cwd ? await cwd(root, current.cwd) : root
     const turns = id ? this.history(id) : []
-    if (shouldCompact(this, options, current, turns)) return
+    const toolCount = !noFolder && mode === 'edit' ? 1 : 0
+    const row = model === 'studio:auto' ? resolveAutoModel(this.vault, turns, text, toolCount, effort) : null
+    if (model === 'studio:auto' && !row) throw Error('Connect a model to use Auto.')
+    const resolvedModel = row?.id || model
+    const access = this.vault.read(resolvedModel)
+    const resolvedEffort = supportsChatEffort(access, effort) ? effort : model === 'studio:auto' ? 'default' : effort
+    if (!supportsChatEffort(access, resolvedEffort)) return
+    const folder = current.cwd ? await cwd(root, current.cwd) : root
+    if (shouldCompact(this, { ...options, model: resolvedModel }, current, turns)) return
     await this.loop({
       speculation,
       fullAccess,
-      chat: { ...current, model, mode, plan, effort, fast },
+      chat: { ...current, model: resolvedModel, mode, plan, effort: resolvedEffort, fast },
+      routedModel: row?.id,
       root: folder,
       access,
       profile: plan ? planMode : chatMode,
@@ -719,7 +764,7 @@ class Agent {
       accessToken,
       plan = false,
       profile: profileId,
-      effort = 'default',
+      effort: requestedEffort = 'default',
       goal = false,
       fast = false,
       ultrafast = false,
@@ -734,6 +779,8 @@ class Agent {
       limitless: requestedLimitless = false,
     } = options
     let model = options.model
+    let effort = requestedEffort
+    const autoRequested = model === 'studio:auto'
     let project = options.project
     let effectiveAccessToken = accessToken
     let { tags = [] } = options
@@ -802,9 +849,13 @@ class Agent {
           memoryOff: !!this.defaultMemoryOff,
           title: scheduledName || graphemePrefix(redacted(text.replace(/\s+/g, ' ')).trim(), 68),
         }
-    if (chat.handoff?.to && chat.handoff.to !== model) {
+    if (chat.handoff?.to && model === chat.handoff.from) {
       model = chat.handoff.to
       options = { ...options, model }
+    } else if (chat.handoff?.to && model && model !== chat.handoff.to) {
+      delete chat.handoff
+      this.library.save()
+      this.emit({ method: 'chat/updated', params: { threadId: chat.id, chat } })
     }
     const folder = chat.cwd ? await cwd(root, chat.cwd) : root
     if (this.active.has(id) || this.consults.has(id)) throw Error('Wait for the current reply.')
@@ -818,7 +869,18 @@ class Agent {
     const images = validateImages(options.images)
     let turns = id ? this.history(id) : []
     let handoff
+    if (autoRequested) {
+      const toolCount =
+        tags.length +
+        refs.length +
+        (/\b(?:file|files|browser|web|browse|search|website)\b/i.test(text) ? 1 : 0) +
+        (!noFolder && mode === 'edit' ? 1 : 0)
+      const row = resolveAutoModel(this.vault, turns, text, toolCount, effort)
+      if (!row) throw Error('Connect a model to use Auto.')
+      model = row.id
+    }
     let access = shell ? undefined : this.vault.read(model)
+    if (autoRequested && !supportsChatEffort(access, effort)) effort = 'default'
     const canHandoff =
       !shell &&
       !scheduledName &&
@@ -924,7 +986,7 @@ class Agent {
       throw Error('Full access is unavailable. Enable it again for this chat and model.')
     if (handoff) chat.handoff = handoff
     if (fullAccess && !bot && handoff && grant) grant.model = model
-    if (shouldCompact(this, options, chat, turns)) {
+    if (shouldCompact(this, autoRequested ? { ...options, model } : options, chat, turns)) {
       // A generated reply depends on the old transcript. Local file reads
       // depend on the draft and are version-checked again in loop().
       if (candidate?.response) candidate.cancel()
@@ -942,7 +1004,7 @@ class Agent {
     if (chat.compactedThrough > turns.length) chat.compactedThrough = turns.length
     if (goal) chat.goal = { objective: redacted(text.trim()), status: 'active' }
     Object.assign(chat, {
-      model,
+      model: autoRequested ? 'studio:auto' : model,
       mode,
       plan: profile.id === 'plan',
       profile: profile.id,
@@ -975,7 +1037,8 @@ class Agent {
       preloadRequested: !!options.preload,
       answerDetail: options.answerDetail,
       answerCard: options.answerCard,
-      chat,
+      chat: autoRequested ? { ...chat, model } : chat,
+      routedModel: autoRequested ? model : undefined,
       access,
       root: folder,
       fullAccess,
@@ -1014,6 +1077,7 @@ class Agent {
     answerDetail,
     answerCard,
     chat,
+    routedModel,
     access,
     root,
     turns,
@@ -1050,6 +1114,7 @@ class Agent {
       profile: profile.id,
       effort: chat.effort,
       model: chat.model,
+      routedModel,
       started: Date.now(),
       project: chat.project,
       local: !!shell,

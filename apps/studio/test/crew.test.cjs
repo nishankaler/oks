@@ -109,7 +109,7 @@ test('Auto is added alongside existing bots once and does not return after delet
   assert.deepEqual(seeded.list().map((row) => row.name), ['Scout', 'Auto'])
   const auto = seeded.list().find((row) => row.name === 'Auto')
   assert.equal(auto.name, 'Auto')
-  assert.equal(auto.model, 'default-model')
+  assert.equal(auto.model, 'studio:auto')
   assert.equal(auto.appearance, 'ring/graphite')
   assert.equal(auto.daily, 0)
   assert.deepEqual(auto.rules, ['ask-before-spending', 'explain-changes', 'tests-before-done'])
