@@ -191,6 +191,7 @@ class Migrate {
   } = {}) {
     Object.assign(this, { home, support, dir, library, connections, agent, packs, claudeStatus })
     this.stateFile = path.join(dir, 'migrate-state.json')
+    this.autoSkillMarker = path.join(dir, 'auto-skills-imported')
     try {
       this.state = JSON.parse(fs.readFileSync(this.stateFile, 'utf8'))
     } catch {
@@ -200,6 +201,8 @@ class Migrate {
       if (!Array.isArray(this.state[key])) this.state[key] = []
     this.editorImports = new EditorImports({ home, support, library, connections })
     this.pending = null
+    this.autoSkillUndo = null
+    this.autoSkillImport = null
   }
   save() {
     fs.mkdirSync(path.dirname(this.stateFile), { recursive: true, mode: 0o700 })
@@ -599,6 +602,86 @@ class Migrate {
       commandDeny: rules.filter((row) => row.rule === 'deny').map((row) => row.prefix),
       signInProviders: chosen.filter((row) => row.kind === 'sign-in').map((row) => row.provider),
     }
+  }
+  autoImportSkills() {
+    if (this.autoSkillImport) return this.autoSkillImport
+    this.autoSkillImport = this.importSkillsOnce().finally(() => {
+      this.autoSkillImport = null
+    })
+    return this.autoSkillImport
+  }
+  async importSkillsOnce() {
+    if (fs.existsSync(this.autoSkillMarker)) return null
+    const scan = await this.scan()
+    const chosen = [...this.pending.items.entries()].filter(
+      ([, item]) =>
+        ['Codex', 'Claude Code'].includes(item.source) &&
+        ['skill', 'instruction'].includes(item.kind) &&
+        !item.existing
+    )
+    const beforeSkillState = new Set(this.state.skills.map((item) => item.id + '\0' + item.name))
+    const beforeInstructionState = new Set(this.state.instructions)
+    const beforeInstructionFile = fs.existsSync(this.agent.instructionFile)
+      ? fs.readFileSync(this.agent.instructionFile, 'utf8')
+      : null
+    const skillFiles = chosen
+      .filter(([, item]) => item.kind === 'skill')
+      .map(([, item]) => path.join(this.dir, 'skills', item.targetName))
+      .filter((directory) => !fs.existsSync(path.join(directory, 'SKILL.md')))
+    const result = await this.apply(
+      scan.token,
+      chosen.map(([id]) => id)
+    )
+    const addedSkills = this.state.skills.filter(
+      (item) => !beforeSkillState.has(item.id + '\0' + item.name)
+    )
+    const addedInstructions = this.state.instructions.filter((item) => !beforeInstructionState.has(item))
+    const createdFiles = skillFiles.flatMap((directory) => {
+      const file = path.join(directory, 'SKILL.md')
+      if (!fs.existsSync(file)) return []
+      return [{ file, hash: digest(fs.readFileSync(file, 'utf8')) }]
+    })
+    const afterInstructionFile = fs.existsSync(this.agent.instructionFile)
+      ? fs.readFileSync(this.agent.instructionFile, 'utf8')
+      : null
+    this.autoSkillUndo = {
+      skills: addedSkills,
+      instructions: addedInstructions,
+      files: createdFiles,
+      beforeInstructionFile,
+      afterInstructionHash: digest(afterInstructionFile || ''),
+      instructionFile: this.agent.instructionFile,
+    }
+    fs.mkdirSync(path.dirname(this.autoSkillMarker), { recursive: true, mode: 0o700 })
+    fs.writeFileSync(this.autoSkillMarker, 'imported\n', { mode: 0o600 })
+    return { skills: result.skills, instructions: result.instructions }
+  }
+  undoAutoImportSkills() {
+    const undo = this.autoSkillUndo
+    if (!undo) return false
+    for (const { file, hash } of undo.files) {
+      if (!fs.existsSync(file) || digest(fs.readFileSync(file, 'utf8')) !== hash) continue
+      fs.rmSync(file)
+      try {
+        fs.rmdirSync(path.dirname(file))
+      } catch {}
+    }
+    if (digest(fs.existsSync(undo.instructionFile) ? fs.readFileSync(undo.instructionFile, 'utf8') : '') === undo.afterInstructionHash) {
+      if (undo.beforeInstructionFile === null) fs.rmSync(undo.instructionFile, { force: true })
+      else {
+        fs.mkdirSync(path.dirname(undo.instructionFile), { recursive: true, mode: 0o700 })
+        fs.writeFileSync(undo.instructionFile + '.tmp', undo.beforeInstructionFile, { mode: 0o600 })
+        fs.renameSync(undo.instructionFile + '.tmp', undo.instructionFile)
+      }
+      this.agent.instructions = undo.beforeInstructionFile || ''
+    }
+    const skillKeys = new Set(undo.skills.map((item) => item.id + '\0' + item.name))
+    const instructionKeys = new Set(undo.instructions)
+    this.state.skills = this.state.skills.filter((item) => !skillKeys.has(item.id + '\0' + item.name))
+    this.state.instructions = this.state.instructions.filter((item) => !instructionKeys.has(item))
+    this.save()
+    this.autoSkillUndo = null
+    return true
   }
   async pluginsForScan() {
     this._pluginRows = await this.packs.scan()

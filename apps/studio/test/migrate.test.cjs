@@ -383,3 +383,47 @@ test('one-click transfer imports the realistic Mac skills, plugins, MCPs and Cla
     0
   )
 })
+test('automatic Codex and Claude skill import is idempotent, reversible and never transfers credentials', async (t) => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-auto-skills-'))
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }))
+  const home = path.join(base, 'home')
+  const support = path.join(base, 'support')
+  const dir = path.join(base, 'studio')
+  fs.mkdirSync(dir, { recursive: true })
+  function put(relative, content) {
+    const file = path.join(home, relative)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, content)
+    return file
+  }
+  put('.codex/skills/one/SKILL.md', 'Use the Codex skill.')
+  put('.codex/AGENTS.md', 'Follow Codex guidance.')
+  put('.codex/auth.json', 'private-codex-credential')
+  put('.claude/skills/two/SKILL.md', 'Use the Claude skill.')
+  put('.claude/CLAUDE.md', 'Follow Claude guidance.')
+  const library = { data: { projects: [], chats: [] }, save() {} }
+  const connections = { list: () => [], importDisabled: () => 0 }
+  const agent = {
+    instructions: '',
+    instructionFile: path.join(dir, 'Personal/AGENTS.md'),
+  }
+  const packs = new PluginPacks(dir, home)
+  const create = () =>
+    new Migrate({ home, support, dir, library, connections, agent, packs, claudeStatus: async () => false })
+  const migrate = create()
+  const result = await migrate.autoImportSkills()
+  assert.equal(result.skills, 2)
+  assert.equal(result.instructions, 2)
+  assert.match(agent.instructions, /Follow Codex guidance/)
+  assert.match(agent.instructions, /Follow Claude guidance/)
+  assert.equal(fs.statSync(migrate.autoSkillMarker).mode & 0o777, 0o600)
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, 'migrate-state.json'), 'utf8'), /private-codex-credential/)
+  assert.deepEqual(await create().autoImportSkills(), null)
+  assert.equal(migrate.undoAutoImportSkills(), true)
+  assert.equal(fs.existsSync(path.join(dir, 'skills/one/SKILL.md')), false)
+  assert.equal(fs.existsSync(path.join(dir, 'skills/two/SKILL.md')), false)
+  assert.equal(agent.instructions, '')
+  assert.deepEqual(migrate.state.skills, [])
+  assert.deepEqual(migrate.state.instructions, [])
+  assert.equal(fs.existsSync(migrate.autoSkillMarker), true)
+})

@@ -264,16 +264,33 @@ function App() {
   const browse = () => go('Marketplace')
   const [toast, showToast] = useState(''),
     [toastError, showToastError] = useState(false),
+    [autoSkillsUndo, setAutoSkillsUndo] = useState(false),
     [dialog, modal] = useState(''),
     [collapsed, fold] = useState([]),
     [adding, menu] = useState(false)
   const toastTimer = useRef()
-  function notice(message, error = false) {
+  function notice(message, error = false, keepUndo = false) {
     clearTimeout(toastTimer.current)
+    if (!keepUndo) setAutoSkillsUndo(false)
     showToast(message)
     showToastError(!!error)
-    if (message && !error) toastTimer.current = setTimeout(() => showToast(''), 3000)
+    if (message && !error && !keepUndo) toastTimer.current = setTimeout(() => showToast(''), 3000)
   }
+  useEffect(() => {
+    let live = true
+    call('migrate', 'autoSkills')
+      .then((result) => {
+        if (!live || !result?.skills) return
+        setAutoSkillsUndo(true)
+        notice(`Imported ${result.skills} skills from Codex and Claude Code`, false, true)
+      })
+      .catch((error) => {
+        if (live) notice(error.message, true)
+      })
+    return () => {
+      live = false
+    }
+  }, [])
   const [dock, showDock] = useState(false),
     launch = useRef()
   const terminalPicker = useRef()
@@ -2748,6 +2765,18 @@ function App() {
       {toast && (
         <div className="toast row" role={toastError ? 'alert' : 'status'} data-error={toastError || undefined}>
           {toast}
+          {autoSkillsUndo && (
+            <button
+              className="link"
+              onClick={() =>
+                call('migrate', 'undoAutoSkills')
+                  .then(() => notice('Undo complete.'))
+                  .catch((error) => notice(error.message, true))
+              }
+            >
+              Undo
+            </button>
+          )}
           <Icon title="Dismiss" onClick={() => notice('')}>
             <X />
           </Icon>

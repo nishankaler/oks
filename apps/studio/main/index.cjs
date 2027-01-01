@@ -940,6 +940,8 @@ const handlers = {
       for (const provider of result.signInProviders || []) await handlers.setProviderSignIn(provider, true)
       return { ...result, library: library.data }
     }
+    if (action === 'autoSkills') return migration.autoImportSkills()
+    if (action === 'undoAutoSkills') return migration.undoAutoImportSkills()
     throw Error('Unknown transfer action.')
   },
   async setProviderSignIn(provider, shared) {
