@@ -226,9 +226,13 @@ async function gateway(active) {
         return res.destroy()
       }
       if (model) {
-        if (run) run.failure = message
+        // The engine can retry a rate-limit message even on a 400. End the
+        // turn now so Studio interrupts the session before another attempt.
+        if (run && !run.failure) {
+          run.failure = message
+          run.finish.reject(Error(message))
+        }
         console.error('Studio model request failed:', message)
-        // Non-retryable, so a failed delivery can never replay a billed request.
         res.writeHead(400, { 'content-type': 'application/json' })
         res.end(JSON.stringify({ error: { message } }))
       } else {

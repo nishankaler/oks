@@ -33,7 +33,7 @@ test('provider HTTP status and redacted message reach the model error and main-p
     callLimit: 2,
     step: 0,
     emit() {},
-    finish: { reject() {} },
+    finish: { reject: t.mock.fn() },
   }
   active.set('fixture-session', run)
   const logs = []
@@ -53,6 +53,8 @@ test('provider HTTP status and redacted message reach the model error and main-p
   assert.match(result.error.message, /Invalid model request/)
   assert.doesNotMatch(result.error.message, /provider-secret-for-fixture/)
   assert.equal(run.failure, result.error.message)
+  assert.equal(run.finish.reject.mock.callCount(), 1)
+  assert.equal(run.finish.reject.mock.calls[0].arguments[0].message, run.failure)
   assert.match(logs.join('\n'), /Studio model request failed/)
   assert.match(logs.join('\n'), /HTTP 422/)
   assert.doesNotMatch(logs.join('\n'), /provider-secret-for-fixture/)
