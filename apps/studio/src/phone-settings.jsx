@@ -29,6 +29,16 @@ export function PhoneSettings() {
       }
     })
   }, [])
+  useEffect(() => {
+    if (!pairing) return
+    const hosts = new URL(pairing.url).searchParams.get('h')?.split(',') || []
+    if (!status.enabled || !hosts.some((host) => status.hosts.includes(host))) {
+      setPairing(null)
+      return
+    }
+    const expiry = setTimeout(() => setPairing(null), Math.max(0, pairing.expires - Date.now()))
+    return () => clearTimeout(expiry)
+  }, [pairing, status.enabled, status.hosts])
   const run = async (action, value) => {
     setError('')
     try {
@@ -48,7 +58,8 @@ export function PhoneSettings() {
     const code = qrcode(0, 'M')
     code.addData(pairing.url)
     code.make()
-    return code.createDataURL(5, 3)
+    // Keep a four-module white border even in dark mode.
+    return code.createDataURL(5, 20)
   })()
   return (
     <section className="phoneSettings">
@@ -75,7 +86,7 @@ export function PhoneSettings() {
             change={(enabled) => run('account-access', { session: status.account.session, enabled })}
           />
         )}
-        <p>Addresses: {status.hosts.join(', ') || 'No available IPv4 interfaces'}</p>
+        <p>{status.hosts.length ? 'Addresses: ' + status.hosts.join(', ') : 'Waiting for a network. Phone will retry automatically.'}</p>
         <p>Certificate fingerprint: <code>{status.fingerprint}</code></p>
         <button className="button" onClick={() => run('pair')}>Pair iPhone</button>
       </>}
@@ -105,7 +116,7 @@ export function PhoneSettings() {
         </div>
       </div>
       {qr && <div className="phonePair">
-        <img src={qr} alt="OpenKey iPhone pairing QR code" />
+        <img src={qr} alt="OpenKey iPhone pairing QR code" style={{ maxWidth: '100%', height: 'auto' }} />
         <p>Scan this code in OpenKey on your iPhone. It expires in five minutes.</p>
       </div>}
       {status.pending.map((row) => <div className="row entry" key={row.deviceId}>

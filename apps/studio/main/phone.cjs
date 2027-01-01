@@ -254,7 +254,7 @@ class Phone {
     if (this.phoneSettingsOpen) this.pollIPhone()
   }
   advertise() {
-    if (this.platform !== 'darwin' || this.advertiser) return
+    if (this.platform !== 'darwin' || this.advertiser || !this.servers?.length) return
     const service = this.account.service
     const child = this.spawn(
       'dns-sd',
@@ -491,11 +491,13 @@ class Phone {
     ))]
   }
   status() {
+    const current = new Set(this.addresses())
     return {
-      enabled: !!this.servers?.length,
+      enabled: !!this.network || !!this.servers?.length,
       port: this.settings.port,
       fingerprint: this.fingerprint || '',
-      hosts: this.addresses().map((host) => host + ':' + this.settings.port),
+      hosts: (this.servers || []).map((server) => server.address?.()?.address)
+        .filter((host) => current.has(host)).map((host) => host + ':' + this.settings.port),
       push: { configured: this.pushConfigured(), keyId: this.settings.pushKeyId || '' },
       detectedIPhone: this.detectedIPhone,
       detectedIPad: this.detectedIPad,
@@ -519,7 +521,10 @@ class Phone {
       this.account.configure(value)
       return this.status()
     }
-    if (action === 'pair') return this.pairLink()
+    if (action === 'pair') {
+      await this.refreshListeners()
+      return this.pairLink()
+    }
     if (action === 'approve' || action === 'deny') {
       const row = [...this.pending.values()].find((p) => !p.account && p.deviceId === value.deviceId)
       if (!row || row.expires <= Date.now()) throw Error('Pairing request expired.')
@@ -570,29 +575,18 @@ class Phone {
     }
   }
   async start(port) {
-    const addresses = this.addresses()
-    if (!addresses.length) throw Error('No LAN or Tailscale IPv4 address is available.')
     const tls = await this.certificate()
     this.fingerprint = tls.fingerprint
     this.catalogEtag = (await this.refreshCatalog()).etag
     this.servers = []
-    let actualPort = port
+    const network = this.network = { tls, port }
     try {
-      for (const address of addresses) {
-        const server = https.createServer({ key: tls.key, cert: tls.cert, minVersion: 'TLSv1.2' }, (req, res) =>
-          this.handle(req, res)
-        )
-        await new Promise((resolve, reject) => {
-          server.once('error', reject)
-          server.listen(actualPort, address, () => {
-            actualPort = server.address().port
-            resolve()
-          })
-        })
-        this.servers.push(server)
-      }
-      this.settings.port = actualPort
+      await this.refreshListeners()
+      if (this.network !== network) return
+      this.settings.port = network.port
       this.save(this.settingsFile, this.settings)
+      network.timer = setInterval(() => this.refreshListeners().catch(() => {}), 5000)
+      network.timer.unref()
       this.catalogTimer = setInterval(async () => {
         // A fresh GET on connect catches changes while all phones were asleep.
         if (!this.streams.size || this.catalogRead) return
@@ -605,16 +599,69 @@ class Phone {
         } catch {}
       }, 1000)
       this.photoTimer = setInterval(() => this.expirePhotos(), 30000)
-      this.account.activate()
-      this.account.service?.session.renew()
-      this.advertise()
       this.changed()
     } catch (error) {
       await this.stop()
       throw error
     }
   }
+  // DHCP and VPN changes do not move an existing HTTPS listener. Keep live
+  // interfaces, pair grants and streams intact while adding new addresses.
+  // Never replace per-interface listeners with a wildcard bind.
+  async refreshListeners() {
+    const network = this.network
+    if (!network) return
+    if (network.refresh) return network.refresh
+    network.refresh = this.bindListeners(network).finally(() => { network.refresh = null })
+    return network.refresh
+  }
+  async bindListeners(network) {
+    const addresses = new Set(this.addresses())
+    const previous = this.servers.length
+    this.servers = this.servers.filter((server) => {
+      if (addresses.delete(server.address()?.address)) return true
+      server.close()
+      server.closeAllConnections()
+      return false
+    })
+    if (previous === this.servers.length && !addresses.size) return
+    let failure
+    for (const address of addresses) {
+      const server = https.createServer({
+        key: network.tls.key, cert: network.tls.cert, minVersion: 'TLSv1.2',
+      }, (req, res) => this.servers.includes(server) ? this.handle(req, res) : res.destroy())
+      try {
+        await new Promise((resolve, reject) => {
+          server.once('error', reject)
+          server.listen(network.port, address, resolve)
+        })
+      } catch (error) {
+        if (this.network !== network) return
+        failure = error
+        continue
+      }
+      if (this.network !== network) {
+        server.close()
+        return
+      }
+      network.port = server.address().port
+      this.settings.port = network.port
+      this.servers.push(server)
+    }
+    if (!this.servers.length) {
+      this.stopAdvertiser()
+      if (failure && !network.timer && failure.code !== 'EADDRNOTAVAIL') throw failure
+    } else if (!previous) {
+      if (!this.account.service) this.account.activate()
+      this.account.service?.session.renew()
+      this.advertise()
+    }
+    this.changed()
+  }
   async stop(quitting = false) {
+    const network = this.network
+    this.network = null
+    clearInterval(network?.timer)
     this.stopAdvertiser()
     this.chatGPT?.cancel()
     this.activities.clear()
@@ -634,19 +681,22 @@ class Phone {
     this.clearPhotos()
     this.changed()
     await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))))
+    await network?.refresh
   }
   changed() {
     this.notify(this.status())
   }
   pairLink() {
-    if (!this.servers?.length) throw Error('Turn on Phone first.')
+    if (!this.network) throw Error('Turn on Phone first.')
+    const hosts = this.status().hosts
+    if (!hosts.length) throw Error('Join a Wi-Fi or Ethernet network, then try pairing again.')
     for (const [key, row] of this.pending) if (row.expires <= Date.now()) this.pending.delete(key)
     const secret = token()
     const expires = Date.now() + 300000
     this.pending.set(secret, { secret, expires, approved: false })
     const url = new URL('openkey://pair')
     url.searchParams.set('v', '1')
-    url.searchParams.set('h', this.status().hosts.join(','))
+    url.searchParams.set('h', hosts.join(','))
     url.searchParams.set('fp', this.fingerprint)
     url.searchParams.set('s', secret)
     this.changed()
@@ -657,6 +707,8 @@ class Phone {
     if (!raw) return null
     const digest = Buffer.from(hash(raw), 'hex')
     const row = this.devices.find((device) => {
+      // A stale device record cannot authenticate or block a newer approval.
+      if (typeof device.tokenSha256 !== 'string' || !/^[a-fA-F0-9]{64}$/.test(device.tokenSha256)) return false
       const saved = Buffer.from(device.tokenSha256, 'hex')
       return saved.length === digest.length && timingSafeEqual(saved, digest)
     })

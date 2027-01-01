@@ -259,6 +259,52 @@ function request(url, method = 'GET', token, body, headers = {}) {
   })
 }
 
+test('Phone listens after a network returns, keeps approvals and never gives out a stale QR address', async (t) => {
+  const { phone } = statusPhone(t)
+  // A saved device with an incomplete registration must never be granted
+  // access or prevent another device from using its own approval.
+  assert.equal(phone.devices[0].tokenSha256, undefined)
+  let addresses = []
+  phone.addresses = () => addresses
+  await phone.start(0)
+  assert.equal(phone.status().enabled, true)
+  assert.deepEqual(phone.status().hosts, [])
+  await assert.rejects(phone.configure('pair'), /network/)
+  addresses = ['127.0.0.1']
+  const link = await phone.configure('pair')
+  const [host] = phone.status().hosts
+  assert.equal(new URL(link.url).searchParams.get('h'), host)
+  const base = 'https://' + host + '/v1'
+  const probe = await request(base + '/hello')
+  assert.equal(probe.status, 401)
+  assert.equal((await request(base + '/hello', 'GET', 'x'.repeat(43))).status, 401)
+  const device = { deviceId: 'listener-test', name: 'Test iPhone' }
+  assert.equal((await request(base + '/pair', 'POST', link.secret, device)).status, 202)
+  await phone.configure('approve', device)
+  const grant = await request(base + '/pair/status', 'POST', link.secret, {})
+  assert.equal(grant.status, 200)
+  const token = JSON.parse(grant.body).token
+  const original = phone.servers[0]
+  await phone.refreshListeners()
+  assert.equal(phone.servers[0], original)
+  addresses = []
+  assert.deepEqual(phone.status().hosts, [])
+  assert.throws(() => phone.pairLink(), /network/)
+  await phone.refreshListeners()
+  assert.equal(original.listening, false)
+  assert.equal(phone.status().enabled, true)
+  addresses = ['127.0.0.1']
+  await Promise.all([phone.refreshListeners(), phone.refreshListeners()])
+  assert.deepEqual(phone.status().hosts, [host])
+  assert.notEqual(phone.servers[0], original)
+  assert.equal((await request(base + '/hello', 'GET', token)).status, 200)
+  await phone.stop()
+  await phone.refreshListeners()
+  assert.equal(phone.status().enabled, false)
+  assert.deepEqual(phone.status().hosts, [])
+  assert.throws(() => phone.pairLink(), /Turn on Phone/)
+})
+
 test('trusted portrait edits round-trip through Crew without changing other settings', async (t) => {
   const { Library } = require('../main/library.cjs')
   const { Crew } = require('../main/crew.cjs')
