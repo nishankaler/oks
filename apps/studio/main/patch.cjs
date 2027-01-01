@@ -1,6 +1,8 @@
 const { localPath, preview } = require('./library.cjs')
 const { digest, read, write } = require('./checkpoints.cjs')
+const { createParents, safeCreateParent } = require('./project.cjs')
 const path = require('node:path')
+const fs = require('node:fs')
 const { redact } = require('./stream.cjs')
 
 // Apply unified hunks against the exact original positions. No fuzz or partial application.
@@ -14,10 +16,67 @@ function parse(text) {
   )
     throw Error('Use a short unified text diff.')
   const lines = text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n')
+  if (lines[0] === '*** Begin Patch') {
+    lines.shift()
+    if (lines.at(-1) === '*** End Patch') lines.pop()
+  }
   const files = []
   const name = (line) => (line === '/dev/null' ? null : line.replace(/^[ab]\//, ''))
   let i = 0
   while (i < lines.length) {
+    if (lines[i].startsWith('*** Add File: ')) {
+      const to = name(lines[i++].slice(14))
+      const after = []
+      while (i < lines.length && !lines[i].startsWith('*** ')) {
+        if (!lines[i].startsWith('+')) throw Error('Invalid add-file patch.')
+        after.push(lines[i++].slice(1) + '\n')
+      }
+      files.push({ from: null, to, hunks: [{ start: 0, next: 0, before: [], after }] })
+      continue
+    }
+    if (lines[i].startsWith('*** Delete File: ')) {
+      files.push({ from: name(lines[i++].slice(17)), to: null, hunks: [] })
+      continue
+    }
+    if (lines[i].startsWith('*** Update File: ')) {
+      const from = name(lines[i++].slice(17))
+      const hunks = []
+      while (i < lines.length && !lines[i].startsWith('*** ')) {
+        if (!lines[i].startsWith('@@')) throw Error('Invalid update-file patch.')
+        const header = lines[i++]
+        const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(header)
+        if (match) {
+          const [, old, oldCount = '1', next, nextCount = '1'] = match
+          const before = []
+          const after = []
+          while (before.length < +oldCount || after.length < +nextCount) {
+            const row = lines[i++]
+            if (!row || ![' ', '+', '-'].includes(row[0])) throw Error('Incomplete hunk.')
+            if (row[0] !== '+') before.push(row.slice(1) + '\n')
+            if (row[0] !== '-') after.push(row.slice(1) + '\n')
+          }
+          hunks.push({
+            start: +old - (before.length ? 1 : 0),
+            next: +next - (before.length ? 1 : 0),
+            before,
+            after,
+          })
+          continue
+        }
+        const before = []
+        const after = []
+        while (i < lines.length && !lines[i].startsWith('@@') && !lines[i].startsWith('*** ')) {
+          const row = lines[i++]
+          if (![' ', '+', '-'].includes(row[0])) throw Error('Invalid update-file patch.')
+          if (row[0] !== '+') before.push(row.slice(1) + '\n')
+          if (row[0] !== '-') after.push(row.slice(1) + '\n')
+        }
+        hunks.push({ start: 0, next: 0, before, after, floating: true })
+      }
+      if (!hunks.length) throw Error('Use a hunk for each changed file.')
+      files.push({ from, to: from, hunks })
+      continue
+    }
     if (/^(diff --git |index |new file mode |deleted file mode )/.test(lines[i])) {
       i++
       continue
@@ -69,14 +128,23 @@ function apply(text, hunks) {
   let cursor = 0
   const result = []
   for (const h of hunks) {
+    let start = h.start
+    if (h.floating) {
+      start = cursor
+      while (
+        start <= lines.length - h.before.length &&
+        h.before.some((line, i) => lines[start + i] !== line)
+      )
+        start++
+    }
     if (
-      h.start < cursor ||
-      h.start > lines.length ||
-      h.before.some((line, i) => lines[h.start + i] !== line)
+      start < cursor ||
+      start > lines.length ||
+      h.before.some((line, i) => lines[start + i] !== line)
     )
       throw Error('Patch no longer matches this file.')
-    for (; cursor < h.start; cursor++) result.push(lines[cursor])
-    if (result.length !== h.next) throw Error('Unexpected new line position.')
+    for (; cursor < start; cursor++) result.push(lines[cursor])
+    if (!h.floating && result.length !== h.next) throw Error('Unexpected new line position.')
     for (const line of h.after) result.push(line)
     cursor += h.before.length
   }
@@ -104,6 +172,7 @@ async function patch(root, op, approve, signal) {
         if (e.code !== 'ENOENT') throw e
       })
       if (actual && actual !== path.join(root, name)) throw Error('Linked path.')
+      if (name === to && to !== from) safeCreateParent(root, path.join(root, name))
     }
     const original = from ? await preview(root, from) : ''
     const updated = apply(original, hunks)
@@ -118,7 +187,10 @@ async function patch(root, op, approve, signal) {
     const mode = from ? read(root, path.join(root, from)).mode : 0o644
     function plan(name, src, dst) {
       const file = path.join(root, name)
-      if (read(root, file).text !== src) throw Error('Target already exists or changed.')
+      const current = !fs.existsSync(path.dirname(file))
+        ? null
+        : read(root, file).text
+      if (current !== src) throw Error('Target already exists or changed.')
       rows.push({ file, mode, from: src, to: dst })
       changes.push({
         path: name,
@@ -145,6 +217,7 @@ async function patch(root, op, approve, signal) {
   const done = []
   try {
     for (const row of rows) {
+      if (row.to !== null) createParents(root, row.file)
       write(root, row)
       done.push(row)
     }

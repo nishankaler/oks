@@ -374,6 +374,58 @@ test('strict unified patches support renames, creates, deletes, conflict checks 
   assert.equal(fs.existsSync(path.join(root, 'c')), false)
   await assert.rejects(patch(root, { from: 'b', to: '../elsewhere' }, yes, t.signal))
 })
+test('patch accepts common headers and safely creates parents for nested adds and renames', async (t) => {
+  const { patch } = require('../main/patch.cjs')
+  const root = folder(t)
+  await patch(
+    root,
+    { unified: '*** Begin Patch\n*** Add File: nested/deeper/file.txt\n+before\n*** End Patch' },
+    yes,
+    t.signal
+  )
+  assert.equal(fs.readFileSync(path.join(root, 'nested/deeper/file.txt'), 'utf8'), 'before\n')
+  await patch(
+    root,
+    {
+      unified:
+        '*** Begin Patch\n*** Update File: nested/deeper/file.txt\n@@\n-before\n+after\n*** End Patch',
+    },
+    yes,
+    t.signal
+  )
+  assert.equal(fs.readFileSync(path.join(root, 'nested/deeper/file.txt'), 'utf8'), 'after\n')
+  await patch(
+    root,
+    {
+      unified:
+        'diff --git a/nested/deeper/file.txt b/renamed/new/file.txt\nindex 123..456 100644\n--- a/nested/deeper/file.txt\n+++ b/renamed/new/file.txt\n@@ -1 +1 @@\n-after\n+renamed\n',
+    },
+    yes,
+    t.signal
+  )
+  assert.equal(fs.existsSync(path.join(root, 'nested/deeper/file.txt')), false)
+  assert.equal(fs.readFileSync(path.join(root, 'renamed/new/file.txt'), 'utf8'), 'renamed\n')
+  await assert.rejects(
+    patch(
+      root,
+      { unified: '*** Begin Patch\n*** Add File: .env/file.txt\n+blocked\n*** End Patch' },
+      yes,
+      t.signal
+    ),
+    /Unavailable path|hidden/
+  )
+  const outside = folder(t)
+  fs.symlinkSync(outside, path.join(root, 'linked'))
+  await assert.rejects(
+    patch(
+      root,
+      { unified: '*** Begin Patch\n*** Add File: linked/escape.txt\n+blocked\n*** End Patch' },
+      yes,
+      t.signal
+    ),
+    /Linked|Unavailable/
+  )
+})
 test('pattern search runs off the main thread and skips excluded project paths', async (t) => {
   const root = folder(t)
   fs.writeFileSync(path.join(root, 'one.md'), 'line 42\nline 7\n')

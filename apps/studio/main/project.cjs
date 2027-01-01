@@ -55,10 +55,20 @@ async function searchHistory(agent, chat, query, signal) {
   if (typeof query !== 'string' || !query.trim() || query.length > 200)
     throw Error('Enter a short search query.')
   const results = []
+  const needle = query.toLowerCase()
   for (const row of agent.library.data.chats
     .filter((c) => c.project === chat.project && c.id !== chat.id && !c.archived)
     .slice(0, 150)) {
     signal.throwIfAborted()
+    if (
+      [row.title, ...(row.previousTitles || [])].some(
+        (title) => typeof title === 'string' && title.toLowerCase().includes(needle)
+      )
+    ) {
+      results.push({ id: row.id, title: row.title, text: 'Chat title match.' })
+      if (results.length >= 10) return results
+      continue
+    }
     const file = agent.file(row.id)
     const size = (await fs.promises.stat(file).catch(() => null))?.size
     if (!size || size > 8e6) continue
@@ -70,7 +80,7 @@ async function searchHistory(agent, chat, query, signal) {
             : item.type === 'userMessage'
               ? item.content[0]?.text
               : ''
-        const pos = text?.toLowerCase().indexOf(query.toLowerCase()) ?? -1
+        const pos = text?.toLowerCase().indexOf(needle) ?? -1
         if (pos === -1) continue
         results.push({
           id: row.id,
@@ -194,4 +204,4 @@ async function batch(root, edits, approve, signal) {
   }
   return changes
 }
-module.exports = { batch, searchHistory, symbols, glob }
+module.exports = { batch, createParents, safeCreateParent, searchHistory, symbols, glob }

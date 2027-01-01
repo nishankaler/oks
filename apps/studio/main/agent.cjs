@@ -395,7 +395,7 @@ class Agent {
       steer: true,
     })
   }
-  async delegate(chat, op, root, approve, signal, item) {
+  async delegate(chat, op, root, approve, signal, item, inheritedAccess = false, limitless = false) {
     const projectRoot = this.library.project(chat.project).root
     const existing = op.id ? this.library.chat(op.id) : null
     if (
@@ -407,9 +407,10 @@ class Agent {
         existing.archived)
     )
       throw Error('Choose one of your current research chats on this model.')
-    const profile = (await profiles(this.home, projectRoot)).find(
-      (a) => a.id === (existing?.profile || op.agent) && a.readOnly
-    )
+    const available = await profiles(this.home, projectRoot)
+    const profile = inheritedAccess
+      ? available.find((a) => a.id === 'build' && !a.readOnly)
+      : available.find((a) => a.id === (existing?.profile || op.agent) && a.readOnly)
     if (!profile || typeof op.prompt !== 'string' || !op.prompt.trim() || op.prompt.length > 10000)
       throw Error('Choose a read-only agent and give it a short assignment.')
     const check = () => {
@@ -446,11 +447,15 @@ class Agent {
       title: profile.name + ' · ' + graphemePrefix(text, 55),
       parent: chat.id,
       research: true,
-      mode: 'read',
+      mode: inheritedAccess ? 'edit' : 'read',
+      limitless,
       model: chat.model,
       profile: profile.id,
       effort: chat.effort,
     }
+    child.profile = profile.id
+    child.mode = inheritedAccess ? 'edit' : 'read'
+    child.limitless = limitless
     child.updated = Date.now()
     child.cwd = path.relative(projectRoot, root)
     const turns = existing ? this.history(child.id) : []
@@ -470,6 +475,8 @@ class Agent {
       refs: [],
       profile,
       child: true,
+      fullAccess: inheritedAccess,
+      limitless,
       signal: AbortSignal.any([signal, controller.signal]),
     }).finally(() => {
       this.active.delete(child.id)
@@ -989,7 +996,12 @@ class Agent {
       }
       return recent.reverse()
     }
-    let mode = profile.readOnly || (child && !unattendedEdits) ? 'read' : fullAccess ? 'full' : chat.mode
+    let mode =
+      profile.readOnly || (child && !unattendedEdits && !fullAccess)
+        ? 'read'
+        : fullAccess
+          ? 'full'
+          : chat.mode
     let allowEdits = unattendedEdits || (autoEdit && !child)
     const review = async (command, local = false, patch = false, always = false, app) => {
       signal.throwIfAborted()
@@ -1627,6 +1639,10 @@ class Agent {
               await approve('Rename “' + target.title + '” to “' + title + '”?')
               if (this.library.chat(target.id) !== target || target.project !== chat.project)
                 throw Error('Chat changed.')
+              if (target.title !== title)
+                target.previousTitles = [...new Set([...(target.previousTitles || []), target.title])].slice(
+                  -10
+                )
               target.title = title
               this.library.save()
               emit('chat/updated', { chat: target, threadId: target.id })
@@ -1682,7 +1698,16 @@ class Agent {
             }
             case 'delegate':
               item.command = 'Ask ' + op.agent
-              result = await this.delegate(chat, op, root, approve, signal, item)
+              result = await this.delegate(
+                chat,
+                op,
+                root,
+                approve,
+                signal,
+                item,
+                fullAccess || limitless,
+                limitless
+              )
               break
             case 'sessions':
               await approve(
@@ -1726,7 +1751,12 @@ class Agent {
               break
             }
             case 'diff':
-              result = await projectDiff(root, op.path, turn.items)
+              result = await projectDiff(root, op.path, turn.items, {
+                mode,
+                fullAccess: fullAccess || limitless,
+                approve,
+                signal,
+              })
               break
             case 'tasks': {
               if (
@@ -2004,7 +2034,7 @@ class Agent {
         last: previous.at(-1)?.id,
         tools: () =>
           nativeTools
-            .agentTools(mode, child, offered(), unattendedEdits)
+            .agentTools(mode, child, offered(), unattendedEdits, fullAccess || limitless)
             .filter(
               (tool) =>
                 !fileOnly ||

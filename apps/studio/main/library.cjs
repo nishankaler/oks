@@ -168,6 +168,45 @@ async function git(root, args, timeout = 7000, signal) {
   )
   return stdout
 }
+async function isGitRepository(root, run = git, signal) {
+  try {
+    await run(root, ['rev-parse', '--show-toplevel'], 7000, signal)
+    return true
+  } catch (error) {
+    if (/not a git repository/i.test(String(error.stderr || error.message))) return false
+    throw error
+  }
+}
+async function ensureGitRepository(root, { approve, fullAccess = false, signal, run = git } = {}) {
+  if (await isGitRepository(root, run, signal)) return false
+  if (!fullAccess) {
+    if (typeof approve !== 'function') return false
+    if ((await approve('Initialize Git and create an initial commit?\n' + root)) === false)
+      throw Error('Action declined.')
+  }
+  signal?.throwIfAborted()
+  if (await isGitRepository(root, run, signal)) return false
+  let initialized = false
+  let stage = 'init'
+  try {
+    await run(root, ['init', '-b', 'main'], 15000, signal)
+    initialized = true
+    stage = 'add'
+    await run(root, ['add', '-A'], 30000, signal)
+    stage = 'commit'
+    await run(root, ['commit', '-m', 'Initial commit'], 60000, signal)
+  } catch (error) {
+    const gitPath = path.join(root, '.git')
+    if (initialized && fs.existsSync(gitPath)) {
+      const stat = fs.lstatSync(gitPath)
+      if (stat.isDirectory() && !stat.isSymbolicLink() && fs.realpathSync(gitPath) === gitPath)
+        fs.rmSync(gitPath, { recursive: true, force: true })
+    }
+    if (stage === 'commit') throw Error('Set your Git name and email, then try again.')
+    throw error
+  }
+  return true
+}
 async function branch(root) {
   try {
     return (await git(root, ['symbolic-ref', '--short', 'HEAD'])).trim()
@@ -320,6 +359,8 @@ async function clone(input, parent) {
 module.exports = {
   hidden,
   git,
+  ensureGitRepository,
+  isGitRepository,
   branches,
   switchBranch,
   Library,

@@ -17,7 +17,7 @@ parentPort.on('message', async ({ source, input, validate }) => {
         '__compute.value = JSON.stringify(await ' +
         code +
         '(' +
-        (JSON.stringify(input) ?? 'null') +
+        (typeof input === 'string' ? input : (JSON.stringify(input) ?? 'null')) +
         ')) ?? "null"' +
         '}catch(error){__compute.error=String(error?.message||error)}finally{__compute.done=true}})()'
     const result = vm.evalCode(script)

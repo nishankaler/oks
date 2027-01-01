@@ -35,7 +35,8 @@ function rules({ noFolder, mode, child, textOnly, fullAccess, commandAllow, comm
   if (mode === 'read') return list
   // Unattended tasks get direct file edits only. Shell and outside folders stay denied.
   if (child) {
-    list.push(rule('edit', 'ask'))
+    list.push(rule('edit', fullAccess ? 'allow' : 'ask'))
+    if (fullAccess) list.push(rule('shell', 'allow'))
     for (const pattern of [...secrets, '.git', '.git/*', '*/.git', '*/.git/*'])
       list.push(rule('edit', 'deny', pattern))
   } else {
@@ -290,7 +291,7 @@ class Engine {
                 ...(!options.fileOnly &&
                 !noFolder &&
                 mode !== 'read' &&
-                !options.child &&
+                (!options.child || options.fullAccess) &&
                 !options.cloudOnly
                   ? ['shell']
                   : []),

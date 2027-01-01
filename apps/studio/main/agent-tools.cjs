@@ -285,8 +285,20 @@ function projectScope(text) {
 
 // Filter the wire catalog as well as checking permissions at execution time.
 // Rebuild the selection after connect, which can add tools during this reply.
-function agentTools(mode, child, tags, unattendedEdits = false) {
-  if (child) return unattendedEdits ? [...project, ...writable] : project
+function agentTools(mode, child, tags, unattendedEdits = false, fullAccess = false) {
+  if (child) {
+    if (!unattendedEdits && !fullAccess) return project
+    const tools = [...project, ...writable]
+    const enabled = tags.filter((t) => t.kind === 'builtin').map((t) => t.id)
+    if (tags.some((t) => t.kind === 'web') || enabled.includes('websearch')) tools.push(web)
+    if (
+      tags.some((t) => t.kind === 'web') ||
+      enabled.includes('websearch') ||
+      enabled.includes('webfetch')
+    )
+      tools.push(webfetch)
+    return tools
+  }
   const tools = [...project, ...interactive]
   const connected = tags.some((t) => t.kind === 'connection')
   if (connected || mode !== 'read') tools.push(discover)

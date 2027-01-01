@@ -193,6 +193,16 @@ class Toolkit extends WorkspaceTools {
     // The text adapter asks for selected tools before acting. Include native
     // controls here as well as in the prompt, without requiring an MCP server.
     if (!options.server && (mode === 'edit' || mode === 'full')) {
+      for (const [tool, description] of [
+        ['websearch', 'Search the web and cite sources.'],
+        ['webfetch', 'Read a public HTTP or HTTPS web page.'],
+      ]) {
+        if (!selected(tags, 'builtin', tool)) continue
+        if (tool === 'websearch' && !this.searchChatGPTAvailable?.() && !this.searchWebAvailable?.())
+          continue
+        if (q && ![tool, description].some((value) => value.toLowerCase().includes(q))) continue
+        rows.push({ tool, builtin: true, description })
+      }
       for (const [tool, description] of Object.entries(descriptions)) {
         if (!selectedControl(tags, tool)) continue
         const name = tool === 'browser' ? 'web browser' : 'computer use'

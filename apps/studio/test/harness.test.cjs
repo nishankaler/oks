@@ -6,6 +6,11 @@ const os = require('node:os')
 const { execFileSync } = require('node:child_process')
 const { Library, files, preview, branch, diff, changes, repoName } = require('../main/library.cjs')
 const { Toolkit } = require('../main/toolkit.cjs')
+const { ensureGitRepository } = require('../main/library.cjs')
+const { projectDiff } = require('../main/context.cjs')
+const { searchHistory } = require('../main/project.cjs')
+const { agentTools } = require('../main/agent-tools.cjs')
+const { rules } = require('../main/engine/index.cjs')
 const { Computer } = require('../main/control.cjs')
 const { validateServer } = require('../main/integrations.cjs')
 const { Vault, request } = require('../main/openkey.cjs')
@@ -1008,6 +1013,147 @@ test('disabling progress leaves a single normal model request without update ins
 function nativeHarness(t, answers, allow) {
   return harness(t, answers, allow, true)
 }
+
+test('a missing Git repository reports clearly and initializes only with the appropriate permission', async (t) => {
+  const root = temp(t)
+  assert.match(
+    await projectDiff(root, null, [], { mode: 'read' }),
+    /^This folder isn't a Git repository\./
+  )
+
+  const calls = []
+  const run = async (_root, args) => {
+    calls.push(args)
+    if (args[0] === 'rev-parse') throw Error('fatal: not a git repository')
+    return ''
+  }
+  let prompts = 0
+  assert.equal(
+    await ensureGitRepository(root, {
+      approve: async () => {
+        prompts++
+        return true
+      },
+      run,
+    }),
+    true
+  )
+  assert.equal(prompts, 1)
+  assert.deepEqual(calls.slice(-3), [
+    ['init', '-b', 'main'],
+    ['add', '-A'],
+    ['commit', '-m', 'Initial commit'],
+  ])
+
+  calls.length = 0
+  assert.equal(await ensureGitRepository(root, { fullAccess: true, approve: assert.fail, run }), true)
+  assert.equal(calls.filter(([command]) => command === 'init').length, 1)
+
+  await assert.rejects(
+    ensureGitRepository(root, {
+      approve: async () => true,
+      run: async (_root, args) => {
+        if (args[0] === 'rev-parse') throw Error('fatal: not a git repository')
+        if (args[0] === 'commit') throw Error('Please tell me who you are.')
+        return ''
+      },
+    }),
+    /Set your Git name and email, then try again/
+  )
+})
+
+test('Full Access and Limitless children inherit writable tools and shell permission', async (t) => {
+  for (const limitless of [false, true]) {
+    const ctx = await harness(t, ['Parent done.', 'Child done.'])
+    ctx.agent.tools = new Toolkit(ctx.dir)
+    ctx.agent.tools.searchChatGPTAvailable = () => true
+    ctx.agent.tools.searchWebAvailable = () => false
+    const { chat } = await ctx.send()
+    const result = await ctx.agent.delegate(
+      chat,
+      { agent: 'build', prompt: 'Inspect and fix the project.' },
+      ctx.root,
+      async () => true,
+      new AbortController().signal,
+      {},
+      true,
+      limitless
+    )
+    const child = ctx.agent.library.chat(JSON.parse(result).id)
+    assert.equal(child.mode, 'edit')
+    assert.equal(child.limitless, limitless)
+    const names = ctx.actions.at(-1).tools.map((row) => row.function?.name || row.name)
+    assert.ok(names.some((name) => /(?:studio_)?(?:create|replace|patch)/.test(name)), names)
+    assert.ok(names.includes('studio_websearch'), names)
+    assert.ok(names.includes('studio_webfetch'), names)
+    assert.ok(
+      rules({ noFolder: false, mode: 'edit', child: true, fullAccess: true }).some(
+        (entry) => entry.action === 'shell' && entry.effect === 'allow'
+      )
+    )
+  }
+  const inherited = agentTools(
+    'edit',
+    true,
+    [
+      { kind: 'builtin', id: 'websearch' },
+      { kind: 'builtin', id: 'webfetch' },
+    ],
+    false,
+    true
+  ).map((entry) => entry.name)
+  assert.ok(inherited.includes('websearch'))
+  assert.ok(inherited.includes('webfetch'))
+})
+
+test('studio_tools discovers available websearch and webfetch tools', async (t) => {
+  const tools = new Toolkit(temp(t))
+  tools.searchChatGPTAvailable = () => true
+  tools.searchWebAvailable = () => false
+  const rows = JSON.parse(
+    await tools.list(
+      'web',
+      [
+        { kind: 'builtin', id: 'websearch' },
+        { kind: 'builtin', id: 'webfetch' },
+      ],
+      'edit',
+      new AbortController().signal,
+      assert.fail
+    )
+  )
+  assert.deepEqual(
+    rows.map((row) => row.tool).sort(),
+    ['webfetch', 'websearch']
+  )
+})
+
+test('session search finds delegated chats by their original and renamed title', async (t) => {
+  const ctx = await harness(t, [
+    'Parent ready.',
+    { studio: 'rename', id: 'local-child', title: 'Renamed child' },
+    'Renamed.',
+  ])
+  const { chat } = await ctx.send()
+  const child = {
+    id: 'local-child',
+    project: chat.project,
+    title: 'Original child',
+    parent: chat.id,
+    research: true,
+    model: chat.model,
+  }
+  ctx.agent.library.data.chats.push(child)
+  const { turn } = await ctx.send()
+  assert.equal(turn.status, 'completed', turn.error?.message)
+  assert.deepEqual(child.previousTitles, ['Original child'])
+  const signal = new AbortController().signal
+  for (const query of ['Original child', 'Renamed child']) {
+    const rows = await searchHistory(ctx.agent, chat, query, signal)
+    assert.equal(rows[0]?.id, child.id)
+    assert.equal(rows[0]?.title, 'Renamed child')
+  }
+})
 test('prose and several native calls share one request and return matched results without a formatting retry', async (t) => {
   const calls = [toolCall({ studio: 'list', path: '.' }), toolCall({ studio: 'read', path: 'main.js' })]
   const ctx = await nativeHarness(t, [
