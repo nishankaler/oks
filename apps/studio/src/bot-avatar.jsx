@@ -570,7 +570,7 @@ export function BotAvatar({
             event.currentTarget.setPointerCapture(event.pointerId)
           } catch {}
         }
-        else startLoop()
+        startLoop()
       }}
       onPointerUp={releasePointer}
       onPointerCancel={releasePointer}
