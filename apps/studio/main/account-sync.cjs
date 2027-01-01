@@ -268,20 +268,16 @@ class AccountSync {
     try {
       let session
       if (browser) {
-        // Ask for sync on every new sign-in. A cold capability endpoint
-        // shouldn't silently leave a new device with a models-only login.
-        const workspace = await available(signal, requireHistory).catch(() => {
+        // The consent page and signed grant decide access. A slow capability
+        // probe must never downgrade a new sign-in to model-only access.
+        if (upgrade && !(await available(signal, requireHistory).catch(() => false))) {
           signal.throwIfAborted()
-          return available(signal, requireHistory).catch(() => false)
-        })
-        signal.throwIfAborted()
-        if (!workspace && (upgrade || this.profile?.workspace)) {
           problem = 'Chat sync is unavailable. Your current sign-in is unchanged.'
           throw Error(problem)
         }
         // Renew an existing wallet permission only through the same consent page.
         if (upgrade) wallet = this.profile?.canPurchase === true
-        session = await this.login(this.open, signal, { switchAccount, wallet, ...(workspace && { workspace }) })
+        session = await this.login(this.open, signal, { switchAccount, wallet, workspace: true })
         signal.throwIfAborted()
         this.update('syncing')
       } else {

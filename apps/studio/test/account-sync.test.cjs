@@ -62,7 +62,6 @@ function fixture(t) {
     })
   }
   t.mock.method(global, 'fetch', async (url, options) => {
-    if (url.endsWith('/workspace/hello')) return Response.json({ capabilities: [] })
     fx.calls.push(url)
     assert.equal(options.redirect, 'error')
     assert.equal(options.cache, 'no-store')
@@ -203,7 +202,7 @@ test('after a build change, reconnect replaces only the blocked reference and su
   assert.equal(app.store.id(), fx.inaccessible)
   const result = await app.sync({ interactive: true })
   assert.equal(result.synced, 1)
-  assert.deepEqual(fx.loginOptions, { switchAccount: true, wallet: false })
+  assert.deepEqual(fx.loginOptions, { switchAccount: true, wallet: false, workspace: true })
   assert.equal(app.status().needsSignIn, false)
   assert.notEqual(app.store.id(), fx.inaccessible)
   assert.deepEqual(app.vault.list(), firstBuild.vault.list())
@@ -737,7 +736,7 @@ test('a blocked Keychain read pauses workspace access and leaves the saved grant
   app.forget()
 })
 
-test('a new sign-in requests sync after a cold start and restores the same account without a second login', async (t) => {
+test('a new sign-in requests sync without waiting for capability discovery and restores the same account without a second login', async (t) => {
   const fx = fixture(t)
   const app = fx.reopen()
   const owner = 'af4b904e-abcd-4581-b7be-25357ee81dae'
@@ -769,7 +768,7 @@ test('a new sign-in requests sync after a cold start and restores the same accou
   await reopened.sync()
   assert.equal(reopened.workspace.owner, owner)
   assert.equal(fx.opens, 1)
-  assert.equal(probes, 2)
+  assert.equal(probes, 0)
   assert.deepEqual(calls, ['presence', 'presence'])
   reopened.forget()
 })
