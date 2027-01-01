@@ -222,6 +222,102 @@ function request(url, method = 'GET', token, body, headers = {}) {
   })
 }
 
+test('trusted portrait edits round-trip through Crew without changing other settings', async (t) => {
+  const { Library } = require('../main/library.cjs')
+  const { Crew } = require('../main/crew.cjs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-portraits-'))
+  const library = new Library(dir)
+  const agent = { library, active: new Map(), emit() {}, history: () => [], defaultMemoryOff: true }
+  const crew = new Crew(dir, agent)
+  const bot = crew.create({ name: 'Scout', appearance: 'star/lagoon', instructions: 'PRIVATE' })
+  const phone = new Phone({
+    dir,
+    platform: 'test',
+    library,
+    agent,
+    crew,
+    queue: { rows: new Map() },
+    models: () => [],
+    plugins: () => [],
+  })
+  t.after(async () => {
+    await phone.dispose()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  agent.emit = (event) => phone.event(event)
+  phone.addresses = () => ['127.0.0.1']
+  await phone.start(0)
+  const base = 'https://' + phone.status().hosts[0] + '/v1'
+  const pair = new URL(phone.pairLink().url).searchParams.get('s')
+  const device = { deviceId: 'phone', name: 'Test iPhone' }
+  assert.equal((await request(base + '/pair', 'POST', pair, device)).status, 202)
+  await phone.configure('approve', device)
+  const { token } = JSON.parse((await request(base + '/pair/status', 'POST', pair, {})).body)
+  const get = async (route) => JSON.parse((await request(base + route, 'GET', token)).body)
+  const pathFor = (id) => base + '/agents/' + id + '/appearance'
+  const patch = (body, id = bot.id) => request(pathFor(id), 'PATCH', token, body)
+  assert.ok((await get('/hello')).capabilities.includes('agentAppearance'))
+  const catalog = await get('/catalog')
+  const prior = { ...bot }
+  const previous = 'star/lagoon'
+  const value = 'jellyfish/#0066ff'
+  assert.equal(catalog.agents.find((row) => row.id === bot.id).appearance, previous)
+  assert.equal((await request(pathFor(bot.id), 'PATCH', undefined, { previous, value })).status, 401)
+  assert.equal((await request(pathFor(bot.id), 'POST', token, { previous, value })).status, 404)
+  assert.equal((await patch({ previous, value }, 'missing')).status, 404)
+  for (const invalid of [
+    { previous, value, permission: 'full-access' },
+    { previous, value, instructions: 'change' },
+    { value },
+    { previous, value: 'solid/blue' },
+    { previous, value: 'bloom/#ABCDEF' },
+    { previous, value: 'star/rose/extra' },
+    { previous, value: '' },
+  ]) assert.equal((await patch(invalid)).status, 400)
+  assert.deepEqual(crew.get(bot.id), prior)
+  const response = await patch({ previous, value })
+  assert.equal(response.status, 200)
+  assert.deepEqual(JSON.parse(response.body), { appearance: value })
+  assert.deepEqual(crew.get(bot.id), { ...prior, appearance: value })
+  const event = phone.events.findLast((row) => row.method === 'crew/changed')
+  assert.equal(event.params.agents.find((row) => row.id === bot.id).appearance, value)
+  assert.equal(JSON.stringify(event).includes('PRIVATE'), false)
+  assert.notEqual((await get('/catalog')).etag, catalog.etag)
+  assert.equal((await patch({ previous, value })).status, 200)
+  assert.equal(phone.events.filter((row) => row.method === 'crew/changed').length, 1)
+  assert.equal((await patch({ previous, value: 'ring/teal' })).status, 409)
+  assert.throws(() => crew.update(bot.id, {
+    name: 'Stale edit', previousAppearance: previous, appearance: 'bloom/teal',
+  }), /changed on another device/)
+  assert.deepEqual(new Crew(dir, agent).get(bot.id), { ...prior, appearance: value })
+  crew.update(bot.id, { name: 'New name' })
+  assert.equal((await get('/catalog')).agents.find((row) => row.id === bot.id).appearance, value)
+  crew.update(bot.id, { previousAppearance: value, appearance: 'bloom/teal' })
+  assert.equal((await get('/catalog')).agents.find((row) => row.id === bot.id).appearance, 'bloom/teal')
+  assert.equal(library.data.chats.length, 0)
+  assert.equal(crew.conversation(bot), undefined)
+  assert.equal(catalog.agents.find((row) => row.id === bot.id).chatId, '')
+  phone.rate.delete(device.deviceId)
+  assert.ok((await get('/hello')).capabilities.includes('agentConversation'))
+  const open = (body, id = bot.id) => request(base + '/agents/' + id + '/conversation', 'POST', token, body)
+  assert.equal((await open({ text: 'no automatic messages' })).status, 400)
+  assert.equal((await open({}, 'missing')).status, 404)
+  assert.equal(library.data.chats.length, 0)
+  const [first, second] = await Promise.all([open({}), open({})])
+  assert.equal(first.status, 200)
+  assert.equal(first.body, second.body)
+  const { chatId } = JSON.parse(first.body)
+  assert.equal(chatId, crew.conversation(bot).id)
+  assert.equal(library.data.chats.length, 1)
+  assert.equal(new Library(dir).chat(chatId).memoryOff, true)
+  const detail = await get('/chats/' + chatId)
+  assert.equal(detail.chat.agent, bot.id)
+  assert.deepEqual(detail.items, [])
+  assert.equal((await get('/catalog')).agents.find((row) => row.id === bot.id).chatId, chatId)
+  assert.equal(crew.mail.length, 0)
+  assert.equal(agent.active.size, 0)
+})
+
 test('Phone pairs a device, authenticates it, and returns 404 for unknown paths', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-phone-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))

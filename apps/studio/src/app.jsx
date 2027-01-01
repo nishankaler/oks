@@ -1787,6 +1787,7 @@ function App() {
       {editingAgent && (
         <CrewEditor
           agent={editingAgent}
+          savedAppearance={crew.find((row) => row.id === editingAgent.id)?.appearance}
           models={models}
           close={() => editAgent(null)}
           created={(agent) => switchTo(agent.project)}

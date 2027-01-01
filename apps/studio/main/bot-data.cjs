@@ -68,6 +68,12 @@ const colors = {
 
 const customInk = (value) => typeof value === 'string' && /^#[0-9a-f]{6}$/.test(value)
 
+function validAppearance(value) {
+  if (typeof value !== 'string' || value.length > 40) return false
+  const [shape, ink, extra] = value.split('/')
+  return extra === undefined && outlines.includes(shape) && (inks.includes(ink) || customInk(ink))
+}
+
 const autoInstructions =
   "You are Auto, the user's general bot. When given a request, work out what kind of job it is, pick the right tools, and do it end to end. When starting on your own, check your notes and unfinished work and do the single most useful next step for the open project. Keep the user informed with short updates, and ask only when a decision is genuinely theirs."
 
@@ -166,4 +172,4 @@ const blank = {
   tags: [],
 }
 
-module.exports = { autoInstructions, blank, colors, customInk, inks, outlines, rules, templates }
+module.exports = { autoInstructions, blank, colors, customInk, inks, outlines, rules, templates, validAppearance }

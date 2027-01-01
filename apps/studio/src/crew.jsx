@@ -337,12 +337,18 @@ export function CrewList({ agents, chats, sessions, unread, active, open, edit, 
   )
 }
 
-export function CrewEditor({ agent, models, close, created }) {
+export function CrewEditor({ agent, savedAppearance, models, close, created }) {
   const [form, set] = useState({
     ...blank,
     model: models[0]?.id,
     ...agent,
   })
+  // Let a phone update the live preview until a local appearance edit begins.
+  // Other form changes should never write back a stale portrait.
+  const [previousAppearance, beginAppearance] = useState()
+  const saved = savedAppearance || agent.appearance
+  const appearance = agent.id && !previousAppearance ? saved : form.appearance
+  const conflict = previousAppearance && saved !== previousAppearance && appearance !== saved
   const [choosingTemplate, chooseTemplate] = useState(!agent.id)
   const [error, fail] = useState('')
   const [busy, wait] = useState(false)
@@ -360,7 +366,8 @@ export function CrewEditor({ agent, models, close, created }) {
   }
   function save(event) {
     event.preventDefault()
-    const { name, instructions, tags, model, daily, appearance, rules: selectedRules, customRules } = form
+    if (conflict) return
+    const { name, instructions, tags, model, daily, rules: selectedRules, customRules } = form
     const input = {
       name,
       instructions,
@@ -369,7 +376,8 @@ export function CrewEditor({ agent, models, close, created }) {
       daily,
       rules: selectedRules,
       customRules,
-      ...(appearance ? { appearance } : {}),
+      ...(!agent.id && appearance && { appearance }),
+      ...(agent.id && previousAppearance && appearance !== saved && { appearance, previousAppearance }),
     }
     run(async () => {
       if (agent.id) return call('crewUpdate', agent.id, input)
@@ -467,11 +475,22 @@ export function CrewEditor({ agent, models, close, created }) {
         <AppearanceEditor
           target="bot"
           label="Bot appearance"
-          value={form.appearance || 'ring/graphite'}
-          onChange={(appearance) => change({ appearance })}
+          value={appearance || 'ring/graphite'}
+          onChange={(next) => {
+            if (agent.id) beginAppearance(next === saved ? undefined : previousAppearance || saved)
+            change({ appearance: next })
+          }}
           pending={busy}
           inline
         />
+        {conflict && (
+          <div className="row">
+            <BotAvatar value={saved} size={40} />
+            <small role="status" className="grow">Appearance changed on another device.</small>
+            <button type="button" onClick={() => beginAppearance(undefined)}>Use saved look</button>
+            <button type="button" onClick={() => beginAppearance(saved)}>Keep my edits</button>
+          </div>
+        )}
         <fieldset className="botRuleChoices">
           <legend>Rules</legend>
           {Object.entries(rules).map(([id, text]) => (
@@ -517,7 +536,7 @@ export function CrewEditor({ agent, models, close, created }) {
             </button>
           )}
           <span className="grow" />
-          <button className="button primary" disabled={busy || !form.name.trim()}>
+          <button className="button primary" disabled={busy || !!conflict || !form.name.trim()}>
             {agent.id ? 'Save' : 'Create bot'}
           </button>
         </div>

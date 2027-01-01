@@ -33,13 +33,7 @@ function clean({ name, instructions, model, tags, full, permission, daily, appea
     patch.tags = tags.map(({ kind, id, name, provider }) => ({ kind, id, name, provider }))
   }
   if (appearance !== undefined) {
-    const [shape, ink, extra] = typeof appearance === 'string' ? appearance.split('/') : []
-    if (
-      !botData.outlines.includes(shape) ||
-      !(botData.inks.includes(ink) || botData.customInk(ink)) ||
-      extra !== undefined
-    )
-      throw Error('Choose a supported bot appearance.')
+    if (!botData.validAppearance(appearance)) throw Error('Choose a supported bot appearance.')
     patch.appearance = appearance
   }
   if (rules !== undefined) {
@@ -72,6 +66,10 @@ function clean({ name, instructions, model, tags, full, permission, daily, appea
     patch.daily = daily
   }
   return patch
+}
+
+function appearanceFor(row) {
+  return botData.validAppearance(row.appearance) ? row.appearance : defaultAppearance(row.id)
 }
 
 function defaultAppearance(id) {
@@ -157,7 +155,7 @@ class Crew {
   list() {
     return this.rows.map((row) => ({
       ...row,
-      appearance: row.appearance || defaultAppearance(row.id),
+      appearance: appearanceFor(row),
       working: this.working(row),
     }))
   }
@@ -168,6 +166,27 @@ class Crew {
     return this.chats(row)
       .filter((c) => !c.archived && !c.parent)
       .sort((a, b) => (b.updated || 0) - (a.updated || 0))[0]
+  }
+  // A new bot has no chat until somebody opens it. Reading the catalog
+  // must not create one or cause the bot to run.
+  openConversation(id) {
+    const row = this.get(id)
+    const existing = this.conversation(row)
+    if (existing) return existing
+    const { library } = this.agent
+    const chat = {
+      id: 'local-' + randomUUID(),
+      project: library.project(row.project).id,
+      title: row.name,
+      memoryOff: !!this.agent.defaultMemoryOff,
+      model: row.model,
+      updated: Date.now(),
+    }
+    library.data.chats.unshift(chat)
+    library.save()
+    this.agent.emit({ method: 'chat/updated', params: { chat } })
+    this.agent.emit({ method: 'library/changed', params: {} })
+    return chat
   }
   working(row) {
     return this.chats(row).some((c) => this.agent.active.has(c.id))
@@ -203,6 +222,11 @@ class Crew {
   update(id, input) {
     const row = this.get(id)
     const patch = clean(input)
+    if (patch.appearance && input.previousAppearance !== undefined) {
+      const current = appearanceFor(row)
+      if (patch.appearance !== current && input.previousAppearance !== current)
+        throw Error('The appearance changed on another device. Review the saved look before saving.')
+    }
     const nextModel = patch.model || row.model || this.conversation(row)?.model
     if (
       ((patch.permission === 'limitless') || (patch.model && row.permission === 'limitless')) &&
