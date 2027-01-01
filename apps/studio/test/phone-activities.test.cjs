@@ -165,6 +165,30 @@ test('Activity progress waits for the last SSE disconnect, coalesces changes and
   assert.equal(live().at(-1).payload.aps['content-state'].step, 'running')
 })
 
+test('A late push failure cannot retry or withdraw a newer update on the same registration', async (t) => {
+  const { phone, call, body, start, emit, live, tick } = await fixture(t)
+  const pending = Promise.withResolvers()
+  const sender = phone.apns.send
+  let retry
+  phone.apns.send = (_device, _payload, _kind, valid) => {
+    retry = valid
+    return pending.promise
+  }
+  start()
+  await call(route, body)
+  tick(1000)
+  assert.equal(retry(), true)
+  phone.apns.send = sender
+  emit('item/agentMessage/delta', { delta: 'private' })
+  tick(6000)
+  assert.equal(live().at(-1).payload.aps['content-state'].step, 'writing')
+  assert.equal(retry(), false)
+  pending.resolve({ status: 410 })
+  await pending.promise
+  emit('turn/completed', { turn: { status: 'completed' } })
+  assert.equal(live().at(-1).payload.aps.event, 'end')
+})
+
 test('Activity replacement and rotation reject stale withdrawals and APNs responses', async (t) => {
   const { phone, call, body, start, emit, live, tick, device } = await fixture(t)
   const pending = Promise.withResolvers()

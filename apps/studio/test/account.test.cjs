@@ -41,6 +41,8 @@ test('hosted sign-in binds the returned grant to this Mac, ignores unrelated lin
       launch = new URL(address)
       assert.equal(launch.origin + launch.pathname, 'https://openkey.site/studio-login')
       const params = new URLSearchParams(launch.hash.slice(1))
+      assert.equal(params.get('workspace'), '1')
+      assert.equal(params.has('wallet'), false)
       const receive = (value) => app.emit('open-url', { preventDefault() {} }, value)
       const callback = 'openkey-studio://signin#state=' + params.get('state') + '&grant='
       receive(callback.replace('signin', 'compose') + 'unrelated'.repeat(20))

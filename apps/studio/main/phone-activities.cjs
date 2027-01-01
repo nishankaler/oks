@@ -234,9 +234,11 @@ class PhoneActivities {
       ...(offer ? { 'stale-date': timestamp + replySeconds }
         : end ? { 'dismissal-date': timestamp + (row.completed ? 0 : 8) } : { 'stale-date': timestamp + 120 }),
     }
-    const current = () => this.rows.get(row.device.id) === row
-    const retry = () => this.authorized(row) && !phone.streams.get(row.device.id)?.size &&
-      (offer ? current() : end ? !this.rows.has(row.device.id) : current() && this.current(row.thread) === row.turn)
+    // A delayed response or retry can also race a newer update on the *same* token.
+    const current = () => this.rows.get(row.device.id) === row && row.timestamp === timestamp
+    const retry = () => row.timestamp === timestamp && this.authorized(row) && !phone.streams.get(row.device.id)?.size &&
+      (offer ? current() : end ? !this.rows.has(row.device.id)
+        : current() && !row.completed && this.current(row.thread) === row.turn)
     phone.apns.send(row.target, { aps }, 'liveactivity', retry)
       .then((result) => {
         if (current() && [400, 410].includes(result.status)) this.remove(row.device.id)

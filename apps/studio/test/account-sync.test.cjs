@@ -98,6 +98,7 @@ test('sign in once, reopen twice and manually sync without a browser, re-deliver
   assert.equal(await app.sync(), null)
   assert.deepEqual(fx.calls, [])
   const initial = await app.sync({ interactive: true })
+  assert.deepEqual(fx.loginOptions, { switchAccount: false, wallet: false, workspace: true })
   assert.equal(initial.synced, 1)
   assert.equal(app.status().saved, true)
   assert.equal(app.store.read(), first)

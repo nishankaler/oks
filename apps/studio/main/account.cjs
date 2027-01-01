@@ -93,7 +93,7 @@ async function refreshSession(refresh, signal) {
 
 // The website can authorize key sync, but cannot choose the callback destination.
 // Each attempt listens only while Studio is waiting for this specific state.
-async function browserLogin(open, signal, { switchAccount, wallet, workspace } = {}, app = require('electron').app) {
+async function browserLogin(open, signal, { switchAccount, wallet, workspace = true } = {}, app = require('electron').app) {
   signal.throwIfAborted()
   const state = randomBytes(32).toString('base64url')
   const verifier = randomBytes(32).toString('base64url')
