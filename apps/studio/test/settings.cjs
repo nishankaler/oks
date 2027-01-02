@@ -502,6 +502,8 @@ async function run() {
   await click('.phoneSettings .row button')
   await wait('document.querySelector(".phoneSettings")?.innerText.includes("Pair iPhone")')
   await wait('document.querySelector(".phoneNotifications")?.innerText.includes("Notifications")')
+  await click('.phoneNotifications summary')
+  await wait('document.querySelector(".phoneNotifications")?.open === true')
   assert.equal(await evaluate('document.querySelector(".phoneNotifications input[aria-label=\\"Apple Key ID\\"]") !== null'), true)
   assert.equal(await evaluate('document.querySelector(".phoneNotifications")?.innerText.includes("Choose key file…")'), true)
   await wait('document.querySelector(".phoneSettings")?.innerText.includes("Open Tailscale")')
