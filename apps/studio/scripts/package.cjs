@@ -58,7 +58,7 @@ async function main() {
         NSBonjourServices: ['_openkey._tcp'],
       },
       asar: {
-        unpack: '**/{StudioControl,StudioDictation,worker.cjs,pattern.cjs,file-scan.cjs,t3-reader.cjs,debug-bootstrap.mjs,keychain.node}',
+        unpack: '**/{StudioControl,StudioDictation,StudioWriting,worker.cjs,pattern.cjs,file-scan.cjs,t3-reader.cjs,debug-bootstrap.mjs,keychain.node}',
         unpackDir: 'build/runtime',
       },
       prune: false,
@@ -95,6 +95,7 @@ async function main() {
     })
     fs.accessSync(path.join(app, 'Contents/Resources/app.asar.unpacked/main/debug-bootstrap.mjs'))
     fs.accessSync(path.join(resources, 'app.asar.unpacked/build/StudioDictation'), fs.constants.X_OK)
+    fs.accessSync(path.join(resources, 'app.asar.unpacked/build/StudioWriting'), fs.constants.X_OK)
     const control = path.join(app, 'Contents/Resources/app.asar.unpacked/build/StudioControl')
     fs.accessSync(control, fs.constants.X_OK)
     if (identity) {

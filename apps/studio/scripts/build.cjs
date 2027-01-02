@@ -93,6 +93,11 @@ if (process.platform === 'darwin') {
     binary = 'build/StudioControl'
   if (!fs.existsSync(binary) || fs.statSync(binary).mtimeMs < fs.statSync(source).mtimeMs)
     execFileSync('xcrun', ['swiftc', '-O', source, '-o', binary], { stdio: 'inherit' })
+  const writing = 'build/StudioWriting'
+  if (!fs.existsSync(writing) || fs.statSync(writing).mtimeMs < fs.statSync('native/Writing.swift').mtimeMs)
+    execFileSync('xcrun', ['swiftc', '-O', '-parse-as-library', '-j', '2', 'native/Writing.swift', '-o', writing], {
+      stdio: 'inherit',
+    })
   const voice = 'build/StudioDictation'
   if (!fs.existsSync(voice) || fs.statSync(voice).mtimeMs < fs.statSync('native/Dictation.swift').mtimeMs)
     execFileSync('xcrun', ['swiftc', '-O', '-parse-as-library', 'native/Dictation.swift', '-o', voice], {
