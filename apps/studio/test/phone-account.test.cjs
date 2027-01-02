@@ -110,7 +110,7 @@ async function fixture(t, automaticAccount = false) {
     const verifier = secret()
     proofs.add(digest(verifier))
     const body = { name: 'iPhone', deviceId: id }
-    const response = await call('pair/account', verifier, body, scan ? { 'X-OpenKey-Visual': scan === true ? '2' : scan } : {})
+    const response = await call('pair/account', verifier, body, scan ? { 'X-OpenKey-Visual': scan === true ? '3' : scan } : {})
     return { response, body, verifier, poll: () => call('pair/status', verifier, {}) }
   }
   return { phone, calls, ads, dialogs, workspace, state, toggle, call, request, restart }

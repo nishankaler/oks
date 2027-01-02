@@ -47,7 +47,8 @@ async function showScan(owner, signal, visual, revealAt) {
   if (signal.aborted || owner.isDestroyed()) return
   const { BrowserWindow } = require('electron')
   if (!revealAt && !visual.image) return visual.result
-  const frames = revealAt ? undefined : require('./scan-dots.cjs').frames(visual.image)
+  const { layout, frames: encode } = require('./scan-dots.cjs')
+  const frames = revealAt ? undefined : encode(visual.image)
   const win = new BrowserWindow({
     parent: owner, modal: true, show: false, width: 380, height: 460,
     title: 'Connect iPhone', titleBarStyle: 'hidden', resizable: false,
@@ -70,7 +71,7 @@ async function showScan(owner, signal, visual, revealAt) {
     const loaded = win.loadFile(path.join(__dirname, 'scan.html')).then(() => {
       if (signal.aborted || win.isDestroyed() || owner.isDestroyed()) return
       if (revealAt && revealAt + 1650 <= Date.now()) return
-      win.webContents.send('scan:draw', { frames, id: visual?.id, revealAt })
+      win.webContents.send('scan:draw', { frames, id: visual?.id, revealAt, layout })
       win.show()
       if (revealAt) return new Promise(done => setTimeout(done, Math.max(0, revealAt + 1650 - Date.now())))
       return visual.result

@@ -1,6 +1,6 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { frames } = require('../main/scan-dots.cjs')
+const { frames, layout } = require('../main/scan-dots.cjs')
 const { visualPair } = require('../main/visual-pair.cjs')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -12,26 +12,27 @@ test('eight frames use position alone with no external markers or pulsing', () =
   assert.equal(set.length, 8)
   for (const frame of set) {
     assert.equal(frame.length, 72)
+    const radii = frame.map(d => Math.hypot(d.x, d.y))
+    assert.ok(new Set(radii.map(r => Math.round(1000 * r))).size > 55)
+    assert.ok(Math.min(...radii) < .18 && Math.max(...radii) < 1.01)
     for (const [i, d] of frame.entries()) {
-      assert.equal(d.r, .034)
-      const distance = Math.hypot(d.x, d.y)
-      const delta = Math.abs(distance - (i < 16 ? .34 : i < 40 ? .62 : .91))
-      assert.ok(Math.abs(delta - (i < 40 ? .042 : 0)) < 1e-12)
-      if (i >= 40) assert.deepEqual(d, set[0][i])
+      assert.equal(d.r, .031)
+      for (const b of frame.slice(i + 1)) assert.ok(Math.hypot(d.x - b.x, d.y - b.y) > d.r + b.r)
     }
   }
 })
 
 test('72 distinct dots move from the optical layout to the canonical OpenKey mark', () => {
   const file = fs.readFileSync(path.join(__dirname, '../main/scan-preload.cjs'), 'utf8')
-  const reveal = vm.runInNewContext(file + '\nreveal', {
+  const render = vm.runInNewContext(file + '\nreveal', {
     window: { addEventListener() {} }, require: () => ({ ipcRenderer: { once() {} } }),
   })
+  const reveal = ms => render(ms, layout)
   const opening = reveal(0)
   const scattered = reveal(715)
   for (const [i, d] of opening.entries()) {
-    assert.equal(d.r, .034)
-    assert.ok(Math.hypot(d.x - scattered[i].x, d.y - scattered[i].y) > .2)
+    assert.equal(d.r, .031)
+    assert.ok(Math.hypot(d.x - scattered[i].x, d.y - scattered[i].y) > .035)
   }
   assert.ok(new Set(scattered.map(d => Math.round(1000 * Math.hypot(d.x,d.y)))).size > 56)
   let previous = opening, rotation = 0
@@ -47,7 +48,7 @@ test('72 distinct dots move from the optical layout to the canonical OpenKey mar
     }
     previous = dots
   }
-  assert.ok(Math.abs(rotation - Math.PI * 2) < 1e-9)
+  assert.ok(Math.abs(rotation + Math.atan2(opening[0].y, opening[0].x) - Math.PI * 2) < 1e-9)
   for (const [i, dot] of reveal(1300).entries())
     for (const key of ['x', 'y', 'r']) assert.ok(Math.abs(dot[key] * 312 - resting[i][key]) < 1e-8)
 })
@@ -69,8 +70,9 @@ test('fresh personalized paths keep the same light output and transition continu
     assert.equal(dots.length, 72)
     assert.ok(Math.abs(area(dots) - base) < 1e-12)
     for (const [i,d] of dots.entries()) {
-      assert.ok(d.r > .02 && Math.hypot(d.x, d.y) + d.r < .95)
-      assert.equal(d.r, .034)
+      assert.ok(d.r > .02 && Math.hypot(d.x, d.y) + d.r < 1.08)
+      assert.equal(d.r, .031)
+      for (const b of dots.slice(i + 1)) assert.ok(Math.hypot(d.x - b.x, d.y - b.y) > d.r + b.r)
       assert.ok(Math.hypot(d.x - previous[i].x, d.y - previous[i].y) < .006)
     }
     previous = dots
