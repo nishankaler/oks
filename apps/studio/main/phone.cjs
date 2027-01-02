@@ -963,7 +963,7 @@ class Phone {
       if (denial()) return send(401)
       if (['POST', 'PATCH'].includes(req.method) && !body) return send(415)
       if (accountPair) return this.account.begin(service, hash(pairingSecret), body, send,
-        req.headers['x-openkey-visual'] === '1')
+        req.headers['x-openkey-visual'] === '2')
       if (pending && (this.pending.get(pairingSecret) !== pending || pending.expires <= Date.now())) return send(401)
       if (cancelPair) {
         if (typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) return send(400)

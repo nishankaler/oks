@@ -110,7 +110,7 @@ async function fixture(t, automaticAccount = false) {
     const verifier = secret()
     proofs.add(digest(verifier))
     const body = { name: 'iPhone', deviceId: id }
-    const response = await call('pair/account', verifier, body, scan ? { 'X-OpenKey-Visual': '1' } : {})
+    const response = await call('pair/account', verifier, body, scan ? { 'X-OpenKey-Visual': scan === true ? '2' : scan } : {})
     return { response, body, verifier, poll: () => call('pair/status', verifier, {}) }
   }
   return { phone, calls, ads, dialogs, workspace, state, toggle, call, request, restart }
@@ -657,6 +657,19 @@ test('remote relay accepts pinned HTTPS only from already approved account devic
   assert.equal((await request(device.token, '/v1/pair/status'))[0], 401)
   for (const value of [device.token, manual.token, '/v1/hello', 'Bearer ', 'privateRoutes'])
     assert.equal(Buffer.concat(frames).includes(value), false)
+})
+
+test('a legacy optical reader gets number matching, never an incompatible scan', async t => {
+  const { request, dialogs, toggle } = await fixture(t)
+  await toggle(true)
+  const old = await request(randomUUID(), '1')
+  assert.equal(old.response.status, 202)
+  assert.match(old.response.code, /^[0-9]{6}$/)
+  assert.equal(old.response.visual, undefined)
+  assert.equal((await old.poll()).token, undefined)
+  dialogs[0].resolve(false)
+  await tick()
+  assert.equal((await old.poll()).status, 401)
 })
 
 test('scan is request-specific, requires Mac approval, and is consumed once', async t => {

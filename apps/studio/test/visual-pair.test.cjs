@@ -7,14 +7,17 @@ const path = require('node:path')
 const vm = require('node:vm')
 const { resting } = require('../src/logo/motion.mjs')
 
-test('eight scan frames carry one challenge with 72 visible points and constant area', () => {
+test('eight frames use position alone with no external markers or pulsing', () => {
   const set = frames(visualPair().image)
   assert.equal(set.length, 8)
   for (const frame of set) {
     assert.equal(frame.length, 72)
-    for (let i = 0; i < 68; i += 2) {
-      assert.equal(frame[i].r ** 2 + frame[i + 1].r ** 2, .052 ** 2 + .023 ** 2)
-      assert.ok(frame[i].r >= .023 && frame[i + 1].r >= .023)
+    for (const [i, d] of frame.entries()) {
+      assert.equal(d.r, .034)
+      const distance = Math.hypot(d.x, d.y)
+      const delta = Math.abs(distance - (i < 16 ? .34 : i < 40 ? .62 : .91))
+      assert.ok(Math.abs(delta - (i < 40 ? .042 : 0)) < 1e-12)
+      if (i >= 40) assert.deepEqual(d, set[0][i])
     }
   }
 })
@@ -24,16 +27,27 @@ test('72 distinct dots move from the optical layout to the canonical OpenKey mar
   const reveal = vm.runInNewContext(file + '\nreveal', {
     window: { addEventListener() {} }, require: () => ({ ipcRenderer: { once() {} } }),
   })
-  const layout = frames(visualPair().image)[0]
-  for (const d of reveal(0)) assert.ok(layout.some(a => Math.hypot(a.x - d.x, a.y - d.y) < 1e-8))
-  for (let ms = 0; ms <= 1300; ms += 10) {
+  const opening = reveal(0)
+  const scattered = reveal(715)
+  for (const [i, d] of opening.entries()) {
+    assert.equal(d.r, .034)
+    assert.ok(Math.hypot(d.x - scattered[i].x, d.y - scattered[i].y) > .2)
+  }
+  assert.ok(new Set(scattered.map(d => Math.round(1000 * Math.hypot(d.x,d.y)))).size > 56)
+  let previous = opening, rotation = 0
+  for (let ms = 0; ms <= 1300; ms += 4) {
     const dots = reveal(ms)
     assert.equal(dots.length, 72)
     for (const [i, a] of dots.entries()) {
-      assert.ok(a.r > 0)
+      assert.ok(a.r > 0 && Math.hypot(a.x, a.y) + a.r < 1.07)
+      const b = previous[i]
+      assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < .055)
+      if (i === 0) rotation += Math.atan2(b.x * a.y - b.y * a.x, b.x * a.x + b.y * a.y)
       for (const b of dots.slice(i + 1)) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > a.r + b.r)
     }
+    previous = dots
   }
+  assert.ok(Math.abs(rotation - Math.PI * 2) < 1e-9)
   for (const [i, dot] of reveal(1300).entries())
     for (const key of ['x', 'y', 'r']) assert.ok(Math.abs(dot[key] * 312 - resting[i][key]) < 1e-8)
 })
@@ -55,9 +69,9 @@ test('fresh personalized paths keep the same light output and transition continu
     assert.equal(dots.length, 72)
     assert.ok(Math.abs(area(dots) - base) < 1e-12)
     for (const [i,d] of dots.entries()) {
-      assert.ok(d.r > .02 && Math.hypot(d.x, d.y) + d.r < 1.23)
-      assert.ok(Math.abs(d.r - previous[i].r) < .0023)
-      assert.ok(Math.hypot(d.x - previous[i].x, d.y - previous[i].y) < .004)
+      assert.ok(d.r > .02 && Math.hypot(d.x, d.y) + d.r < .95)
+      assert.equal(d.r, .034)
+      assert.ok(Math.hypot(d.x - previous[i].x, d.y - previous[i].y) < .006)
     }
     previous = dots
   }

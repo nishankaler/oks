@@ -7,58 +7,58 @@ window.addEventListener('DOMContentLoaded', () => {
 
 // Keep the canonical OpenKey 16/24/32 orbit geometry and timeline in sync
 // with StudioDots.reveal on iOS. Drop late frames instead of delaying the mark.
+function ease(t) {
+  t = Math.max(0, Math.min(1, t))
+  return t * t * t * (10 + t * (-15 + 6 * t))
+}
+
+// A clockwise turn opens into a staggered spiral, then gathers into the
+// exact resting mark. Keep each point solid and distinct throughout.
 function reveal(ms) {
+  const t = Math.min(1, Math.max(0, ms / 1300))
+  const settle = ease((t - .54) / .46)
+  const scatter = ease((t - .20) / .35) * (1 - settle)
+  const spin = 2 * Math.PI * t - Math.sin(2 * Math.PI * t)
   return Array.from({ length: 72 }, (_, i) => {
     const ring = i < 16 ? 0 : i < 40 ? 1 : 2
     const n = [16, 24, 32][ring], j = i - [0, 16, 40][ring]
-    const q = Math.floor(j / (n / 4)), slot = j % (n / 4)
-    const startRing = slot === 0 ? ring + 1 : ring
-    const startCount = [12, 24, 32, 4][startRing]
-    const k = [0, 2, 3, 0][startRing] + slot
-    const from = q * Math.PI / 2 + (k + .5) * 2 * Math.PI / startCount
-    const to = 2 * Math.PI * j / n
-    const t = Math.min(1, Math.max(0, ms / 1300))
-    const f = t * t * t * (10 + t * (-15 + 6 * t))
-    const source = [.32, .60, .89, .78 * Math.SQRT2][startRing]
+    const from = [.34, .62, .91][ring]
     const target = [152, 193, 232][ring] / 312
-    const rho = source + f * (target - source)
-    const angle = from + f * (to - from)
     const size = [24, 13, 8][ring] / 312
-    const initial = startRing === 3 ? .078 : .0402
-    return { x: Math.cos(angle) * rho, y: Math.sin(angle) * rho, r: initial + (size - initial) * f }
+    const offset = Math.sin((i + .5) * 2.399963229728653)
+    const rho = from + .102 * offset * scatter + (target - from) * settle
+    const twist = (.17 * offset + [.92, -.34, -.88][ring]) * scatter
+    const angle = 2 * Math.PI * j / n + spin + twist
+    return { x: Math.cos(angle) * rho, y: Math.sin(angle) * rho, r: .034 + (size - .034) * settle }
   })
 }
 
 // Only the public challenge identifier controls the path. The secret is
-// encoded separately. A common rotation preserves the four-point geometry.
+// encoded separately. A common rotation keeps all three orbits aligned.
 function motion(id, ms, reduced) {
   const byte = n => parseInt(id.slice(2 * n, 2 * n + 2), 16) / 255
   const phase = Math.PI * 2 * byte(0)
-  const tempo = 308 + 42 * byte(1)
+  const tempo = 340 + 35 * byte(1)
   const seconds = ms / 1000
-  const speed = (byte(2) > .5 ? 1 : -1) * (.105 + .09 * byte(3))
+  const speed = (byte(2) > .5 ? 1 : -1) * (.16 + .12 * byte(3))
   const turn = reduced ? 0 : .23 * Math.sin(phase) + speed * seconds +
     .085 * Math.sin(seconds * 1.2 + phase)
   const scale = reduced ? 1 : .976 + .023 * Math.sin(seconds * 1.65 + byte(4) * 6.28)
-  return { phase, step: ms / tempo, turn, scale, wave: byte(5) * 6.28 }
+  return { step: ms / tempo, turn, scale, wave: byte(5) * 6.28 }
 }
 
 function scanFrame(frames, id, ms, reduced) {
-  const { phase, step, turn, scale, wave } = motion(id, ms, reduced)
+  const { step, turn, scale, wave } = motion(id, ms, reduced)
   const index = Math.floor(step) % 8
   const next = frames[(index + 1) % 8]
   const cos = Math.cos(turn), sin = Math.sin(turn)
   return frames[index].map((d, i) => {
-    // Neighbors exchange area with continuous velocity and acceleration.
-    // Stagger each pair's change slightly, with no discrete frame switches.
-    const offset = .075 * Math.sin((i >> 1) * .86 + wave)
-    const t = Math.max(0, Math.min(1, (step % 1 - .08 - offset) / .84))
-    const mix = t * t * t * (10 + t * (-15 + 6 * t))
-    const radius = Math.sqrt(d.r ** 2 * (1 - mix) + next[i].r ** 2 * mix)
-    const angle = phase + i * .68 - ms * .0023
-    const drift = reduced || i >= 68 ? 0 : .007
-    const x = d.x + drift * Math.cos(angle), y = d.y + drift * Math.sin(angle)
-    return { x: scale * (x * cos - y * sin), y: scale * (x * sin + y * cos), r: radius }
+    // Fixed luminance, opacity and radius. Only the centers move.
+    const offset = .04 * Math.sin(i * .86 + wave)
+    const mix = ease((step % 1 - .04 - offset) / .92)
+    const x = d.x + (next[i].x - d.x) * mix
+    const y = d.y + (next[i].y - d.y) * mix
+    return { x: scale * (x * cos - y * sin), y: scale * (x * sin + y * cos), r: d.r }
   })
 }
 
