@@ -243,7 +243,7 @@ class PhoneAccount {
     return code
   }
 
-  async begin(service, challenge, body, send) {
+  async begin(service, challenge, body, send, scan = false) {
     const { phone } = this
     if (!this.live(service)) return send(401)
     if (
@@ -277,13 +277,14 @@ class PhoneAccount {
       deviceId: body.deviceId,
       name: 'iPhone',
       code: this.nextCode(),
+      visual: scan ? require('./visual-pair.cjs').visualPair() : undefined,
       expires: Date.now() + 60000,
       controller: new AbortController(),
     }
     phone.pending.set(pending.key, pending)
     pending.timer = setTimeout(() => this.cancel(pending), 60000)
     pending.timer.unref()
-    send(202, { code: pending.code })
+    send(202, { code: pending.code, ...pending.visual?.status() })
     // Claims run independently. Display one sheet at a time, each with its own deadline.
     this.dialogs = this.dialogs.then(() => this.review(pending)).catch(() => this.cancel(pending))
   }
@@ -293,7 +294,8 @@ class PhoneAccount {
     if (pending.controller.signal.aborted || pending.expires <= Date.now() || !this.live(service))
       return this.cancel(pending)
     try {
-      const allowed = await this.approve(pending.code, pending.controller.signal)
+      const allowed = await this.approve(pending.code, pending.controller.signal, pending.visual)
+      if (pending.visual?.status().visual) return this.cancel(pending)
       if (pending.controller.signal.aborted) return
       if (allowed === true && this.live(service) && pending.expires > Date.now()) {
         pending.approved = true

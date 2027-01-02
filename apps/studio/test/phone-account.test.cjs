@@ -49,8 +49,8 @@ async function fixture(t, automaticAccount = false) {
       ads.push([command, ...args])
       return child
     },
-    approveAccount(code, signal) {
-      const dialog = { code, signal, ...Promise.withResolvers() }
+    approveAccount(code, signal, visual) {
+      const dialog = { code, signal, visual, ...Promise.withResolvers() }
       dialogs.push(dialog)
       return dialog.promise
     },
@@ -79,7 +79,7 @@ async function fixture(t, automaticAccount = false) {
     })
     await tick()
   }
-  const call = (route, bearer, body) =>
+  const call = (route, bearer, body, headers = {}) =>
     new Promise((resolve, reject) => {
       const active = state.phone
       const pin = calls.findLast((item) => item.op === 'offerStudio')?.fingerprint || active.fingerprint
@@ -93,7 +93,7 @@ async function fixture(t, automaticAccount = false) {
           checkServerIdentity: (_, cert) =>
             digest(cert.raw) === pin ? undefined : Error('Wrong Studio certificate'),
           method: body ? 'POST' : 'GET',
-          headers: { Authorization: 'Bearer ' + bearer, 'Content-Type': 'application/json' },
+          headers: { ...headers, Authorization: 'Bearer ' + bearer, 'Content-Type': 'application/json' },
         },
         (res) => {
           const chunks = []
@@ -106,11 +106,11 @@ async function fixture(t, automaticAccount = false) {
       req.on('error', reject)
       req.end(Buffer.isBuffer(body) ? body : body && JSON.stringify(body))
     })
-  const request = async (id = randomUUID()) => {
+  const request = async (id = randomUUID(), scan = false) => {
     const verifier = secret()
     proofs.add(digest(verifier))
     const body = { name: 'iPhone', deviceId: id }
-    const response = await call('pair/account', verifier, body)
+    const response = await call('pair/account', verifier, body, scan ? { 'X-OpenKey-Visual': '1' } : {})
     return { response, body, verifier, poll: () => call('pair/status', verifier, {}) }
   }
   return { phone, calls, ads, dialogs, workspace, state, toggle, call, request, restart }
@@ -657,4 +657,59 @@ test('remote relay accepts pinned HTTPS only from already approved account devic
   assert.equal((await request(device.token, '/v1/pair/status'))[0], 401)
   for (const value of [device.token, manual.token, '/v1/hello', 'Bearer ', 'privateRoutes'])
     assert.equal(Buffer.concat(frames).includes(value), false)
+})
+
+test('scan is request-specific, requires Mac approval, and is consumed once', async t => {
+  const { toggle, request, call, dialogs, calls } = await fixture(t)
+  await toggle(true)
+  const a = await request(randomUUID(), true)
+  const b = await request(randomUUID(), true)
+  const { visual } = dialogs[0]
+  assert.match(a.response.visual, /^[0-9A-F]{12}$/)
+  assert.match(visual.image, new RegExp('^OK1:' + a.response.visual + ':[0-9A-F]{32}$'))
+  assert.notEqual(a.response.visual, b.response.visual)
+  assert.equal(JSON.stringify([calls, a.response]).includes(visual.image), false)
+  const proof = { visual: visual.image }
+  assert.equal((await call('pair/status', b.verifier, proof)).status, 400)
+  assert.equal((await call('pair/status', a.verifier, { ...proof, fallback: true })).status, 400)
+  assert.equal((await a.poll()).verified, undefined)
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(await call('pair/status', a.verifier, proof), { status: 202, code: a.response.code, verified: true })
+  }
+  let reveal
+  visual.onGrant = time => { reveal = time }
+  assert.equal(await visual.result, 'scan')
+  assert.equal((await call('pair/status', a.verifier, { fallback: true })).status, 400)
+  assert.equal((await a.poll()).token, undefined)
+  dialogs[0].resolve(true)
+  await tick()
+  const grant = await a.poll()
+  assert.equal(grant.status, 200)
+  assert.equal(grant.revealAt, grant.serverTime + 850)
+  assert.equal(grant.revealAt, reveal)
+  assert.equal((await a.poll()).status, 401)
+  assert.equal((await call('pair/status', b.verifier, proof)).status, 400)
+  dialogs[1].resolve(true)
+  await tick()
+  assert.equal((await b.poll()).status, 401)
+})
+
+test('explicit visual fallback still requires code approval and respects cancellation', async t => {
+  const { toggle, request, call, dialogs } = await fixture(t)
+  await toggle(true)
+  const a = await request(randomUUID(), true)
+  const proof = { visual: dialogs[0].visual.image }
+  const fallback = await call('pair/status', a.verifier, { fallback: true })
+  assert.deepEqual(fallback, { status: 202, code: a.response.code, fallback: true })
+  assert.equal(await dialogs[0].visual.result, 'code')
+  assert.equal((await call('pair/status', a.verifier, proof)).status, 400)
+  assert.equal((await call('pair/account/cancel', a.verifier, {})).status, 200)
+  dialogs[0].resolve(true)
+  await tick()
+  assert.equal((await a.poll()).status, 401)
+  const b = await request(randomUUID(), true)
+  await call('pair/status', b.verifier, { fallback: true })
+  dialogs[1].resolve(true)
+  await tick()
+  assert.equal((await b.poll()).status, 200)
 })

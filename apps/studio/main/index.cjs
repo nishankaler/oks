@@ -2546,19 +2546,28 @@ else {
           return response === 1 && !screenLocked && !signal.aborted && !owner.isDestroyed()
         },
         // Never delegate trust to ask(), which supports unattended tasks.
-        approveAccount: async (code, signal) => {
+        approveAccount: async (code, signal, visual) => {
           const owner = window
           if (screenLocked || signal.aborted || !owner || owner.isDestroyed()) return false
           owner.show()
+          const method = visual ? await require('./visual-pair.cjs').showScan(owner, signal, visual) : 'code'
+          if (!method || screenLocked || signal.aborted || owner.isDestroyed()) return false
           const { response } = await dialog.showMessageBox(owner, {
             type: 'question',
-            message: `Allow iPhone ${code}?`,
-            detail: 'Match the code on your phone. This grants chat access, Mac actions, approvals and paid model use.',
+            message: method === 'scan' ? 'Allow this iPhone?' : `Allow iPhone ${code}?`,
+            detail: (method === 'scan' ? 'Scan verified. ' : 'Match the code on your phone. ') +
+              'Allows chats, Mac actions, approvals and paid models.',
             buttons: ['Cancel', 'Allow'],
             defaultId: 0,
             cancelId: 0,
             signal,
           })
+          if (method === 'scan' && response === 1) {
+            visual.onGrant = revealAt => {
+              if (screenLocked || owner.isDestroyed()) return
+              require('./visual-pair.cjs').showScan(owner, AbortSignal.timeout(3000), null, revealAt).catch(() => {})
+            }
+          }
           return response === 1 && !screenLocked && !signal.aborted && !owner.isDestroyed()
         },
         grantFullAccess: async (scope) => {

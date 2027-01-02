@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Connect iPhone</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; color-scheme: dark; background: #08090b;
+    color:light-dark(#171920,#fafaff); text-align: center; font: 14px -apple-system, sans-serif;
+    display: flex; flex-direction: column; align-items: center; height: 100vh; overflow: hidden }
+  h1 { font-size: 22px; font-weight: 600; letter-spacing: -.5px; margin: 28px 0 5px }
+  p { margin: 0; line-height: 20px; color:light-dark(#535961,#c0c2ce) }
+  canvas { width: 300px; height: 300px; margin: 5px 0 8px; display: block }
+  button { font: inherit; font-weight: 500; border: 0; border-radius: 20px; padding: 8px 24px;
+    color: inherit; background: light-dark(#e3e6ed,#292b31); cursor: pointer }
+  button:hover { background: light-dark(#dcdee5,#393b42) }
+  button:focus-visible { outline: 3px solid #78afff; outline-offset: 3px }
+</style>
+<h1>Connect iPhone</h1>
+<p>Frame the four corner dots in OpenKey.</p>
+<canvas width="624" height="624" role="img" aria-label="Animated one-time OpenKey pairing pattern. To pair without a camera, choose Use code instead on your iPhone."></canvas>
+<button type="button">Cancel</button>
+</html>

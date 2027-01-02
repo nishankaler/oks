@@ -962,7 +962,8 @@ class Phone {
       const body = ['POST', 'PATCH'].includes(req.method) ? await this.body(req, cancelPair) : {}
       if (denial()) return send(401)
       if (['POST', 'PATCH'].includes(req.method) && !body) return send(415)
-      if (accountPair) return this.account.begin(service, hash(pairingSecret), body, send)
+      if (accountPair) return this.account.begin(service, hash(pairingSecret), body, send,
+        req.headers['x-openkey-visual'] === '1')
       if (pending && (this.pending.get(pairingSecret) !== pending || pending.expires <= Date.now())) return send(401)
       if (cancelPair) {
         if (typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) return send(400)
@@ -987,7 +988,8 @@ class Phone {
           this.pending.delete(pairingSecret)
           return send(401)
         }
-        if (!pending.approved) return send(202, { code: pending.code })
+        if (pending.visual && !pending.visual.submit(body)) return send(400)
+        if (!pending.approved) return send(202, { code: pending.code, ...pending.visual?.status() })
         const deviceToken = token()
         const device = {
           id: pending.deviceId, name: pending.name, created: Date.now(), lastSeen: Date.now(),
@@ -1004,7 +1006,14 @@ class Phone {
         else this.pending.delete(pairingSecret)
         this.account.refreshRemote()
         this.changed()
-        return send(200, { token: deviceToken, deviceId: device.id, studioName: safeText(this.library.data.name || 'OpenKey Studio', 150) })
+        let timing
+        if (pending.visual?.status().verified) {
+          const serverTime = Date.now()
+          timing = { serverTime, revealAt: serverTime + 850 }
+          const notify = pending.visual.onGrant
+          if (notify) res.once('finish', () => notify(timing.revealAt))
+        }
+        return send(200, { ...timing, token: deviceToken, deviceId: device.id, studioName: safeText(this.library.data.name || 'OpenKey Studio', 150) })
       }
       const { row } = auth
       if (route === 'GET /v1/chatgpt') return send(200, this.chatGPT.status())
