@@ -1,3 +1,4 @@
+import { pluginLabel } from './plugin-label.mjs'
 import { PluginIcon, pluginWebsite } from './plugin-icon'
 import { connectionStatus, linkedApp } from '../main/shared/apps.cjs'
 import { ConnectorIcon } from './connector-icon'
@@ -155,7 +156,7 @@ function PluginDetail({ p, close, refresh, usePlugin, notice, services, connect 
     }
   }
   return (
-    <Modal title={p.name} close={close}>
+    <Modal title={pluginLabel(p.name)} close={close}>
       <div className="row pluginDetailHeading">
         <PluginIcon plugin={p} tile />
         <small className="grow">

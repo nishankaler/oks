@@ -1,3 +1,4 @@
+import { slugTitle } from './plugin-label.mjs'
 import { CalendarDays } from 'lucide-react'
 import { useState } from 'react'
 import { appArt, logos } from './app-icon'
@@ -118,16 +119,7 @@ export function connectorName(row) {
   if (row.title && row.title !== row.name) return row.title
   const slug = String(row.name || '')
   if (match && (!slug.includes('-') || bundled.has(slug))) return match.title
-  return /^[a-z0-9-]+$/.test(slug)
-    ? slug
-        .split('-')
-        .map((s) =>
-          /^(api|aws|ai|sdk|mcp|lsp|cli|ngs|sql|ui|ux|css|ios|crm)$/.test(s)
-            ? s.toUpperCase()
-            : s.slice(0, 1).toUpperCase() + s.slice(1)
-        )
-        .join(' ')
-    : slug
+  return slugTitle(slug)
 }
 export function ConnectorIcon({ item, small = false, localIcon }) {
   const provider = typeof item.provider === 'object' ? item.provider?.name : item.provider

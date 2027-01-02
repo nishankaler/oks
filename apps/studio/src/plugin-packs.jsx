@@ -1,3 +1,4 @@
+import { pluginLabel } from './plugin-label.mjs'
 import { useEffect, useState } from 'react'
 import { Blocks, FileText, FolderOpen, Plug, Trash2 } from 'lucide-react'
 import { ConnectorIcon } from './connector-icon'
@@ -89,7 +90,7 @@ function BatchContents({ token, id }) {
         <div className="batchPreview">
           {pack.instructions.map((item) => (
             <details key={item.id}>
-              <summary>{item.name}</summary>
+              <summary>{pluginLabel(item.name)}</summary>
               <pre className="pluginText">{item.instructions}</pre>
             </details>
           ))}
@@ -296,7 +297,7 @@ export function PluginPacks({
                     />
                     <ConnectorIcon item={p} small />
                     <span className="grow">
-                      {p.name} · {p.source}
+                      {pluginLabel(p.name)} · {p.source}
                       {p.description && <small>{p.description}</small>}
                       <small>{counts(p)}</small>
                       {p.catalog?.repo && (
@@ -322,7 +323,7 @@ export function PluginPacks({
             ))}
             {batch.skipped.map((p, i) => (
               <small key={i}>
-                {p.name} · {p.reason}
+                {pluginLabel(p.name)} · {p.reason}
               </small>
             ))}
           </div>
@@ -347,7 +348,7 @@ export function PluginPacks({
       )}
       {pack && (
         <Modal
-          title={pack.name}
+          title={pluginLabel(pack.name)}
           close={() => {
             if (!busy) {
               select(null)
@@ -421,7 +422,7 @@ export function PluginPacks({
             )}
             {pack.instructions.map((item) => (
               <details key={item.id}>
-                <summary>{item.name}</summary>
+                <summary>{pluginLabel(item.name)}</summary>
                 <pre className="pluginText">{item.instructions}</pre>
                 {item.instructions.length > 35000 && (
                   <small>Only the first 35,000 characters fit in one chat attachment.</small>

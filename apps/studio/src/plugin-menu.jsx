@@ -1,3 +1,4 @@
+import { pluginLabel } from './plugin-label.mjs'
 import { forwardRef, useId, useImperativeHandle, useRef, useState } from 'react'
 import { Check, ChevronDown, Plug, Plus } from 'lucide-react'
 import { call, useLoad } from './ui'
@@ -5,6 +6,8 @@ import { useConnections } from './services'
 import { ConnectorIcon, connectorName } from './connector-icon'
 import './plugin-menu.css'
 
+const menuLabel = (row) =>
+  row.kind === 'plugin' ? pluginLabel(connectorName(row)) : connectorName(row)
 const added = (tag) => ['plugin', 'connection'].includes(tag.kind)
 const same = (a, b) => a.kind === b.kind && a.id === b.id
 
@@ -60,7 +63,7 @@ function Rows({ tags, setTags, browse }) {
             >
               <ConnectorIcon item={row} small />
               <span>
-                {connectorName(row)}
+                {menuLabel(row)}
                 <small>
                   {disabled ? 'Off' : tools ? tools.length + ' tools' : row.summary || 'Installed'}
                 </small>
@@ -109,7 +112,7 @@ export const PluginMenu = forwardRef(function PluginMenu(
           )}
           <span className="controlLabel">
             {chosen.length === 1
-              ? connectorName(chosen[0])
+              ? menuLabel(chosen[0])
               : 'Plugins' + (chosen.length ? ' · ' + chosen.length : '')}
           </span>
           <ChevronDown />

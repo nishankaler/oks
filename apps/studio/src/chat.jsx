@@ -1,3 +1,4 @@
+import { tagLabel } from './plugin-label.mjs'
 import { EditResult, PreviewResult } from './turn-result'
 import { TemporaryExchange, useTemporaryChat } from './temporary-chat'
 import { Dictation } from './dictation'
@@ -2305,11 +2306,11 @@ export function Chat({
                   <button
                     type="button"
                     key={tag.kind + tag.id}
-                    aria-label={'Remove ' + tag.name}
+                    aria-label={'Remove ' + tagLabel(tag)}
                     onClick={() => setTagSelection(tags.filter((item) => item !== tag))}
                   >
                     <TagIcon tag={tag} />
-                    <span>{tag.name}</span>
+                    <span>{tagLabel(tag)}</span>
                     <X />
                   </button>
                 ))}

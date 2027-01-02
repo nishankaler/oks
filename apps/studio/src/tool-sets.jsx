@@ -1,3 +1,4 @@
+import { tagLabel } from './plugin-label.mjs'
 import { useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Blocks, Layers, Plug, Trash2 } from 'lucide-react'
@@ -252,7 +253,7 @@ function Picker({ plugins, connections, usePlugin, notice, close }) {
                   />
                   {item.kind === 'connection' ? <Plug /> : <Blocks />}
                   <span>
-                    <strong>{item.name}</strong>
+                    <strong>{tagLabel(item)}</strong>
                     <small>
                       {item.kind === 'connection' ? 'Connection' : 'Plugin'} · {item.detail}
                     </small>
