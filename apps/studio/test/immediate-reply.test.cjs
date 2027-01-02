@@ -97,6 +97,80 @@ test('arithmetic is exact and limited to complete unambiguous expressions', () =
     assert.equal(immediateReply(text), undefined)
 })
 
+test('standalone percentages, tips, sale prices and equal splits stay exact', () => {
+  for (const [text, answer] of [
+    ['What is 8% of 5?', '0.4'],
+    ['What’s 12.5 percent of 80?', '10'],
+    ['Calculate 50% of 9007199254740993', '4503599627370496.5'],
+    ['0.000001% of 0.00000001?', '0.0000000000000001'],
+    ['25 is what percent of 200?', '12.5%'],
+    ['What percentage of 4 is 5?', '125%'],
+    ['20% tip on $45.50', '$9.10 tip, $54.60 total'],
+    ['How much is a 15 percent tip on 80?', '12 tip, 92 total'],
+    ['25% off $80', '$60.00'],
+    ['What is 12.5% off 40?', '35'],
+    ['100% off £9.99', '£0.00'],
+    ['Split $42.75 between 3 people', '$14.25 each'],
+    ['Split 90 4 ways', '22.5 each'],
+    ['Split €10 equally among 8 people?', '€1.25 each'],
+  ])
+    assert.equal(immediateReply(text), answer, text)
+})
+
+test('unit conversions share exact ratios and keep the requested unit', () => {
+  for (const [text, answer] of [
+    ['2.5 hours in minutes', '150 minutes'],
+    ['How many seconds are in 2 days?', '172800 seconds'],
+    ['How many minutes in 90000 ms?', '1.5 minutes'],
+    ['Convert 60 minutes to hours', '1 hour'],
+    ['1 week to days', '7 days'],
+    ['Text only: What is 1.25 km in m?', '1250 m'],
+    ['2 ft to inches', '24 inches'],
+    ['12 inches in feet', '1 foot'],
+    ['1 mi to km', '1.609344 km'],
+    ['1.5 litres to mL', '1500 mL'],
+    ['750 ml in liters', '0.75 liters'],
+    ['1lb in kg', '0.45359237 kg'],
+    ['1 oz to g', '28.349523125 g'],
+    ['9007199254740993 kg to mg', '9007199254740993000000 mg'],
+  ])
+    assert.equal(immediateReply(text), answer, text)
+})
+
+test('ambiguous, contextual and inexact calculations stay with the model', () => {
+  for (const text of [
+    '8 % 5', '25% of that', 'which is 20% off?', 'add 5% tax to it', '20% tip on $10 plus tax',
+    '1 is what percent of 3?', '0 is what percent of 0?', '101% off $80', '15% tip on $1.01',
+    'split $1 among 8 people', 'split 1 3 ways', 'split 5 between 0 people', 'split $100 2.5 ways',
+    'split it 4 ways', 'split $12 between 3 friends and pay them', '1 minute in meters', '1 day in months',
+    '1 m to seconds', '2 cups in ml', '3 gallons to liters', '4 oz to ml', '1 ML to ml', '2 Mg to mg',
+    '1 cm to in', '1 second to minutes', 'convert it to km', 'convert 2 kg to kg', '1e3 g to kg',
+    '1.000000001 kg in g', '2 km in m, explain', 'Text only: 2 kg in g\nthen save', '09:00 in GMT',
+  ])
+    assert.equal(immediateReply(text), undefined, text)
+  for (const text of ['What is 20% of 50?', '10% tip on $20', '5% off 80', '2 hr to min', 'Split $20 2 ways'])
+    assert.equal(immediateReply(text, { personalized: true }), undefined, text)
+})
+
+test('Auto routes complete calculations locally on desktop and paired phone until a contextual turn', async (t) => {
+  const ctx = session(t)
+  const tags = []
+  let checks = 0
+  bindPhoneTurn(tags, () => checks++)
+  const { chat, turn } = await ctx.send('Text only: Split $10 4 ways', { tags, answerDetail: 'brief' })
+  assert.equal(checks, 1)
+  assert.equal(turn.local, true)
+  assert.equal(turn.items.at(-1).text, '$2.50 each')
+  const next = await ctx.send('2 kg to g', { id: chat.id })
+  assert.equal(next.turn.local, true)
+  assert.equal(next.turn.items.at(-1).text, '2000 g')
+  assert.deepEqual(ctx.reads, [])
+  assert.deepEqual(ctx.requests, [])
+  assert.equal((await ctx.send('And half of that?', { id: chat.id })).turn.local, false)
+  assert.equal((await ctx.send('2 kg to g', { id: chat.id })).turn.local, false)
+  assert.equal(ctx.requests.length, 2)
+})
+
 test('new Auto chats on desktop and iPhone use the normal timeline without provider, credential or tool calls', async (t) => {
   const ctx = session(t)
   await ctx.agent.preview(
