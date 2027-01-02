@@ -32,11 +32,9 @@ function plainProse(text) {
   )
 }
 
-function writingRequest(options) {
-  if (
-    !writingPrefix(options?.text) ||
-    options.text.length > 640 ||
-    options.model !== 'studio:auto' ||
+function writingEligible(options) {
+  return !(
+    options?.model !== 'studio:auto' ||
     options.id != null ||
     !options.project ||
     !['read', 'edit'].includes(options.mode) ||
@@ -63,7 +61,10 @@ function writingRequest(options) {
       (key) => options[key] !== undefined && (!Array.isArray(options[key]) || options[key].length)
     )
   )
-    return
+}
+
+function writingRequest(options) {
+  if (!writingPrefix(options?.text) || options.text.length > 640 || !writingEligible(options)) return
   const text = options.text.slice(options.text.indexOf(':') + 1)
   if (!plainProse(text)) return
   const kind = /^proofread:/i.test(options.text) ? 'proofread' : 'summary'
@@ -71,4 +72,4 @@ function writingRequest(options) {
   return { kind, text: text.trim() }
 }
 
-module.exports = { writingPrefix, writingRequest, plainProse }
+module.exports = { writingPrefix, writingEligible, writingRequest, plainProse }
