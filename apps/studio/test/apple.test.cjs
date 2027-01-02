@@ -34,6 +34,31 @@ test('user-requested native reads resolve the requested scope before review', as
   await assert.rejects(run('Look up my contacts', { ...request, field: 'notes' }), /Specify/)
 })
 
+test('calendar reads, event creation, app launch and reminders stay separate', () => {
+  for (const [text, expected] of [
+    ['Open Calendar', ['open']],
+    ['Find a book in my calendar', ['events']],
+    ['Show my Apple Calendar tomorrow', ['events']],
+    ['Schedule an appointment tomorrow at 10', ['addEvent']],
+    ['Please schedule dinner on my calendar', ['addEvent']],
+    ['Use Apple Calendar to add an event for tomorrow', ['addEvent']],
+    ['Apple Calendar: add an appointment at 10 am tomorrow', ['addEvent']],
+    ['Add a reminder to check my calendar', ['addReminder']],
+    ['Remind me to check my calendar', ['addReminder']],
+    ['Search Apple Notes for calendar', ['noteTitles']],
+    ['What calendar app should I buy?', []],
+    ['What is Apple Calendar?', []],
+    ['Write a blog post about Apple Calendar', []],
+    ['Read Calendar.swift', []],
+    ['Check my Google Calendar tomorrow', []],
+    ['Explain how to add a calendar event', []],
+  ]) assert.deepEqual([...appleActions(text)], expected, text)
+  for (const text of ['Show emails today', 'Show weather today', 'Show messages today'])
+    assert.equal(appleActions(text, true).has('events'), false, text)
+  for (const text of ['What’s on today?', 'What meetings do I have today?', 'Check my schedule today'])
+    assert.equal(appleActions(text, true).has('events'), true, text)
+})
+
 test('native saves validate times and do not include unknown payloads', async () => {
   const op = { action: 'addEvent', start: '2027-01-04T19:00-07:00', end: '2027-01-04T20:00-07:00', title: 'Dinner' }
   const text = 'Add dinner to the calendar'

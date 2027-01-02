@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Blocks,
   BookOpen,
   Bot,
+  Calculator,
+  CalendarDays,
   CircleCheck,
   CircleAlert,
   CircleDashed,
@@ -39,6 +41,14 @@ const operations = {
   skill: [BookOpen, 'Loading skill', 'Loaded skill'],
   plugin: [Blocks, 'Loading plugin', 'Loaded plugin'],
   websearch: [Globe, 'Searching the web', 'Searched the web'],
+  webfetch: [Globe, 'Fetching page', 'Fetched page'],
+  compute: [Calculator, 'Calculating', 'Calculated'],
+  calendar_events: [CalendarDays, 'Checking calendar', 'Checked calendar'],
+  create: [FilePenLine, 'Creating', 'Created'],
+  replace: [FilePenLine, 'Editing', 'Edited'],
+  format: [FilePenLine, 'Checking formatting', 'Checked formatting'],
+  research: [Search, 'Checking research', 'Checked research'],
+  generate: [Blocks, 'Generating media', 'Generated media'],
   delegate: [Bot, 'Delegating to', 'Delegated to'],
   message: [Bot, 'Sending a message', 'Message sent'],
   orchestrate: [Bot, 'Coordinating agents', 'Coordinated agents'],
@@ -115,10 +125,7 @@ export function ActivityGroup({ group, open, toggle, children, bot = false }) {
   const steps = count === 1 ? '1 step' : count + ' steps'
   const web = group.steps.some((step) => ['websearch', 'webfetch'].includes(step.operation))
   const browser = group.steps.some((step) => step.operation === 'browser')
-  const calendarDisconnected = group.steps.some(
-    (step) =>
-      step.operation === 'calendar_events' && String(step.aggregatedOutput || '').includes('calendar_not_connected')
-  )
+  const calendarDisconnected = group.steps.some(needsCalendar)
   const summary = web ? 'Searched the web' : browser ? 'Used the browser' : 'Used tools'
   const prefix =
     status === 'interrupted' ? 'Stopped after ' : status === 'failed' ? 'Failed after ' : 'Worked for '
@@ -135,15 +142,7 @@ export function ActivityGroup({ group, open, toggle, children, bot = false }) {
         {bot ? summary + ' · ' + steps : timed ? prefix + elapsed(duration) : steps}
         <ChevronDown aria-hidden="true" />
       </button>
-      {calendarDisconnected && (
-        <button
-          type="button"
-          className="link"
-          onClick={() => call('computerStatus', 'calendar').catch(() => {})}
-        >
-          Connect Calendar
-        </button>
-      )}
+      {calendarDisconnected && <ConnectCalendar />}
       <div id={'steps-' + group.id} className="activitySteps" hidden={!open}>
         {open && !!tokens && (
           <div className="activityUsage">
@@ -171,6 +170,30 @@ export function ActivityGroup({ group, open, toggle, children, bot = false }) {
   )
 }
 
+function needsCalendar(item) {
+  return (
+    item.operation === 'calendar_events' &&
+    typeof item.detail === 'string' &&
+    item.detail.includes('calendar_not_connected')
+  )
+}
+
+function ConnectCalendar() {
+  return (
+    <button
+      type="button"
+      className="link"
+      onClick={() =>
+        call('computerStatus', 'calendar').catch((error) =>
+          window.dispatchEvent(new CustomEvent('notice', { detail: error.message }))
+        )
+      }
+    >
+      Connect Calendar
+    </button>
+  )
+}
+
 export function phase(session) {
   const active = session.items.slice(-70).filter((i) => i.status === 'inProgress')
   if (active.length > 1) return 'Running ' + active.length + ' tools'
@@ -194,6 +217,21 @@ export function phase(session) {
 function Output({ item }) {
   const box = useRef(null)
   const follow = useRef(true)
+  const command = isCommand(item)
+  const raw = command ? item.detail?.replace(/\x1b\[[\d;:]*m/g, '') : item.detail
+  const structured = !item.live && !command && item.type !== 'file'
+  const text = useMemo(() => {
+    if (!structured || !raw || raw.length > 32768 || !/^[\[{]/.test(raw) || raw.includes('\n')) return raw
+    try {
+      const data = JSON.parse(raw)
+      // Preserve the original if parsing would change numbers, duplicate keys or escapes.
+      if (JSON.stringify(data) !== raw) return raw
+      const pretty = JSON.stringify(data, null, 2)
+      return pretty.length <= 65536 ? pretty : raw
+    } catch {
+      return raw
+    }
+  }, [raw, structured])
   useEffect(() => {
     const el = box.current
     if (el && item.live && follow.current) el.scrollTop = el.scrollHeight
@@ -206,7 +244,7 @@ function Output({ item }) {
         follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 28
       }}
     >
-      {item.detail || (item.live ? 'Waiting for output…' : 'No output')}
+      {text || (item.live ? 'Waiting for output…' : 'No output')}
     </pre>
   )
 }
@@ -292,9 +330,11 @@ export function ToolActivity({ item, detailed, indicator, approval, check }) {
   const failed = item.status === 'failed'
   const className = 'action toolActivity' + (live ? ' running' : failed ? ' failed' : '')
   if (isCommand(item)) return <CommandActivity {...{ item, indicator, approval, check, className }} />
-  const info = operations[op]
+  const info = Object.hasOwn(operations, op) && operations[op]
   const Glyph = info?.[0] || icons[item.type] || Blocks
   let title = item.title || ''
+  if (op === 'calendar_events') title = title.replace(/^Read Mac Calendar(?: · )?/, '')
+  if (op === 'delegate') title = title.replace(/^Ask /, '')
   if (info && item.type !== 'file' && op !== 'skill' && op !== 'plugin') {
     if (title.startsWith(op + ' · ')) title = title.slice(op.length + 3)
     else if (title.startsWith(op + ' ')) title = title.slice(op.length + 1)
@@ -303,8 +343,9 @@ export function ToolActivity({ item, detailed, indicator, approval, check }) {
   let label = info?.[live ? 1 : 2]
   if (op === 'skill' && !title) label = live ? 'Listing skills' : 'Listed skills'
   if (item.background) label = 'Started in background'
-  if (!live && item.status !== 'completed') label = op
-  if (op === 'artifact' && title === 'artifact list')
+  if (!live && item.status !== 'completed')
+    label = op === 'calendar_events' ? 'Calendar' : info || !title ? op : ''
+  if (op === 'artifact' && title === 'artifact list' && (live || item.status === 'completed'))
     title = live ? 'Checking saved files' : 'Checked saved files'
   if (op === 'browser' && Object.hasOwn(browserActions, title) && (live || item.status === 'completed'))
     title = browserActions[title][live ? 0 : 1]
@@ -335,7 +376,7 @@ export function ToolActivity({ item, detailed, indicator, approval, check }) {
           title
         )}
       </span>
-      {item.type === 'file' && <Changes diff={item.detail} />}
+      {item.type === 'file' && item.detail && <Changes diff={item.detail} />}
       {indicator}
       {status && <small className="toolStatus">{status}</small>}
       {!live && item.duration >= 1000 && <small>{elapsed(item.duration)}</small>}
@@ -349,10 +390,13 @@ export function ToolActivity({ item, detailed, indicator, approval, check }) {
       </div>
     )
   return (
-    <details className={className} open={detailed}>
-      <summary className="toolHeader">{header}</summary>
-      {item.progress && <p className="summaryText">{item.progress}</p>}
-      {item.detail && <Output item={item} />}
-    </details>
+    <>
+      <details className={className} open={detailed}>
+        <summary className="toolHeader">{header}</summary>
+        {item.progress && <p className="summaryText">{item.progress}</p>}
+        {item.detail && <Output item={item} />}
+      </details>
+      {(!item.turn?.id || item.turn.local) && needsCalendar(item) && <ConnectCalendar />}
+    </>
   )
 }

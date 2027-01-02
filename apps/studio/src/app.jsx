@@ -554,7 +554,7 @@ function App() {
       .then(guests)
       .catch((e) => notice(e.message, true))
   }, [])
-  const [loading, load] = useState(false),
+  const [failedHistory, failHistory] = useState(null),
     [pending, sendPending] = useState({}),
     [focus, bump] = useState(0)
   const [drafts, write] = useState({}),
@@ -694,6 +694,12 @@ function App() {
   )
   const branch = useLoad(() => (folder ? call('branch', folder.id) : null), [folder?.id, page])
   const session = sessions[current] || blank
+  const loading = !!id && !session.loaded && failedHistory !== id
+  useEffect(() => {
+    // A new chat surface and its transcript can commit in separate frames.
+    // Request a native repaint on these transitions, never on each streamed token.
+    if (ready) call('workspaceRendered').catch((e) => notice(e.message, true))
+  }, [ready, page, inOpenBot, current, loading])
   const labels = useLocalLabels(page === 'Chat' && !inOpenBot && active?.id, session)
   // Discard an unsent grant when leaving the new-chat composer.
   useEffect(() => {
@@ -816,17 +822,29 @@ function App() {
       notice(e.message, true)
     }
   }
+  const selecting = useRef(null)
   async function switchTo(pid, chat = null) {
-    try {
-      setLibrary(await call('select', pid))
-      select(chat?.id || null)
-      if (!chat) advanceGreeting()
-      go('Chat')
-      modal('')
-      bump((n) => n + 1)
-    } catch (e) {
-      notice(e.message, true)
+    // A same-project tab needs no workspace write. If a project switch is
+    // pending, even a click back to the displayed project must reach the host.
+    if (pid !== library.current || selecting.current) {
+      const request = call('select', pid)
+      selecting.current = request
+      try {
+        const next = await request
+        if (selecting.current !== request) return
+        setLibrary(next)
+      } catch (e) {
+        if (selecting.current === request) notice(e.message, true)
+        return
+      } finally {
+        if (selecting.current === request) selecting.current = null
+      }
     }
+    select(chat?.id || null)
+    if (!chat) advanceGreeting()
+    go('Chat')
+    modal('')
+    bump((n) => n + 1)
   }
   function forget(pid) {
     call('forget', pid)
@@ -963,20 +981,16 @@ function App() {
   useEffect(() => () => clearTimeout(toastTimer.current), [])
   useEffect(() => {
     let live = true
-    if (!id || session.loaded) {
-      load(false)
-      return
-    }
-    load(true)
+    failHistory(null)
+    if (!id || session.loaded) return
     call('history', id)
       .then((turns) => {
         if (live) dispatch({ method: 'history', params: { threadId: id, turns } })
       })
       .catch((e) => {
-        if (live) notice(e.message, true)
-      })
-      .finally(() => {
-        if (live) load(false)
+        if (!live) return
+        failHistory(id)
+        notice(e.message, true)
       })
     return () => {
       live = false

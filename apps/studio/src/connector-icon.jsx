@@ -1,3 +1,4 @@
+import { CalendarDays } from 'lucide-react'
 import { useState } from 'react'
 import { appArt, logos } from './app-icon'
 import artwork from '../assets/connector-art.json'
@@ -146,6 +147,13 @@ export function ConnectorIcon({ item, small = false, localIcon }) {
   const seed = String(item.id || item.name || item.title || provider || 'plugin')
   const hue = Array.from(seed).reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 360, 7)
   const label = String(item.name || item.title || provider || 'Plugin').trim()
+  if (item.tool?.id === 'calendar' || item.id === 'builtin-calendar' || label === 'Apple Calendar') {
+    return (
+      <span aria-hidden="true" className={'connectorIcon branded' + (small ? ' compact' : '')}>
+        <CalendarDays color="#d93231" />
+      </span>
+    )
+  }
   const initial = (Array.from(label)[0] || 'P').toUpperCase()
   return (
     <span

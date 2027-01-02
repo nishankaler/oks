@@ -152,6 +152,32 @@ async function test() {
   await wait(el('.modelLabel') + '?.getAttribute("aria-valuetext")==="Default"')
   await wait(el('textarea[aria-label=Message]'))
   await wait(has('No folder · Open folder'))
+  // Mode changes must leave the same input, selection and Auto route in place.
+  // Temporary replies must never create a Library entry or call the model for arithmetic.
+  {
+    const mode = 'button[aria-label="Temporary chat"]'
+    const original = await studio('library')
+    await set('ordinary draft')
+    await run(`window.testInput = document.querySelector('textarea[aria-label=Message]')
+      testInput.focus()
+      testInput.setSelectionRange(1, 5)`)
+    const state = () => run(`[document.activeElement === window.testInput, testInput.selectionStart,
+      testInput.selectionEnd, testInput.value, document.querySelector('.effortInline').dataset.value]`)
+    const before = await state()
+    await click(mode)
+    await wait(el(mode) + '.getAttribute("aria-pressed") === "true"')
+    assert.deepEqual(await state(), before)
+    await set('What is 23 plus 19?')
+    await click('.send[aria-label="Send message"]')
+    await wait('document.querySelector(".temporaryExchange .agentMsg")?.textContent === "42"')
+    await click(mode)
+    await wait('!document.querySelector(".temporaryExchange")')
+    assert.equal((await state())[3], 'ordinary draft')
+    assert.deepEqual((await studio('library')).chats, original.chats)
+    assert.equal(prompts.length, 0)
+    await run('delete window.testInput')
+    await set('')
+  }
   await wait(el('.modelLabel'))
   if (process.env.STUDIO_TEST_CALCULATOR === '1') {
     if ((await run(el('.modelLabel') + '.dataset.value')) !== 'studio:auto') {

@@ -33,13 +33,36 @@ const fields = {
   messageDraft: ['recipient', 'body'], maps: ['query'], open: ['app'],
 }
 
+function calendarAction(intent, selected) {
+  if (/\b(?:remind me|reminders?|apple mail|mac mail|gcal|icloud calendar)\b/i.test(intent)) return
+  const request = intent.replace(/^(?:use (?:my |the )?(?:apple |mac )?calendar to |(?:apple |mac )?calendar:\s*)/i, '')
+  const named = /\bcalendar\b(?!\.\w| (?:app|widget|plugin|code|file)\b)/i.test(intent)
+  if (/^(?:create|add|make|set|book|put|schedule)\b/i.test(request)) {
+    if (named || /^(?:schedule|book) (?:a |an |my )?(?:meeting|event|appointment)\b/i.test(request) ||
+        (selected && /\b(?:meeting|event|appointment)\b/i.test(request))) return 'addEvent'
+    return
+  }
+  if (/^what (?:is|are) (?:the )?(?:apple |mac )?calendar[?!. ]*$/i.test(request)) return
+  if (named && /^(?:show|list|check|look|find|view|read|search|review|summari[sz]e|what|when|which|any|am i|do i|is there|is my|are there|(?:my |apple |mac )?calendar)\b/i.test(request))
+    return 'events'
+  if (!selected) return
+  if (/^(?:what(?:['’]s| is) on|am i (?:free|busy)) (?:today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(request) ||
+      /^(?:what|when|which|show|list|check|do i have|any)\b.*\b(?:events?|appointments?|meetings?|schedule|agenda)\b/i.test(request))
+    return 'events'
+}
+
 // Derive eligible actions only from the current submitted question. A model,
 // old chat, or tool result cannot turn a lookup into an unrelated action.
-function appleActions(text) {
+function appleActions(text, calendarSelected = false) {
   const actions = new Set()
   if (typeof text !== 'string' || text.length > 4096 || isDraftOnly(text) || cloudRequest(text) ||
       /^(?:text only:|explain\b|how (?:do|can|to)\b)|\b(?:do not|never|don't|don’t|without|no tools|google calendar|outlook|gmail)\b/i.test(text.trim()))
     return actions
+  if (/\b(?:open|launch|start)\b/i.test(text) && apps.some(app => appMentioned(text, app))) {
+    actions.add('open')
+    if (/^(?:(?:please|can you|could you|would you) )*(?:open|launch|start) (?:the )?(?:apple )?\w+(?: app)?[?!., ]*$/i.test(text.trim()))
+      return actions
+  }
   if (finder.test(text.trim())) actions.add('reveal')
   if (/^(?:(?:please|can you|could you|would you) )*(?:list|show|check) (?:me )?(?:my |the )?(?:apple |mac )?shortcuts(?: on (?:this |my )?mac)?[?!., ]*$/i.test(text.trim()))
     actions.add('shortcuts')
@@ -49,9 +72,12 @@ function appleActions(text) {
       /\b(?:search|check|look up|list|find|show)\b/i.test(text)) actions.add('noteTitles')
   if (/\b(?:create|make|add|save|write) (?:me )?(?:a |an )?(?:new )?(?:apple |mac )?note\b|\b(?:save|add|put)\b.{1,60}\b(?:in|to) (?:apple |mac )?notes\b/i.test(text))
     actions.add('newNote')
-  const write = /\b(?:create|add|make|set|book|put)\b|^(?:(?:please|can you|could you) )*schedule\b/i.test(text)
-  if (/\b(?:(?:my |apple |mac |the )?calendar|schedule (?:a |an |my )?(?:meeting|event|appointment))\b/i.test(text))
-    actions.add(write ? 'addEvent' : 'events')
+  // A title or search phrase can mention another app. Only the requested
+  // operation determines whether a read or a save is available.
+  const intent = text.trim().replace(/^(?:(?:please|can you|could you|would you|will you) )+/i, '')
+  const calendar = calendarAction(intent, calendarSelected)
+  if (calendar && !actions.has('newNote') && !actions.has('noteTitles')) actions.add(calendar)
+  const write = /^(?:create|add|make|set|book|put|schedule)\b/i.test(intent)
   if (/\bremind me\b/i.test(text)) actions.add('addReminder')
   else if (/\breminders?\b/i.test(text)) actions.add(write ? 'addReminder' : 'reminders')
   if (/\b(?:contacts?|phone number|email address)\b/i.test(text)) actions.add('contact')
@@ -62,7 +88,6 @@ function appleActions(text) {
     if (/\b(?:messages|imessage|sms|text message)\b/i.test(text)) actions.add('messageDraft')
   }
   if (/\b(?:apple maps|in maps|on maps|mac maps)\b/i.test(text)) actions.add('maps')
-  if (/\b(?:open|launch|start)\b/i.test(text) && apps.some(app => appMentioned(text, app))) actions.add('open')
   return actions
 }
 function appMentioned(text, app) {
@@ -83,12 +108,12 @@ function instant(value) {
 }
 
 async function dispatchApple(op, {
-  text, mode, child, unattendedEdits, draftOnlyTurn, signal, approve, validatePhone,
+  text, mode, child, unattendedEdits, draftOnlyTurn, signal, approve, validatePhone, calendarSelected,
   platform = process.platform, invoke = require('./control.cjs').computer,
 }) {
   const action = op.action
   if (platform !== 'darwin' || !['full', 'edit'].includes(mode) || child || unattendedEdits ||
-      draftOnlyTurn || !appleActions(text).has(action)) throw Error('Ask explicitly for this Mac action.')
+      draftOnlyTurn || !appleActions(text, calendarSelected).has(action)) throw Error('Ask explicitly for this Mac action.')
   if (Object.keys(op).some(key => !['studio', 'action', 'progress', ...fields[action]].includes(key)))
     throw Error('Unexpected argument for this Apple action.')
   let [title, summary] = labels[action]

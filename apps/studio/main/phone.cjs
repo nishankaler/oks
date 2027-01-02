@@ -626,6 +626,7 @@ class Phone {
       return false
     })
     if (previous === this.servers.length && !addresses.size) return
+    const retained = this.servers.length
     let failure
     for (const address of addresses) {
       const server = https.createServer({
@@ -659,6 +660,12 @@ class Phone {
       if (this.account.service || (this.automaticAccount && !this.settings.phoneDisabled &&
           !this.settings.accountDisabled && !this.account.starting)) this.account.session?.renew()
       this.advertise()
+    }
+    // A newly bound route (including a VPN) can recover a failed relay
+    // immediately. Keep live streams on the existing relay uninterrupted.
+    if (this.servers.length > retained && this.account.remote && !this.account.remote.ready) {
+      this.account.stopRemote()
+      this.account.refreshRemote()
     }
     this.changed()
   }
@@ -874,6 +881,7 @@ class Phone {
     return validate
   }
   async handle(req, res) {
+    const received = performance.now()
     const opening = this.opening
     let auth
     const denial = () => auth && this.account.denial(auth.row)
@@ -941,9 +949,9 @@ class Phone {
       if (accountPair || cancelPair || route === 'POST /v1/pair' || route === 'POST /v1/pair/status') {
         pairingSecret = /^Bearer ([\w-]{43})$/.exec(req.headers.authorization || '')?.[1]
         if (!pairingSecret) return send(401)
-        if (!accountPair) {
-          if (cancelPair || (route === 'POST /v1/pair/status' && !this.pending.has(pairingSecret)))
-            pairingSecret = 'account:' + hash(pairingSecret)
+        if (cancelPair || (route === 'POST /v1/pair/status' && !this.pending.has(pairingSecret)))
+          pairingSecret = 'account:' + hash(pairingSecret)
+        if (!accountPair && !(cancelPair && this.account.checking.has(pairingSecret))) {
           pending = this.pending.get(pairingSecret)
           if (!pending || pending.expires <= Date.now() || (route === 'POST /v1/pair' && pending.deviceId)) return send(401)
         }
@@ -967,8 +975,12 @@ class Phone {
       if (pending && (this.pending.get(pairingSecret) !== pending || pending.expires <= Date.now())) return send(401)
       if (cancelPair) {
         if (typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) return send(400)
-        if (pending.account !== service || !this.account.live(service)) return send(401)
-        if (!this.account.cancel(pending)) return send(401)
+        if (!this.account.live(service)) return send(401)
+        // The cloud claim can still be in flight when the phone closes its
+        // sheet. Retiring that claim also prevents its late result from opening one.
+        if (this.account.checking.delete(pairingSecret)) return send(200)
+        pending = this.pending.get(pairingSecret)
+        if (pending?.account !== service || !this.account.cancel(pending)) return send(401)
         return send(200)
       }
       if (route === 'POST /v1/pair') {
@@ -1028,11 +1040,15 @@ class Phone {
         let timing
         if (pending.visual?.status().verified) {
           const serverTime = Date.now()
-          timing = { serverTime, revealAt: serverTime + 850 }
-          const epoch = pending.visual.epoch
-          if (Number.isSafeInteger(epoch)) timing.scanMS = timing.revealAt - epoch
+          const now = performance.now()
+          timing = { serverTime, revealAt: serverTime + 850, serverProcessingMS: Math.round(now - received) }
+          // Both displays sample the same point in the live scan, even if
+          // the Mac corrected its wall clock while waiting for approval.
+          const { startedAt, epoch } = pending.visual
+          if (Number.isFinite(startedAt)) timing.scanMS = Math.round(now - startedAt) + 850
+          else if (Number.isSafeInteger(epoch)) timing.scanMS = timing.revealAt - epoch
           const notify = pending.visual.onGrant
-          if (notify) res.once('finish', () => notify(timing.revealAt))
+          if (notify) res.once('finish', () => notify(timing.revealAt, timing.scanMS))
         }
         return send(200, { ...timing, token: deviceToken, deviceId: device.id, studioName: safeText(this.library.data.name || 'OpenKey Studio', 150) })
       }

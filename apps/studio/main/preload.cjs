@@ -145,6 +145,13 @@ contextBridge.exposeInMainWorld('studio', {
     }
     return value
   },
+  temporaryProgress(id, callback) {
+    const receive = (_, request, delta) => {
+      if (id === request && typeof delta === 'string') callback(delta)
+    }
+    ipcRenderer.on('studio:temporary-progress', receive)
+    return () => ipcRenderer.removeListener('studio:temporary-progress', receive)
+  },
   terminal(fn) {
     const onEvent = (_, data) => fn(data)
     ipcRenderer.on('studio:terminal', onEvent)

@@ -1,13 +1,17 @@
 // Only standalone, exact intents. Context, tools and provider-specific settings
 // are checked by Agent before using this result. Never interpret source code.
-function immediateReply(raw) {
+function immediateReply(raw, { followUp = false, personalized = false } = {}) {
   if (typeof raw !== 'string' || raw.length > 96 || /[\r\n]/.test(raw)) return
-  const text = raw.trim()
-  if (/^(?:hi|hello|hey|hi there|hello there|hey there|hey openkey|hello openkey|👋)[!.]?$/i.test(text))
+  // The iPhone prefixes plain-text requests before passing them to Studio.
+  const text = raw.trim().replace(/^Text only: +/, '')
+  // Only literal calculator inputs are independent of personal instructions.
+  if (personalized && !/^[+*/×÷−=.0-9 -]+$/.test(text)) return
+  if (!followUp && /^(?:(?:hi|hello|hey)(?:,? (?:there|openkey))?|good (?:morning|afternoon|evening)|👋)[!.]?$/i.test(text))
     return 'Hi! How can I help?'
+  if (/^(?:thanks|thank you)(?: so much)?[!.]?$/i.test(text)) return 'You’re welcome!'
 
   const expression =
-    /^(?:(?:what is|what['’]s|calculate) +)?(-?\d{1,16}(?:\.\d{1,8})?) *([+*/×÷−-]) *(-?\d{1,16}(?:\.\d{1,8})?)(?:\?| *=)?$/i.exec(
+    /^(?:(?:what is|what['’]s|how much is|calculate) +)?(-?\d{1,16}(?:\.\d{1,8})?)( *[+*/×÷−-] *| +(?:plus|minus|times|divided by) +)(-?\d{1,16}(?:\.\d{1,8})?)(?: *[?=])?$/i.exec(
       text
     )
   if (!expression) return
@@ -20,18 +24,22 @@ function immediateReply(raw) {
   const y = 10n ** BigInt(b.split('.')[1]?.length || 0)
   let numerator
   let denominator = x * y
-  switch (operation) {
+  switch (operation.trim().toLowerCase()) {
+    case 'plus':
     case '+':
       numerator = left * y + right * x
       break
+    case 'minus':
     case '-':
     case '−':
       numerator = left * y - right * x
       break
+    case 'times':
     case '×':
     case '*':
       numerator = left * right
       break
+    case 'divided by':
     case '÷':
     case '/':
       if (!right) return

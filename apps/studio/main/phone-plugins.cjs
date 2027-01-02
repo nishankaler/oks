@@ -89,6 +89,13 @@ function phonePlugins(phone, clean) {
     choices.set(id, { item, tag: item.selectable ? tag : null })
   }
 
+  if (phone.platform === 'darwin') {
+    const { id, name, kind, description } = require('./shared/calendar-plugin.cjs')
+    add({
+      id: 'builtin-' + id, name, kind, enabled: true, selectable: true,
+      summary: description, category: 'Built into Studio',
+    }, { kind, id, name })
+  }
   for (const plugin of phone.plugins()) {
     const { id, icon } = plugin
     const enabled = plugin.installed !== false && plugin.disabled !== true

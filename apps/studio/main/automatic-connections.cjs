@@ -102,6 +102,8 @@ function suggestConnections(options, chat, bot, inventory) {
     .replace(/\b(gmail|outlook|inbox|emails?|slack|google drive) (?:for|about|regarding|mentioning|containing) .+?(?=,|\band (?:check|use|find|review|search|show|open)\b|$)/g, '$1 ')
   for (const clause of requestText.split(/(?:,|\band\b|\bthen\b)\s+/)) {
     const words = ' ' + name(clause) + ' '
+    // A service named inside a native search is a query, not a selection.
+    if (/\b(?:apple|mac|my) (?:calendar|notes|reminders)\b/.test(words)) continue
     const named = []
     for (const item of rows) {
       if (item.service.endsWith('outlook email') && words.includes(' outlook calendar ')) continue

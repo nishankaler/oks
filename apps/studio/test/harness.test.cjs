@@ -2661,6 +2661,66 @@ test('Auto reads an explicit Mac calendar day once after consent and uses no pro
   assert.equal(record.toolCalls, 1)
 })
 
+test('Auto remembers a successful calendar review on the stored chat and checks the paired phone', {
+  skip: process.platform !== 'darwin',
+}, async (t) => {
+  const ctx = await harness(t, [])
+  const { bindPhoneTurn } = require('../main/phone-plugins.cjs')
+  const tags = []
+  let paired = true
+  bindPhoneTurn(tags, () => { if (!paired) throw Error('Phone disconnected') })
+  const invoke = t.mock.method(require('../main/control.cjs'), 'computer', async () => ({ timeZone: 'UTC', events: [] }))
+  const options = { tags, model: 'studio:auto', text: 'Check Apple Calendar today' }
+  const { chat } = await ctx.send(options)
+  assert.equal(ctx.agent.library.chat(chat.id).calendarReadApproved, true)
+  await ctx.send({ ...options, id: chat.id })
+  assert.equal(ctx.events.filter(event => event.method === 'approval').length, 1)
+  paired = false
+  const { turn } = await ctx.send({ ...options, id: chat.id })
+  assert.equal(turn.status, 'failed')
+  assert.equal(invoke.mock.callCount(), 2)
+})
+
+test('selected Calendar resolves from the paired catalog in a read-only chat without a folder', {
+  skip: process.platform !== 'darwin',
+}, async (t) => {
+  const ctx = await harness(t, [])
+  const { phonePlugins, bindPhoneTurn } = require('../main/phone-plugins.cjs')
+  ctx.agent.tools = new Toolkit(ctx.dir, { list: () => [] }, {})
+  const tags = [phonePlugins({ platform: 'darwin', plugins: () => [] }, value => value).get('builtin-calendar').tag]
+  let checks = 0
+  bindPhoneTurn(tags, () => { checks++ })
+  const invoke = t.mock.method(require('../main/control.cjs'), 'computer', async () => { throw Error('calendar_not_connected') })
+  ctx.agent.engine.run = async ({ tools, execute }) => {
+    const request = await execute('calendar_events', { range: 'today' }, tools())
+    assert.match(request.content[0].text, /calendar_not_connected/)
+    assert.equal(tools().some(tool => tool.name === 'apple'), false)
+  }
+  const { turn } = await ctx.send({ tags, mode: 'read', project: ctx.agent.library.openChat().id, text: 'What’s on today?' })
+  assert.equal(turn.status, 'completed', turn.error?.message)
+  assert.equal(invoke.mock.callCount(), 1)
+  const step = turn.items.find(item => item.operation === 'calendar_events')
+  assert.match(step.aggregatedOutput, /calendar_not_connected/)
+  assert.equal(step.status, 'failed')
+  assert.ok(checks >= 2)
+  ctx.agent.engine.run = async ({ tools, execute }) => {
+    const request = await execute('apple', { action: 'events', range: 'today' }, tools())
+    assert.match(request.content[0].text, /calendar_not_connected/)
+  }
+  const editable = await ctx.send({ tags, project: ctx.agent.library.openChat().id, text: 'What’s on today?' })
+  assert.equal(editable.turn.status, 'completed', editable.turn.error?.message)
+  assert.equal(editable.turn.items.find(item => item.operation === 'calendar_events').status, 'failed')
+  assert.equal(invoke.mock.callCount(), 2)
+  assert.equal(ctx.events.filter(event => event.method === 'approval').length, 2)
+  ctx.agent.engine.run = async ({ tools }) => {
+    assert.equal(tools().some(tool => tool.name === 'calendar_events'), false)
+  }
+  for (const text of ['Write a haiku', 'Read Google Calendar', 'Do not check my calendar']) {
+    const response = await ctx.send({ tags, text })
+    assert.equal(response.turn.status, 'completed', response.turn.error?.message)
+  }
+})
+
 test('declining a direct Calendar read never calls the helper or retries via a model', {
   skip: process.platform !== 'darwin',
 }, async (t) => {

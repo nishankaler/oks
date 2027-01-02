@@ -41,7 +41,7 @@ const formats = Object.freeze({
   steps: "{\"type\":\"steps\",\"title\":\"…\",\"items\":[\"Step\"]}",
   clock: "{\"type\":\"clock\",\"title\":\"…\",\"rows\":[[\"City\",\"Area/City\"]]}. Use real IANA zone IDs for live local times",
 })
-const prefix = "If compatible with the instructions and requested format, put real answer data in one fenced block labeled openkey-card, using this JSON shape and replacing examples: "
+const prefix = "If compatible with the instructions and requested format, start with one fenced block labeled openkey-card. Use a single line of valid JSON between the opening and closing fences on their own lines. Replace examples with real data. Keep cells plain text or numbers, omit extra fields and avoid repeating the card in prose. If data is missing, answer normally. Shape: "
 
 // Prompt hints are presentation only. They never request a tool or override
 // an explicit phone choice, text-only mode, or a requested output format.
@@ -50,6 +50,10 @@ function suggestedCard(prompt) {
   const text = prompt.trim().toLowerCase().replaceAll('’', "'")
   if (/\b(?:text only|plain text|no (?:cards?|tables?)|json|csv|code|markdown|yaml|xml|html|app|widget|api|script|component|schema|format|design|debug|implement|refactor|fix|revenue|sales|profit|earnings|stocks?|cpu|gpu)\b/.test(text)) return
   const ask = text.replace(/^(?:(?:please|can you|could you|give me|show me|find me|get me|tell me|i need|i want|i'd like|what's|what is|how's|how is|check|look up|make me|write)\s+)+/, '')
+  const request = ask.replace(/^(?:(?:create|make|draw|build|show|give|prepare|generate|plot)(?: me)? )?(?:a |an |the )?/, '')
+  if (/\b(?:no|without|don't use|do not use|instead of|avoid) (?:a |any )?(?:cards?|embeds?|tables?)\b/.test(request)) return
+  const kind = /^(flashcards|quiz|timeline|checklist|comparison table|bar chart|line chart|donut chart) (?:of|on|about|for|with|showing|comparing) .+/.exec(request)?.[1]
+  if (kind && !/\b(?:only|explain|example|template)\b/.test(request)) return kind.split(' ')[0]
   if (/^(?:(?:the|current|local|hourly|today's|tomorrow's|weekly|7-day) )*(?:weather(?: forecast)?|forecast|temperature)(?:[?!.]*$| (?:like|in|for|at|near|today|tomorrow|tonight|this|now|right|outside|here)\b)/.test(ask)) return 'weather'
   if (/^(?:a |an |the )?(?:[\p{L}'-]+ ){0,6}recipe(?:s)?(?:[?!.]*$| (?:for|with|using|to|without|please)\b)/u.test(ask)) return 'recipe'
 }

@@ -105,7 +105,7 @@ class Toolkit extends WorkspaceTools {
     for (const { kind, id } of tags) {
       if (kind === 'builtin' && id === 'calendar') {
         notes.push(
-          'Use calendar_events only when the user explicitly asks about their calendar. If access is not connected, offer the Connect Calendar action and never invent events.'
+          'Use the available Mac Calendar tool only for explicit calendar requests. Read with calendar_events or the Apple events action. Save only with Apple addEvent. If access is not connected, offer Connect Calendar on the Mac and never invent events.'
         )
         continue
       }

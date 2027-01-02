@@ -46,6 +46,7 @@ const { publicTools, appName, appDetail, appNames } = require('./shared/apps.cjs
 // This allowlist also applies to model replies following tool results and queued prompts.
 const chatTools = new Set([
   'apple',
+  'calendar_events',
   'tasks',
   'question',
   'compute',
@@ -183,6 +184,16 @@ function needsCalculation(text) {
     /\b(?:rounding|round (?:up|down)|divide|allocate|remainder)\b/i.test(text) &&
     /\b(?:exact(?:ly)?|budget|whole|bytes?|[kmgt]i?b|equal|remaining)\b/i.test(text)
   )
+}
+
+// A prior model answer or tool run can change what even a short reply means.
+// Continue locally only in a chain of completed, plain Auto answers.
+function onlyImmediateReplies(chat, turns) {
+  return !chat.goal && !chat.handoff && !chat.research && !chat.compactedThrough &&
+    turns.length > 0 && turns.every((turn) =>
+      turn.local && turn.model === 'studio:auto' && turn.status === 'completed' && !turn.brief &&
+      turn.items.length === 2 && turn.items[1].type === 'agentMessage'
+    )
 }
 
 function shouldCompact(agent, options, chat, history) {
@@ -959,15 +970,13 @@ class Agent {
     const images = validateImages(options.images)
     let turns = id ? this.history(id) : []
     let handoff
-    // A bare expression is a calculator input, including for profiles with
-    // personal notes. Natural language still follows those instructions.
-    const calculator = /^[+*/×÷−=.0-9 -]+$/.test(text)
-    const instant = autoRequested && noFolder && !id && !bot && !scheduledName &&
+    const instant = autoRequested && noFolder && !bot && !scheduledName &&
       !shell && !limited && !unattendedEdits && !goal && profile === chatMode &&
       !candidate?.response && !tags.length && !refs.length && !images.length &&
       effort === 'default' && !ultrafast && !requestedLimitless &&
-      !options.answerDetail && !options.answerCard && (calculator || !this.instructions.trim()) &&
-      immediateReply(text)
+      (!options.answerDetail || options.answerDetail === 'brief') && !options.answerCard &&
+      (!id || onlyImmediateReplies(chat, turns)) &&
+      immediateReply(text, { followUp: !!id, personalized: !!this.instructions.trim() })
     let access
     if (instant) {
       candidate?.cancel()
@@ -1106,7 +1115,7 @@ class Agent {
       profile === chatMode && !tags.length && !refs.length && !images.length &&
       !candidate?.response && submitPlan(text)
     const directCalendar = localPlan && localPlan.kind !== 'none' ? localPlan : undefined
-    if (!directCalendar && shouldCompact(this, autoRequested ? { ...options, model } : options, chat, turns)) {
+    if (!instant && !directCalendar && shouldCompact(this, autoRequested ? { ...options, model } : options, chat, turns)) {
       // A generated reply depends on the old transcript. Local file reads
       // depend on the draft and are version-checked again in loop().
       if (candidate?.response) candidate.cancel()
@@ -1350,6 +1359,18 @@ class Agent {
       return request
     }
     const approveEdit = (command) => approve(command, false, true)
+    const calendarRead = (input) => {
+      // Auto uses a copy with the routed model. Save the review on the real chat.
+      const stored = this.library.chat(threadId)
+      return require('./calendar.cjs').dispatchCalendar(input, {
+        chat: stored, mode, fullAccess, limitless, approve, signal, validatePhone,
+        reviewOnce: !directCalendar && mode === 'read',
+        persist: () => {
+          this.library.save()
+          emit('chat/updated', { chat: stored })
+        },
+      })
+    }
     const steering = { pending: [], append, generation: 0 }
     if (!child && !profile.readOnly && !chat.plan)
       steering.upgrade = () => {
@@ -1383,10 +1404,11 @@ class Agent {
       }
       if (directCalendar && !speculation) {
         signal.throwIfAborted()
+        validatePhone?.()
         turn.local = true
         let answer = 'Which day should I check? Try “What’s on my calendar tomorrow?”'
         if (directCalendar.kind === 'read') {
-          const { dispatchCalendar, calendarSummary } = require('./calendar.cjs')
+          const { calendarSummary } = require('./calendar.cjs')
           const input = calendarArgs(directCalendar, text)
           const item = { id: randomUUID(), type: 'commandExecution', operation: 'calendar_events',
             command: 'Read Mac Calendar · ' + input.range, status: 'inProgress', started: Date.now() }
@@ -1394,13 +1416,7 @@ class Agent {
           replyTraces.toolCall(turn.runId)
           replyTraces.mark(turn.runId, 'firstToolDispatch')
           try {
-            const result = JSON.parse(await dispatchCalendar(input, {
-              chat, mode, fullAccess, limitless, approve, signal,
-              persist: () => {
-                this.library.save()
-                emit('chat/updated', { chat })
-              },
-            }))
+            const result = JSON.parse(await calendarRead(input))
             signal.throwIfAborted()
             replyTraces.mark(turn.runId, 'firstToolResult')
             answer = calendarSummary(result, input.range)
@@ -1498,10 +1514,13 @@ class Agent {
         mode === 'edit' &&
         !tags.some((t) => t.kind === 'builtin')
       const webAvailable = this.tools?.searchChatGPTAvailable?.() || this.tools?.searchWebAvailable?.()
-      const apple = process.platform === 'darwin' && !fileOnly && !cloudOnly && !textOnly &&
-        !child && !unattendedEdits && !draftOnlyTurn && !speculation && mode !== 'read'
-        ? require('./apple.cjs').appleActions(text)
+      const calendarSelected = selected.some(t => t.kind === 'builtin' && t.id === 'calendar')
+      const requested = process.platform === 'darwin' && !fileOnly && !cloudOnly && !textOnly &&
+        !child && !unattendedEdits && !draftOnlyTurn && !speculation
+        ? require('./apple.cjs').appleActions(text, calendarSelected)
         : undefined
+      const calendar = requested?.has('events') && (mode === 'read' || (!noFolder && !textControls))
+      const apple = mode === 'read' ? undefined : requested
       const canOfferWeb = !fileOnly && !cloudOnly && !textOnly && mode !== 'read'
       const offered = () => {
         const controls = automatic ? [...tags, ...builtinControls] : [...tags]
@@ -1765,6 +1784,11 @@ class Agent {
           item.command = apple?.has(op.action) ? 'Apple · ' + op.action : 'Apple'
           item.toolType = 'tool'
         }
+        if (op.studio === 'calendar_events' || (op.studio === 'apple' && op.action === 'events')) {
+          item.operation = 'calendar_events'
+          item.command = 'Read Mac Calendar'
+          item.toolType = 'tool'
+        }
         if (op.studio === 'skill') item.command = skillName(op.id)
         if (op.studio === 'connect') item.provider = appName(op.app)
         if (op.studio === 'mcp' || op.studio === 'app')
@@ -1819,6 +1843,7 @@ class Agent {
           if (
             mode === 'read' &&
             ![
+              'calendar_events',
               'list',
               'compute',
               'read',
@@ -2291,22 +2316,13 @@ class Agent {
             case 'apple':
               if (!apple?.has(op.action)) throw Error('This Apple action is unavailable in the current chat.')
               result = await require('./apple.cjs').dispatchApple(op, {
-                text, mode, child, unattendedEdits, draftOnlyTurn, signal, approve, validatePhone,
+                text, mode, child, unattendedEdits, draftOnlyTurn, signal, approve, validatePhone, calendarSelected,
               })
               break
             case 'calendar_events':
-              result = await require('./calendar.cjs').dispatchCalendar(op, {
-                chat,
-                mode,
-                fullAccess,
-                limitless,
-                approve,
-                signal,
-                persist: () => {
-                  this.library.save()
-                  emit('chat/updated', { chat })
-                },
-              })
+              if (!calendar) throw Error('Ask explicitly to read your Mac calendar.')
+              result = await calendarRead(op)
+              if (JSON.parse(result).error) item.status = 'failed'
               break
             case 'websearch':
             case 'computer':
@@ -2511,7 +2527,7 @@ class Agent {
         instructions,
         identity: [identity, role].filter(Boolean).join('\n\n'),
         updates,
-        selected: !speculation && offered().length > 0,
+        selected: !speculation && (!!calendar || offered().length > 0),
         last: previous.at(-1)?.id,
         tools: () =>
           speculation
@@ -2524,6 +2540,7 @@ class Agent {
                     ['diff', 'symbols', 'locate', 'compute', 'tasks', 'question'].includes(tool.name)
                 )
                 .filter((tool) => tool.name !== 'apple' || apple?.size)
+                .filter((tool) => tool.name !== 'calendar_events' || calendar)
                 .filter((tool) => tool.name !== 'codex_cloud' || this.codexCloud?.toolAvailable(root))
                 .filter((tool) => tool.name !== 'locate' || (locate && (!excerpts || preload.partial)))
                 .filter((tool) =>
@@ -2588,4 +2605,4 @@ class Agent {
     }
   }
 }
-module.exports = { Agent, edit, modelCallLimit, unattended }
+module.exports = { Agent, edit, modelCallLimit, unattended, resolveAutoModel, supportsChatEffort }

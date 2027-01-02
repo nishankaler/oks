@@ -76,6 +76,7 @@ async function showScan(owner, signal, visual) {
     const loaded = win.loadFile(path.join(__dirname, 'scan.html')).then(() => {
       if (signal.aborted || win.isDestroyed() || owner.isDestroyed()) return
       visual.epoch = Date.now()
+      visual.startedAt = performance.now()
       win.webContents.send('scan:draw', { frames, id: visual.id, order, epoch: visual.epoch })
       win.show()
       return visual.result
@@ -87,14 +88,15 @@ async function showScan(owner, signal, visual) {
     // the renderer authorize access. Cancellation closes both sheets.
     win.webContents.send('scan:read')
     visual.window = win
+    visual.closed = promise
     visual.prepareGrant = () => {
       signal.removeEventListener('abort', close)
       setTimeout(close, 4200).unref()
     }
-    visual.onGrant = revealAt => {
+    visual.onGrant = (revealAt, scanMS = revealAt - visual.epoch) => {
       if (win.isDestroyed() || owner.isDestroyed()) return close()
-      win.webContents.send('scan:grant', revealAt - visual.epoch)
-      setTimeout(close, Math.max(0, revealAt + 1650 - Date.now())).unref()
+      win.webContents.send('scan:grant', scanMS)
+      setTimeout(close, Math.max(0, visual.startedAt + scanMS + 1650 - performance.now())).unref()
     }
     retained = true
     return method

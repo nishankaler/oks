@@ -1,4 +1,5 @@
 import { normalizeSearchText, scoreQueryMatch } from '../main/shared/searchRanking.mjs'
+import calendar from '../main/shared/calendar-plugin.cjs'
 export const builtins = [
   {
     kind: 'builtin',
@@ -12,6 +13,7 @@ export const builtins = [
     name: 'Computer use',
     description: 'Control Mac apps, capture one window or a display, and browse the web',
   },
+  ...(globalThis.window?.studio?.platform === 'darwin' ? [calendar] : []),
 ]
 export function trigger(text, caret, shell = false, noFolder = false) {
   const left = text.slice(0, caret)

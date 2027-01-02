@@ -47,6 +47,14 @@ test('ambiguous, unavailable, restricted and temporary requests never acquire co
   ]) assert.deepEqual(pick(text, [gmail, git]), [], text)
 })
 
+test('native Calendar and Notes queries do not attach a service named in the search phrase', () => {
+  for (const text of ['Search Apple Notes for GitHub', 'Check my Apple Calendar today',
+    'Show my calendar for GitHub demos', 'Find Google Drive in my Mac Calendar'])
+    assert.deepEqual(pick(text, [git, drive, row('Apple Calendar'), row('Apple Notes')]), [], text)
+  const google = row('Google Calendar')
+  assert.deepEqual(pick('Check Google Calendar today', [google]), [google])
+})
+
 test('all packaged app names are usable individually. Local and regional variants stay distinct', () => {
   const { appNames } = require('../main/shared/apps.cjs')
   for (const name of appNames) {

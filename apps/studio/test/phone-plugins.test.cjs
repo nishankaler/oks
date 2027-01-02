@@ -42,6 +42,23 @@ function fixture(t) {
   return { phone, integrations, connections, tools, send, install }
 }
 
+test('a Mac advertises Apple Calendar as a built-in, without a server or installation', async (t) => {
+  const { phone, send, tools } = fixture(t)
+  const calendar = () => phone.catalog().plugins.filter(row => row.name === 'Apple Calendar')
+  assert.deepEqual(calendar(), [])
+  phone.platform = 'darwin'
+  const [entry] = calendar()
+  assert.equal(calendar().length, 1)
+  assert.ok(entry.enabled && entry.selectable && !entry.installable)
+  assert.equal(entry.kind, 'builtin')
+  const { tags } = await send([entry.id], 'read-only', { text: 'Show my calendar today' })
+  assert.deepEqual(tags, [{ id: 'calendar', kind: 'builtin', name: entry.name }])
+  assert.match(await tools.context(tags, null, 'read'), /calendar_events/)
+  await assert.rejects(send([entry.id], 'default', { mode: 'text-only' }), { status: 422 })
+  phone.platform = 'test'
+  await assert.rejects(send([entry.id]), { status: 422 })
+})
+
 test('each Studio guide can be selected independently after installation', async (t) => {
   const { phone, integrations, send, tools } = fixture(t)
   const entries = phone.catalog().plugins

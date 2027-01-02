@@ -2011,7 +2011,21 @@ function createWindow(view = { key: '', current: library.data.current }) {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event) => event.preventDefault())
   win.webContents.on('will-attach-webview', (event) => event.preventDefault())
-  win.once('ready-to-show', () => {
+  // The first Chromium paint can be just the document background. Wait for
+  // React's workspace commit too, but still reveal the reload UI on failure.
+  const painted = Promise.withResolvers()
+  const workspace = Promise.withResolvers()
+  win.workspaceReady = workspace.resolve
+  win.once('ready-to-show', () => painted.resolve())
+  win.on('show', () => win.webContents.invalidate())
+  win.on('restore', () => win.webContents.invalidate())
+  win.webContents.once('did-finish-load', async () => {
+    await Promise.race([
+      Promise.all([painted.promise, workspace.promise]),
+      delay(1500, undefined, { ref: false }),
+    ])
+    delete win.workspaceReady
+    if (win.isDestroyed()) return
     win.show()
     // When Studio starts on a locked Mac, Electron can report idle and omit the show event.
     if (screenLocked !== undefined || !win.isVisible()) return
@@ -2662,11 +2676,13 @@ else {
           (!Object.hasOwn(handlers, key) &&
             ![
               'gameDev',
+              'workspaceRendered',
               'openBot',
               'previewPane',
               'editorAssist',
               'projectDebug',
               'languageTools',
+              'temporaryChat',
               'preemptive',
               'localCode',
               'predict',
@@ -2674,6 +2690,18 @@ else {
         )
           return { error: 'Unknown operation' }
         try {
+          if (key === 'workspaceRendered') {
+            source.webContents.invalidate()
+            source.workspaceReady?.()
+            return { value: true }
+          }
+          if (key === 'temporaryChat') {
+            if (screenLocked && args[1] !== null) return { error: 'Unlock Studio to continue.' }
+            preemptive.cancel(source)
+            source.preload?.clear()
+            const { temporaryWindow } = require('./temporary-window.cjs')
+            return { value: await temporaryWindow(source, event.senderFrame, models, args[0], args[1]) }
+          }
           if (key === 'accountChat') {
             const [owner, body, request] = args
             const web = source.webContents
@@ -2937,7 +2965,8 @@ else {
           }
           return { value }
         } catch (e) {
-          log('Failure · ' + key, e.message)
+          // A temporary provider error can include an excerpt of the private request.
+          if (key !== 'temporaryChat') log('Failure · ' + key, e.message)
           return { error: e.message, ...(typeof e.code === 'string' ? { code: e.code } : {}) }
         }
       })

@@ -306,7 +306,7 @@ function projectScope(text) {
 // Filter the wire catalog as well as checking permissions at execution time.
 // Rebuild the selection after connect, which can add tools during this reply.
 function agentTools(mode, child, tags, unattendedEdits = false, fullAccess = false, platform = process.platform) {
-  const projectTools = platform === 'darwin' ? [...project, calendar] : project
+  const projectTools = platform === 'darwin' && !child && !unattendedEdits ? [...project, calendar] : project
   if (child) {
     if (!unattendedEdits && !fullAccess) return projectTools
     const tools = [...projectTools, ...writable]

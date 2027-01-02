@@ -118,7 +118,7 @@ module.exports = async ({
     await wait(el('.marketRow .pluginIdentity') + '?.title.startsWith("Web browser")')
     await run('document.querySelector(".scroll.page").scrollTop=0')
     await wait(
-      'Array.from(document.querySelectorAll(".marketRows .marketRow")).every(r => {const image=r.querySelector(".pluginIdentity img");return !!r.querySelector(".pluginIdentity .connectorIcon[data-initial]") || (image?.complete && image.naturalWidth>0)})'
+      'Array.from(document.querySelectorAll(".marketRows .marketRow")).every(r => {const image=r.querySelector(".pluginIdentity img");const calendar=r.querySelector(".pluginIdentity .lucide-calendar-days");if(r.dataset.plugin==="Apple Calendar")return calendar?.getBBox().width>0 && calendar.getBoundingClientRect().height>0;return !!r.querySelector(".pluginIdentity .connectorIcon[data-initial]") || (image?.complete && image.naturalWidth>0)})'
     )
     await screenshot('s2-plugins')
     await run('document.querySelector(\'.toast[role="alert"] button\')?.click()')

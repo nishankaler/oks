@@ -1,0 +1,23 @@
+.location .temporaryMode {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+  min-width: 112px;
+  justify-content: center;
+  border-radius: 20px;
+}
+.location .temporaryMode[aria-pressed='true'] {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: var(--text);
+}
+.temporaryExchange {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  padding-block: 14px;
+  overflow-wrap: anywhere;
+}
+.temporaryExchange .userMsg { justify-self: end; white-space: pre-wrap; }
+@container chat (max-width: 560px) {
+  .location .temporaryMode { min-width: 26px; }
+  .location .temporaryMode span { display: none; }
+}

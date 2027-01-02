@@ -129,6 +129,9 @@ async function listen(phone, service, controller) {
       const started = Date.now()
       await consume(activeStream(), () => {
         if (!current()) return
+        // A new authenticated listen succeeded. Do not carry outage backoff
+        // across short-lived streams or the next network interruption.
+        backoff = 1500
         controller.ready = true
         phone.changed()
       }, (peer, frame) => {

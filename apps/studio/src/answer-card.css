@@ -94,3 +94,124 @@
 .answerCard li + li {
   margin-top: 6px;
 }
+.answerCard:is([data-kind='comparison'], [data-kind='writing'], [data-kind='output'], [data-kind='widget']) {
+  width: 100%;
+}
+.answerCard .answerTitle + :not(small),
+.answerCard > small + :not(small),
+.answerCard details + details {
+  margin-block-start: 10px;
+}
+.answerCard .answerServings,
+.answerCard .answerTabs,
+.answerCard .answerFlow,
+.answerCard .answerQuestion {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-block: 10px;
+}
+.answerServings > small {
+  margin-inline-end: auto;
+}
+.answerCard .answerServings svg {
+  width: 13px;
+  height: 13px;
+}
+.answerCard button[aria-pressed='true'] {
+  background: var(--fg);
+  color: var(--bg);
+}
+.answerCard .answerQuestion :is(strong, small) {
+  width: 100%;
+}
+.answerCard .answerStats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr));
+  gap: 12px;
+}
+.answerStats strong,
+.answerEquation strong {
+  font-size: 1.4em;
+  letter-spacing: -0.03em;
+}
+.answerPairs > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 12px;
+}
+.answerPairs > div,
+.answerCard .answerSource {
+  padding-block: 8px;
+}
+.answerPairs > div + div,
+.answerSource + .answerSource {
+  border-block-start: 1px solid var(--border);
+}
+.answerCard .answerSource .link {
+  display: inline;
+  border: none;
+  font-size: inherit;
+  font-weight: 550;
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.answerSource svg {
+  width: 1em;
+  height: 1em;
+  vertical-align: middle;
+}
+.answerPairs button {
+  margin-block-start: 5px;
+}
+.answerCard .answerLine {
+  width: 100%;
+  height: auto;
+  fill: currentColor;
+}
+.answerLine polyline {
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.answerCard .answerDonut {
+  display: block;
+  margin-inline: auto;
+  width: min(100%, 144px);
+  height: auto;
+  transform: rotate(-90deg);
+}
+.answerSeries {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px 12px;
+}
+.answerSeries > div {
+  display: contents;
+}
+.answerSeries small:nth-child(2),
+.answerSeries strong {
+  text-align: end;
+}
+.answerSeries i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 6px;
+  margin-inline-end: 6px;
+}
+.answerBar {
+  grid-column: 1 / -1;
+  background: var(--soft);
+  border-radius: 6px;
+  margin-block: -2px 5px;
+}
+.answerBar i {
+  display: block;
+  height: 6px;
+  background: currentColor;
+}

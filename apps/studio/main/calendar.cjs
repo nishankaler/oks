@@ -1,17 +1,28 @@
 const { resolveCalendarRange } = require('./shared/calendar-range.cjs')
 
-async function readCalendar(input, options = {}) {
+function calendarRange(input, options) {
   const platform = options.platform || process.platform
   if (platform !== 'darwin') throw Error('Calendar events are available only on macOS.')
   const now = typeof options.now === 'function' ? options.now() : options.now
   const timeZone =
     typeof options.timeZone === 'function' ? options.timeZone() : options.timeZone
-  const range = resolveCalendarRange(input, { now, timeZone })
-  const invoke = options.invoke || require('./control.cjs').computer
+  return resolveCalendarRange(input, { now, timeZone })
+}
+
+function check(options) {
   options.signal?.throwIfAborted()
+  options.validatePhone?.()
+}
+
+async function readCalendar(input, options = {}) {
+  return readRange(calendarRange(input, options), options)
+}
+
+async function readRange(range, options) {
+  const invoke = options.invoke || require('./control.cjs').computer
+  check(options)
   try {
-    const result = await invoke({ action: 'calendar', start: range.start, end: range.end }, options.signal)
-    options.signal?.throwIfAborted()
+    const result = await invoke({ action: 'calendar', operation: 'events', start: range.start, end: range.end }, options.signal)
     return { ...result, source: 'EventKit' }
   } catch (error) {
     if (error?.message !== 'calendar_not_connected') throw error
@@ -19,6 +30,8 @@ async function readCalendar(input, options = {}) {
       error: 'calendar_not_connected',
       message: 'Calendar access is not connected. Offer Connect Calendar and do not invent events.',
     }
+  } finally {
+    check(options)
   }
 }
 
@@ -28,19 +41,27 @@ async function dispatchCalendar(input, options) {
     mode,
     fullAccess = false,
     limitless = false,
+    reviewOnce = false,
     approve,
     persist,
     ...readOptions
   } = options
-  if ((readOptions.platform || process.platform) !== 'darwin')
-    throw Error('Calendar events are available only on macOS.')
-  if (mode !== 'read' && !fullAccess && !limitless && !chat.calendarReadApproved) {
-    await approve('Read your personal calendar for the requested date range?')
-    readOptions.signal?.throwIfAborted()
+  const range = calendarRange(input, readOptions)
+  const review = reviewOnce || (mode !== 'read' && !fullAccess && !limitless && !chat.calendarReadApproved)
+  if (review) {
+    check(readOptions)
+    const question = reviewOnce ? 'Read your personal calendar once?' : 'Allow reads of your personal calendar in this chat?'
+    const summary = reviewOnce ? 'Read this date range on your Mac' : 'Allow Mac calendar reads in this chat'
+    const accepted = await approve(question + '\n' + range.start + ' to ' + range.end,
+      false, false, true, undefined, { title: 'Check Calendar?', summary })
+    if (accepted === false) throw Error('Action declined.')
+  }
+  const result = await readRange(range, readOptions)
+  if (review && !reviewOnce && !result.error) {
     chat.calendarReadApproved = true
     persist?.()
   }
-  return JSON.stringify(await readCalendar(input, readOptions))
+  return JSON.stringify(result)
 }
 
 function calendarSummary(data, range) {
@@ -62,6 +83,7 @@ function calendarSummary(data, range) {
     lines.push('- ' + [when, label(event.title) || 'Untitled event', source].filter(Boolean).join(' · '))
   }
   if (data.events.length > 50) lines.push('Showing the first 50 of ' + data.events.length + ' events.')
+  else if (data.truncated) lines.push('Showing the first ' + data.events.length + ' events.')
   return lines.join('\n')
 }
 

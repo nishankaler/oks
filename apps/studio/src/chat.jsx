@@ -1,4 +1,5 @@
 import { EditResult, PreviewResult } from './turn-result'
+import { TemporaryExchange, useTemporaryChat } from './temporary-chat'
 import { Dictation } from './dictation'
 import { CodeActions, PredictCode, SuggestedFiles, usePredictComposer } from './predict-composer'
 import { usePredictPrefs } from './predict'
@@ -18,6 +19,7 @@ import { readTextFiles } from './text-files.mjs'
 import { promptFromURL } from '../main/prompt-link.cjs'
 import { ReplyControls } from './reply-controls'
 import { AnswerBlock } from './answer-card'
+import './chat-markdown.css'
 import { markdownEdit, quoteMessage } from './writing.mjs'
 import { markdownProseDirection } from '../main/shared/textDirection.mjs'
 import { cool, warm } from './cold.mjs'
@@ -43,6 +45,7 @@ import {
   Monitor,
   ImagePlus,
   ScanLine,
+  VenetianMask,
   ListPlus,
   Blocks,
   CornerUpRight,
@@ -76,6 +79,8 @@ import { trigger, builtins, commands, projectName } from './palette.mjs'
 import { Pending, Question, Tasks, UserMessage, TemplateDialog, readImages, imageUrl } from './chat-tools'
 const effortLevels = Object.keys(chatEffortNames)
 const permissionNames = { read: 'Read Only', edit: 'Default Permissions', full: 'Full Access' }
+const MarkdownBody = memo(Markdown)
+const markdownPlugins = [[gfm, { singleTilde: false }]]
 const markdown = {
   pre: PredictCode,
   a: ({ href, children }) => {
@@ -212,7 +217,7 @@ function useThrottledMessageText(text, live) {
       show(text)
       return
     }
-    if (timer.current) return
+    if (timer.current != null || frame.current != null || latest.current === displayed) return
     const delay = Math.max(0, 90 - (performance.now() - last.current))
     timer.current = setTimeout(() => {
       timer.current = undefined
@@ -222,15 +227,18 @@ function useThrottledMessageText(text, live) {
         show(latest.current)
       })
     }, delay)
-  }, [text, live])
+  }, [text, live, displayed])
   useEffect(
     () => () => {
       clearTimeout(timer.current)
+      timer.current = undefined
       if (frame.current) cancelAnimationFrame(frame.current)
+      frame.current = undefined
     },
     []
   )
-  return displayed
+  // The completion event may replace the last delta, including an entire card.
+  return live ? displayed : text
 }
 const reactionEmojis = ['👍', '❤️', '😂', '😮', '😢', '👎']
 function MessageReactions({ item, chatId, notice, text }) {
@@ -328,7 +336,7 @@ const Message = memo(function Message({
     () => ({
       ...markdown,
       pre: (props) => (
-        <AnswerBlock code={props.children} reply={reply} live={item.live}>
+        <AnswerBlock code={props.children} reply={reply} live={item.live} Link={Link}>
           <PredictCode {...props} />
         </AnswerBlock>
       ),
@@ -345,9 +353,9 @@ const Message = memo(function Message({
     const content = (
       <>
         {result?.preview && <PreviewResult preview={result.preview} />}
-        <Markdown remarkPlugins={[gfm]} components={item.type === 'agentMessage' ? components : markdown}>
+        <MarkdownBody remarkPlugins={markdownPlugins} components={item.type === 'agentMessage' ? components : markdown}>
           {displayedText}
-        </Markdown>
+        </MarkdownBody>
         {result?.edits && <EditResult edits={result.edits} command={command} canUndo={canUndo} />}
         {(!bot || item.type !== 'agentMessage') && (
           <Icon
@@ -368,7 +376,7 @@ const Message = memo(function Message({
     const bubble = (
       <div
         data-message={item.id}
-        dir={markdownProseDirection(item.text)}
+        dir={markdownProseDirection(displayedText)}
         className={
           botReply
             ? 'agentMsg botReplyBubble' + (fresh ? ' botReplyPop' : '')
@@ -652,8 +660,8 @@ export function Chat({
   stashed,
   stash,
   notice,
-  draft,
-  setDraft,
+  draft: savedDraft,
+  setDraft: saveDraft,
   tags,
   setTags,
   command,
@@ -677,6 +685,8 @@ export function Chat({
 }) {
   const { grouped, group, level, verbosity, updates, summaries, showSummaries, concise, hideTools } =
     useChatDisplay()
+  const temporary = useTemporaryChat(savedDraft, saveDraft, notice)
+  const { draft, setDraft } = temporary
   const messageCommand = useMessageAction(command)
   const reuseMessage = useMessageAction(reuse)
   const draftReply = useMessageAction((text) => {
@@ -872,7 +882,7 @@ export function Chat({
     window.addEventListener('chooseModel', select)
     return () => window.removeEventListener('chooseModel', select)
   }, [])
-  const running = session.busy || !!pending
+  const running = session.busy || !!pending || temporary.busy
   const last = session.items.at(-1)
   const request = session.requests[0]
   const thinking = summaries && session.busy && last?.type === 'summary' && last.live
@@ -1044,7 +1054,7 @@ export function Chat({
         return
       }
       if (e.detail === 'stop') {
-        if (active && (running || session.compacting)) stop()
+        if (temporary.busy || (active && (running || session.compacting))) stop()
         return
       }
       stepMessage(e.detail)
@@ -1058,6 +1068,7 @@ export function Chat({
   })
   function stop() {
     textarea.current?.focus()
+    if (temporary.busy) return temporary.cancel()
     return call(session.compacting ? 'cancelConsult' : 'stop', active.id).catch((e) => notice(e.message, true))
   }
   async function steer() {
@@ -1249,14 +1260,14 @@ export function Chat({
       textarea.current?.focus()
     }
   }
-  const home = !active && !pending
+  const home = !active && !pending && !temporary.messages.length
   useEffect(() => {
     textarea.current?.focus()
   }, [focus])
   useEffect(() => {
     const el = scroll.current
     if (el && stick.current) el.scrollTop = el.scrollHeight
-  }, [session.items, session.busy, session.error, pending])
+  }, [session.items, session.busy, session.error, pending, temporary.messages, temporary.partial])
   const [locked, setLocked] = useState(null)
   const terminalMatches = models.filter((m) => m.cli && m.model === selected?.model)
   const terminalModel = terminalMatches.length === 1 ? terminalMatches[0] : null
@@ -1265,10 +1276,10 @@ export function Chat({
   const [findingApp, findApp] = useState(false)
   const [goal, setGoal] = useState(!!choices?.goal)
   const plain = !shell && !goal && !images.length && !tags.length && !shareFile
-  const canSteer = session.busy && plain && !refs.length && draft.length <= 10000
+  const canSteer = !temporary.enabled && session.busy && plain && !refs.length && draft.length <= 10000
   const steerOnEnter = canSteer && prefs.followUp === 'steer' && !session.queue?.length
-  const directApp = !shell && !running && requestedApp(draft)
-  const lookupApp = directApp || (!shell && !running && connectionTerm(draft) && !/\badd\b/i.test(draft))
+  const directApp = !temporary.enabled && !shell && !running && requestedApp(draft)
+  const lookupApp = directApp || (!temporary.enabled && !shell && !running && connectionTerm(draft) && !/\badd\b/i.test(draft))
   const message = {
     id: active?.id,
     project: project?.id,
@@ -1312,6 +1323,7 @@ export function Chat({
   const writing = composing && !refs.length && !tags.length
   const [match, popup] = useState(null)
   const blocked =
+    temporary.enabled ||
     !composing ||
     tags.length ||
     dialog ||
@@ -1328,16 +1340,16 @@ export function Chat({
     project: project?.noFolder ? undefined : project?.id,
     refs: inspected ? [...new Set([...refs, inspected])] : refs,
     shell,
-    draft,
+    draft: temporary.enabled ? '' : draft,
     setDraft,
     textarea,
     items: session.items,
     blocked: !!(blocked || refs.length),
   })
   const canPrepare =
-    project && selected && composing && !predict.open && (!dialog || dialog === 'compose')
+    !temporary.enabled && project && selected && composing && !predict.open && (!dialog || dialog === 'compose')
   const prompter = useLoad(() => call('prompterInstalled'))
-  const localMode = preemptiveMode(prefs.preemptive, prompter.data)
+  const localMode = temporary.enabled ? 'off' : preemptiveMode(prefs.preemptive, prompter.data)
   const [filesOn, setFilesOn] = useState(false)
   const fileProject =
     !bot && !project?.noFolder && !active?.cwd && localMode !== 'off'
@@ -1357,7 +1369,7 @@ export function Chat({
   )
   const preemptive = usePreemptive(
     localMode,
-    draft,
+    temporary.enabled ? '' : draft,
     canStart
       ? {
           ...message,
@@ -1406,6 +1418,15 @@ export function Chat({
     }
   }
   async function submit(event, delivery = 'auto') {
+    if (temporary.enabled) {
+      if (running || !draft.trim() || changing || historyLoading || session.compacting) return
+      if (!selected) return notice('Connect a model to send.')
+      if (!plain || refs.length) return notice('Temporary chat supports text only. Remove attachments and tools first.')
+      textarea.current?.focus()
+      historyIndex.current = -1
+      stick.current = true
+      return temporary.send(message, setLocked)
+    }
     if (appLink || findingApp) return
     if (lookupApp && !changing && !historyLoading) {
       popup(null)
@@ -1977,6 +1998,7 @@ export function Chat({
               </button>
             )}
             <CodeActions.Provider value={predict.codeActions}>{rows.map(renderRow)}</CodeActions.Provider>
+            <TemporaryExchange chat={temporary} />
             {pending && !session.busy &&
               (bot ? (
                 <div
@@ -2343,7 +2365,7 @@ export function Chat({
                     attachImages(e.clipboardData.files)
                   } else {
                     const text = e.clipboardData.getData('text/plain')
-                    const linked = promptFromURL(text.trim())
+                    const linked = !temporary.enabled && promptFromURL(text.trim())
                     if (linked && !shell) {
                       e.preventDefault()
                       command('prompt-preview', linked)
@@ -2366,6 +2388,10 @@ export function Chat({
                 onChange={(e) => {
                   historyIndex.current = -1
                   if (e.nativeEvent.inputType !== 'insertFromPaste') collapse(false)
+                  if (temporary.enabled) {
+                    setDraft(e.target.value)
+                    return
+                  }
                   predict.edit(e)
                   const scoring = preemptive.scoreEdit(e)
                   setDraft(e.target.value)
@@ -2373,7 +2399,7 @@ export function Chat({
                   popup(trigger(e.target.value, e.target.selectionStart, shell, project.noFolder))
                 }}
                 onClick={(e) =>
-                  popup(trigger(e.target.value, e.target.selectionStart, shell, project.noFolder))
+                  !temporary.enabled && popup(trigger(e.target.value, e.target.selectionStart, shell, project.noFolder))
                 }
                 onBlur={() => {
                   if (draft) predict.dismiss()
@@ -2381,7 +2407,7 @@ export function Chat({
                 }}
                 onKeyDown={(e) => {
                   if (e.defaultPrevented || e.nativeEvent.isComposing) return
-                  if (predict.key(e)) return
+                  if (!temporary.enabled && predict.key(e)) return
                   if (!match && !shell && !changing) {
                     const el = e.currentTarget
                     const replacement = markdownEdit(draft, el.selectionStart, el.selectionEnd, e)
@@ -2425,6 +2451,7 @@ export function Chat({
                     !match &&
                     !e.metaKey &&
                     !e.shiftKey &&
+                    !temporary.enabled &&
                     ['ArrowUp', 'ArrowDown'].includes(e.key) &&
                     ((e.key === 'ArrowUp' && e.currentTarget.selectionStart === 0) ||
                       (e.key === 'ArrowDown' &&
@@ -2728,7 +2755,7 @@ export function Chat({
                   <span>Steer</span>
                 </button>
               )}
-              {running && draft.trim() && (
+              {!temporary.enabled && running && draft.trim() && (
                 <button
                   type="button"
                   className="followUp"
@@ -2746,7 +2773,7 @@ export function Chat({
                 <button
                   className="send"
                   title="Stop"
-                  disabled={!active || (!!pending && !session.compacting)}
+                  disabled={!temporary.busy && (!active || (!!pending && !session.compacting))}
                   onClick={stop}
                 >
                   <Square fill="currentColor" />
@@ -2819,6 +2846,25 @@ export function Chat({
                 }}
               />
             )}
+            <button
+              type="button"
+              className="temporaryMode"
+              aria-label="Temporary chat"
+              aria-pressed={temporary.enabled}
+              title={temporary.enabled
+                ? 'Temporary · text only. Leave to clear these replies. Your model provider may retain requests.'
+                : 'Use temporary chat without saved history or project context'}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                popup(null)
+                historyIndex.current = -1
+                predict.dismiss()
+                temporary.toggle()
+              }}
+            >
+              <VenetianMask aria-hidden="true" />
+              <span>{temporary.enabled ? 'Temporary' : 'Personalized'}</span>
+            </button>
             {branch && (
               <button title="Choose branch" className="branchName" onClick={() => command('branch')}>
                 <GitBranch />
@@ -2893,6 +2939,7 @@ export function Chat({
             autoFocus
             value={draft}
             onChange={(e) => {
+              if (temporary.enabled) return setDraft(e.target.value)
               const scoring = preemptive.scoreEdit(e)
               setDraft(e.target.value)
               prepareOpenKey(scoring ? undefined : e.target.value)
@@ -3183,7 +3230,7 @@ function Consult({ id, model, kind, close, command }) {
               : 'This answer stays outside the transcript.'}
           </small>
           <div className="agentMsg">
-            <Markdown remarkPlugins={[gfm]} components={markdown}>
+            <Markdown remarkPlugins={markdownPlugins} components={markdown}>
               {answer}
             </Markdown>
           </div>

@@ -114,6 +114,28 @@ test('Default asks once per chat and persists the calendar approval', async () =
   assert.deepEqual(second.events, first.events)
 })
 
+test('declined, disconnected and interrupted reviews never grant future access', async () => {
+  const chat = {}
+  let paired = true
+  let reads = 0
+  const options = {
+    chat, mode: 'edit', platform: 'darwin', now, timeZone: 'UTC',
+    approve: () => true,
+    validatePhone() { if (!paired) throw Error('Phone disconnected') },
+    invoke() { reads++; return { events: [], timeZone: 'UTC' } },
+  }
+  const run = (overrides) => dispatchCalendar({ range: 'today' }, { ...options, ...overrides })
+  await assert.rejects(run({ approve: () => false }), /declined/)
+  await assert.rejects(run({ approve: () => { paired = false } }), /disconnected/)
+  assert.equal(reads, 0)
+  paired = true
+  await assert.rejects(run({ invoke() { paired = false; return options.invoke() } }), /disconnected/)
+  paired = true
+  const denied = await run({ invoke() { throw Error('calendar_not_connected') } })
+  assert.equal(JSON.parse(denied).error, 'calendar_not_connected')
+  assert.equal(chat.calendarReadApproved, undefined)
+})
+
 test('Read Only, Full Access, and Limitless can read without per-chat approval', async () => {
   for (const permission of [
     { mode: 'read' },
@@ -160,6 +182,13 @@ test('local submit plans bind the exact date and never route a composite, negati
     ...require('./replay/cases.json').map(row => row.prompt),
   ]) assert.equal(submitPlan(text).kind, 'none', text)
   assert.equal(submitPlan('Show me my calendar').kind, 'clarify')
+  for (const [text, range] of [
+    ['What’s on my Apple Calendar tomorrow?', 'tomorrow'],
+    ['Show my Mac calendar for Friday', 'friday'],
+    ['Check Apple Calendar on 2027-01-09', '2027-01-09'],
+  ]) assert.deepEqual(calendarArgs(submitPlan(text), text), { range })
+  for (const text of ['Show Apple Calendar on 2027-02-30', 'Check Google Calendar tomorrow',
+    'Check my calendar tomorrow and add dinner']) assert.equal(submitPlan(text).kind, 'none')
 })
 
 test('direct calendar output separates missing access from empty results and escapes event markup', () => {

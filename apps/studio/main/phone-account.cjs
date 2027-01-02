@@ -299,7 +299,9 @@ class PhoneAccount {
       if (pending.controller.signal.aborted) return
       if (allowed === true && this.live(service) && pending.expires > Date.now()) {
         pending.approved = true
-        return
+        // Polling may now issue the grant. The next phone's modal has to
+        // wait for the retained scan window to finish revealing or close.
+        return pending.visual?.closed
       }
     } catch {}
     this.cancel(pending)

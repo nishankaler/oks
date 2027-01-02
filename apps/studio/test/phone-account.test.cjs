@@ -210,6 +210,34 @@ test('Only the requesting iPhone can withdraw its pending approval and late appr
   assert.equal((await cancel(next.verifier)).status, 401)
 })
 
+test('cancel during the account lookup releases the phone and prevents a late approval sheet', async t => {
+  const { toggle, call, dialogs, state, request } = await fixture(t)
+  await toggle(true)
+  const started = Promise.withResolvers()
+  const claim = Promise.withResolvers()
+  state.claimStudio = () => {
+    started.resolve()
+    return claim.promise
+  }
+  const verifier = secret()
+  const deviceId = randomUUID()
+  const pending = call('pair/account', verifier, { name: 'iPhone', deviceId })
+  await started.promise
+  const wrong = await call('pair/account/cancel', secret(), {})
+  const malformed = await call('pair/account/cancel', verifier, { extra: true })
+  const canceled = await call('pair/account/cancel', verifier, {})
+  claim.resolve(Response.json({ accepted: true }))
+  const result = await pending
+  assert.equal(wrong.status, 401)
+  assert.equal(malformed.status, 400)
+  assert.equal(canceled.status, 200)
+  assert.equal(result.status, 401)
+  assert.equal(dialogs.length, 0)
+  delete state.claimStudio
+  assert.equal((await request(deviceId)).response.status, 202)
+  dialogs[0].resolve(false)
+})
+
 test('Malformed or rejected proofs, unavailable account, concurrent verification and native denial never grant access', async (t) => {
   const { toggle, request, call, dialogs, state, calls, workspace, phone } = await fixture(t)
   state.presence = () => Response.json({}, { status: 503 })
@@ -572,6 +600,32 @@ test('built-in remote access starts after account approval, disconnects on opt-o
   assert.equal(cancels, 3)
 })
 
+test('a returning interface wakes a disconnected relay without replacing a healthy one', async t => {
+  const f = await fixture(t)
+  const { phone, toggle, state } = f
+  let attempts = 0
+  state.studioListen = () => {
+    if (++attempts === 1) return Response.json({}, { status: 503 })
+    return new Response(new ReadableStream({
+      start(stream) { stream.enqueue(Buffer.from('{"ready":true}\n')) },
+    }), { headers: { 'Content-Type': 'application/x-ndjson' } })
+  }
+  await toggle(true)
+  const device = await approved(f)
+  await tick()
+  assert.equal(phone.status().account.remoteReady, false)
+  for (let i = 0; i < 2; i++) {
+    phone.addresses = () => []
+    await phone.refreshListeners()
+    phone.addresses = () => ['127.0.0.1']
+    await phone.refreshListeners()
+    await tick()
+    assert.equal(phone.status().account.remoteReady, true)
+    assert.equal(attempts, 2)
+    assert.equal((await f.call('hello', device.token)).status, 200)
+  }
+})
+
 test('remote relay accepts pinned HTTPS only from already approved account devices', { timeout: 8000 }, async (t) => {
   const tls = require('node:tls')
   const { Duplex } = require('node:stream')
@@ -710,6 +764,34 @@ test('scan is request-specific, requires Mac approval, and is consumed once', as
   dialogs[1].resolve(true)
   await tick()
   assert.equal((await b.poll()).status, 401)
+})
+
+test('a second phone waits for the first reveal and the grant uses elapsed scan time', async t => {
+  const { toggle, request, call, dialogs } = await fixture(t)
+  await toggle(true)
+  const first = await request(randomUUID(), true)
+  const second = await request(randomUUID(), true)
+  const { visual } = dialogs[0]
+  const closed = Promise.withResolvers()
+  visual.closed = closed.promise
+  visual.startedAt = performance.now() - 3645
+  visual.epoch = Date.now() - 120000
+  let scanMS
+  visual.onGrant = (_, elapsed) => { scanMS = elapsed }
+  assert.equal((await call('pair/status', first.verifier, { visual: visual.image })).verified, true)
+  dialogs[0].resolve(true)
+  await tick()
+  assert.equal(dialogs.length, 1)
+  const grant = await first.poll()
+  assert.equal(grant.status, 200)
+  assert.ok(Number.isSafeInteger(grant.serverProcessingMS) && grant.serverProcessingMS >= 0)
+  assert.ok(grant.scanMS >= 4494 && grant.scanMS < 65000)
+  assert.equal(grant.scanMS, scanMS)
+  assert.equal(dialogs.length, 1)
+  closed.resolve()
+  await tick()
+  assert.equal(dialogs[1].code, second.response.code)
+  dialogs[1].resolve(false)
 })
 
 test('explicit visual fallback still requires code approval and respects cancellation', async t => {

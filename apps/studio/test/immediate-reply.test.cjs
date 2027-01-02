@@ -69,6 +69,10 @@ test('arithmetic is exact and limited to complete unambiguous expressions', () =
     ['0.01 × 0.02 =', '0.0002'],
     ['9007199254740993 + 1', '9007199254740994'],
     ['Calculate 6*7', '42'],
+    ['What’s 0.1 plus 0.2?', '0.3'],
+    ['How much is 5 minus 9?', '-4'],
+    ['12 TIMES 3', '36'],
+    ['-1 divided by 8', '-0.125'],
   ])
     assert.equal(immediateReply(text), result)
   for (const text of [
@@ -82,6 +86,10 @@ test('arithmetic is exact and limited to complete unambiguous expressions', () =
     '3×4 matrices',
     '2 - 2; call',
     '3 ** 4',
+    '3 times 4, then email me',
+    '3plus2',
+    '1 divided by 3',
+    'thanks, check my mail',
     '8% of 5',
     '5-6-7',
     '2'.repeat(10000),
@@ -131,6 +139,42 @@ test('new Auto chats on desktop and iPhone use the normal timeline without provi
   const next = await ctx.send('Hello', { id: hello.chat.id })
   assert.equal(next.turn.local, false)
   assert.deepEqual(ctx.requests, ['key-quick'])
+})
+
+test('standalone calculations and thanks stay local until the conversation needs a model', async (t) => {
+  const ctx = session(t)
+  const { chat } = await ctx.send('Hi')
+  for (let n = 1; n <= 9; n++) {
+    const { turn } = await ctx.send(n + ' + 1', { id: chat.id, autoCompact: true })
+    assert.equal(turn.local, true)
+    assert.equal(turn.items.at(-1).text, String(n + 1))
+  }
+  const thanks = await ctx.send('Thanks!', { id: chat.id })
+  assert.equal(thanks.turn.items.at(-1).text, 'You’re welcome!')
+  assert.deepEqual(ctx.reads, [])
+  assert.deepEqual(ctx.requests, [])
+  const explain = await ctx.send('Explain the last result.', { id: chat.id })
+  assert.equal(explain.turn.local, false)
+  for (const text of ['What is 2 + 2?', 'Thanks!'])
+    assert.equal((await ctx.send(text, { id: chat.id })).turn.local, false)
+  assert.equal(ctx.requests.length, 3)
+})
+
+test('brief mobile text replies still validate pairing and respect instructions', async (t) => {
+  const ctx = session(t)
+  ctx.agent.defaultMemoryOff = true
+  const tags = []
+  let checks = 0
+  bindPhoneTurn(tags, () => checks++)
+  const options = { tags, answerDetail: 'brief', mode: 'read' }
+  const { chat, turn } = await ctx.send('Text only: What is 2 + 2?', options)
+  assert.equal(turn.items.at(-1).text, '4')
+  assert.equal(checks, 1)
+  assert.equal(chat.memoryOff, true)
+  assert.deepEqual(ctx.requests, [])
+  ctx.agent.instructions = 'Reply in Spanish.'
+  for (const text of ['What is 2 + 2?', '2 times 3', 'Thanks!'])
+    assert.equal((await ctx.send(text, options)).turn.local, false)
 })
 
 test('a cancelled or revoked phone turn never receives an answer', async (t) => {
