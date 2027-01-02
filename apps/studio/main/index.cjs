@@ -132,7 +132,11 @@ const windows = new Set(),
   owners = new Map(),
   microphones = new Set()
 const trusted = (wc) => [...windows].find((w) => !w.isDestroyed() && w.webContents === wc)
+function clearWriting() {
+  for (const win of windows) preemptive.writing.close(win)
+}
 const broadcast = (message) => {
+  if (message.method === 'keys/updated' || message.method === 'account/status') clearWriting()
   if (message.method === 'keys/updated') openBot.sync()
   for (const win of windows) if (!win.isDestroyed()) win.webContents.send('studio:event', message)
 }
@@ -149,7 +153,7 @@ function setScreenLocked(locked) {
   if (locked)
     for (const win of windows) {
       win.preload?.clear()
-      preemptive.cancel(win)
+      preemptive.reset(win)
     }
   for (const win of windows) if (!win.isDestroyed()) win.webContents.send('studio:screen-locked', locked)
 }
@@ -620,6 +624,7 @@ const handlers = {
         .split(/[\s,]+/)
         .filter(Boolean)
     )
+    if (agent.defaultMemoryOff !== (options.memoryOff === true)) clearWriting()
     agent.defaultMemoryOff = options.memoryOff === true
   },
   lidSleep: (enabled) =>
@@ -636,6 +641,7 @@ const handlers = {
       fs.mkdirSync(path.dirname(agent.instructionFile), { recursive: true })
     fs.writeFileSync(agent.instructionFile + '.tmp', value, { mode: 0o600 })
     fs.renameSync(agent.instructionFile + '.tmp', agent.instructionFile)
+    clearWriting()
     agent.instructions = value
   },
   notifications: (enabled, categories) => {
@@ -1819,7 +1825,7 @@ const handlers = {
     ),
   async send(options, source) {
     options = agent.withConnections(options)
-    const candidate = preemptive.submit(source, options)
+    const candidate = preemptive.submit(source, options, screenLocked === false ? agent : undefined)
     source.preload?.clear()
     // Validate plugin attachments before the renderer clears a draft or enqueues it.
     if (options.tags?.some((t) => t.kind === 'plugin')) {
@@ -1834,7 +1840,7 @@ const handlers = {
       await tools.context(tags, contextRoot(options.project), options.mode)
     }
     // Wait for a pass already being refreshed on launch, without delaying other models.
-    if (!options.shell && vault.needsSync(options.model)) {
+    if (!options.shell && !candidate?.takeWriting && vault.needsSync(options.model)) {
       if (accountSync.pending) await accountSync.pending.catch(() => {})
       else if (!accountSync.needsSignIn && !accountSync.busy && !agent.active.size && !agent.consults.size)
         await accountSync.sync().catch(() => {})
@@ -2050,22 +2056,24 @@ function createWindow(view = { key: '', current: library.data.current }) {
     win.preload?.clear()
     win.preload = null
     predict.cancel(win)
-    preemptive.cancel(win)
+    preemptive.reset(win)
     panes.forget(win)
   })
   win.webContents.on('did-start-navigation', (event) => {
-    if (event.isMainFrame && !event.isSameDocument) panes.forget(win)
+    if (event.isMainFrame && !event.isSameDocument) {
+      preemptive.reset(win)
+      panes.forget(win)
+    }
   })
   win.on('blur', () => {
-    // Local file matching belongs to the draft. Only the speculative provider
-    // request loses permission to run when the user changes windows.
-    preemptive.cancel(win)
+    // Retain local file matching, discard speculative replies and the writer.
+    preemptive.reset(win)
   })
   win.on('closed', () => {
     predict.cancel(win)
     win.preload?.clear()
     localCode.cancel(win)
-    preemptive.cancel(win)
+    preemptive.reset(win)
     panes.forget(win)
     windows.delete(win)
     closed.push(view)
@@ -2177,7 +2185,10 @@ else {
     if (library && project) {
       try {
         const opened = library.open(project)
-        if (window?.view) window.view.current = opened.id
+        if (window?.view) {
+          if (window.view.current !== opened.id) preemptive.writing.close(window)
+          window.view.current = opened.id
+        }
         window?.webContents.send('studio:event', { method: 'library/changed', params: {} })
       } catch (e) {
         log('open project', e.message)
@@ -2701,7 +2712,7 @@ else {
           }
           if (key === 'temporaryChat') {
             if (screenLocked && args[1] !== null) return { error: 'Unlock Studio to continue.' }
-            preemptive.cancel(source)
+            preemptive.reset(source)
             source.preload?.clear()
             const { temporaryWindow } = require('./temporary-window.cjs')
             return { value: await temporaryWindow(source, event.senderFrame, models, args[0], args[1]) }
@@ -2739,6 +2750,13 @@ else {
               )
                 return { value: false }
               tools.prepare(options.ids.map((id) => ({ kind: 'connection', id })), options.mode)
+              return { value: true }
+            }
+            if (action === 'writing') {
+              if (screenLocked !== false || !source.preemptive) return { value: false }
+              // Preparation is local and fire-and-forget. Never transfer the
+              // helper response to a renderer before an actual Send.
+              preemptive.prepareWriting(source, agent, options).catch(() => {})
               return { value: true }
             }
             if (action === 'discard') {
@@ -2820,6 +2838,7 @@ else {
             }
             preemptive.cancel(source)
             if (action === 'configure') {
+              preemptive.writing.close(source)
               source.preload?.clear()
               source.preload = null
               source.preemptive = prompterInstalled && ['balanced', 'aggressive'].includes(options)
@@ -2969,6 +2988,7 @@ else {
           const data =
             value === library.data ? value : value?.library === library.data ? value.library : null
           if (data && source) {
+            const previous = source.view.current
             if (
               ['select', 'open', 'openTree', 'repoGroup', 'moveToTree', 'clone', 'transfer'].includes(
                 key
@@ -2979,6 +2999,7 @@ else {
               source.view.current =
                 key === 'command' && args[0] === 'cd' ? library.chat(args[1]).project : data.current
             const resolved = { ...data, current: source.view.current }
+            if (previous !== source.view.current) preemptive.writing.close(source)
             if (key !== 'library')
               for (const other of windows)
                 if (other !== source)

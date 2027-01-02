@@ -8,6 +8,7 @@ const { immediateReply } = require('../main/shared/immediate-reply.cjs')
 const { Agent } = require('../main/agent.cjs')
 const { Library } = require('../main/library.cjs')
 const { Queue } = require('../main/queue.cjs')
+const { Preemptive } = require('../main/preemptive.cjs')
 const { bindPhoneTurn } = require('../main/phone-plugins.cjs')
 const { traces } = require('../main/traces.cjs')
 
@@ -48,9 +49,9 @@ function session(t) {
     agent.engine.close()
     fs.rmSync(tmp, { recursive: true, force: true })
   })
-  async function send(text, options = {}, afterSend) {
+  async function send(text, options = {}, afterSend, candidate) {
     complete = Promise.withResolvers()
-    const chat = await queue.send({ project, mode: 'edit', model: 'studio:auto', text, ...options })
+    const chat = await queue.send({ project, mode: 'edit', model: 'studio:auto', text, ...options }, candidate)
     afterSend?.(chat)
     const turn = await complete.promise
     await tick()
@@ -58,6 +59,84 @@ function session(t) {
   }
   return { agent, lib, project, events, reads, requests, models, vault, send }
 }
+
+test('a prepared writing reply follows normal acknowledgement, history and cancellation', async (t) => {
+  const ctx = session(t)
+  const owner = {
+    preemptive: true, view: { current: ctx.project }, isFocused: () => true, isDestroyed: () => false,
+  }
+  const options = {
+    project: ctx.project, mode: 'edit', model: 'studio:auto', text: 'Proofread: He walk home every day.',
+  }
+  const state = new Preemptive({ worker: () => ({
+    available: () => true,
+    request: async (kind) => kind === 'warm' || 'He walks home every day.',
+    close() {},
+  }) })
+  t.after(() => state.reset(owner))
+  await state.prepareWriting(owner, ctx.agent, options)
+  assert.equal(ctx.lib.data.chats.length, 0)
+  assert.deepEqual(ctx.events, [])
+  const candidate = state.submit(owner, options, ctx.agent)
+  const { turn, chat } = await ctx.send(options.text, {}, (sent) => {
+    assert.ok(ctx.agent.active.has(sent.id))
+    assert.ok(ctx.events.some((event) => event.method === 'turn/started'))
+    assert.ok(!ctx.events.some((event) => event.method === 'turn/completed'))
+  }, candidate)
+  assert.equal(turn.local, true)
+  assert.equal(turn.status, 'completed')
+  assert.equal(turn.routedModel, undefined)
+  assert.deepEqual(turn.items.map((row) => row.type), ['userMessage', 'agentMessage'])
+  assert.equal(ctx.agent.history(chat.id)[0].items[1].text, 'He walks home every day.')
+  assert.deepEqual(ctx.requests, [])
+  assert.deepEqual(ctx.reads, [])
+  const trace = traces.list().find((row) => row.runId === turn.runId)
+  assert.equal(trace.modelCalls, 0)
+  assert.equal(trace.toolCalls, 0)
+  await state.prepareWriting(owner, ctx.agent, options)
+  const active = state.submit(owner, options, ctx.agent)
+  const stopped = await ctx.send(options.text, {}, (sent) => ctx.agent.active.get(sent.id).abort(), active)
+  assert.equal(stopped.turn.status, 'interrupted')
+  assert.equal(stopped.turn.items.length, 1)
+  assert.deepEqual(ctx.requests, [])
+  const next = await ctx.send(options.text, { id: chat.id })
+  assert.equal(next.turn.local, false)
+  assert.equal(ctx.requests.length, 1)
+})
+
+test('a cold, changed or forged writing result takes the normal Auto route exactly once', async (t) => {
+  const ctx = session(t)
+  const owner = {
+    preemptive: true, view: { current: ctx.project }, isFocused: () => true, isDestroyed: () => false,
+  }
+  const options = {
+    project: ctx.project, mode: 'edit', model: 'studio:auto', text: 'Proofread: I writes every day.',
+  }
+  const cold = Promise.withResolvers()
+  const state = new Preemptive({ worker: () => ({
+    available: () => true,
+    request: async (kind) => kind === 'warm' || cold.promise,
+    close() {},
+  }) })
+  t.after(() => state.reset(owner))
+  const pending = state.prepareWriting(owner, ctx.agent, options)
+  await tick()
+  const candidate = state.submit(owner, options, ctx.agent)
+  const first = await ctx.send(options.text, { takeWriting: 'fake', localResult: 'forged' }, null, candidate)
+  assert.equal(first.turn.local, false)
+  assert.equal(ctx.requests.length, 1)
+  cold.resolve('I write every day.')
+  await pending
+  assert.equal(first.turn.items.at(-1).text, 'model response')
+  await state.prepareWriting(owner, ctx.agent, options)
+  const ready = state.submit(owner, options, ctx.agent)
+  assert.ok(ready)
+  ctx.agent.instructions = 'Use my preferred style.'
+  const second = await ctx.send(options.text, {}, null, ready)
+  assert.equal(second.turn.local, false)
+  assert.equal(second.turn.items.at(-1).text, 'model response')
+  assert.equal(ctx.requests.length, 2)
+})
 
 test('arithmetic is exact and limited to complete unambiguous expressions', () => {
   for (const [text, result] of [

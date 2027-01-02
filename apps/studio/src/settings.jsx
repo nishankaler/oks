@@ -668,6 +668,11 @@ function ChatSettings({ keys, prefs, setPrefs, modal }) {
                 Enable Preload files separately to prepare related code and tests.
               </small>
               <small>
+                On supported Macs, Auto can prepare short “Proofread:” and “Summarize in one sentence:”
+                replies on device in a new No Folder chat. If the reply isn’t ready when you send,
+                Auto may use a provider.
+              </small>
+              <small>
                 Cloud generation waits for Send by default. Open Preload on to see the selected files, model
                 calls, tokens and estimated cost.
               </small>

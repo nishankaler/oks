@@ -1,5 +1,6 @@
 const { cloudRequest } = require('./turn-controls.cjs')
 const { isDraftOnly } = require('./shared/draft-only.cjs')
+const { writingRequest } = require('./shared/writing.cjs')
 
 // Match the submitted request against live account names only. Descriptions,
 // prior turns, provider payloads and attachment contents never supply intent.
@@ -76,7 +77,7 @@ function suggestConnections(options, chat, bot, inventory) {
     options.mode !== 'edit' || options.plan || options.shell || options.limited || options.goal ||
     options.temporary || options.memoryOff || chat?.temporary || chat?.memoryOff || chat?.goal ||
     (options.profile && options.profile !== 'build') || options.tags?.length || bot?.tags?.length ||
-    typeof options.text !== 'string' || options.text.length > 2048
+    typeof options.text !== 'string' || options.text.length > 2048 || writingRequest(options)
   ) return []
   const text = options.text.trim().toLowerCase().replace(/’/g, "'")
   if (
