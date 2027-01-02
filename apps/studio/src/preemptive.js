@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { call } from './ui'
 import { draftLimit, shortEditLimit, warmRequest } from '../main/shared/preload.cjs'
-import { writingPrefix, writingRequest } from '../main/shared/writing.cjs'
+import { writingEligible, writingPrefix, writingRequest } from '../main/shared/writing.cjs'
 
 const modes = {
   balanced: { threshold: 0.75, delay: 50, pause: 420, pausedThreshold: 0.08 },
@@ -175,12 +175,21 @@ export function usePreemptive(setting, draft, options, earlyCloud, noFolder) {
     reader.onmessage = scoring ? score : null
     reader.postMessage(scoring ? { ...input, id, pause: mode.pause } : { reset: true })
     if (writing && input.selectionStart === draft.length) {
-      timer = setTimeout(() => {
-        const request = { ...options, text: draft.trim() }
-        if (!focused() || !writingRequest(request)) return
-        started = true
-        call('preemptive', 'writing', request).catch(() => {})
-      }, mode.pause)
+      const mac = window.studio.platform === 'darwin'
+      // Only a transition to a complete prefix warms the instructions. Keep
+      // all prose in the composer until the typing pause has elapsed.
+      if (mac && input.warm && focused() && writingEligible(options)) {
+        const { project, model, mode } = options
+        call('preemptive', 'warmWriting', { project, model, mode }).catch(() => {})
+      }
+      const request = { ...options, text: draft.trim() }
+      if (writingRequest(request)) {
+        timer = setTimeout(() => {
+          if (!focused()) return
+          started = true
+          call('preemptive', 'writing', request).catch(() => {})
+        }, mac && /[.!?]$/.test(request.text) ? 140 : mode.pause)
+      }
     }
     window.addEventListener('blur', cancel)
     document.addEventListener('visibilitychange', cancel)
@@ -229,7 +238,10 @@ export function usePreemptive(setting, draft, options, earlyCloud, noFolder) {
       selectionStart: field.selectionStart,
       selectionEnd: field.selectionEnd,
     }
-    if (writing) return 'local'
+    if (writing) {
+      edit.current.warm = !writingPrefix(draft.trim()) && writingPrefix(field.value.trim())
+      return 'local'
+    }
     return !earlyCloud && options && !options.localOnly &&
       field.value.length <= shortEditLimit && !/[\r\n]/.test(field.value)
   }

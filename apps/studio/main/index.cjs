@@ -2730,11 +2730,12 @@ else {
           }
           if (key === 'preemptive') {
             const [action, options] = args
-            if (action === 'writing') {
+            if (action === 'writing' || action === 'warmWriting') {
               if (screenLocked !== false || !source.preemptive) return { value: false }
               // Preparation is local and fire-and-forget. Never transfer the
               // helper response to a renderer before an actual Send.
-              preemptive.prepareWriting(source, agent, options).catch(() => {})
+              if (action === 'warmWriting') preemptive.writing.warm(source, agent, options)
+              else preemptive.prepareWriting(source, agent, options).catch(() => {})
               return { value: true }
             }
             if (action === 'discard') {

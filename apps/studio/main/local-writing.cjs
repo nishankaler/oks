@@ -1,5 +1,5 @@
 const { WritingWorker } = require('./writing-worker.cjs')
-const { writingRequest, plainProse } = require('./shared/writing.cjs')
+const { writingEligible, writingRequest, plainProse } = require('./shared/writing.cjs')
 const { unsafe } = require('./shared/text-safety.cjs')
 
 function result(request, value) {
@@ -72,11 +72,9 @@ class LocalWriting {
     state.worker.close()
   }
 
-  async prepare(owner, agent, options) {
-    this.cancel(owner)
-    const request = writingRequest(options)
-    if (!request || unsafe(options.text) || !allowed(owner, agent, options.project)) return
-    const { project, text, mode, progressUpdates, autoCompact, compactWhen } = options
+  warm(owner, agent, options) {
+    if (!writingEligible(options) || !allowed(owner, agent, options.project)) return
+    const { project } = options
     let state = this.windows.get(owner)
     if (state && (state.project !== project || state.agent !== agent)) {
       this.close(owner)
@@ -85,11 +83,21 @@ class LocalWriting {
     if (!state) {
       const worker = this.worker()
       if (!worker.available()) return
-      state = { worker, project, agent, warm: worker.request('warm') }
+      state = { worker, project, agent, warm: worker.request('warm').catch(() => false) }
       this.windows.set(owner, state)
     }
     clearTimeout(state.idle)
     state.idle = setTimeout(() => this.close(owner), 45000).unref()
+    return state
+  }
+
+  async prepare(owner, agent, options) {
+    this.cancel(owner)
+    const request = writingRequest(options)
+    if (!request || unsafe(options.text)) return
+    const state = this.warm(owner, agent, options)
+    if (!state) return
+    const { project, text, mode, progressUpdates, autoCompact, compactWhen } = options
     const controller = new AbortController()
     const { signal } = controller
     const matches = (current, sent) =>
