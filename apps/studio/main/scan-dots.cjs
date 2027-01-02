@@ -9,13 +9,14 @@ function frames(image) {
       crc ^= byte << 8
       for (let k = 0; k < 8; k++) crc = ((crc << 1) ^ (crc & 32768 ? 0x1021 : 0)) & 65535
     }
-    const bits = ((index * 65536 + word) * 32768 + (crc & 32767)).toString(2).padStart(34, '0')
+    // 40 position bits. The continuous outer orbit establishes perspective.
+    // A five-bit framing prefix and CRC are camera checks, never credentials.
+    const bits = '10110' + ((index * 65536 + word) * 65536 + crc).toString(2).padStart(35, '0')
     return Array.from({ length: 72 }, (_, i) => {
-      if (i >= 68) return { x: i & 1 ? .78 : -.78, y: i & 2 ? .78 : -.78, r: .078 }
-      const [n, offset, radius] = i < 12 ? [12, 0, .32] : i < 36 ? [24, 12, .60] : [32, 36, .89]
-      const a = (i - offset + .5) * 2 * Math.PI / n
-      const large = Number(bits[i >> 1]) ^ (i & 1)
-      return { x: Math.cos(a) * radius, y: Math.sin(a) * radius, r: large ? .052 : .023 }
+      const [n, offset, radius] = i < 16 ? [16, 0, .34] : i < 40 ? [24, 16, .62] : [32, 40, .91]
+      const angle = (i - offset) * 2 * Math.PI / n
+      const rho = radius + (i >= 40 ? 0 : bits[i] === '1' ? .042 : -.042)
+      return { x: Math.cos(angle) * rho, y: Math.sin(angle) * rho, r: .034 }
     })
   })
 }
