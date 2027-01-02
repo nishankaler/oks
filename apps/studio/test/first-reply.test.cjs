@@ -1,6 +1,8 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
+const { setImmediate: tick } = require('node:timers/promises')
+const { Engine } = require('../main/engine/index.cjs')
 const { completeChatGPT } = require('../main/chatgpt-turn.cjs')
 const { accountReply } = require('../main/engine/account.cjs')
 const { gateway } = require('../main/engine/gateway.cjs')
@@ -102,6 +104,107 @@ test('complete structured replies work without deltas and conflicting prose cann
   assert.equal(conflict.metrics.calls, 1)
 })
 
+function discovery(t, lookup = () => 'active') {
+  const engine = new Engine('/fixture')
+  const reads = []
+  const server = {
+    async api(route, body, signal) {
+      assert.ok(route.startsWith('plugin?'))
+      assert.equal(body, undefined)
+      assert.equal(signal.aborted, false)
+      const root = new URLSearchParams(route.slice(7)).get('location[directory]')
+      reads.push(root)
+      const status = await lookup(root, reads.length)
+      return [{ id: 'openkey.studio', state: { status } }]
+    },
+  }
+  let controller
+  const stream = new ReadableStream({
+    start(value) {
+      controller = value
+    },
+  })
+  const watching = engine.watch(server, stream)
+  t.after(async () => {
+    controller.close()
+    await watching
+    engine.close()
+  })
+  engine.pending = Promise.resolve(server)
+  async function event(type, directory) {
+    const location = directory && { directory }
+    controller.enqueue(Buffer.from('data: ' + JSON.stringify({ type, location, data: {} }) + '\n\n'))
+    await tick()
+  }
+  return { engine, server, reads, event }
+}
+
+test('shared startup caches A/B/A per root until that location changes or the server invalidates all', async (t) => {
+  const { engine, reads, event } = discovery(t)
+  await engine.warm('/A')
+  await event('plugin.updated', '/B')
+  await engine.warm('/B')
+  await engine.warm('/A')
+  assert.deepEqual(reads, ['/A', '/B'])
+  await event('location.shutdown', '/A')
+  await engine.warm('/B')
+  await engine.warm('/A')
+  assert.deepEqual(reads, ['/A', '/B', '/A'])
+  await event('plugin.updated')
+  await engine.warm('/A')
+  await engine.warm('/B')
+  assert.deepEqual(reads, ['/A', '/B', '/A', '/A', '/B'])
+  const other = discovery(t)
+  await other.engine.warm('/A')
+  assert.deepEqual(other.reads, ['/A'])
+})
+
+test('an update during plugin discovery rejects stale readiness and a failed discovery can retry', async (t) => {
+  const pending = Promise.withResolvers()
+  const { engine, server, reads, event } = discovery(t, (_, n) => [pending.promise, 'failed', 'active'][n - 1])
+  const first = engine.prepare(server, '/A')
+  await event('plugin.updated', '/A')
+  const second = engine.prepare(server, '/A')
+  pending.resolve('active')
+  await Promise.all([first, second].map((work) => assert.rejects(work, /plugin could not load/)))
+  assert.deepEqual(reads, ['/A', '/A'])
+  await engine.warm('/A')
+  await engine.warm('/A')
+  assert.deepEqual(reads, ['/A', '/A', '/A'])
+})
+
+test('an unscoped shutdown supersedes pending plugin failures, including a cancelled server read', async (t) => {
+  const pending = Promise.withResolvers()
+  const { engine, server, reads, event } = discovery(t, (root, n) => {
+    if (n > 2) return 'active'
+    if (root === '/A') return pending.promise
+    return pending.promise.then(() => {
+      throw Error('Location closed')
+    })
+  })
+  const both = Promise.all([engine.prepare(server, '/A'), engine.prepare(server, '/B')])
+  await event('location.shutdown')
+  pending.resolve('failed')
+  await both
+  assert.deepEqual(reads.sort(), ['/A', '/A', '/B', '/B'])
+})
+
+test('cancelling one chat does not cancel discovery or recheck an unrelated root', async (t) => {
+  const pending = Promise.withResolvers()
+  const { engine, server, reads, event } = discovery(t, () => pending.promise)
+  const controller = new AbortController()
+  const first = engine.prepare(server, '/A', controller.signal)
+  const second = engine.prepare(server, '/A')
+  controller.abort()
+  await assert.rejects(first, { name: 'AbortError' })
+  await event('plugin.updated', '/B')
+  pending.resolve('active')
+  await second
+  await assert.rejects(engine.prepare(server, '/B', controller.signal), { name: 'AbortError' })
+  await engine.prepare(server, '/A')
+  assert.deepEqual(reads, ['/A'])
+})
+
 test('phone reconnect and Auto share warmup without drafts, provider keys or model requests', () => {
   const calls = []
   const hints = []
@@ -143,6 +246,11 @@ test('phone reconnect and Auto share warmup without drafts, provider keys or mod
   assert.deepEqual(warmed, ['space'])
   assert.deepEqual(calls, [{ url: base, numSockets: 1 }])
   assert.equal(hints.length, 0)
+  const local = { id: 'provider-1', base: 'http://127.0.0.1:11434/v1', model: 'small', context: 8192 }
+  prepareTransport('studio:auto', () => [row, local], true)
+  assert.equal(hints.length, 0)
+  prepareTransport('studio:auto', () => [row, { ...local, disabled: true }], true)
+  assert.equal(hints.length, 1)
   prepareTransport('studio:auto', phone.models, true)
   prepareTransport('key-test', assert.fail, true)
   assert.equal(hints.length, 1)

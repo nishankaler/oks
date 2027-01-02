@@ -105,19 +105,28 @@ class Engine {
       const lost = () => {
         if (this.server === server) this.close()
       }
-      server.warming = new Map()
-      server.updated = Promise.withResolvers()
-      events(stream, this.active, () => {
-        server.prepared = undefined
-        server.updated.resolve()
-        server.updated = Promise.withResolvers()
-      }).then(lost, lost)
+      this.watch(server, stream).then(lost, lost)
       return server
     } catch (error) {
       if (bridge && this.bridge !== bridge) bridge.close()
       if (this.startup === startup) this.close()
       throw error
     }
+  }
+  watch(server, stream) {
+    server.warming = new Map()
+    server.prepared = new Set()
+    return events(stream, this.active, (root) => {
+      // Activating B can itself emit plugin.updated. Keep A ready unless
+      // the event affects A or the server omitted the location entirely.
+      if (root) server.prepared.delete(root)
+      else server.prepared.clear()
+      for (const [directory, job] of server.warming) {
+        if (root && directory !== root) continue
+        job.updated.resolve()
+        job.updated = Promise.withResolvers()
+      }
+    })
   }
   close() {
     for (const run of this.active.values())
@@ -142,7 +151,7 @@ class Engine {
       const ready = (this.pending ??= this.start())
       // A chat may be stopped while the shared process is still launching.
       // Leave the launch intact for the window and other active chats.
-      if (signal && !this.server?.updated) {
+      if (signal && !this.server?.warming) {
         await Promise.race([ready, aborted(signal, ready)])
         signal.throwIfAborted()
       }
@@ -161,25 +170,32 @@ class Engine {
   // chat leaves immediately without cancelling another chat's preparation.
   async prepare(server, root, signal) {
     signal?.throwIfAborted()
-    if (server.prepared === root) return
-    if (!server.warming.has(root)) {
-      const request = this.waitForPlugin(server, root).finally(() => server.warming.delete(root))
-      server.warming.set(root, request)
+    while (!server.prepared.has(root)) {
+      if (!server.warming.has(root)) {
+        const job = { updated: Promise.withResolvers() }
+        server.warming.set(root, job)
+        job.request = this.waitForPlugin(server, root, job).finally(() => server.warming.delete(root))
+      }
+      const { request } = server.warming.get(root)
+      await (signal ? Promise.race([request, aborted(signal, request)]) : request)
+      signal?.throwIfAborted()
     }
-    const request = server.warming.get(root)
-    if (!signal) return request
-    await Promise.race([request, aborted(signal, request)])
-    signal.throwIfAborted()
   }
-  async waitForPlugin(server, root) {
+  async waitForPlugin(server, root, job) {
     const signal = AbortSignal.timeout(15000)
     const query = new URLSearchParams({ 'location[directory]': root })
     for (;;) {
-      const updated = server.updated.promise
-      const plugins = await server.api('plugin?' + query, undefined, signal)
+      signal.throwIfAborted()
+      const updated = job.updated.promise
+      const plugins = await server.api('plugin?' + query, undefined, signal).catch((error) => {
+        if (updated === job.updated.promise) throw error
+      })
+      // An update while this read was in flight supersedes both success
+      // and failure. Share the fresh read under the original deadline.
+      if (updated !== job.updated.promise) continue
       const plugin = plugins.find((item) => item.id === 'openkey.studio')
       if (plugin?.state.status === 'active') {
-        server.prepared = root
+        server.prepared.add(root)
         return
       }
       if (plugin?.state.status === 'failed') throw Error('The OpenKey Studio plugin could not load.')
@@ -220,6 +236,7 @@ class Engine {
     const { speculation } = options
     if (!reuse && !speculation) this.forget(chat.id)
     await this.prepare(server, root, signal)
+    signal.throwIfAborted()
     // A draft may read a snapshot of a live conversation, never append to it.
     // Finish creation even on cancellation so we can delete the temporary session.
     const session = reuse

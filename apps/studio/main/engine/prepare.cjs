@@ -1,5 +1,5 @@
 const { preconnect } = require('../openkey.cjs')
-const { supportsTurn } = require('../shared/auto-route.cjs')
+const { localCandidate, supportsTurn } = require('../shared/auto-route.cjs')
 const { modelSpecs } = require('../shared/model-specs.cjs')
 
 // No draft, model choice, provider credentials or account checks. Auto is
@@ -7,8 +7,11 @@ const { modelSpecs } = require('../shared/model-specs.cjs')
 function prepareTransport(model, models, composing) {
   if (/^(key|cli)-/.test(model)) return preconnect(composing)
   if (model !== 'studio:auto') return
-  if (models().some((row) => /^(key|cli)-/.test(row.id) && supportsTurn(row, modelSpecs(row))))
-    preconnect(composing)
+  const rows = models()
+  if (!rows.some((row) => /^(key|cli)-/.test(row.id) && supportsTurn(row, modelSpecs(row)))) return
+  // Keep the OpenKey fallback socket, but skip its upstream HEAD hint
+  // when Auto could answer locally. Only Send knows the actual task.
+  preconnect(composing && !rows.some(localCandidate))
 }
 
 // An authenticated iPhone starts in No folder. Have the normal shared

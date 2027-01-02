@@ -104,6 +104,14 @@ function quickEndpoint(row) {
     ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
 }
 
+// Before Send, consider only public catalog capabilities. Never probe a
+// local endpoint or open credentials to decide whether to warm a fallback.
+function localCandidate(row) {
+  if (!quickEndpoint(row)) return false
+  const specs = modelSpecs(row)
+  return supportsTurn(row, specs) && fitsInput(specs, specs.context, 1)
+}
+
 // A catalog cannot know the size of the next turn. Offer a level only if a
 // real candidate can handle at least one input token, then check the actual
 // transcript and current capabilities again when selecting the model.
@@ -126,7 +134,7 @@ function* rankAutoRows(rows, route, effort = 'default') {
     const specs = row.routeSpecs || modelSpecs(row)
     if (!supportsTurn(row, specs, route, effort)) continue
     if (!fitsInput(specs, row.context ?? row.specs?.context, route.tokens)) continue
-    const local = route.tier === 'quick' && !route.images && !route.fast && !route.ultrafast &&
+    const local = route.tier === 'quick' && !route.tools && !route.images && !route.fast && !route.ultrafast &&
       effort === 'default' && quickEndpoint(row)
     groups[local ? 'loopback' : family(row)].push(row)
   }
@@ -161,4 +169,4 @@ function chooseAutoRow(rows, route, effort) {
   return rankAutoRows(rows, route, effort).next().value ?? null
 }
 
-module.exports = { routeDifficulty, rankAutoRows, chooseAutoRow, autoEfforts, supportsTurn }
+module.exports = { routeDifficulty, rankAutoRows, chooseAutoRow, autoEfforts, supportsTurn, localCandidate }

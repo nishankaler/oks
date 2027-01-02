@@ -122,6 +122,8 @@ test('Auto prefers a connected loopback provider for quick text only, never a lo
     { id: 'on-device', model: 'small', base: 'http://127.0.0.1:11434/v1', context: 8192 },
   ]
   assert.equal(chooseAutoRow(rows, route('hi')).id, 'on-device')
+  assert.equal(chooseAutoRow(rows, { ...route('hi'), tools: 1 }).id, 'remote')
+  assert.equal(chooseAutoRow(rows, { ...route('hi'), images: true }).id, 'remote')
   assert.equal(chooseAutoRow(rows.slice(0, 3), route('hi')).id, 'remote')
   assert.equal(chooseAutoRow(rows, route('implement sorting')).id, 'strong')
   assert.equal(chooseAutoRow(rows, route('query', 8)).id, 'strong')

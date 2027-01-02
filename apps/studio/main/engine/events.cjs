@@ -18,7 +18,8 @@ async function events(stream, active, invalidate) {
       const data = frame.split('\n').find((line) => line.startsWith('data:'))
       if (!data) continue
       const event = JSON.parse(data.slice(5))
-      if (event.type === 'plugin.updated' || event.type === 'location.shutdown') invalidate()
+      if (event.type === 'plugin.updated' || event.type === 'location.shutdown')
+        invalidate(event.location?.directory)
       active.get(event.data.sessionID)?.receive(event.type, event.data)
     }
   }
