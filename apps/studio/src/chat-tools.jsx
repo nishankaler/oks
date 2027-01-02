@@ -1,3 +1,4 @@
+import { tagLabel } from './plugin-label.mjs'
 import { previewMarkup } from './file-editor'
 import { Paperclip, Link2, Eye } from 'lucide-react'
 import { markdownProseDirection } from '../main/shared/textDirection.mjs'
@@ -49,7 +50,7 @@ function messageText(text, tags, mentions, renderTagIcon) {
     parts.push(
       <span className="messageMention" key={messageTagKey(match.tag) + ':' + match.start}>
         {renderTagIcon?.(match.tag)}
-        {match.tag.name || match.tag.id}
+        {tagLabel(match.tag) || match.tag.id}
       </span>
     )
     end = match.end
@@ -291,7 +292,7 @@ export function UserMessage({
             {trailingTags.map((tag) => (
               <span className="messageMention" key={tag.kind + tag.id}>
                 {renderTagIcon?.(tag)}
-                {tag.name || tag.id}
+                {tagLabel(tag) || tag.id}
               </span>
             ))}
           </span>

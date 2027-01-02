@@ -1,3 +1,4 @@
+import { pluginLabel } from './plugin-label.mjs'
 import { publicApp } from '../main/shared/apps.cjs'
 
 // A card can offer several ways to use one plugin. A name match only groups
@@ -81,9 +82,13 @@ export function pluginLibrary({ data, installed, plugins, services, builtins }, 
     const { name, tool, plugin, connection, accountConnection, account, variants = [] } = card
     const saved = card.saved ? [...card.saved.values()] : card.pack ? [card.pack] : []
     card.installed = !!(saved.length || plugin?.installed || connection || accountConnection || tool)
-    card.title = key(name)
+    // Shorten only after matching. A listing like "Hunter for Claude" must
+    // never join the Hunter sign-in just because its visible title is Hunter.
+    card.label = plugin || card.pack || card.id.startsWith('listing:') ? pluginLabel(name) : name
+    card.title = key(card.label)
     card.text = searchable([
       name,
+      card.label,
       card.provider?.preset?.detail,
       tool?.description,
       plugin?.summary,
@@ -94,7 +99,7 @@ export function pluginLibrary({ data, installed, plugins, services, builtins }, 
       ...[connection, accountConnection]
         .filter(Boolean)
         .flatMap((r) => [r.name, r.provider, ...(r.tools || [])]),
-      ...saved.flatMap((p) => [p.name, p.description, ...(instructions.get(p.id) || [])]),
+      ...saved.flatMap((p) => [p.name, pluginLabel(p.name), p.description, ...(instructions.get(p.id) || [])]),
       ...variants.flatMap((v) => [v.name, v.title, v.description, v.category, v.repo]),
     ])
     // Imports and user connections should stay ahead of preinstalled apps.

@@ -1,3 +1,4 @@
+import { pluginLabel } from './plugin-label.mjs'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, Check } from 'lucide-react'
 import { appDetail, connectionStatus, links, publicApp } from '../main/shared/apps.cjs'
@@ -91,7 +92,11 @@ export function PluginCard({
     if (row.current) observer.observe(row.current)
     return () => observer.disconnect()
   }, [listing?.id, listing?.local, localIcon, loadArtwork])
-  const name = pack?.name || card.name
+  const original = pack?.name || card.name
+  const name = pack ? pluginLabel(pack.name) : card.label
+  const origin =
+    name !== original && (pack?.source || (listing && sourceName(listing, markets)) || plugin?.source)
+  const identity = origin ? name + ' · ' + origin : name
   const reconnect = connection && !connection.disabled && !connection.connected && !publicApp(connection)
   const primary = pack
     ? 'pack'
@@ -152,7 +157,7 @@ export function PluginCard({
     <article
       ref={row}
       className={'marketRow' + (expanded ? ' isOpen' : '')}
-      data-plugin={listing?.name || name}
+      data-plugin={listing?.name || original}
       data-account-id={account?.id}
       data-provider={provider?.name}
       data-connection={connection?.id}
@@ -163,13 +168,14 @@ export function PluginCard({
         <button
           className="pluginIdentity"
           aria-expanded={expanded}
-          aria-label={'Details for ' + name}
+          aria-label={'Details for ' + identity}
           onClick={() => expand(!expanded)}
-          title={name + (details ? ' · ' + details : '')}
+          title={identity + (details ? ' · ' + details : '')}
         >
           <ConnectorIcon item={item} localIcon={localIcon} />
           <span className="grow">
             <strong>{name}</strong>
+            {origin && <small className="connectorMeta">{origin}</small>}
             <small className="connectorMeta">
               {accountConnection || connection
                 ? status(accountConnection || connection)
@@ -181,7 +187,7 @@ export function PluginCard({
         {selecting && listing && !listing.reason && (
           <input
             type="checkbox"
-            aria-label={'Select ' + name}
+            aria-label={'Select ' + identity}
             checked={checked}
             disabled={busy}
             onChange={(e) => toggle(e.target.checked)}
@@ -195,7 +201,7 @@ export function PluginCard({
           <label className="variantChoice row">
             Source
             <select
-              aria-label={'Source for ' + name}
+              aria-label={'Source for ' + identity}
               value={listing.id}
               disabled={busy}
               onChange={(e) => choose(e.target.value)}

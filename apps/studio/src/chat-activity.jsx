@@ -1,3 +1,4 @@
+import { pluginLabel } from './plugin-label.mjs'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Blocks,
@@ -333,6 +334,7 @@ export function ToolActivity({ item, detailed, indicator, approval, check }) {
   const info = Object.hasOwn(operations, op) && operations[op]
   const Glyph = info?.[0] || icons[item.type] || Blocks
   let title = item.title || ''
+  if (op === 'plugin') title = pluginLabel(title)
   if (op === 'calendar_events') title = title.replace(/^Read Mac Calendar(?: · )?/, '')
   if (op === 'delegate') title = title.replace(/^Ask /, '')
   if (info && item.type !== 'file' && op !== 'skill' && op !== 'plugin') {

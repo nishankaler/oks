@@ -1,3 +1,4 @@
+import { tagLabel } from './plugin-label.mjs'
 import { modelSummary } from './model-specs'
 import { PluginIcon } from './plugin-icon'
 import { useEffect, useState, useRef } from 'react'
@@ -270,7 +271,7 @@ export function Palette({
               )}
               <strong>
                 {['command', 'prompt', 'template'].includes(r.kind) ? '/' : ''}
-                {r.name}
+                {tagLabel(r)}
               </strong>
               <small className="grow">{r.description}</small>
               <small>{r.kind}</small>

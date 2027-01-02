@@ -2027,6 +2027,10 @@ function createWindow(view = { key: '', current: library.data.current }) {
     delete win.workspaceReady
     if (win.isDestroyed()) return
     win.show()
+    if (!view.key)
+      require('./agent-tools.cjs')
+        .warmValidators()
+        .catch((error) => log('Tool validation warm-up', error.message))
     // When Studio starts on a locked Mac, Electron can report idle and omit the show event.
     if (screenLocked !== undefined || !win.isVisible()) return
     computer({ action: 'lockStatus' })
@@ -2719,6 +2723,24 @@ else {
           }
           if (key === 'preemptive') {
             const [action, options] = args
+            if (action === 'tools') {
+              // No Folder can reuse in-memory labels without enlisting the draft or file planner.
+              if (
+                screenLocked ||
+                !source.isFocused() ||
+                !options?.project ||
+                source.view.current !== options.project ||
+                !library.project(options.project).noFolder ||
+                !Array.isArray(options.ids) ||
+                !options.ids.length ||
+                options.ids.length > 1000 ||
+                !options.ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 256) ||
+                !['read', 'edit', 'full'].includes(options.mode)
+              )
+                return { value: false }
+              tools.prepare(options.ids.map((id) => ({ kind: 'connection', id })), options.mode)
+              return { value: true }
+            }
             if (action === 'discard') {
               if (source.preload?.matches(options)) source.preload.clear()
               return { value: true }
