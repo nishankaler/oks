@@ -37,7 +37,42 @@ class PhoneAccount {
 
   status() {
     if (!this.session) return
-    return { session: this.nonce, enabled: !!this.service, ready: this.live() }
+    return {
+      session: this.nonce, enabled: !!this.service, ready: this.live(),
+      remoteEnabled: !this.phone.settings.remoteDisabled,
+      remoteReady: !!this.remote?.ready,
+      paired: this.paired(),
+    }
+  }
+
+  paired() {
+    return !!this.session && this.phone.devices.some((d) => d.accountScope === this.session.scope)
+  }
+
+  setRemote(value) {
+    if (!this.session || value?.session !== this.nonce || typeof value.enabled !== 'boolean')
+      throw Error('Check your OpenKey account.')
+    const settings = { ...this.phone.settings, remoteDisabled: !value.enabled }
+    this.phone.save(this.phone.settingsFile, settings)
+    this.phone.settings = settings
+    this.refreshRemote()
+    this.phone.changed()
+  }
+
+  stopRemote() {
+    this.remote?.abort()
+    this.remote = undefined
+  }
+
+  refreshRemote() {
+    if (!this.live() || this.phone.settings.remoteDisabled || !this.paired() || !this.session.transport)
+      return this.stopRemote()
+    if (this.remote) return
+    const controller = this.remote = new AbortController()
+    const reset = () => {
+      if (this.remote === controller) this.stopRemote()
+    }
+    require('./studio-transport.cjs').listen(this.phone, this.service, controller).then(reset, reset)
   }
 
   configure(value) {
@@ -67,6 +102,8 @@ class PhoneAccount {
   activate() {
     const { phone, session } = this
     if (!session || !phone.servers?.length || phone.settings.accountScope !== session.scope) return
+    this.stopRemote()
+    this.cancel()
     this.service = { id: randomUUID(), session, until: 0 }
     phone.stopAdvertiser()
     phone.advertise()
@@ -107,6 +144,7 @@ class PhoneAccount {
         const wasReady = this.live()
         if (service.until && !wasReady) this.pause()
         service.until = until
+        this.refreshRemote()
         clearTimeout(this.timer)
         this.timer = setTimeout(() => this.pause(), until - phone.now())
         this.timer.unref()
@@ -134,6 +172,7 @@ class PhoneAccount {
   }
 
   pause() {
+    this.stopRemote()
     clearTimeout(this.timer)
     if (this.service) this.service.until = 0
     this.cancel()

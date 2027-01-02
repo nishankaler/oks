@@ -529,3 +529,132 @@ test('withdrawing a queued iPhone skips its sheet and sign-out invalidates the w
   for (const r of [b, c, d]) assert.equal((await r.poll()).status, 401)
   assert.equal(dialogs.length, 2)
 })
+
+test('built-in remote access starts after account approval, disconnects on opt-out and revocation', async (t) => {
+  const f = await fixture(t)
+  const { state, phone, toggle, calls, workspace } = f
+  let cancels = 0
+  state.studioListen = () => new Response(new ReadableStream({
+    start(controller) { controller.enqueue(Buffer.from('{"ready":true}\n')) },
+    cancel() { cancels++ },
+  }), { headers: { 'Content-Type': 'application/x-ndjson' } })
+  await toggle(true)
+  assert.equal(phone.status().account.remoteEnabled, true)
+  assert.equal(phone.status().account.remoteReady, false)
+  assert.equal(calls.filter(r => r.op === 'studioListen').length, 0)
+  const device = await approved(f)
+  const { session } = phone.status().account
+  await tick()
+  assert.equal(phone.status().account.remoteReady, true)
+  const listen = calls.find(r => r.op === 'studioListen')
+  assert.deepEqual(listen, { op: 'studioListen', role: 'mac', service: phone.account.service.id })
+  const old = phone.account.remote.signal
+  await assert.rejects(phone.configure('remote-access', { session: randomUUID(), enabled: false }))
+  await phone.configure('remote-access', { session, enabled: false })
+  assert.equal(old.aborted, true)
+  assert.equal(phone.status().account.remoteReady, false)
+  assert.equal((await f.call('hello', device.token)).status, 200)
+  await workspace.announce()
+  assert.equal(calls.filter(r => r.op === 'studioListen').length, 1)
+  await phone.configure('remote-access', { session, enabled: true })
+  await tick()
+  assert.equal(phone.status().account.remoteReady, true)
+  const resumed = phone.account.remote.signal
+  phone.remove(device.deviceId)
+  assert.equal(resumed.aborted, true)
+  assert.equal(phone.status().account.remoteReady, false)
+  assert.equal((await f.call('hello', device.token)).status, 401)
+  await approved(f)
+  const active = phone.account.remote.signal
+  workspace.disconnect()
+  assert.equal(active.aborted, true)
+  await tick()
+  assert.equal(cancels, 3)
+})
+
+test('remote relay accepts pinned HTTPS only from already approved account devices', { timeout: 8000 }, async (t) => {
+  const tls = require('node:tls')
+  const { Duplex } = require('node:stream')
+  const { once } = require('node:events')
+  const f = await fixture(t)
+  const { state, phone, toggle, call } = f
+  const peer = randomUUID()
+  const connections = new Map()
+  const frames = []
+  let controller
+  state.studioListen = () => new Response(new ReadableStream({
+    start(stream) {
+      controller = stream
+      stream.enqueue(Buffer.from('{"rea'))
+      stream.enqueue(Buffer.from('dy":true}\n{"ping":true}\n'))
+    },
+  }), { headers: { 'Content-Type': 'application/x-ndjson' } })
+  state.studioFrame = () => {
+    const row = f.calls.at(-1)
+    assert.equal(row.peer, peer)
+    const [kind, id, seq, bytes] = row.frame.split(':')
+    const client = connections.get(id)
+    if (kind === 'ready') client.resolve()
+    if (kind === 'data') {
+      assert.equal(seq, String(client.next++))
+      const chunk = Buffer.from(bytes, 'base64')
+      frames.push(chunk)
+      client.stream.push(chunk)
+    }
+    if (kind === 'end') client.stream.push(null)
+    return Response.json({ sent: true })
+  }
+  await toggle(true)
+  const device = await approved(f)
+  const qr = phone.pairLink()
+  const other = { name: 'Manual', deviceId: randomUUID() }
+  assert.equal((await call('pair', qr.secret, other)).status, 202)
+  await phone.configure('approve', other)
+  const manual = await call('pair/status', qr.secret, {})
+  assert.equal((await call('hello', manual.token)).status, 200)
+  async function request(token, path = '/v1/hello') {
+    const id = randomUUID()
+    const inbound = frame => controller.enqueue(Buffer.from(JSON.stringify({ peer, frame }) + '\n'))
+    let next = 0
+    const stream = new Duplex({
+      read() {},
+      write(bytes, encoding, done) {
+        frames.push(bytes)
+        inbound('data:' + id + ':' + next++ + ':' + bytes.toString('base64'))
+        done()
+      },
+    })
+    const ready = Promise.withResolvers()
+    connections.set(id, { ...ready, next: 0, stream })
+    inbound('open:' + id)
+    await ready.promise
+    const socket = tls.connect({
+      socket: stream, ca: phone.network.tls.cert, servername: 'studio.test',
+      checkServerIdentity: (_, cert) => digest(cert.raw) === phone.fingerprint ? undefined : Error('Wrong pin'),
+    })
+    try {
+      await once(socket, 'secureConnect')
+      const req = https.request({
+        path, hostname: 'studio.test', createConnection: () => socket,
+        headers: { authorization: 'Bearer ' + token, connection: 'close' },
+      })
+      const response = once(req, 'response')
+      req.end()
+      const [res] = await response
+      const chunks = []
+      for await (const chunk of res) chunks.push(chunk)
+      return [res.statusCode, Buffer.concat(chunks).toString()]
+    } finally {
+      inbound('end:' + id)
+      socket.destroy()
+    }
+  }
+  const [status, body] = await request(device.token)
+  assert.equal(status, 200)
+  assert.equal(JSON.parse(body).protocol, 1)
+  assert.equal((await request(manual.token))[0], 401)
+  assert.equal((await request(secret()))[0], 401)
+  assert.equal((await request(device.token, '/v1/pair/status'))[0], 401)
+  for (const value of [device.token, manual.token, '/v1/hello', 'Bearer ', 'privateRoutes'])
+    assert.equal(Buffer.concat(frames).includes(value), false)
+})

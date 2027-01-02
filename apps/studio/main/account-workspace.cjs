@@ -226,6 +226,7 @@ class AccountWorkspace {
       return this.perform(owner, body)
     }
     this.studio.connect({
+      transport: require('./studio-transport.cjs').transport(endpoint, token, this.session.signal),
       scope: createHash('sha256')
         .update(JSON.stringify(['studio-phone', owner, token]))
         .digest('hex'),

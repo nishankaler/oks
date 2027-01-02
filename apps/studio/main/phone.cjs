@@ -510,6 +510,10 @@ class Phone {
   }
   async configure(action, value) {
     if (action === 'status') return this.status()
+    if (action === 'remote-access') {
+      this.account.setRemote(value)
+      return this.status()
+    }
     if (action === 'account-access') {
       this.account.configure(value)
       return this.status()
@@ -998,6 +1002,7 @@ class Phone {
         this.save(this.devicesFile, this.devices)
         if (pending.account) this.account.cancel(pending)
         else this.pending.delete(pairingSecret)
+        this.account.refreshRemote()
         this.changed()
         return send(200, { token: deviceToken, deviceId: device.id, studioName: safeText(this.library.data.name || 'OpenKey Studio', 150) })
       }
@@ -1903,6 +1908,7 @@ class Phone {
   remove(id) {
     this.devices = this.devices.filter((row) => row.id !== id)
     this.closeDevice(id)
+    this.account.refreshRemote()
     this.save(this.devicesFile, this.devices)
     this.changed()
   }

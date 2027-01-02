@@ -86,14 +86,17 @@ export function PhoneSettings() {
             change={(enabled) => run('account-access', { session: status.account.session, enabled })}
           />
         )}
-        <div className="row entry">
-          <span className="grow"><strong>Use away from home</strong><small>
-            {status.privateRoutes?.length
-              ? 'Private address available. Connect your iPhone to the same VPN and keep Studio open.'
-              : 'Connect both devices to the same Tailscale network. Open OpenKey once on home Wi-Fi to save the route.'}
-          </small></span>
-          <button className="button" onClick={() => run('tailscale')}>Open Tailscale</button>
-        </div>
+        {status.account?.enabled && (
+          <SwitchRow
+            label="Use away from home"
+            description={!status.account.remoteEnabled ? 'Connect on the local network only.'
+              : !status.account.paired ? 'Approve an iPhone on the same Wi-Fi first.'
+              : status.account.remoteReady ? 'Ready. Keep Studio open for encrypted remote access.'
+              : 'Remote connection unavailable. Local access still works.'}
+            checked={status.account.remoteEnabled}
+            change={(enabled) => run('remote-access', { session: status.account.session, enabled })}
+          />
+        )}
         <details>
           <summary>Connection details</summary>
           <p>{status.hosts.length ? 'Addresses: ' + status.hosts.join(', ') : 'Waiting for a network. Phone will retry automatically.'}</p>

@@ -690,12 +690,6 @@ const handlers = {
   },
   hostState: (action, on) => (action ? background.set(action, on) : background.status()),
   phone: async (action, data) => {
-    if (action === 'tailscale') {
-      const file = '/Applications/Tailscale.app'
-      if (!fs.existsSync(file)) await shell.openExternal('https://tailscale.com/download/mac')
-      else if (await shell.openPath(file)) throw Error('Open Tailscale from Applications.')
-      return phone.status()
-    }
     if (action === 'settings-page') {
       phone.setPhoneSettingsOpen(data)
       return phone.status()
