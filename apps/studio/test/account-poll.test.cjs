@@ -8,7 +8,16 @@ function fixture(t, options) {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const view = new EventTarget()
   view.document = new EventTarget()
-  view.document.hasFocus = () => true
+  let focused = options.focused ?? true
+  let locked = false
+  view.document.hasFocus = () => focused
+  view.document.documentElement = { hasAttribute: (name) => name === 'data-screen-locked' && locked }
+  view.addEventListener('focus', () => (focused = true))
+  view.addEventListener('blur', () => (focused = false))
+  const lock = (value) => {
+    locked = value
+    view.document.dispatchEvent(new Event('studio:lockchange'))
+  }
   const actions = []
   const updates = []
   const offline = []
@@ -26,8 +35,116 @@ function fixture(t, options) {
     },
   })
   t.after(stop)
-  return { actions, updates, offline, view, stop }
+  return { actions, updates, offline, view, stop, lock }
 }
+
+test('visible unfocused windows refresh titles every eight seconds and defer the selected read to focus', async (t) => {
+  const known = { id: 'a', version: 2, items: [{ text: 'Prior' }] }
+  const row = { id: 'a', version: 3, title: 'Renamed on iPhone' }
+  const { view, actions, updates } = fixture(t, {
+    focused: false,
+    selected: 'a',
+    known,
+    pending: true,
+    load: ({ op }) =>
+      op === 'list'
+        ? { records: [row, { id: 'b', busy: true, title: 'Sibling' }] }
+        : { ...row, items: [{ text: 'Latest' }] },
+  })
+  await flush()
+  assert.deepEqual(actions, [{ op: 'list' }])
+  assert.equal(updates[0].current, known)
+  const [selected, sibling] = updates[0].data.records
+  assert.equal(selected.title, row.title)
+  assert.equal(sibling.title, 'Sibling')
+  // useRecords only displays a transcript at least as recent as its summary.
+  assert.equal(selected.version, known.version)
+  assert.equal(row.version, 3)
+  t.mock.timers.tick(7999)
+  await flush()
+  assert.equal(actions.length, 1)
+  t.mock.timers.tick(1)
+  await flush()
+  assert.deepEqual(actions, [{ op: 'list' }, { op: 'list' }])
+  view.dispatchEvent(new Event('focus'))
+  await flush()
+  assert.deepEqual(actions.slice(2), [{ op: 'list' }, { op: 'read', id: 'a' }])
+  assert.equal(updates.at(-1).current.items[0].text, 'Latest')
+  assert.equal(updates.at(-1).data.records[0].version, 3)
+})
+
+test('blur discards an in-flight read and focus supersedes a delayed background list', async (t) => {
+  const staleRead = Promise.withResolvers()
+  const staleList = Promise.withResolvers()
+  let lists = 0
+  const { actions, updates, view } = fixture(t, {
+    selected: 'a',
+    load: ({ op }) => {
+      if (op === 'list' && ++lists === 2) return staleList.promise
+      const row = { id: 'a', version: lists }
+      if (op === 'list') return { records: [row] }
+      return lists === 1 ? staleRead.promise : { ...row, items: [] }
+    },
+  })
+  await flush()
+  view.dispatchEvent(new Event('blur'))
+  staleRead.resolve({ id: 'a', version: 1, items: [] })
+  await flush()
+  assert.equal(updates.length, 0)
+  t.mock.timers.tick(8000)
+  await flush()
+  assert.equal(lists, 2)
+  view.dispatchEvent(new Event('focus'))
+  await flush()
+  staleList.resolve({ records: [] })
+  await flush()
+  assert.deepEqual(
+    updates.map(({ current }) => current.version),
+    [3]
+  )
+  assert.deepEqual(
+    actions.map(({ op }) => op),
+    ['list', 'read', 'list', 'list', 'read']
+  )
+})
+
+test('lock and visibility pause background sync, and reconnect stays list-only until focused', async (t) => {
+  const delayed = Promise.withResolvers()
+  const { actions, updates, offline, view, lock, stop } = fixture(t, {
+    focused: false,
+    selected: 'a',
+    load: () => delayed.promise,
+  })
+  lock(true)
+  delayed.resolve({ records: [{ id: 'a', version: 1 }] })
+  await flush()
+  view.dispatchEvent(new Event('online'))
+  t.mock.timers.tick(16000)
+  await flush()
+  assert.equal(actions.length, 1)
+  assert.equal(updates.length, 0)
+  view.document.hidden = true
+  lock(false)
+  t.mock.timers.tick(16000)
+  await flush()
+  assert.equal(actions.length, 1)
+  view.document.hidden = false
+  view.document.dispatchEvent(new Event('visibilitychange'))
+  await flush()
+  assert.equal(actions.length, 2)
+  view.dispatchEvent(new Event('offline'))
+  assert.equal(offline.at(-1), true)
+  view.dispatchEvent(new Event('online'))
+  await flush()
+  assert.equal(offline.at(-1), false)
+  assert.deepEqual(actions, Array(3).fill({ op: 'list' }))
+  stop()
+  lock(true)
+  lock(false)
+  t.mock.timers.tick(16000)
+  await flush()
+  assert.equal(actions.length, 3)
+})
 
 test('a live answer still refreshes other devices’ chats and styles without rereading each partial', async (t) => {
   const initial = { id: 'agent', version: 1, items: [] }
@@ -117,9 +234,13 @@ test('failed detail preserves the last complete transcript and backs off read-on
   await flush()
   assert.equal(actions.length, 6)
   view.dispatchEvent(new Event('blur'))
-  t.mock.timers.tick(30000)
+  t.mock.timers.tick(7999)
   await flush()
   assert.equal(actions.length, 6)
+  t.mock.timers.tick(1)
+  await flush()
+  assert.deepEqual(actions.slice(6), [{ op: 'list' }])
+  assert.equal(updates.at(-1).current.version, 1)
   version = 3
   view.dispatchEvent(new Event('focus'))
   await flush()
