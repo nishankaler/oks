@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 import Contacts
+import CoreServices.DictionaryServices
 import Dispatch
 import EventKit
 import ScreenCaptureKit
@@ -177,52 +178,138 @@ final class MessageSheet: NSObject, NSSharingServiceDelegate {
   }
 }
 
-// The only automation target is Mail. Compile a fixed handler and pass the
-// search phrase as a text descriptor. Never interpolate input into source.
-func mailSubjects(_ phrase: String) -> Never {
-  let source = """
-    on openkeysubjects(searchPhrase)
-      set foundSubjects to {}
-      with timeout of 30 seconds
-        tell application id "com.apple.mail"
-          set matchesFound to (get messages of inbox whose subject contains searchPhrase)
-          repeat with messageRef in matchesFound
-            set end of foundSubjects to (get subject of messageRef)
-            if (count of foundSubjects) >= 5 then exit repeat
-          end repeat
-        end tell
-      end timeout
-      return foundSubjects
-    end openkeysubjects
-    """
-  guard let script = NSAppleScript(source: source) else { fail("Mail search is unavailable.") }
+// Every handler is a fixed literal. Only the argument descriptor contains
+// user data. Neither model nor user controls the script or application ID.
+enum AppleHandler {
+  case mailSubjects, noteTitles, newNote
+
+  var source: String {
+    switch self {
+    case .mailSubjects:
+      return """
+        on openkeyaction(searchPhrase)
+          set foundSubjects to {}
+          with timeout of 30 seconds
+            tell application id "com.apple.mail"
+              set matchesFound to (get messages of inbox whose subject contains searchPhrase)
+              repeat with messageRef in matchesFound
+                set end of foundSubjects to (get subject of messageRef)
+                if (count of foundSubjects) >= 5 then exit repeat
+              end repeat
+            end tell
+          end timeout
+          return foundSubjects
+        end openkeyaction
+        """
+    case .noteTitles:
+      return """
+        on openkeyaction(searchPhrase)
+          set foundTitles to {}
+          with timeout of 30 seconds
+            tell application id "com.apple.Notes"
+              set noteAccount to default account
+              set matchingNotes to (get notes of noteAccount whose name contains searchPhrase)
+              repeat with noteRef in matchingNotes
+                if not (password protected of noteRef) and not (shared of noteRef) then
+                  set end of foundTitles to (get name of noteRef)
+                  if (count of foundTitles) >= 5 then exit repeat
+                end if
+              end repeat
+            end tell
+          end timeout
+          return foundTitles
+        end openkeyaction
+        """
+    case .newNote:
+      return """
+        on openkeyaction(noteHTML)
+          with timeout of 30 seconds
+            tell application id "com.apple.Notes"
+              set targetFolder to default folder of default account
+              if shared of targetFolder then error "Shared folder"
+              make new note at targetFolder with properties {body:noteHTML}
+            end tell
+          end timeout
+          return true
+        end openkeyaction
+        """
+    }
+  }
+}
+
+func automate(_ handler: AppleHandler, _ value: String) -> Never {
+  guard let script = NSAppleScript(source: handler.source) else { fail("Apple automation is unavailable.") }
   let event = NSAppleEventDescriptor(
     eventClass: AEEventClass(kASAppleScriptSuite), eventID: AEEventID(kASSubroutineEvent),
     targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
-  event.setParam(NSAppleEventDescriptor(string: "openkeysubjects"), forKeyword: AEKeyword(keyASSubroutineName))
+  event.setParam(NSAppleEventDescriptor(string: "openkeyaction"), forKeyword: AEKeyword(keyASSubroutineName))
   let args = NSAppleEventDescriptor.list()
-  args.insert(NSAppleEventDescriptor(string: phrase), at: 1)
+  args.insert(NSAppleEventDescriptor(string: value), at: 1)
   event.setParam(args, forKeyword: AEKeyword(keyDirectObject))
   var error: NSDictionary?
   let result = script.executeAppleEvent(event, error: &error)
-  guard error == nil, result.descriptorType == typeAEList else {
-    fail("Mail search failed. Check Mail and its Automation permission on the Mac.")
+  let app = handler == .mailSubjects ? "Mail" : "Notes"
+  guard error == nil else {
+    fail("Check \(app) and its Automation permission on your Mac. Do not retry automatically.")
   }
-  let subjects = (0..<min(result.numberOfItems, 5)).compactMap { index -> String? in
-    guard let text = result.atIndex(index + 1)?.stringValue, text.localizedCaseInsensitiveContains(phrase)
+  if handler == .newNote {
+    guard result.booleanValue else { fail("Check the default Notes folder. Do not retry automatically.") }
+    finish(["status": "Created a note in the default Notes folder."])
+  }
+  guard result.descriptorType == typeAEList else { fail("Search results unavailable.") }
+  let names = (0..<min(result.numberOfItems, 5)).compactMap { index -> String? in
+    guard let text = result.atIndex(index + 1)?.stringValue, text.localizedCaseInsensitiveContains(value)
     else { return nil }
     return String(text.prefix(200))
   }
-  finish(["source": "Apple Mail inbox", "subjects": subjects, "limit": 5])
+  if handler == .mailSubjects {
+    finish(["source": "Apple Mail inbox", "subjects": names, "limit": 5])
+  }
+  finish(["source": "Default Notes account", "titles": names, "limit": 5])
 }
 
 if action == "apple" {
   guard let op = input["operation"] as? String else { fail("Choose an Apple action.") }
-  if op == "mailSubjects" {
+  if op == "mailSubjects" || op == "noteTitles" {
     guard let query = input["query"] as? String, query.count <= 96,
       query.unicodeScalars.filter({ CharacterSet.alphanumerics.contains($0) }).count >= 3
-    else { fail("Choose a more specific subject phrase.") }
-    mailSubjects(query)
+    else { fail("Choose a more specific phrase.") }
+    automate(op == "mailSubjects" ? .mailSubjects : .noteTitles, query)
+  }
+  if op == "newNote" {
+    guard let title = input["title"] as? String, !title.isEmpty, title.count <= 256,
+      let body = input["body"] as? String, !body.isEmpty, body.count <= 4000
+    else { fail("Choose a title and note text.") }
+    // Notes consumes HTML. Escape text before adding the two layout blocks.
+    func escape(_ text: String) -> String {
+      text.replacingOccurrences(of: "&", with: "&amp;")
+        .replacingOccurrences(of: "<", with: "&lt;")
+        .replacingOccurrences(of: ">", with: "&gt;")
+        .replacingOccurrences(of: "\n", with: "<br>")
+    }
+    automate(.newNote, "<div><b>\(escape(title))</b></div><div>\(escape(body))</div>")
+  }
+  if op == "dictionary" {
+    guard let term = input["query"] as? String, !term.isEmpty, term.count <= 96
+    else { fail("Choose a word to look up.") }
+    let range = CFRange(location: 0, length: term.utf16.count)
+    guard let value = DCSCopyTextDefinition(nil, term as CFString, range)?.takeRetainedValue()
+    else { finish(["status": "No definition in this Mac’s active dictionaries."]) }
+    finish(["definition": String((value as String).prefix(1600))])
+  }
+  if op == "reveal" {
+    let folders: [String: FileManager.SearchPathDirectory] = [
+      "Documents": .documentDirectory, "Downloads": .downloadsDirectory, "Desktop": .desktopDirectory,
+      "Movies": .moviesDirectory, "Pictures": .picturesDirectory, "Music": .musicDirectory,
+    ]
+    guard let name = input["folder"] as? String, let kind = folders[name],
+      let folder = FileManager.default.urls(for: kind, in: .userDomainMask).first,
+      folder.standardizedFileURL.path == FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(name).standardizedFileURL.path,
+      folder.resolvingSymlinksInPath().path == folder.standardizedFileURL.path
+    else { fail("Choose a standard local folder in Finder.") }
+    NSWorkspace.shared.activateFileViewerSelecting([folder])
+    finish(["status": "Requested folder selection in Finder. Contents were not read."])
   }
   if op == "messageDraft" {
     guard let body = input["body"] as? String else { fail("Enter a message.") }

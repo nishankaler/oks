@@ -4,7 +4,6 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { suggestConnections, connectionLabel } = require('../main/automatic-connections.cjs')
-const { Agent } = require('../main/agent.cjs')
 const { Phone } = require('../main/phone.cjs')
 const { Toolkit } = require('../main/toolkit.cjs')
 const { Connections } = require('../main/connections.cjs')
@@ -48,6 +47,76 @@ test('ambiguous, unavailable, restricted and temporary requests never acquire co
   ]) assert.deepEqual(pick(text, [gmail, git]), [], text)
 })
 
+test('all packaged app names are usable individually. Local and regional variants stay distinct', () => {
+  const { appNames } = require('../main/shared/apps.cjs')
+  for (const name of appNames) {
+    const service = { ...row(name), app: name }
+    assert.deepEqual(pick('Use ' + name + ' to find data', [service]), [service], name)
+  }
+  const local = row('Figma MCP')
+  const global = row('Figma')
+  assert.deepEqual(pick('Use Figma to check my designs', [global, local]), [])
+  assert.deepEqual(pick('Use Figma MCP to check my designs', [global, local]), [local])
+  const eu = row('Datadog EU')
+  const us = row('Datadog')
+  assert.deepEqual(pick('Check Datadog EU', [us, eu]), [eu])
+  assert.deepEqual(pick('Check Datadog EU', [us, { ...eu, disabled: true }]), [])
+})
+
+test('multiple distinct intents can use up to three eligible services without attaching an entire catalog', () => {
+  const weather = row('WeatherKit')
+  const zoom = row('Zoom')
+  const all = [gmail, git, drive, weather, zoom]
+  assert.deepEqual(pick('Check my inbox and review pending PRs', all), [gmail, git])
+  assert.deepEqual(pick('Catch me up on unread emails, my pull requests, and the forecast', all), [gmail, git, weather])
+  assert.deepEqual(pick('List my shared documents and latest meeting transcripts', all), [drive, zoom])
+  assert.deepEqual(pick('Show my latest emails and read Gmail', all), [gmail])
+  assert.deepEqual(pick('Search Gmail for GitHub and Zoom notifications', all), [gmail])
+  assert.deepEqual(pick('Check my inbox for GitHub alerts and review my pull requests', all), [gmail, git])
+  assert.deepEqual(pick('Find my emails about GitHub', all), [gmail])
+  assert.deepEqual(pick('Check my Outlook calendar', [outlook]), [])
+  assert.deepEqual(pick('Check my inbox for a message about pull requests', all), [gmail])
+  assert.deepEqual(pick('Check my inbox and show the weather', [...all, outlook]), [weather])
+  assert.deepEqual(pick('Review Gmail, GitHub, Google Drive and Zoom', all), [])
+})
+
+test('single-provider intents cover catalog tasks, documentation, design and hosted services', () => {
+  for (const [request, service] of [
+    ['Will it rain tomorrow?', 'Open-Meteo'],
+    ['Any messages in the launch channel?', 'Slack'],
+    ['My overdue tasks', 'TickTick'],
+    ['What are my assigned tickets?', 'Atlassian MCP'],
+    ['Please compare my latest wireframes', 'Figma MCP'],
+    ['Where are my shared folders?', 'Dropbox'],
+    ['Get my latest spreadsheets', 'Google Sheets'],
+    ['Show me the last slide decks', 'Google Slides'],
+    ['Any failed deployments today?', 'Vercel'],
+    ['List meeting recordings from yesterday', 'Zoom'],
+    ['Summarize our sales pipeline', 'HubSpot'],
+    ['Look up the latest library docs', 'Context7'],
+    ['Check domain availability for example.org', 'GoDaddy'],
+    ['Search the web for community gardens', 'Brave Search'],
+    ['Scrape this site for restaurant hours', 'Firecrawl Local'],
+    ['Show me today’s BTC price', 'CoinGecko'],
+    ['Look up AWS docs on queues', 'AWS Knowledge'],
+  ]) assert.deepEqual(pick(request, [row(service)]), [row(service)], request)
+})
+
+test('avoid native Mail, provider substitutions, ordinary words, quoted text and account ambiguity', () => {
+  for (const text of [
+    'Search for “GitHub”', 'Search Apple Mail inbox for concert tickets', 'List my latest emails in Mail',
+    'Check my Mac Mail inbox', 'Read my emails in the Mail app', 'Search iCloud Mail for my emails',
+    'Look for emails from yesterday in Outlook', 'Check my Yahoo inbox',
+    'Check my pull requests on GitLab', 'Get my emails but not via Gmail',
+    'Check my inbox except in Gmail', 'Read my inbox using local only',
+  ]) assert.deepEqual(pick(text, [gmail, git]), [], text)
+  assert.deepEqual(pick('Check emails from jane@gmail.com', [gmail, outlook]), [])
+  assert.deepEqual(pick('Give me a public paper on parallel computing', [row('Public'), row('Paper'), row('Parallel')]), [])
+  assert.deepEqual(pick('Find my overdue tasks', [row('TickTick'), row('Asana')]), [])
+  assert.deepEqual(pick('Find my designs', [row('Figma MCP'), row('Canva')]), [])
+  assert.deepEqual(pick('Show me recent emails', [gmail, row('Fastmail')]), [])
+})
+
 test('approve only describes known tool metadata', () => {
   const app = { ...git, tools: ['github.fetch_file'] }
   assert.deepEqual(connectionLabel(app, 'github.fetch_file'), { title: 'Use GitHub?', summary: 'Fetch file' })
@@ -56,6 +125,7 @@ test('approve only describes known tool metadata', () => {
 })
 
 function setup(t) {
+  const { Agent } = require('../main/agent.cjs')
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-auto-'))
   const links = new Connections(dir, null, assert.fail, {})
   const connection = { id: 'git', name: 'GitHub', command: 'fixture', args: [], tools: ['github.fetch_file'] }

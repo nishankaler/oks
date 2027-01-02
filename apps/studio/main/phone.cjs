@@ -10,7 +10,6 @@ const {
   createHash,
   createPrivateKey,
   randomBytes,
-  randomInt,
   randomUUID,
   timingSafeEqual,
 } = require('node:crypto')
@@ -693,7 +692,10 @@ class Phone {
     const { privateRoutes, hosts: all } = this.status()
     const hosts = [...new Set([...privateRoutes, ...all])].slice(0, 16)
     if (!hosts.length) throw Error('Join a Wi-Fi or Ethernet network, then try pairing again.')
-    for (const [key, row] of this.pending) if (row.expires <= Date.now()) this.pending.delete(key)
+    for (const [key, row] of this.pending) if (row.expires <= Date.now()) {
+      if (row.account) this.account.cancel(row)
+      else this.pending.delete(key)
+    }
     const secret = token()
     const expires = Date.now() + 300000
     this.pending.set(secret, { secret, expires, approved: false })
@@ -966,10 +968,11 @@ class Phone {
       }
       if (route === 'POST /v1/pair') {
         if (typeof body.name !== 'string' || typeof body.deviceId !== 'string' || !body.deviceId.trim()) return send(400)
+        if (this.account.busy(safeText(body.deviceId, 100))) return send(429)
         pending.name = safeText(body.name, 80) || 'iPhone'
         pending.deviceId = safeText(body.deviceId, 100)
         if (!pending.deviceId) return send(400)
-        pending.code = String(randomInt(100000, 1000000))
+        pending.code = this.account.nextCode()
         this.changed()
         return send(202, { code: pending.code })
       }
@@ -993,7 +996,7 @@ class Phone {
         this.streams.delete(device.id)
         this.devices = [...this.devices.filter((row) => row.id !== device.id), device]
         this.save(this.devicesFile, this.devices)
-        if (pending.account) this.account.cancel()
+        if (pending.account) this.account.cancel(pending)
         else this.pending.delete(pairingSecret)
         this.changed()
         return send(200, { token: deviceToken, deviceId: device.id, studioName: safeText(this.library.data.name || 'OpenKey Studio', 150) })

@@ -690,6 +690,12 @@ const handlers = {
   },
   hostState: (action, on) => (action ? background.set(action, on) : background.status()),
   phone: async (action, data) => {
+    if (action === 'tailscale') {
+      const file = '/Applications/Tailscale.app'
+      if (!fs.existsSync(file)) await shell.openExternal('https://tailscale.com/download/mac')
+      else if (await shell.openPath(file)) throw Error('Open Tailscale from Applications.')
+      return phone.status()
+    }
     if (action === 'settings-page') {
       phone.setPhoneSettingsOpen(data)
       return phone.status()
@@ -947,6 +953,8 @@ const handlers = {
     throw Error('Unknown import action.')
   },
   async migrate(action, token, ids) {
+    if (action === 'chatgpt-export-help') return shell.openExternal('https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data')
+    if (action === 'claude-export-help') return shell.openExternal('https://support.claude.com/en/articles/9450526-export-your-claude-data')
     migration ||= new (require('./migrate.cjs').Migrate)({
       home: process.env.STUDIO_TEST_MIGRATE_HOME || app.getPath('home'),
       support: process.env.STUDIO_TEST_MIGRATE_SUPPORT || app.getPath('appData'),
@@ -2550,8 +2558,8 @@ else {
           owner.show()
           const { response } = await dialog.showMessageBox(owner, {
             type: 'question',
-            message: 'Allow this iPhone to use Studio?',
-            detail: `Only allow if the code ${code} matches your iPhone.\n\nPhone access lets it read and edit Studio chats, run agents and computer tools, approve actions and use paid models. You can revoke access in Phone settings.`,
+            message: `Allow iPhone ${code}?`,
+            detail: 'Match the code on your phone. This grants chat access, Mac actions, approvals and paid model use.',
             buttons: ['Cancel', 'Allow'],
             defaultId: 0,
             cancelId: 0,

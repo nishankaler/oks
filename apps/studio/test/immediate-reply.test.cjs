@@ -1,0 +1,248 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { setImmediate: tick } = require('node:timers/promises')
+const { immediateReply } = require('../main/shared/immediate-reply.cjs')
+const { Agent } = require('../main/agent.cjs')
+const { Library } = require('../main/library.cjs')
+const { Queue } = require('../main/queue.cjs')
+const { bindPhoneTurn } = require('../main/phone-plugins.cjs')
+const { traces } = require('../main/traces.cjs')
+
+function session(t) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-immediate-'))
+  const lib = new Library(tmp)
+  const project = lib.openChat().id
+  const events = []
+  const reads = []
+  const requests = []
+  const models = [
+    { id: 'key-slow', model: 'gpt-5', specs: { context: 128000 } },
+    { id: 'key-quick', model: 'gpt-5-mini', specs: { context: 64000 } },
+  ]
+  const vault = {
+    list: () => models,
+    read(id) {
+      reads.push(id)
+      return models.find((row) => row.id === id)
+    },
+    forRequest(id, signal, pair) {
+      assert.equal(pair.id, id)
+      requests.push(id)
+      return pair
+    },
+  }
+  let complete
+  const agent = new Agent(tmp, lib, vault, (msg) => {
+    events.push(msg)
+    if (msg.method === 'turn/completed') complete.resolve(msg.params.turn)
+  })
+  agent.engine.run = async ({ append, turn }) => {
+    turn.performance.calls++
+    append({ id: 'fixture', type: 'agentMessage', text: 'model response' })
+  }
+  const queue = new Queue(agent, assert.fail)
+  t.after(() => {
+    agent.engine.close()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  })
+  async function send(text, options = {}, afterSend) {
+    complete = Promise.withResolvers()
+    const chat = await queue.send({ project, mode: 'edit', model: 'studio:auto', text, ...options })
+    afterSend?.(chat)
+    const turn = await complete.promise
+    await tick()
+    return { chat, turn }
+  }
+  return { agent, lib, project, events, reads, requests, models, vault, send }
+}
+
+test('arithmetic is exact and limited to complete unambiguous expressions', () => {
+  for (const [text, result] of [
+    ['0.1 + 0.2', '0.3'],
+    ['2−3', '-1'],
+    ['what is -1 / 8?', '-0.125'],
+    ['20.0 ÷ -0.01', '-2000'],
+    ['0 * 2', '0'],
+    ['0.01 × 0.02 =', '0.0002'],
+    ['9007199254740993 + 1', '9007199254740994'],
+    ['Calculate 6*7', '42'],
+  ])
+    assert.equal(immediateReply(text), result)
+  for (const text of [
+    'Hello, can you help?',
+    '1 / 0',
+    '1/3',
+    '2.1 + 1.12 USD',
+    '2 + 2\nthen send',
+    '1e5 * 4',
+    '2+2*3',
+    '3×4 matrices',
+    '2 - 2; call',
+    '3 ** 4',
+    '8% of 5',
+    '5-6-7',
+    '2'.repeat(10000),
+  ])
+    assert.equal(immediateReply(text), undefined)
+})
+
+test('new Auto chats on desktop and iPhone use the normal timeline without provider, credential or tool calls', async (t) => {
+  const ctx = session(t)
+  await ctx.agent.preview(
+    { project: ctx.project, model: 'studio:auto', mode: 'edit', effort: 'default', text: 'Hi!' },
+    {}
+  )
+  const hello = await ctx.send('Hi!')
+  let validated = 0
+  const tags = []
+  bindPhoneTurn(tags, () => {
+    validated++
+  })
+  const math = await ctx.send('2 + 4', { tags }, (chat) => {
+    assert.ok(ctx.agent.active.has(chat.id))
+    assert.equal(ctx.events.filter((msg) => msg.method === 'turn/completed').length, 1)
+  })
+  assert.equal(validated, 1)
+  for (const [{ turn, chat }, answer] of [
+    [hello, 'Hi! How can I help?'],
+    [math, '6'],
+  ]) {
+    assert.equal(turn.status, 'completed')
+    assert.equal(turn.local, true)
+    assert.equal(chat.model, 'studio:auto')
+    assert.equal(turn.routedModel, undefined)
+    assert.deepEqual(
+      turn.items.map((i) => i.type),
+      ['userMessage', 'agentMessage']
+    )
+    assert.equal(ctx.agent.history(chat.id).at(-1).items.at(-1).text, answer)
+    const trace = traces.list().find((row) => row.runId === turn.runId)
+    assert.equal(trace.modelCalls, 0)
+    assert.equal(trace.toolCalls, 0)
+    assert.equal(trace.route, 'quick')
+    assert.ok(Number.isFinite(trace.durations.firstText))
+  }
+  assert.deepEqual(ctx.reads, [])
+  assert.deepEqual(ctx.requests, [])
+  assert.equal(ctx.agent.grants.size, 0)
+  const next = await ctx.send('Hello', { id: hello.chat.id })
+  assert.equal(next.turn.local, false)
+  assert.deepEqual(ctx.requests, ['key-quick'])
+})
+
+test('a cancelled or revoked phone turn never receives an answer', async (t) => {
+  const ctx = session(t)
+  const tags = []
+  bindPhoneTurn(tags, () => {
+    throw Error('Pairing revoked')
+  })
+  const { turn } = await ctx.send('Hi', { tags })
+  assert.equal(turn.status, 'failed')
+  assert.match(turn.error.message, /revoked/)
+  const cancelled = await ctx.send('1*1', {}, (chat) => ctx.agent.stop(chat.id))
+  assert.equal(cancelled.turn.status, 'interrupted')
+  for (const result of [turn, cancelled.turn])
+    assert.deepEqual(
+      result.items.map((i) => i.type),
+      ['userMessage']
+    )
+  assert.deepEqual(ctx.requests, [])
+})
+
+test('manual choice, ordinary questions, instructions, rich answers, plans and projects retain their model', async (t) => {
+  const ctx = session(t)
+  const folder = ctx.lib.open(ctx.agent.home).id
+  for (const [text, options] of [
+    ['hello', { model: 'key-slow' }],
+    ['Hi, explain why leaves grow.', {}],
+    ['Hi!', { plan: true }],
+    ['1+1', { answerDetail: 'thorough' }],
+    ['3+5', { project: folder }],
+    ['Hi', { effort: 'high' }],
+  ]) {
+    const { turn } = await ctx.send(text, options)
+    assert.equal(turn.status, 'completed', turn.error?.message)
+    assert.equal(turn.items.at(-1).text, 'model response')
+  }
+  ctx.agent.instructions = 'Reply in Spanish.'
+  const { turn } = await ctx.send('hello')
+  assert.equal(turn.items.at(-1).text, 'model response')
+  assert.equal(ctx.requests.length, 7)
+  assert.equal(ctx.requests[0], 'key-slow')
+  assert.equal(ctx.requests[1], 'key-quick')
+  assert.equal(ctx.requests[5], 'key-slow')
+  assert.deepEqual(ctx.reads, ctx.requests)
+})
+
+test('Auto skips unusable credentials, rechecks the winning model and never reads disabled entries', async (t) => {
+  const ctx = session(t)
+  ctx.models.unshift({ id: 'key-hidden', model: 'gpt-5-mini', disabled: true })
+  ctx.models.push({ id: 'key-second', model: 'gpt-5-mini' })
+  const read = ctx.vault.read.bind(ctx.vault)
+  ctx.vault.read = (id) => {
+    const row = read(id)
+    if (id === 'key-quick') throw Error('Signed out')
+    if (id === 'key-second') return { ...row, disabled: true }
+    return row
+  }
+  const { turn } = await ctx.send('Explain how leaves grow.')
+  assert.equal(turn.status, 'completed')
+  assert.deepEqual(ctx.reads, ['key-quick', 'key-second', 'key-slow'])
+  assert.deepEqual(ctx.requests, ['key-slow'])
+  ctx.vault.read = () => {
+    throw Error('disconnected')
+  }
+  await assert.rejects(ctx.send('What is happening?'), /Connect a model/)
+  assert.equal(ctx.requests.length, 1)
+})
+
+test('project grants and explicit tool attachments preserve the model path', async (t) => {
+  const ctx = session(t)
+  const project = ctx.lib.open(ctx.agent.home).id
+  ctx.agent.tools = { context: async () => '' }
+  const scope = { project, model: 'studio:auto', profile: 'build' }
+  await ctx.agent.enableFullAccess(scope, async () => true)
+  const accessToken = ctx.agent.grants.get(project).token
+  const { chat, turn } = await ctx.send('hi', { project, accessToken })
+  assert.equal(turn.status, 'completed', turn.error?.message)
+  assert.equal(turn.local, false)
+  assert.equal(ctx.agent.grants.get(chat.id).token, accessToken)
+  assert.equal(ctx.agent.grants.get(chat.id).model, 'studio:auto')
+  const tags = [{ kind: 'builtin', id: 'browser' }]
+  ctx.agent.tools = {
+    context: async (items) => {
+      assert.equal(items[0].id, 'browser')
+      return ''
+    },
+  }
+  const tagged = await ctx.send('2+2', { tags })
+  assert.equal(tagged.turn.status, 'completed', tagged.turn.error?.message)
+  assert.equal(tagged.turn.local, false)
+  assert.equal(ctx.requests.length, 2)
+})
+
+test('Auto ranking preserves tier, price and protocol order even when earlier choices disconnect', () => {
+  const { chooseAutoRow, rankAutoRows, routeDifficulty } = require('../main/shared/auto-route.cjs')
+  const rows = [
+    { id: 'a', model: 'gpt-5-mini', protocol: 'chatgpt' },
+    { id: 'b', model: 'gpt-5-mini', input: 2, output: 3 },
+    { id: 'c', model: 'gpt-5', input: 1, output: 2 },
+    { id: 'd', model: 'claude-haiku', input: 1, output: 1 },
+    { id: 'e', model: 'openkey/auto' },
+    { id: 'f', model: 'gpt-5-mini', base: 'http://127.0.0.1:11434/v1' },
+    { id: 'g', model: 'gpt-5-mini', disabled: true },
+  ]
+  for (const text of ['quick', 'x'.repeat(560), 'debug an algorithm']) {
+    const route = routeDifficulty([{ role: 'user', content: text }])
+    const ranked = [...rankAutoRows(rows, route)]
+    const eligible = rows.slice()
+    for (const row of ranked) {
+      assert.equal(chooseAutoRow(eligible, route), row)
+      eligible.splice(eligible.indexOf(row), 1)
+    }
+    assert.equal(chooseAutoRow(eligible, route), null)
+  }
+})

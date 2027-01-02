@@ -1,7 +1,6 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { appleActions, dispatchApple } = require('../main/apple.cjs')
-const { agentTools, validateCall } = require('../main/agent-tools.cjs')
 
 const run = (text, op, options = {}) => dispatchApple(op, {
   text, platform: 'darwin', signal: new AbortController().signal, mode: 'edit',
@@ -9,6 +8,7 @@ const run = (text, op, options = {}) => dispatchApple(op, {
 })
 
 test('native Apple tool is confined to interactive Mac chats', () => {
+  const { agentTools, validateCall } = require('../main/agent-tools.cjs')
   const tools = (...args) => agentTools(...args).some(tool => tool.name === 'apple')
   assert.equal(tools('edit', false, [], false, false, 'darwin'), true)
   assert.equal(tools('full', false, [], false, true, 'darwin'), true)
@@ -152,4 +152,82 @@ test('hardened distribution grants Mail automation only to the exact control hel
     const content = fs.readFileSync(path.join(__dirname, '../native', file + '.entitlements'), 'utf8')
     assert.equal(content.includes('com.apple.security.automation.apple-events'), file === 'Control')
   }
+})
+
+test('Notes title search and note creation cannot authorize each other', async () => {
+  const text = 'Search Apple Notes for shopping lists'
+  const query = { action: 'noteTitles', query: 'shopping lists' }
+  const create = { action: 'newNote', title: 'Shopping', body: 'Apples & pears\n<3' }
+  assert.deepEqual(JSON.parse(await run(text, query)), {
+    action: 'apple', operation: 'noteTitles', query: 'shopping lists',
+  })
+  await assert.rejects(run(text, { ...query, query: 'personal' }), /specific phrase/)
+  await assert.rejects(run(text, { ...query, body: true }), /Unexpected/)
+  await assert.rejects(run(text, create), /explicitly/)
+  const instruction = 'Create a note about shopping'
+  await assert.rejects(run(instruction, query), /explicitly/)
+  await assert.rejects(run(instruction, { ...create, folder: 'Shared' }), /Unexpected/)
+  await assert.rejects(run(instruction, { ...create, title: 'one\ntwo' }), /Check the text/)
+  const result = await run(instruction, create, {
+    mode: 'full', approve(...args) {
+      assert.equal(args[3], true)
+      assert.match(args[0], /Apples & pears/)
+      assert.deepEqual(args[5], { title: 'Create note?', summary: 'Save in your default Notes folder' })
+      return true
+    },
+  })
+  assert.deepEqual(JSON.parse(result), {
+    action: 'apple', operation: 'newNote', title: 'Shopping', body: 'Apples & pears\n<3',
+  })
+})
+
+test('Finder accepts one explicitly named standard folder, never a file path', async () => {
+  const text = 'Please reveal my Downloads folder in Finder'
+  const reveal = { action: 'reveal', folder: 'Downloads' }
+  assert.deepEqual(JSON.parse(await run(text, reveal)), { action: 'apple', operation: 'reveal', folder: 'Downloads' })
+  for (const folder of ['Documents', '../Downloads', '/tmp', 'Downloads/file.txt'])
+    await assert.rejects(run(text, { ...reveal, folder }), /standard Finder folder/)
+  await assert.rejects(run('Reveal Downloads/private in Finder', reveal), /explicitly/)
+  await assert.rejects(run(text, { ...reveal, path: '/tmp' }), /Unexpected/)
+  await assert.rejects(run(text, reveal, { approve: () => false }), /declined/)
+})
+
+test('Dictionary definition lookups are restricted to terms from the request', async () => {
+  const text = 'Look up starlight in Apple Dictionary'
+  const op = { action: 'dictionary', query: 'starlight' }
+  assert.equal(JSON.parse(await run(text, op)).query, 'starlight')
+  await assert.rejects(run(text, { ...op, query: 'comet' }), /Name the term/)
+  await assert.rejects(run('Describe the moon', op), /explicitly/)
+})
+
+test('Shortcuts only accepts an explicit request for a name list', async () => {
+  const op = { action: 'shortcuts' }
+  assert.deepEqual(JSON.parse(await run('List my shortcuts', op)), { action: 'apple', operation: 'shortcuts' })
+  await assert.rejects(run('Run my shortcuts', op), /explicitly/)
+  await assert.rejects(run('List my shortcuts and run the first', op), /explicitly/)
+  await assert.rejects(run('List shortcuts', { ...op, name: 'Run this' }), /Unexpected/)
+  await assert.rejects(run('List shortcuts', op, { approve: () => false }), /declined/)
+})
+
+test('Shortcuts calls one fixed subcommand and returns bounded names only', { skip: process.platform !== 'darwin' }, async (t) => {
+  const child = require('node:child_process')
+  let calls = 0
+  const command = t.mock.method(child, 'execFile', (file, args, options, done) => {
+    assert.equal(file, '/usr/bin/shortcuts')
+    assert.deepEqual(args, ['list'])
+    assert.equal(options.shell, undefined)
+    calls++
+    done(null, Array.from({ length: 25 }, (_, i) => 'Shortcut ' + i).join('\n'))
+  })
+  const control = require.resolve('../main/control.cjs')
+  delete require.cache[control]
+  t.after(() => { delete require.cache[control] })
+  const invoke = require(control).computer
+  const result = JSON.parse(await run('List my shortcuts', { action: 'shortcuts' }, { invoke }))
+  assert.equal(calls, 1)
+  assert.equal(result.names.length, 20)
+  assert.equal(result.names[19], 'Shortcut 19')
+  assert.equal(result.truncated, true)
+  command.mock.mockImplementation((_file, _args, _options, done) => done(Error('private output')))
+  await assert.rejects(run('List my shortcuts', { action: 'shortcuts' }, { invoke }), /^Error: Cannot list shortcuts/)
 })

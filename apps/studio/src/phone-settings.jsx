@@ -63,8 +63,8 @@ export function PhoneSettings() {
   })()
   return (
     <section className="phoneSettings">
-      <h3>Phone API</h3>
-      <p>Sign in to the same OpenKey account on both devices. Nearby iPhones reconnect automatically after you approve access on this Mac.</p>
+      <h3>iPhone connections</h3>
+      <p>Sign in to OpenKey on the same Wi-Fi. Approve each iPhone once on this Mac to reconnect automatically.</p>
       <label className="row entry">
         <span className="grow"><strong>HTTPS port</strong><small>Default 7443</small></span>
         <input aria-label="Phone HTTPS port" type="number" min="1024" max="65535" value={port} onChange={(e) => setPort(e.target.value)} />
@@ -78,7 +78,7 @@ export function PhoneSettings() {
       {status.enabled && <>
         {status.account && (
           <SwitchRow
-            label="Studio bots on iPhone"
+            label="Connect with my account"
             description={status.account.enabled && !status.account.ready
               ? 'Waiting for account sync…'
               : 'Make this Mac available to your iPhone on the same network.'}
@@ -86,15 +86,23 @@ export function PhoneSettings() {
             change={(enabled) => run('account-access', { session: status.account.session, enabled })}
           />
         )}
-        <p>{status.privateRoutes?.length
-          ? 'Private network ready. Keep Studio open and connect your iPhone to the same VPN for remote access.'
-          : 'Away from home? Connect this Mac and your iPhone to the same Tailscale network, then open OpenKey on Wi-Fi.'}</p>
-        <p>{status.hosts.length ? 'Addresses: ' + status.hosts.join(', ') : 'Waiting for a network. Phone will retry automatically.'}</p>
-        <p>Certificate fingerprint: <code>{status.fingerprint}</code></p>
+        <div className="row entry">
+          <span className="grow"><strong>Use away from home</strong><small>
+            {status.privateRoutes?.length
+              ? 'Private address available. Connect your iPhone to the same VPN and keep Studio open.'
+              : 'Connect both devices to the same Tailscale network. Open OpenKey once on home Wi-Fi to save the route.'}
+          </small></span>
+          <button className="button" onClick={() => run('tailscale')}>Open Tailscale</button>
+        </div>
+        <details>
+          <summary>Connection details</summary>
+          <p>{status.hosts.length ? 'Addresses: ' + status.hosts.join(', ') : 'Waiting for a network. Phone will retry automatically.'}</p>
+          <p>Certificate fingerprint: <code>{status.fingerprint}</code></p>
+        </details>
         <button className="button" onClick={() => run('pair')}>Pair iPhone</button>
       </>}
-      <div className="phoneNotifications">
-        <h4>Notifications</h4>
+      <details className="phoneNotifications">
+        <summary>Notifications</summary>
         <label className="row entry">
           <span className="grow"><strong>Apple Key ID</strong><small>10-character Key ID</small></span>
           <input
@@ -117,7 +125,7 @@ export function PhoneSettings() {
           </button>
           <span>{status.push?.configured ? 'Set up' : 'Not set up'}</span>
         </div>
-      </div>
+      </details>
       {qr && <div className="phonePair">
         <img src={qr} alt="OpenKey iPhone pairing QR code" style={{ maxWidth: '100%', height: 'auto' }} />
         <p>Scan this code in OpenKey on your iPhone. It expires in five minutes.</p>
@@ -128,7 +136,8 @@ export function PhoneSettings() {
         <button className="button" onClick={() => run('deny', { deviceId: row.deviceId })}>Deny</button>
       </div>)}
       {status.devices.map((device) => <div className="row entry" key={device.id}>
-        <span className="grow"><strong>{device.name}</strong><small>Last seen {device.lastSeen ? new Date(device.lastSeen).toLocaleString() : 'Never'}</small></span>
+        <span className="grow"><strong>{device.name}{status.devices.filter((row) => row.name === device.name).length > 1 && ' · ' + device.id.slice(-6)}</strong>
+          <small>{device.online ? 'Connected' : device.lastSeen ? 'Last seen ' + new Date(device.lastSeen).toLocaleString() : 'Never connected'}</small></span>
         <button className="button" onClick={() => run('remove', { id: device.id })}>Remove</button>
       </div>)}
       {error && <p role="alert">{error}</p>}

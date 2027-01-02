@@ -92,6 +92,14 @@ export function QuickTransfer({ onConnections, onImported, disabled }) {
         {onConnections && ' Link authorized ChatGPT apps and reconnect them on this Mac.'} New servers stay
         off until approved. Paired devices can see imported chats.
       </small>
+      <details>
+        <summary>Moving chats from the cloud?</summary>
+        <small>Signing in links apps. To bring in older chats, request your data, then import the downloaded ZIP or JSON above.</small>
+        <div className="quickTransferActions">
+          <button className="button" onClick={() => call('migrate', 'chatgpt-export-help').catch((e) => setStatus(e.message))}>ChatGPT export guide</button>
+          <button className="button" onClick={() => call('migrate', 'claude-export-help').catch((e) => setStatus(e.message))}>Claude export guide</button>
+        </div>
+      </details>
       {status && <div role="status">{status}</div>}
     </section>
   )

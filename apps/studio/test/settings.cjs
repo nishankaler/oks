@@ -504,6 +504,7 @@ async function run() {
   await wait('document.querySelector(".phoneNotifications")?.innerText.includes("Notifications")')
   assert.equal(await evaluate('document.querySelector(".phoneNotifications input[aria-label=\\"Apple Key ID\\"]") !== null'), true)
   assert.equal(await evaluate('document.querySelector(".phoneNotifications")?.innerText.includes("Choose key file…")'), true)
+  await wait('document.querySelector(".phoneSettings")?.innerText.includes("Open Tailscale")')
   await click('.phoneSettings > button')
   await wait('!!document.querySelector(".phonePair img")')
   await evaluate('document.querySelector(".phonePair img").scrollIntoView({ block: "center" })')

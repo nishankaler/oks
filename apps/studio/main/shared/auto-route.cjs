@@ -119,7 +119,7 @@ function autoEfforts(rows, specifications) {
   return Object.keys(chatEffortNames).filter((level) => offered.has(level))
 }
 
-function chooseAutoRow(rows, route, effort = 'default') {
+function* rankAutoRows(rows, route, effort = 'default') {
   const groups = { loopback: [], quick: [], standard: [], deep: [] }
   for (const row of rows || []) {
     if (!row?.id) continue
@@ -138,7 +138,7 @@ function chooseAutoRow(rows, route, effort = 'default') {
         : ['standard', 'deep', 'quick']
   for (const tier of order) {
     if (!groups[tier].length) continue
-    return groups[tier].sort((left, right) => {
+    yield* groups[tier].sort((left, right) => {
       const leftKnownContext = Number.isFinite(left.context)
       const rightKnownContext = Number.isFinite(right.context)
       if (leftKnownContext !== rightKnownContext) return leftKnownContext ? -1 : 1
@@ -153,9 +153,12 @@ function chooseAutoRow(rows, route, effort = 'default') {
         if (a !== null && b === null) return -1
       } else if (a !== b) return tier === 'deep' ? b - a : a - b
       return tier === 'deep' ? (right.context || 0) - (left.context || 0) : 0
-    })[0]
+    })
   }
-  return null
 }
 
-module.exports = { routeDifficulty, chooseAutoRow, autoEfforts, supportsTurn }
+function chooseAutoRow(rows, route, effort) {
+  return rankAutoRows(rows, route, effort).next().value ?? null
+}
+
+module.exports = { routeDifficulty, rankAutoRows, chooseAutoRow, autoEfforts, supportsTurn }

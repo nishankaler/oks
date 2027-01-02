@@ -29,14 +29,15 @@ const calendar = tool(
   ['range']
 )
 
+const { apps, folders, actions } = require('./apple.cjs')
 const apple = tool(
   'apple',
-  'Perform a requested Apple action on this Mac. events or reminders: range (today, tomorrow, weekday or YYYY-MM-DD), optional days 1–14. addEvent: title, start and end. addReminder: title and optional due. Use ISO timestamps with offsets. contact: name and field. mailSubjects: search Apple Mail inbox subjects by query quoted from the request, max five results. mailDraft or messageDraft: body, optional recipient, optional subject for mail. User finishes in the Mac app. Never claim delivery. maps: query. open: app, launch only. No bodies, Messages history or Home control.',
+  'Perform a requested Apple action on this Mac. events or reminders: range (today, tomorrow, weekday or YYYY-MM-DD), optional days 1–14. addEvent: title, start and end. addReminder: title and optional due. Use ISO timestamps with offsets. contact: name and field. mailSubjects or noteTitles: search inbox subjects or private unlocked Notes titles by requested query, max five results. newNote: title and plain text body. shortcuts: list up to 20 names only. reveal: folder in Finder. dictionary: query. mailDraft or messageDraft: body, optional recipient, optional subject for mail. User finishes in the Mac app. Never claim delivery. maps: query. open: app, launch only. No bodies, Messages history or Home control.',
   {
-    action: choice('events', 'reminders', 'addEvent', 'addReminder', 'contact', 'mailSubjects', 'mailDraft', 'messageDraft', 'maps', 'open'),
+    action: choice(...actions),
     range: str, days: num, title: str, start: str, end: str, due: str,
     name: str, field: choice('email', 'phone'), recipient: str, subject: str, body: str,
-    query: str, app: choice(...require('./apple.cjs').apps),
+    query: str, app: choice(...apps), folder: choice(...folders),
   },
   ['action']
 )

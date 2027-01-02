@@ -1,6 +1,7 @@
 const { randomUUID } = require('node:crypto')
 const { cardGuidance } = require('./phone-cards.cjs')
 const { phoneCheck, withConnections, explicitTags } = require('./phone-plugins.cjs')
+const { immediateReply } = require('./shared/immediate-reply.cjs')
 const { submitPlan, calendarArgs } = require('./shared/submit-plan.cjs')
 const { traces: replyTraces } = require('./traces.cjs')
 const fs = require('node:fs')
@@ -162,7 +163,7 @@ const { graphemePrefix } = require('./shared/graphemes.mjs')
 const unattended = new (require('node:async_hooks').AsyncLocalStorage)()
 const { compactAt, modelSpecs } = require('./shared/model-specs.cjs')
 const { normalizeLimitlessHandoff, chooseHandoffModel, fitsHandoff } = require('./shared/limitless-handoff.cjs')
-const { chooseAutoRow, routeDifficulty } = require('./shared/auto-route.cjs')
+const { chooseAutoRow, rankAutoRows, routeDifficulty } = require('./shared/auto-route.cjs')
 
 function needsCalculation(text) {
   if (
@@ -239,27 +240,32 @@ function resolveAutoModel(vault, chat, turns, text, options, onRoute) {
     ultrafast,
   }
   onRoute?.(route)
-  const rows = []
-  for (const row of vault.list()) {
-    if (!row?.id) continue
+  // Rank the published catalog first. Opening every CLI credential here
+  // serializes unrelated Keychain reads on the UI thread for every message.
+  const rows = vault.list().filter((row) => row?.id).map((row) => {
+    const specs = modelSpecs(row)
+    return {
+      ...row,
+      routeSpecs: specs,
+      context: specs.context,
+      input: row.input ?? row.pricing?.input ?? row.pricing?.prompt,
+      output: row.output ?? row.pricing?.output ?? row.pricing?.completion,
+    }
+  })
+  // Resolve live access in rank order. Disconnected entries fall through
+  // without re-sorting the whole catalog or submitting a second request.
+  for (const selected of rankAutoRows(rows, route, effort)) {
     try {
-      const pair = vault.read(row.id)
-      const specs = modelSpecs({ ...row, ...pair })
-      const pricing = row.pricing || pair.pricing || {}
-      rows.push({
-        ...row,
-        ...pair,
-        routeSpecs: specs,
-        context: specs.context,
-        input: row.input ?? pair.input ?? pricing.input ?? pricing.prompt,
-        output: row.output ?? pair.output ?? pricing.output ?? pricing.completion,
-      })
+      const access = vault.read(selected.id)
+      if (!access || (selected.model && access.model !== selected.model)) continue
+      const live = { ...selected, ...access }
+      const specs = modelSpecs(live)
+      if (chooseAutoRow([{ ...live, routeSpecs: specs, context: specs.context }], route, effort))
+        return { id: selected.id, access }
     } catch {}
   }
-  const selected = chooseAutoRow(rows, route, effort)
-  if (!selected && effort !== 'default')
+  if (effort !== 'default')
     throw Object.assign(Error('No available Auto model supports that effort for this conversation.'), { status: 422 })
-  return selected
 }
 
 // Resolve only trusted catalog entries and exact saved names. The model never
@@ -793,7 +799,7 @@ class Agent {
   async preview(options, speculation) {
     const { id, text, model, project, mode, plan, effort, fast, progressUpdates } = options
     const { root, noFolder } = this.library.project(project)
-    if (model === 'studio:auto' && submitPlan(text).kind !== 'none') return
+    if (model === 'studio:auto' && (submitPlan(text).kind !== 'none' || (noFolder && immediateReply(text)))) return
     const fullAccess = options.accessToken !== undefined
     if (fullAccess && !this.validGrant(options, chatMode, noFolder)) return
     const current = id
@@ -808,7 +814,7 @@ class Agent {
       : null
     if (model === 'studio:auto' && !row) throw Error('Connect a model to use Auto.')
     const resolvedModel = row?.id || model
-    const access = this.vault.read(resolvedModel)
+    const access = row?.access || this.vault.read(resolvedModel)
     if (!supportsChatEffort(access, effort)) return
     const folder = current.cwd ? await cwd(root, current.cwd) : root
     if (shouldCompact(this, { ...options, model: resolvedModel }, current, turns)) return
@@ -953,15 +959,26 @@ class Agent {
     const images = validateImages(options.images)
     let turns = id ? this.history(id) : []
     let handoff
-    if (autoRequested) {
+    // Never replace a requested model, conversation context, personal
+    // instructions, custom output format or a pending tool with a shortcut.
+    const instant = autoRequested && noFolder && !id && !bot && !scheduledName &&
+      !shell && !limited && !unattendedEdits && !goal && profile === chatMode &&
+      !candidate && !tags.length && !refs.length && !images.length &&
+      effort === 'default' && !fast && !ultrafast && !requestedLimitless &&
+      !options.answerDetail && !options.answerCard && !this.instructions.trim() &&
+      immediateReply(text)
+    let access
+    if (instant) {
+      replyTrace.route = 'quick'
+    } else if (autoRequested) {
       const request = { noFolder, mode, tags, refs, images, effort, fast, ultrafast }
       const row = resolveAutoModel(this.vault, chat, turns, text, request, (route) => {
         replyTrace.route = route.tier
       })
       if (!row) throw Error('Connect a model to use Auto.')
       model = row.id
-    }
-    let access = shell ? undefined : this.vault.read(model)
+      access = row.access
+    } else if (!shell) access = this.vault.read(model)
     const canHandoff =
       !shell &&
       !scheduledName &&
@@ -1144,13 +1161,14 @@ class Agent {
     replyTraces.mark(replyTrace.runId, 'routed', replyTrace.routedAt)
     this.loop({
       validatePhone: phoneCheck(options.tags),
+      instant,
       directCalendar,
       candidate,
       preloadRequested: !!options.preload,
       answerDetail: options.answerDetail,
       answerCard: options.answerCard,
       chat: autoRequested ? { ...chat, model } : chat,
-      routedModel: autoRequested ? model : undefined,
+      routedModel: autoRequested && !instant ? model : undefined,
       access,
       root: folder,
       fullAccess,
@@ -1186,6 +1204,7 @@ class Agent {
   }
   async loop({
     validatePhone,
+    instant,
     directCalendar,
     speculation,
     candidate,
@@ -1236,7 +1255,7 @@ class Agent {
       routedModel,
       started: Date.now(),
       project: chat.project,
-      local: !!shell,
+      local: !!shell || !!instant,
     }
     const emit = (method, params) => {
       if (!speculation) {
@@ -1330,7 +1349,7 @@ class Agent {
         // Only release ordinary tool reviews. Questions and account links still need input.
         steering.accept?.()
       }
-    if (!shell && !speculation && !directCalendar) this.steering.set(threadId, steering)
+    if (!shell && !speculation && !directCalendar && !instant) this.steering.set(threadId, steering)
     emit('turn/started', { turn })
     append({
       id: randomUUID(),
@@ -1343,6 +1362,16 @@ class Agent {
       mentions: mentionTags.map(({ kind, id }) => ({ kind, id })),
     })
     try {
+      if (instant && !speculation) {
+        // Allow the sender to bind the new chat to the phone's reply scope
+        // before completion. The next event-loop turn has no polling delay.
+        await new Promise((resolve) => setImmediate(resolve))
+        signal.throwIfAborted()
+        validatePhone?.()
+        append({ id: randomUUID(), type: 'agentMessage', text: instant })
+        turn.status = 'completed'
+        return
+      }
       if (directCalendar && !speculation) {
         signal.throwIfAborted()
         turn.local = true

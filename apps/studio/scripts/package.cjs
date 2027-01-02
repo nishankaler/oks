@@ -51,7 +51,7 @@ async function main() {
         NSCalendarsWriteOnlyAccessUsageDescription: 'Studio saves events you approve to your default calendar.',
         NSRemindersFullAccessUsageDescription: 'Studio can check due reminders and add a reminder you approve.',
         NSRemindersUsageDescription: 'Studio can check due reminders and add a reminder you approve.',
-        NSAppleEventsUsageDescription: 'Studio asks Mail to find matching inbox subjects only when you approve a search.',
+        NSAppleEventsUsageDescription: 'Studio can search Mail subjects and Notes titles, or save a new note. Each action requires approval.',
         NSContactsUsageDescription: 'Studio can look up a named contact’s email address or phone number when you approve.',
         NSCalendarsUsageDescription: 'Studio reads calendar events only when you ask a calendar question.',
         NSLocalNetworkUsageDescription: 'Let your iPhone find and use Studio agents on this Mac over your local network after you approve access.',

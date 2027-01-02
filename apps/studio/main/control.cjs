@@ -7,6 +7,18 @@ const binary = path.join(__dirname, '../build/StudioControl').replace(/\.asar[/]
 function computer(op, signal) {
   if (process.platform !== 'darwin') throw Error('Computer control requires macOS.')
   signal?.throwIfAborted()
+  if (op.action === 'apple' && op.operation === 'shortcuts') {
+    // Use the fixed names-only command. Never pass model text, shortcut IDs
+    // or user input to the Shortcuts executable.
+    return new Promise((resolve, reject) => {
+      execFile('/usr/bin/shortcuts', ['list'], { signal, timeout: 20000, maxBuffer: 1024 * 1024 }, (err, out) => {
+        if (signal?.aborted) return reject(signal.reason)
+        if (err) return reject(Error('Cannot list shortcuts. Check Shortcuts on your Mac.'))
+        const names = out.split(/\r?\n/).filter(line => line.trim())
+        resolve({ names: names.slice(0, 20).map(name => name.slice(0, 120)), truncated: names.length > 20 })
+      })
+    })
+  }
   return new Promise((resolve, reject) => {
     const child = execFile(
       binary,

@@ -6,12 +6,19 @@ const apps = [
   'Books', 'Calculator', 'Calendar', 'Clock', 'Contacts', 'FaceTime', 'Freeform', 'Home', 'Mail',
   'Maps', 'Messages', 'Music', 'Notes', 'Photos', 'Podcasts', 'Reminders', 'Shortcuts', 'TV', 'Weather',
 ]
+const folders = ['Desktop', 'Documents', 'Downloads', 'Movies', 'Music', 'Pictures']
+const finder = /^(?:(?:please|can you|could you|would you) )*(?:show|reveal|select) (?:me )?(?:(?:my|the) )?(Desktop|Documents|Downloads|Movies|Music|Pictures)(?: folder)? in Finder[?!., ]*$/i
 const labels = {
   events: ['Check Calendar?', 'Read this date range'],
   addEvent: ['Add calendar event?', 'Save to your default calendar'],
   reminders: ['Check Reminders?', 'Read upcoming titles and due dates'],
   addReminder: ['Add reminder?', 'Save to your default list'],
   contact: ['Check Contacts?', 'Look up one person'],
+  noteTitles: ['Search Notes?', 'Up to five private, unlocked titles'],
+  newNote: ['Create note?', 'Save in your default Notes folder'],
+  shortcuts: ['List Shortcuts?', 'Up to 20 names. Nothing will run.'],
+  reveal: ['Show folder?', 'Select the folder in Finder'],
+  dictionary: ['Check Dictionary?', 'Look up a word on your Mac'],
   mailSubjects: ['Search Apple Mail?', 'Up to five matching inbox subjects'],
   mailDraft: ['Draft in Mail?', 'Finish in Mail on your Mac'],
   messageDraft: ['Draft in Messages?', 'Finish in Messages on your Mac'],
@@ -19,6 +26,7 @@ const labels = {
   open: ['Open app?', 'On your Mac'],
 }
 const fields = {
+  noteTitles: ['query'], newNote: ['title', 'body'], shortcuts: [], reveal: ['folder'], dictionary: ['query'],
   events: ['range', 'days'], reminders: ['range', 'days'],
   addEvent: ['title', 'start', 'end'], addReminder: ['title', 'due'],
   contact: ['name', 'field'], mailSubjects: ['query'], mailDraft: ['recipient', 'subject', 'body'],
@@ -32,6 +40,15 @@ function appleActions(text) {
   if (typeof text !== 'string' || text.length > 4096 || isDraftOnly(text) || cloudRequest(text) ||
       /^(?:text only:|explain\b|how (?:do|can|to)\b)|\b(?:do not|never|don't|don’t|without|no tools|google calendar|outlook|gmail)\b/i.test(text.trim()))
     return actions
+  if (finder.test(text.trim())) actions.add('reveal')
+  if (/^(?:(?:please|can you|could you|would you) )*(?:list|show|check) (?:me )?(?:my |the )?(?:apple |mac )?shortcuts(?: on (?:this |my )?mac)?[?!., ]*$/i.test(text.trim()))
+    actions.add('shortcuts')
+  if (/\b(?:dictionary|apple dictionary)\b/i.test(text) && /\b(?:define|find|look up|check|search)\b/i.test(text))
+    actions.add('dictionary')
+  if (/\b(?:apple notes|mac notes|my notes|in notes|in the notes app)\b/i.test(text) &&
+      /\b(?:search|check|look up|list|find|show)\b/i.test(text)) actions.add('noteTitles')
+  if (/\b(?:create|make|add|save|write) (?:me )?(?:a |an )?(?:new )?(?:apple |mac )?note\b|\b(?:save|add|put)\b.{1,60}\b(?:in|to) (?:apple |mac )?notes\b/i.test(text))
+    actions.add('newNote')
   const write = /\b(?:create|add|make|set|book|put)\b|^(?:(?:please|can you|could you) )*schedule\b/i.test(text)
   if (/\b(?:(?:my |apple |mac |the )?calendar|schedule (?:a |an |my )?(?:meeting|event|appointment))\b/i.test(text))
     actions.add(write ? 'addEvent' : 'events')
@@ -93,12 +110,23 @@ async function dispatchApple(op, {
       throw Error('Specify a contact name and either email or phone.')
     request.field = op.field
     summary = op.field === 'phone' ? 'Look up one phone number' : 'Look up one email address'
-  } else if (action === 'mailSubjects') {
+  } else if (action === 'newNote') {
+    request.title = clean(op.title, 256)
+    request.body = clean(op.body, 4000, true)
+  } else if (action === 'reveal') {
+    if (!folders.includes(op.folder) || finder.exec(text.trim())?.[1].toLowerCase() !== op.folder.toLowerCase())
+      throw Error('Name one standard Finder folder.')
+    request.folder = op.folder
+    title = 'Reveal ' + op.folder + '?'
+  } else if (action === 'dictionary') {
+    request.query = clean(op.query, 96)
+    if (!text.toLowerCase().includes(request.query.toLowerCase())) throw Error('Name the term to look up.')
+  } else if (action === 'mailSubjects' || action === 'noteTitles') {
     request.query = clean(op.query, 96)
     if ((request.query.match(/[\p{L}\p{N}]/gu)?.length || 0) < 3 ||
         !text.toLowerCase().includes(request.query.toLowerCase()) ||
-        !request.query.replace(/\b(?:apple|mail|inbox|subject[s]?|the|and|for|check|search|find|show|list)\b/gi, '').trim())
-      throw Error('Give a specific phrase from your request to search in Apple Mail subjects.')
+        !request.query.replace(/\b(?:apple|mail|inbox|subjects?|notes?|titles?|the|and|for|check|search|find|show|list)\b/gi, '').trim())
+      throw Error('Give a specific phrase from your request.')
   } else if (action === 'mailDraft' || action === 'messageDraft') {
     request.body = clean(op.body, 4000, true)
     if (op.recipient !== undefined) {
@@ -129,4 +157,4 @@ async function dispatchApple(op, {
   return JSON.stringify(result)
 }
 
-module.exports = { appleActions, dispatchApple, apps }
+module.exports = { appleActions, dispatchApple, apps, folders, actions: Object.keys(fields) }

@@ -12,6 +12,8 @@ class PhoneAccount {
     this.approve = approve
     this.directory = Promise.resolve()
     this.attempts = []
+    this.checking = new Map()
+    this.dialogs = Promise.resolve()
   }
 
   connect(session) {
@@ -174,13 +176,32 @@ class PhoneAccount {
     this.session = undefined
   }
 
-  cancel(pending = this.pending) {
-    if (!pending || pending !== this.pending) return false
-    this.pending = undefined
+  cancel(pending) {
+    if (!pending) {
+      this.checking.clear()
+      for (const row of this.phone.pending.values()) if (row.account) this.cancel(row)
+      return
+    }
+    if (!pending.account || this.phone.pending.get(pending.key) !== pending) return false
+    this.phone.pending.delete(pending.key)
     clearTimeout(pending.timer)
     pending.controller.abort()
-    this.phone.pending.delete(pending.key)
     return true
+  }
+
+  busy(id) {
+    for (const row of this.checking.values()) if (row.id === id) return true
+    for (const row of this.phone.pending.values())
+      if (row.deviceId === id && row.expires > Date.now() && !row.denied) return true
+    return false
+  }
+
+  nextCode() {
+    const codes = new Set([...this.phone.pending.values()].map((p) => p.code))
+    let code
+    do code = String(randomInt(100000, 1000000))
+    while (codes.has(code))
+    return code
   }
 
   async begin(service, challenge, body, send) {
@@ -196,34 +217,45 @@ class PhoneAccount {
     if (phone.devices.some((row) => row.id === body.deviceId)) return send(401)
     const now = phone.now()
     this.attempts = this.attempts.filter((time) => now - time < 60000)
-    if (this.checking || this.pending || this.attempts.length >= 6) return send(429)
+    const key = 'account:' + challenge
+    if (this.attempts.length >= 6 || this.checking.has(key) || phone.pending.has(key) || this.busy(body.deviceId))
+      return send(429)
     this.attempts.push(now)
-    this.checking = true
+    const claim = { id: body.deviceId }
+    this.checking.set(key, claim)
     try {
       const result = await service.session.claim(service.id, challenge)
-      if (!this.live(service) || !confirmed(result, 'accepted')) return send(401)
+      if (this.checking.get(key) !== claim || !this.live(service) || !confirmed(result, 'accepted') ||
+          phone.devices.some((row) => row.id === body.deviceId)) return send(401)
     } catch {
       return send(401)
     } finally {
-      this.checking = false
+      if (this.checking.get(key) === claim) this.checking.delete(key)
     }
     const pending = {
-      key: 'account:' + challenge,
+      key,
       account: service,
       deviceId: body.deviceId,
       name: 'iPhone',
-      code: String(randomInt(100000, 1000000)),
+      code: this.nextCode(),
       expires: Date.now() + 60000,
       controller: new AbortController(),
     }
-    this.pending = pending
     phone.pending.set(pending.key, pending)
     pending.timer = setTimeout(() => this.cancel(pending), 60000)
     pending.timer.unref()
     send(202, { code: pending.code })
+    // Claims run independently. Display one sheet at a time, each with its own deadline.
+    this.dialogs = this.dialogs.then(() => this.review(pending)).catch(() => this.cancel(pending))
+  }
+
+  async review(pending) {
+    const { account: service } = pending
+    if (pending.controller.signal.aborted || pending.expires <= Date.now() || !this.live(service))
+      return this.cancel(pending)
     try {
       const allowed = await this.approve(pending.code, pending.controller.signal)
-      if (pending !== this.pending) return
+      if (pending.controller.signal.aborted) return
       if (allowed === true && this.live(service) && pending.expires > Date.now()) {
         pending.approved = true
         return
