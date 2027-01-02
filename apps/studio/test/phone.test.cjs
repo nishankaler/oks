@@ -108,6 +108,39 @@ test('Phone catalog lists Auto first only when a non-abliterated model is availa
   assert.equal(phone.catalog().models.some((row) => row.id === 'studio:auto'), false)
 })
 
+test('Phone chat updates publish only the header and read history only for missing context', (t) => {
+  const { phone, chat, history } = statusPhone(t)
+  Object.assign(chat, {
+    title: 'Notes', updated: 12, model: 'one', effort: 'high', pinned: true,
+    context: { used: 123, limit: 8192 }, handoff: { from: 'two', to: 'one', used: 90 },
+  })
+  const update = () => {
+    phone.event({ method: 'chat/updated', params: { chat } })
+    return phone.events.findLast((event) => event.method === 'chat/updated').params.chat
+  }
+  const expected = { ...phone.chatSummary(chat), ...phone.chatDetail(chat).chat }
+  let reads = 0
+  phone.agent.history = () => { reads++; return history }
+  history.push({ items: [], context: { used: 19, size: 512 } }, {
+    context: { used: 31, size: 2048 },
+    get items() { assert.fail('mapped transcript') },
+  }, { get items() { assert.fail('mapped transcript') } })
+  phone.queue.rows.set(chat.id, { get items() { assert.fail('mapped queue') } })
+  assert.deepEqual(update(), expected)
+  assert.equal(reads, 0)
+  chat.context.used = 0
+  assert.deepEqual(update().context, { used: 0, limit: 8192 })
+  assert.equal(reads, 0)
+  delete chat.context.used
+  assert.deepEqual(update().context, { used: 31, limit: 8192 })
+  chat.context = { used: 72 }
+  assert.deepEqual(update().context, { used: 72, limit: 2048 })
+  assert.equal(reads, 2)
+  history.length = 0
+  phone.models = () => [{ id: 'one', specs: { maxInput: 4096 } }]
+  assert.deepEqual(update().context, { used: 72, limit: 4096 })
+})
+
 test('Phone status reports the latest known turn without private error details', (t) => {
   const { phone, chat, history, pushes } = statusPhone(t)
   for (const [status, outcome, verb] of [
@@ -1725,6 +1758,17 @@ test('Phone pairs a device, authenticates it, and returns 404 for unknown paths'
   agentConversation = false
   queueRows.delete('chat-1')
   library.data.projects.push({ id: 'project-2', name: 'Project 2', root: dir })
+  const beforeEdit = { ...library.chat('chat-1') }
+  const eventCount = phone.events.length
+  for (const edits of [
+    { title: 'Rejected', pinned: 1 },
+    { title: 'Rejected', pinned: false, archived: 'yes' },
+    { title: 'Rejected', pinned: false, archived: true, project: 'missing' },
+  ]) {
+    assert.equal((await request(`https://${host}/v1/chats/chat-1`, 'PATCH', deviceToken, edits)).status, 422)
+    assert.deepEqual(library.chat('chat-1'), beforeEdit)
+    assert.equal(phone.events.length, eventCount)
+  }
   const moved = await request(`https://${host}/v1/chats/chat-1`, 'PATCH', deviceToken, {
     project: 'project-2',
   })

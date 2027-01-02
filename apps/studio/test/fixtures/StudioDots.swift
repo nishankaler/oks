@@ -15,13 +15,42 @@ public struct StudioDots: Sendable {
         init(_ x: Double, _ y: Double) { self.x = x; self.y = y }
     }
 
+    // Estimate the background and bright cores independently. A small
+    // reflection in a corner can outshine the entire pairing pattern.
+    private static func thresholds(_ pixels: [UInt8]) -> [UInt8] {
+        var histogram = [Int](repeating: 0, count: 256)
+        // Sample one in four pixels for the histogram only.
+        // Component extraction below always uses the full resolution.
+        var i = 0
+        while i < pixels.count {
+            histogram[Int(pixels[i])] += 1
+            i += 4
+        }
+        func percentileFromTop(_ count: Int) -> Int {
+            var remaining = count
+            for bin in histogram.indices.reversed() {
+                remaining -= histogram[bin]
+                if remaining <= 0 { return bin }
+            }
+            return 0
+        }
+        let samples = (pixels.count + 3) / 4
+        let background = percentileFromTop(samples / 2)
+        let high = percentileFromTop(samples * 35 / 10_000)
+        let range = high - background
+        guard range >= 40 else { return [] }
+        let normal = UInt8(background + range * 70 / 100)
+        let bright = UInt8(background + range * 90 / 100)
+        // In clipped footage even the decorative dots can be almost white.
+        // Try at most three cuts. Stop at the first verified half.
+        return high == 255 ? [255, bright, normal] : [normal, bright, UInt8(high)]
+    }
+
     // Read only the bright cores. The softer pinpoints carry no data.
-    private static func centers(_ pixels: [UInt8], _ side: Int) -> [Point] {
+    private static func centers(_ pixels: [UInt8], _ side: Int, cut: UInt8) -> [Point] {
         var image = pixels
         var queue = [Int]()
         var components = [(Point, Int)]()
-        guard let peak = image.max(), peak > 75 else { return [] }
-        let cut = UInt8(Int(peak) * 62 / 100)
         let lower = max(3, side * side / 33000), upper = side * side / 280
         for i in image.indices where image[i] >= cut {
             image[i] = 0
@@ -33,11 +62,10 @@ public struct StudioDots: Sendable {
                 k += 1
                 x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y)
                 sx += x; sy += y
-                for next in [j - side, j + side, j - 1, j + 1] {
-                    guard next >= 0, next < image.count, image[next] >= cut else { continue }
-                    image[next] = 0
-                    queue.append(next)
-                }
+                if y > 0 && image[j - side] >= cut { image[j - side] = 0; queue.append(j - side) }
+                if y + 1 < side && image[j + side] >= cut { image[j + side] = 0; queue.append(j + side) }
+                if x > 0 && image[j - 1] >= cut { image[j - 1] = 0; queue.append(j - 1) }
+                if x + 1 < side && image[j + 1] >= cut { image[j + 1] = 0; queue.append(j + 1) }
             }
             let w = x1 - x0 + 1, h = y1 - y0 + 1
             if k >= lower, k <= upper, w * 2 >= h, h * 2 >= w, k * 2 > w * h {
@@ -46,13 +74,16 @@ public struct StudioDots: Sendable {
             }
         }
         guard components.count >= 72 else { return [] }
-        let median = components.map { $0.1 }.sorted()[components.count / 2]
-        let points = components.filter { $0.1 * 3 >= median && $0.1 <= median * 3 }.map { $0.0 }
-        guard points.count >= 72 else { return [] }
-        if points.count == 72 { return points }
-        let x = points.map { $0.x }.sorted()[points.count / 2]
-        let y = points.map { $0.y }.sorted()[points.count / 2]
-        return Array(points.sorted { hypot($0.x - x, $0.y - y) < hypot($1.x - x, $1.y - y) }.prefix(72))
+        // Even at full saturation a decorative dot has less than half
+        // the area of a core. Estimate core size from the larger blobs.
+        components.sort { $0.1 > $1.1 }
+        let median = components[36].1
+        var candidates = components.filter { $0.1 * 3 >= median && $0.1 <= median * 3 }
+        guard candidates.count >= 72 else { return [] }
+        if candidates.count > 72 {
+            candidates.sort { abs($0.1 - median) < abs($1.1 - median) }
+        }
+        return candidates.prefix(72).map { $0.0 }
     }
 
     // The positions and assignment match scan-dots.cjs. The first 13 points lie on its convex hull.
@@ -197,12 +228,15 @@ public struct StudioDots: Sendable {
     /// Pass unmirrored, square, row-major luminance. Never persist frames.
     public mutating func read(_ pixels: [UInt8], side: Int) -> String? {
         guard (160...768).contains(side), pixels.count == side * side, visual.utf8.count == 12,
-              visual.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) }),
-              let points = Self.rectify(Self.centers(pixels, side)),
-              let (index, word) = decode(points) else { return nil }
-        chunks[index] = word
-        guard let first = chunks[0], let second = chunks[1] else { return nil }
-        return "OK1:" + visual + ":" + first + second
+              visual.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) }) else { return nil }
+        for cut in Self.thresholds(pixels) {
+            guard let points = Self.rectify(Self.centers(pixels, side, cut: cut)),
+                  let (index, word) = decode(points) else { continue }
+            chunks[index] = word
+            guard let first = chunks[0], let second = chunks[1] else { return nil }
+            return "OK1:" + visual + ":" + first + second
+        }
+        return nil
     }
 
     // Locally reconstruct the field from the scanned proof. Only an elapsed

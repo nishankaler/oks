@@ -1242,20 +1242,21 @@ class Phone {
         const bot = this.crew.of(chat.project)
         if (bot && (Object.hasOwn(body, 'title') || body.archived === true || Object.hasOwn(body, 'project')))
           return send(422, { error: 'Agent chats cannot be renamed, archived or moved.' })
+        const edits = {}
         if (Object.hasOwn(body, 'title')) {
           const title = safeText(body.title, 90).trim()
           if (!title) return send(422, { error: 'Enter a title.' })
-          chat.title = title
+          edits.title = title
         }
         if (Object.hasOwn(body, 'pinned')) {
           if (typeof body.pinned !== 'boolean') return send(422, { error: 'Pinned must be a boolean.' })
-          chat.pinned = body.pinned
+          edits.pinned = body.pinned
         }
         if (Object.hasOwn(body, 'archived')) {
           if (typeof body.archived !== 'boolean') return send(422, { error: 'Archived must be a boolean.' })
           if (body.archived && (this.agent.active.has(chat.id) || this.queue.rows.has(chat.id)))
             return send(422, { error: 'Finish the current reply before archiving this chat.' })
-          chat.archived = body.archived
+          edits.archived = body.archived
         }
         if (Object.hasOwn(body, 'project')) {
           const project = this.library.data.projects.find((item) => item.id === body.project)
@@ -1276,6 +1277,7 @@ class Phone {
             this.agent.history(chat.id, true)
           )
         }
+        Object.assign(chat, edits)
         this.updateChat(chat)
         return send(200, { chat: this.chatSummary(chat) })
       }
@@ -1523,6 +1525,25 @@ class Phone {
       ...(handoff && { handoff }),
     }
   }
+  chatHeader(chat, turns) {
+    // A live update only needs metadata. Consult old turns for legacy
+    // context fields, never for the transcript or queued messages.
+    const reported = chat.context?.used != null && chat.context?.limit
+      ? undefined
+      : (turns ?? this.agent.history(chat.id)).findLast((turn) => turn.context)?.context
+    const model = this.models().find((row) => row.id === chat.model)
+    const context = {
+      used: Number(chat.context?.used ?? reported?.used ?? 0),
+      limit: Number(chat.context?.limit || reported?.size || model?.specs?.context || model?.specs?.maxInput || 0),
+    }
+    const handoff = this.chatHandoff(chat)
+    return {
+      id: chat.id, title: safeText(chat.title || 'New chat', 150), updated: chat.updated || 0,
+      model: chat.model, effort: chat.effort || 'default', permission: this.chatPermission(chat),
+      busy: this.agent.active.has(chat.id), context, agent: this.crew.of(chat.project)?.id || null,
+      ...(handoff && { handoff }),
+    }
+  }
   chatDetail(chat) {
     const turns = this.agent.history(chat.id)
     // The current turn only enters history on completion. Tie its ID to the
@@ -1530,13 +1551,6 @@ class Phone {
     const active = this.agent.active.get(chat.id)
     const id = active ? this.turns.get(active)?.id : turns.at(-1)?.id
     const status = active ? 'inProgress' : turnOutcome(turns.at(-1))
-    const model = this.models().find((row) => row.id === chat.model)
-    const reported = turns.findLast((turn) => turn.context)?.context
-    const context = {
-      used: Number(chat.context?.used || reported?.used || 0),
-      limit: Number(chat.context?.limit || reported?.size || model?.specs?.context || model?.specs?.maxInput || 0),
-    }
-    const handoff = this.chatHandoff(chat)
     const items = turns.flatMap((turn) => {
       const usage = this.turnUsage(turn)
       const lastAssistant = turn.items.findLast((item) => item.type === 'agentMessage')?.id
@@ -1552,7 +1566,7 @@ class Phone {
       id: key, text: safeText(options.text, 200), delivery: 'queue',
     }))
     return {
-      chat: { id: chat.id, title: safeText(chat.title || 'New chat', 150), updated: chat.updated || 0, model: chat.model, effort: chat.effort || 'default', permission: this.chatPermission(chat), busy: this.agent.active.has(chat.id), context, agent: this.crew.of(chat.project)?.id || null, ...(handoff && { handoff }) },
+      chat: this.chatHeader(chat, turns),
       items, queued,
       ...(status && typeof id === 'string' && /^[\w-]{1,128}$/.test(id) && { turn: { id, status } }),
     }
@@ -1895,7 +1909,7 @@ class Phone {
       const chat = params.chat
       params = {
         threadId: params.threadId || chat.id,
-        chat: { ...this.chatSummary(chat), ...this.chatDetail(chat).chat },
+        chat: { ...this.chatSummary(chat), ...this.chatHeader(chat) },
       }
     }
     const event = { id: ++this.eventId, method: message.method, params }
