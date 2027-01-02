@@ -332,14 +332,14 @@ test('Phone listens after a network returns, keeps approvals and never gives out
   assert.throws(() => phone.pairLink(), /Turn on Phone/)
 })
 
-test('trusted portrait edits round-trip through Crew without changing other settings', async (t) => {
+async function pairedCrew(t, options, models = []) {
   const { Library } = require('../main/library.cjs')
   const { Crew } = require('../main/crew.cjs')
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-portraits-'))
   const library = new Library(dir)
-  const agent = { library, active: new Map(), emit() {}, history: () => [], defaultMemoryOff: true }
+  const agent = { library, active: new Map(), stop() {}, emit() {}, history: () => [], defaultMemoryOff: true }
   const crew = new Crew(dir, agent)
-  const bot = crew.create({ name: 'Scout', appearance: 'star/lagoon', instructions: 'PRIVATE' })
+  const bot = crew.create({ name: 'Scout', instructions: 'PRIVATE', ...options })
   const phone = new Phone({
     dir,
     platform: 'test',
@@ -347,7 +347,7 @@ test('trusted portrait edits round-trip through Crew without changing other sett
     agent,
     crew,
     queue: { rows: new Map() },
-    models: () => [],
+    models: () => models,
     plugins: () => [],
   })
   t.after(async () => {
@@ -364,6 +364,59 @@ test('trusted portrait edits round-trip through Crew without changing other sett
   await phone.configure('approve', device)
   const { token } = JSON.parse((await request(base + '/pair/status', 'POST', pair, {})).body)
   const get = async (route) => JSON.parse((await request(base + route, 'GET', token)).body)
+  return { Library, Crew, dir, library, agent, crew, bot, phone, base, token, get, device }
+}
+
+test('paired agent model changes are model-only, durable and scoped to idle default agents', async (t) => {
+  const models = [
+    { id: 'key-choice', model: 'abliterated-qwen', label: 'Variant', specs: { inputs: ['text'] } },
+    { id: 'key-normal', model: 'gpt-4o', label: 'Normal', specs: { inputs: ['text'] } },
+  ]
+  const { Crew, dir, library, agent, crew, bot, phone, base, token, get } =
+    await pairedCrew(t, { model: 'studio:auto' }, models)
+  const endpoint = base + '/agents/' + bot.id + '/model'
+  const patch = (body) => request(endpoint, 'PATCH', token, body)
+  const change = { previous: 'studio:auto', value: 'key-choice' }
+  const undo = { previous: change.value, value: change.previous }
+  const before = { ...bot }
+  assert.ok((await get('/hello')).capabilities.includes('agentModel'))
+  assert.equal((await request(endpoint, 'PATCH', undefined, change)).status, 401)
+  assert.equal((await patch({ ...change, full: true })).status, 400)
+  assert.equal((await patch({ ...change, value: 'key-normal' })).status, 422)
+  assert.equal((await patch({ ...change, value: 'missing-abliterated' })).status, 422)
+  assert.equal((await patch({ ...change, previous: 'other' })).status, 409)
+  const response = await patch(change)
+  assert.equal(response.status, 200)
+  assert.deepEqual(JSON.parse(response.body), { model: change.value })
+  assert.equal((await patch(change)).status, 200)
+  assert.deepEqual(new Crew(dir, agent).get(bot.id), { ...before, model: change.value })
+  assert.equal(library.data.chats.length, 0)
+  const saved = (await get('/catalog')).agents.find(row => row.id === bot.id)
+  assert.equal(saved.model, change.value)
+  assert.equal(saved.fullAccess, false)
+  assert.equal(saved.limitless, false)
+  const chat = crew.openConversation(bot.id)
+  chat.effort = 'high'
+  agent.active.set(chat.id, {})
+  assert.equal((await patch(undo)).status, 409)
+  agent.active.clear()
+  phone.queue.rows.set(chat.id, [{}])
+  assert.equal((await patch(undo)).status, 409)
+  phone.queue.rows.clear()
+  crew.update(bot.id, { daily: 1 })
+  assert.equal((await patch(undo)).status, 403)
+  crew.update(bot.id, { daily: 0, permission: 'full-access' })
+  assert.equal((await patch(undo)).status, 403)
+  crew.update(bot.id, { permission: 'default' })
+  assert.equal((await patch(undo)).status, 200)
+  assert.equal(chat.effort, 'high')
+  assert.deepEqual(crew.get(bot.id), before)
+  assert.equal(crew.mail.length, 0)
+})
+
+test('trusted portrait edits round-trip through Crew without changing other settings', async (t) => {
+  const { Library, Crew, dir, library, agent, crew, bot, phone, base, token, get, device } =
+    await pairedCrew(t, { appearance: 'star/lagoon' })
   const pathFor = (id) => base + '/agents/' + id + '/appearance'
   const patch = (body, id = bot.id) => request(pathFor(id), 'PATCH', token, body)
   assert.ok((await get('/hello')).capabilities.includes('agentAppearance'))

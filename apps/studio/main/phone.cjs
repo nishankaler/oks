@@ -920,11 +920,13 @@ class Phone {
     const chatCompare = req.method === 'POST' && /^\/v1\/chats\/[^/]+\/compare$/.test(pathName)
     const conversationRoute = req.method === 'POST' && typeof this.crew?.openConversation === 'function' &&
       /^\/v1\/agents\/[A-Za-z0-9_-]+\/conversation$/.test(pathName)
+    const agentModelRoute = req.method === 'PATCH' && typeof this.crew?.update === 'function' &&
+      /^\/v1\/agents\/[A-Za-z0-9_-]+\/model$/.test(pathName)
     const appearanceRoute = req.method === 'PATCH' && typeof this.crew?.update === 'function' &&
       /^\/v1\/agents\/[A-Za-z0-9_-]+\/appearance$/.test(pathName)
     const agentRunsRoute = /^\/v1\/agents\/[^/]+\/runs$/.test(pathName)
     if (!known.includes(route) && !detail && !chatAction && !approvalAction && !photoChunk && !pushRoute && !activityRoute && !replyRoute && !questionRoute &&
-      !chatPatch && !chatBranch && !chatRetry && !chatCompare && !appearanceRoute && !conversationRoute &&
+      !chatPatch && !chatBranch && !chatRetry && !chatCompare && !appearanceRoute && !agentModelRoute && !conversationRoute &&
       !(agentRunsRoute && ['GET', 'POST'].includes(req.method)) && !cloudRunAction)
       return send(404)
     try {
@@ -1010,7 +1012,7 @@ class Phone {
           studio: { name: safeText(this.library.data.name || 'OpenKey Studio', 150), version: this.version },
           capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', 'turnOptions', 'answerDetail', 'answerCards', 'richCards', 'chatOrganization', 'chatBranches', 'followUps', 'pendingApprovals', 'questions', 'agentRuns', 'agentPermissions',
             ...(this.installGuide ? ['installGuide'] : []),
-            ...(typeof this.crew?.update === 'function' ? ['agentAppearance'] : []),
+            ...(typeof this.crew?.update === 'function' ? ['agentAppearance', 'agentModel'] : []),
             ...(typeof this.crew?.openConversation === 'function' ? ['agentConversation'] : []),
             'usage', 'modelDetails', 'turnUsage', ...(this.chatGPT ? ['chatGPTLogin'] : []), ...(codexCloudAvailable ? ['codexCloud', 'codexCloudTasks'] : []), ...(this.pushConfigured() ? ['push', 'liveActivityPush', 'agentReplies', 'chatReplies', 'liveReplyUpdates', 'questionReplies'] : [])],
         })
@@ -1111,6 +1113,30 @@ class Phone {
         const id = pathName.split('/')[3]
         if (!this.crew.list().some((row) => row.id === id)) return send(404)
         return send(200, { chatId: this.crew.openConversation(id).id })
+      }
+      if (agentModelRoute) {
+        // A model preference must never change access, start a turn or
+        // redirect existing scheduled, queued or privileged work.
+        const { previous, value } = body
+        if (Object.keys(body).length !== 2 || typeof previous !== 'string' || previous.length > 150 ||
+          typeof value !== 'string' || !value || value.length > 150) return send(400)
+        const agent = this.crew.list().find((item) => item.id === pathName.split('/')[3])
+        if (!agent) return send(404)
+        const chat = this.crew.conversation(agent)
+        if (agent.full || agent.permission !== 'default' || agent.daily ||
+          chat?.limitless || this.agent.grants?.has(chat?.id)) return send(403)
+        if (agent.working || chat?.handoff?.to || this.crew.starting?.has(agent.id) ||
+          this.crew.mail?.some((item) => item.to === agent.id) ||
+          (chat && (this.queue.rows.has(chat.id) || this.agent.consults?.has(chat.id)))) return send(409)
+        const current = agent.model || chat?.model || ''
+        if (current !== previous && agent.model !== value) return send(409)
+        const available = this.models()
+        const allowed = value === autoModel
+          ? autoEfforts(available, available.map((entry) => modelSpecs(entry))).length > 0
+          : available.some((entry) => entry.id === value && isAbliteratedModel(entry))
+        if (!allowed) return send(422)
+        if (agent.model !== value) this.crew.update(agent.id, { model: value })
+        return send(200, { model: value })
       }
       if (appearanceRoute) {
         // A trusted phone may change only the portrait. Never forward the
