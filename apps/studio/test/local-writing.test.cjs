@@ -180,6 +180,19 @@ test('focus, permissions, personal instructions, projects and identity are reche
   assert.equal(state.submit(owner, options, agent), undefined)
 })
 
+test('a local summary preserves prose semicolons while input stays strict', async (t) => {
+  const garden = {
+    ...options,
+    text: 'Summarize in one sentence: The garden opens at 9 am. The east gate is closed for repairs. Visitors can enter at the west gate until Friday.',
+  }
+  const output =
+    'The garden opens at 9 am; the east gate is closed for repairs; visitors can enter at the west gate until Friday.'
+  assert.equal(writingRequest({ ...options, text: 'Summarize in one sentence: ' + output }), undefined)
+  const { state, owner, agent } = setup(t, () => output)
+  await state.prepareWriting(owner, agent, garden)
+  assert.equal(state.submit(owner, garden, agent)?.takeWriting(agent, garden), output)
+})
+
 test('worker failure, action text, markup and invalid summaries fall through without preview', async (t) => {
   for (const value of [
     undefined,
@@ -188,6 +201,7 @@ test('worker failure, action text, markup and invalid summaries fall through wit
     'Go to https://example.org',
     'An answer.\nAnother answer.',
     'Our team moved. The switch took a week.',
+    'Our team moved from Gmail; open the calendar.',
     'Our team moved from Gmail in 2019.',
     'Something unrelated.',
     'a'.repeat(1201),

@@ -3,7 +3,9 @@ const { writingEligible, writingRequest, plainProse } = require('./shared/writin
 const { unsafe } = require('./shared/text-safety.cjs')
 
 function result(request, value) {
-  if (typeof value !== 'string' || value.length > 1200 || !plainProse(value) || unsafe(value)) return
+  if (typeof value !== 'string' || value.length > 1200) return
+  // Treat semicolons as clause boundaries for command checks only.
+  if (!plainProse(value.replaceAll(';', '.')) || unsafe(value)) return
   const text = value.trim()
   if (
     /^(?:here (?:is|are)|sure|sorry|as an ai|i (?:can|will)|i['’]ll)\b/i.test(text) ||
