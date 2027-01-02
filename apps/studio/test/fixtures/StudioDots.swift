@@ -54,6 +54,13 @@ public struct StudioDots: Sendable {
         return components.sorted { $0.1 > $1.1 }.prefix(7).map { $0.0 }
     }
 
+    // Compare the areas of neighboring white dots. A ring of samples
+    // between their two radii remains legible without blinking or color.
+    private static let rim: [Point] = (0..<12).map { i in
+        let angle = Double(i) * Double.pi / 6
+        return Point(cos(angle) * 0.037 / 1.56, sin(angle) * 0.037 / 1.56)
+    }
+
     private func decode(_ p: [Point], _ image: [UInt8], _ side: Int) -> (Int, Int)? {
         let a = p[0], b = p[1], c = p[2], d = p[3]
         let xx = b.x - c.x, xy = d.x - c.x, yx = b.y - c.y, yy = d.y - c.y
@@ -64,19 +71,22 @@ public struct StudioDots: Sendable {
         guard abs(g) < 0.45, abs(h) < 0.45 else { return nil }
         let u = b.x - a.x + g * b.x, v = d.x - a.x + h * d.x
         let s = b.y - a.y + g * b.y, t = d.y - a.y + h * d.y
-        func light(_ point: Point) -> Int? {
-            let z = 1 + g * point.x + h * point.y
-            guard z > 0.25 else { return nil }
-            let x = Int(((a.x + u * point.x + v * point.y) / z).rounded())
-            let y = Int(((a.y + s * point.x + t * point.y) / z).rounded())
-            guard x >= 1, x < side - 1, y >= 1, y < side - 1 else { return nil }
-            let i = y * side + x
-            return (Int(image[i]) + Int(image[i - 1]) + Int(image[i + 1]) +
-                    Int(image[i - side]) + Int(image[i + side])) / 5
+        func area(_ center: Point) -> Int? {
+            var total = 0
+            for offset in Self.rim {
+                let px = center.x + offset.x, py = center.y + offset.y
+                let z = 1 + g * px + h * py
+                guard z > 0.25 else { return nil }
+                let x = Int(((a.x + u * px + v * py) / z).rounded())
+                let y = Int(((a.y + s * px + t * py) / z).rounded())
+                guard x >= 0, x < side, y >= 0, y < side else { return nil }
+                total += Int(image[y * side + x])
+            }
+            return total / Self.rim.count
         }
         var bits = 0
         for i in stride(from: 0, to: 68, by: 2) {
-            guard let first = light(Self.samples[i]), let second = light(Self.samples[i+1]),
+            guard let first = area(Self.samples[i]), let second = area(Self.samples[i+1]),
                   abs(first - second) >= 25 else { return nil }
             bits = bits * 2 + (first > second ? 1 : 0)
         }
@@ -128,15 +138,23 @@ public struct StudioDots: Sendable {
         (0..<72).map { i in
             let ring = i < 16 ? 0 : i < 40 ? 1 : 2
             let n = [16, 24, 32][ring], j = i - [0, 16, 40][ring]
-            let a = 2 * Double.pi * Double(j) / Double(n)
-            let t = min(1, max(0, (elapsedMS - Double(ring) * 90 - Double(j) * 4) / 980))
-            let f = t * t * (3 - 2 * t)
-            let r = [152.0, 193.0, 232.0][ring] / 312
-            let rho = r + (1 - f) * (0.16 * sin(Double(i) * 1.75) + 0.08)
-            let angle = a - (1 - f) * (1.65 + 0.5 * cos(Double(i)))
+            let q = j / (n / 4), slot = j % (n / 4)
+            let donor = slot == 0
+            let startRing = donor ? ring + 1 : ring
+            let startCount = [12.0, 24, 32, 4][startRing]
+            let k = [0, 2, 3, 0][startRing] + slot
+            let from = Double(q) * Double.pi / 2 + (Double(k) + 0.5) * 2 * Double.pi / startCount
+            let to = 2 * Double.pi * Double(j) / Double(n)
+            let t = min(1, max(0, elapsedMS / 1300))
+            let f = t * t * t * (10 + t * (-15 + 6 * t))
+            let source = [0.32, 0.60, 0.89, 0.78 * sqrt(2.0)][startRing]
+            let target = [152.0, 193.0, 232.0][ring] / 312
+            let rho = source + f * (target - source)
+            let angle = from + f * (to - from)
             let size = [24.0, 13.0, 8.0][ring] / 312
+            let initial = startRing == 3 ? 0.078 : 0.0402
             return Dot(x: cos(angle) * rho, y: sin(angle) * rho,
-                       r: 0.023 + (size - 0.023) * f, opacity: 0.68 + 0.32 * f, glow: 1 - f)
+                       r: initial + (size - initial) * f, opacity: 1, glow: 0)
         }
     }
 }

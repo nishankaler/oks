@@ -11,11 +11,11 @@ function frames(image) {
     }
     const bits = ((index * 65536 + word) * 32768 + (crc & 32767)).toString(2).padStart(34, '0')
     return Array.from({ length: 72 }, (_, i) => {
-      if (i >= 68) return { x: i & 1 ? .78 : -.78, y: i & 2 ? .78 : -.78, r: .078, light: 2 }
+      if (i >= 68) return { x: i & 1 ? .78 : -.78, y: i & 2 ? .78 : -.78, r: .078 }
       const [n, offset, radius] = i < 12 ? [12, 0, .32] : i < 36 ? [24, 12, .60] : [32, 36, .89]
       const a = (i - offset + .5) * 2 * Math.PI / n
-      const light = Number(bits[i >> 1]) ^ (i & 1)
-      return { x: Math.cos(a) * radius, y: Math.sin(a) * radius, r: light ? .046 : .028, light }
+      const large = Number(bits[i >> 1]) ^ (i & 1)
+      return { x: Math.cos(a) * radius, y: Math.sin(a) * radius, r: large ? .052 : .023 }
     })
   })
 }
