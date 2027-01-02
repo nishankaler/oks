@@ -988,7 +988,21 @@ class Phone {
           this.pending.delete(pairingSecret)
           return send(401)
         }
-        if (pending.visual && !pending.visual.submit(body)) return send(400)
+        if (pending.visual) {
+          const waiting = pending.visual.status().visual
+          if (!pending.visual.submit(body)) {
+            if (!pending.visual.expired) return send(400)
+            this.account.cancel(pending)
+            return send(401)
+          }
+          if (waiting && !pending.visual.status().visual) {
+            // Repeated polls or a repeated proof can never extend this window.
+            clearTimeout(pending.timer)
+            pending.expires = Math.min(pending.expires, Date.now() + 15000)
+            pending.timer = setTimeout(() => this.account.cancel(pending), pending.expires - Date.now())
+            pending.timer.unref()
+          }
+        }
         if (!pending.approved) return send(202, { code: pending.code, ...pending.visual?.status() })
         const deviceToken = token()
         const device = {

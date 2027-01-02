@@ -278,11 +278,11 @@ class PhoneAccount {
       name: 'iPhone',
       code: this.nextCode(),
       visual: scan ? require('./visual-pair.cjs').visualPair() : undefined,
-      expires: Date.now() + 60000,
+      expires: Date.now() + (scan ? 45000 : 60000),
       controller: new AbortController(),
     }
     phone.pending.set(pending.key, pending)
-    pending.timer = setTimeout(() => this.cancel(pending), 60000)
+    pending.timer = setTimeout(() => this.cancel(pending), pending.expires - Date.now())
     pending.timer.unref()
     send(202, { code: pending.code, ...pending.visual?.status() })
     // Claims run independently. Display one sheet at a time, each with its own deadline.

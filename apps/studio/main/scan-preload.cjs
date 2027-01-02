@@ -29,7 +29,40 @@ function reveal(ms) {
   })
 }
 
-ipcRenderer.once('scan:draw', (_, { frames, revealAt }) => {
+// Only the public challenge identifier controls the path. The secret is
+// encoded separately. A common rotation preserves the four-point geometry.
+function motion(id, ms, reduced) {
+  const byte = n => parseInt(id.slice(2 * n, 2 * n + 2), 16) / 255
+  const phase = Math.PI * 2 * byte(0)
+  const tempo = 308 + 42 * byte(1)
+  const seconds = ms / 1000
+  const speed = (byte(2) > .5 ? 1 : -1) * (.105 + .09 * byte(3))
+  const turn = reduced ? 0 : .23 * Math.sin(phase) + speed * seconds +
+    .085 * Math.sin(seconds * 1.2 + phase)
+  const scale = reduced ? 1 : .976 + .023 * Math.sin(seconds * 1.65 + byte(4) * 6.28)
+  return { phase, step: ms / tempo, turn, scale, wave: byte(5) * 6.28 }
+}
+
+function scanFrame(frames, id, ms, reduced) {
+  const { phase, step, turn, scale, wave } = motion(id, ms, reduced)
+  const index = Math.floor(step) % 8
+  const next = frames[(index + 1) % 8]
+  const cos = Math.cos(turn), sin = Math.sin(turn)
+  return frames[index].map((d, i) => {
+    // Neighbors exchange area with continuous velocity and acceleration.
+    // Stagger each pair's change slightly, with no discrete frame switches.
+    const offset = .075 * Math.sin((i >> 1) * .86 + wave)
+    const t = Math.max(0, Math.min(1, (step % 1 - .08 - offset) / .84))
+    const mix = t * t * t * (10 + t * (-15 + 6 * t))
+    const radius = Math.sqrt(d.r ** 2 * (1 - mix) + next[i].r ** 2 * mix)
+    const angle = phase + i * .68 - ms * .0023
+    const drift = reduced || i >= 68 ? 0 : .007
+    const x = d.x + drift * Math.cos(angle), y = d.y + drift * Math.sin(angle)
+    return { x: scale * (x * cos - y * sin), y: scale * (x * sin + y * cos), r: radius }
+  })
+}
+
+ipcRenderer.once('scan:draw', (_, { frames, id, revealAt }) => {
   const ctx = document.querySelector('canvas').getContext('2d')
   const reduce = matchMedia('(prefers-reduced-motion: reduce)')
   const tau = 2 * Math.PI
@@ -59,20 +92,8 @@ ipcRenderer.once('scan:draw', (_, { frames, revealAt }) => {
       for (const d of reveal(ms)) spot(d.x, d.y, d.r)
       return
     }
-    // Each pair trades area continuously. Constant total area keeps light
-    // output steady. No added glow, background pulses or blinking markers.
-    const ms = Math.max(0, now - start)
-    const phase = ms / 265
-    const index = Math.floor(phase) % 8
-    const t = Math.min(1, Math.max(0, (phase % 1 - .34) / .66))
-    const blend = t * t * (3 - 2 * t)
-    const next = frames[(index + 1) % 8]
-    for (const [i, d] of frames[index].entries()) {
-      const r = Math.sqrt(d.r ** 2 * (1 - blend) + next[i].r ** 2 * blend)
-      const drift = reduce.matches || i >= 68 ? 0 : .006
-      const angle = i * .68 - ms * .0023
-      spot(d.x + drift * Math.cos(angle), d.y + drift * Math.sin(angle), r)
-    }
+    for (const d of scanFrame(frames, id, Math.max(0, now - start), reduce.matches))
+      spot(d.x, d.y, d.r)
   }
   requestAnimationFrame(paint)
 })

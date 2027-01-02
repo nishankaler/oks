@@ -37,3 +37,44 @@ test('72 distinct dots move from the optical layout to the canonical OpenKey mar
   for (const [i, dot] of reveal(1300).entries())
     for (const key of ['x', 'y', 'r']) assert.ok(Math.abs(dot[key] * 312 - resting[i][key]) < 1e-8)
 })
+
+test('fresh personalized paths keep the same light output and transition continuously', () => {
+  const file = fs.readFileSync(path.join(__dirname, '../main/scan-preload.cjs'), 'utf8')
+  const scan = vm.runInNewContext(file + '\nscanFrame', {
+    window: { addEventListener() {} }, require: () => ({ ipcRenderer: { once() {} } }),
+  })
+  const sample = frames(visualPair().image)
+  const a = '11AA55AB0203'
+  const b = 'FF1188773344'
+  assert.notDeepEqual(scan(sample, a, 640, false), scan(sample, b, 640, false))
+  const area = dots => dots.reduce((n, d) => n + d.r ** 2, 0)
+  const base = area(sample[0])
+  let previous = scan(sample, a, 0, false)
+  for (let ms = 8; ms <= 3200; ms += 8) {
+    const dots = scan(sample, a, ms, false)
+    assert.equal(dots.length, 72)
+    assert.ok(Math.abs(area(dots) - base) < 1e-12)
+    for (const [i,d] of dots.entries()) {
+      assert.ok(d.r > .02 && Math.hypot(d.x, d.y) + d.r < 1.23)
+      assert.ok(Math.abs(d.r - previous[i].r) < .0023)
+      assert.ok(Math.hypot(d.x - previous[i].x, d.y - previous[i].y) < .004)
+    }
+    previous = dots
+  }
+})
+
+test('a fresh image is bound to each request and an expired proof is never accepted', () => {
+  let clock = 0
+  const a = visualPair(() => clock)
+  const b = visualPair(() => clock)
+  const old = a.image
+  assert.notEqual(a.id, b.id)
+  assert.ok(!b.submit({ visual: old }))
+  clock = 45000
+  assert.equal(a.expired, true)
+  assert.equal(a.submit({ visual: old }), false)
+  assert.equal(a.submit({ fallback: true }), false)
+  const c = visualPair(() => clock)
+  assert.ok(c.submit({ visual: c.image }))
+  assert.equal(c.image, undefined)
+})

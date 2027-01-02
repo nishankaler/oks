@@ -1,32 +1,40 @@
-const { randomBytes, timingSafeEqual } = require('node:crypto')
+const { randomBytes, timingSafeEqual, createHash } = require('node:crypto')
 const path = require('node:path')
 
 // One challenge per pending, already authenticated LAN request. The phone
 // learns the public discriminator over TLS and the proof only by looking.
-function visualPair() {
+const fingerprint = value => createHash('sha256').update(value).digest()
+function visualPair(now = () => performance.now()) {
   const visual = randomBytes(6).toString('hex').toUpperCase()
-  const image = 'OK1:' + visual + ':' + randomBytes(16).toString('hex').toUpperCase()
+  let image = 'OK1:' + visual + ':' + randomBytes(16).toString('hex').toUpperCase()
+  const expected = fingerprint(image)
+  const expires = now() + 45000
+  let invalid = 0
   let state = 'waiting'
   const { promise, resolve } = Promise.withResolvers()
   return {
-    image,
+    id: visual,
+    get image() { return image },
+    get expired() { return invalid >= 3 || (state === 'waiting' && now() >= expires) },
     result: promise,
     status() {
       if (state === 'waiting') return { visual }
       return state === 'scan' ? { verified: true } : { fallback: true }
     },
     submit(body) {
-      if (!body || typeof body !== 'object' || Array.isArray(body)) return false
+      if (this.expired) return false
+      if (!body || typeof body !== 'object' || Array.isArray(body)) { invalid++; return false }
       const keys = Object.keys(body)
       if (!keys.length) return true
-      if (keys.length !== 1) return false
+      if (keys.length !== 1) { invalid++; return false }
       let choice
       if (body.fallback === true) choice = 'code'
       else if (typeof body.visual === 'string' && /^OK1:[A-F0-9]{12}:[A-F0-9]{32}$/.test(body.visual) &&
-        timingSafeEqual(Buffer.from(body.visual), Buffer.from(image))) choice = 'scan'
-      else return false
+        timingSafeEqual(fingerprint(body.visual), expected)) choice = 'scan'
+      else { invalid++; return false }
       if (state !== 'waiting') return state === choice
       state = choice
+      image = undefined
       resolve(choice)
       return true
     },
@@ -38,6 +46,7 @@ function visualPair() {
 async function showScan(owner, signal, visual, revealAt) {
   if (signal.aborted || owner.isDestroyed()) return
   const { BrowserWindow } = require('electron')
+  if (!revealAt && !visual.image) return visual.result
   const frames = revealAt ? undefined : require('./scan-dots.cjs').frames(visual.image)
   const win = new BrowserWindow({
     parent: owner, modal: true, show: false, width: 380, height: 460,
@@ -61,7 +70,7 @@ async function showScan(owner, signal, visual, revealAt) {
     const loaded = win.loadFile(path.join(__dirname, 'scan.html')).then(() => {
       if (signal.aborted || win.isDestroyed() || owner.isDestroyed()) return
       if (revealAt && revealAt + 1650 <= Date.now()) return
-      win.webContents.send('scan:draw', { frames, revealAt })
+      win.webContents.send('scan:draw', { frames, id: visual?.id, revealAt })
       win.show()
       if (revealAt) return new Promise(done => setTimeout(done, Math.max(0, revealAt + 1650 - Date.now())))
       return visual.result

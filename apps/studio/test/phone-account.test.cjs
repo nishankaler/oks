@@ -713,3 +713,22 @@ test('explicit visual fallback still requires code approval and respects cancell
   await tick()
   assert.equal((await b.poll()).status, 200)
 })
+
+test('three invalid images retire only their pending device request', async t => {
+  const { toggle, request, call, dialogs } = await fixture(t)
+  await toggle(true)
+  const a = await request(randomUUID(), true)
+  const b = await request(randomUUID(), true)
+  const original = dialogs[0].visual.image
+  for (const expected of [400,400,401]) {
+    const result = await call('pair/status', a.verifier, { visual: 'wrong' })
+    assert.equal(result.status, expected)
+  }
+  assert.equal(dialogs[0].signal.aborted, true)
+  assert.equal((await call('pair/status', a.verifier, { visual: original })).status, 401)
+  dialogs[0].resolve(true)
+  await tick()
+  assert.equal((await b.poll()).status, 202)
+  assert.equal((await call('pair/status', b.verifier, { visual: original })).status, 400)
+  dialogs[1].resolve(false)
+})
