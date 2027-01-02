@@ -358,6 +358,24 @@ async function test() {
   key('Home')
   await wait(level + ' === "Default"')
   const sliderStart = modelPoint
+  const knobBounds = () => evaluate("document.querySelector('.effortKnob').getBoundingClientRect().toJSON()")
+  await delay(200)
+  const initialKnob = await knobBounds()
+  const edge = { x: initialKnob.x + initialKnob.width / 2 + 8, y: sliderStart.y }
+  await modelMouse('mousePressed', edge, 1)
+  await modelMouse('mouseMoved', { x: edge.x + 12, y: edge.y }, 1)
+  await wait('document.querySelector(".effortInline").getAttribute("aria-valuenow") === "1"')
+  const movedKnob = await knobBounds()
+  assert.ok(Math.abs(movedKnob.x - initialKnob.x - 12) < 1)
+  assert.equal(movedKnob.y, initialKnob.y)
+  assert.equal(movedKnob.width, initialKnob.width)
+  await modelMouse('mouseReleased', edge)
+  await modelMouse('mousePressed', sliderStart, 1)
+  await modelMouse('mouseReleased', { x: sliderStart.x + 80, y: sliderStart.y })
+  await wait(level + ' === "Persistent"')
+  await wait('!document.querySelector(".modelPanel[data-open]")')
+  key('Home')
+  await wait(level + ' === "Default"')
   const assertSliderPosition = async (expectedIndex, expectedEffort) => {
     await delay(240)
     const state = await evaluate(`(() => {

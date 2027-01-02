@@ -50,9 +50,6 @@ function EffortSlider({
     const active = pointer.current
     if (!active) return
     if (frame.current) cancelAnimationFrame(frame.current)
-    clearTimeout(active.dipTimer)
-    active.detent?.cancel()
-    if (knob.current) knob.current.style.translate = '0 0'
     frame.current = 0
     pointer.current = null
     if (active.speed !== active.initialSpeed) {
@@ -73,7 +70,7 @@ function EffortSlider({
     const travel = Math.max(0, rect.width - knobNode.offsetWidth)
     const position = Math.max(
       0,
-      Math.min(1, (active.clientX - rect.left - knobNode.offsetWidth / 2) / Math.max(1, travel))
+      Math.min(1, (active.clientX - active.offset - rect.left - knobNode.offsetWidth / 2) / Math.max(1, travel))
     )
     const next = active.axis === 'horizontal' ? selectionAt(position) : active.lastIndex
     if (active.axis === 'horizontal') {
@@ -100,7 +97,6 @@ function EffortSlider({
               ? 'fast'
               : ''
     }
-    const crossedLevel = active.axis === 'horizontal' && active.lastIndex !== next
     const crossedFast = active.speed !== nextSpeed
     const nextFast = nextSpeed !== ''
     active.lastIndex = next
@@ -113,42 +109,8 @@ function EffortSlider({
     slider.current?.setAttribute('aria-valuetext', nextLabel)
     if (crossedFast) {
       active.speed = nextSpeed
-      active.fast = nextFast
       setFast(nextFast)
       setUltrafast(nextSpeed === 'ultrafast')
-      if (
-        !active.fastBumped &&
-        !matchMedia('(prefers-reduced-motion: reduce)').matches
-      ) {
-        active.fastBumped = true
-        knobNode.style.translate = '0 4px'
-        clearTimeout(active.dipTimer)
-        active.dipTimer = setTimeout(() => {
-          if (knobNode.isConnected) knobNode.style.translate = '0 0'
-        }, 120)
-        active.detent?.cancel()
-        active.detent = knobNode.animate(
-          [
-            { scale: '1' },
-            { scale: '1.06', offset: 0.18 },
-            { scale: '1.06', offset: 0.78 },
-            { scale: '1' },
-          ],
-          { duration: 120, easing: 'ease-out' }
-        )
-      }
-    }
-    if (crossedLevel && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      active.detent?.cancel()
-      active.detent = knobNode.animate(
-        [
-          { scale: '1' },
-          { scale: '1.06', offset: 0.18 },
-          { scale: '1.06', offset: 0.78 },
-          { scale: '1', offset: 1 },
-        ],
-        { duration: 120, easing: 'ease-out' }
-      )
     }
   }
 
@@ -184,16 +146,18 @@ function EffortSlider({
   useEffect(
     () => () => {
       if (frame.current) cancelAnimationFrame(frame.current)
-      clearTimeout(pointer.current?.dipTimer)
-      pointer.current?.detent?.cancel()
     },
     []
   )
 
   const pointerDown = (event) => {
-    if (event.button !== 0 || !event.isPrimary) return
+    if (event.button !== 0 || !event.isPrimary || pointer.current) return
     event.preventDefault()
+    // Use the visible center, including a grab during the release transition.
+    const thumb = knob.current.getBoundingClientRect()
+    const offset = event.clientX - thumb.left - thumb.width / 2
     pointer.current = {
+      offset: Math.abs(offset) <= thumb.width / 2 ? offset : 0,
       id: event.pointerId,
       x: event.clientX,
       y: event.clientY,
@@ -203,28 +167,29 @@ function EffortSlider({
       lastIndex: index,
       speed: activeSpeed,
       initialSpeed: activeSpeed,
-      fast: activeFast,
-      initialFast: activeFast,
-      detent: null,
       axis: null,
-      fastBumped: false,
-      dipTimer: null,
     }
     event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  // Chromium can coalesce a short drag into just down and up.
+  const advance = (active, event) => {
+    const distance = Math.hypot(event.clientX - active.x, event.clientY - active.y)
+    if (distance > 3) active.moved = true
+    active.clientX = event.clientX
+    active.clientY = event.clientY
+    if (!active.axis && distance >= 6)
+      active.axis =
+        Math.abs(event.clientX - active.x) >= Math.abs(event.clientY - active.y)
+          ? 'horizontal'
+          : 'vertical'
   }
 
   const pointerMove = (event) => {
     const active = pointer.current
     if (!active || active.id !== event.pointerId) return
-    if (!active.moved && Math.hypot(event.clientX - active.x, event.clientY - active.y) <= 3) return
-    active.moved = true
-    active.clientX = event.clientX
-    active.clientY = event.clientY
-    if (!active.axis && Math.hypot(event.clientX - active.x, event.clientY - active.y) >= 6)
-      active.axis =
-        Math.abs(event.clientX - active.x) >= Math.abs(event.clientY - active.y)
-          ? 'horizontal'
-          : 'vertical'
+    advance(active, event)
+    if (!active.moved) return
     if (!active.dragging) {
       active.dragging = true
       setDragging(true)
@@ -237,13 +202,14 @@ function EffortSlider({
     if (!active || active.id !== event.pointerId) return
     if (frame.current) cancelAnimationFrame(frame.current)
     frame.current = 0
-    active.clientX = event.clientX
-    active.clientY = event.clientY
-    if (!active.axis && Math.hypot(event.clientX - active.x, event.clientY - active.y) >= 6)
-      active.axis =
-        Math.abs(event.clientX - active.x) >= Math.abs(event.clientY - active.y)
-          ? 'horizontal'
-          : 'vertical'
+    if (canceled) return resetPointer()
+    advance(active, event)
+    if (!active.moved) {
+      pointer.current = null
+      toggle()
+      return
+    }
+    const paintedSpeed = active.speed
     if (active.axis === 'vertical' && (canFast || canUltrafast)) {
       const deltaY = active.clientY - active.y
       active.speed =
@@ -266,34 +232,25 @@ function EffortSlider({
                 : ''
     }
     let selection = { index: active.lastIndex, speed: active.speed }
-    if (active.axis === 'horizontal' && !canceled) {
+    if (active.axis === 'horizontal') {
       const rect = track.current?.getBoundingClientRect()
       if (rect && knob.current) {
         const travel = Math.max(1, rect.width - knob.current.offsetWidth)
         const position = Math.max(
           0,
-          Math.min(1, (event.clientX - rect.left - knob.current.offsetWidth / 2) / travel)
+          Math.min(1, (event.clientX - active.offset - rect.left - knob.current.offsetWidth / 2) / travel)
         )
         selection = { index: selectionAt(position), speed: active.initialSpeed }
       }
     }
     pointer.current = null
-    if (canceled) {
-      clearTimeout(active.dipTimer)
-      if (knob.current) knob.current.style.translate = '0 0'
-      if (active.speed !== active.initialSpeed) {
-        setFast(active.initialSpeed !== '')
-        setUltrafast(active.initialSpeed === 'ultrafast')
-      }
-      selection = { index, speed: active.initialSpeed }
-    } else if (active.moved && active.speed !== active.initialSpeed) {
+    if (active.speed !== paintedSpeed) {
       setFast(selection.speed !== '')
       setUltrafast(selection.speed === 'ultrafast')
     }
-    snap.current = selection
+    snap.current = active.dragging ? selection : null
     setDragging(false)
-    if (!active.moved && !canceled) toggle()
-    else if (active.moved && !canceled) pick(selection.index)
+    pick(selection.index)
   }
 
   return (
@@ -360,7 +317,7 @@ function EffortSlider({
         onPointerMove={pointerMove}
         onPointerUp={pointerUp}
         onPointerCancel={(event) => pointerUp(event, true)}
-        onLostPointerCapture={resetPointer}
+        onLostPointerCapture={(event) => { if (pointer.current?.id === event.pointerId) resetPointer() }}
         onBlur={resetPointer}
         onClick={(event) => {
           if (event.detail) return

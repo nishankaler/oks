@@ -17,14 +17,19 @@ public struct StudioDots: Sendable {
 
     // Estimate the background and bright cores independently. A small
     // reflection in a corner can outshine the entire pairing pattern.
-    private static func thresholds(_ pixels: [UInt8]) -> [UInt8] {
+    private static func thresholds(_ pixels: [UInt8], side: Int, inset: Int = 0) -> [UInt8] {
         var histogram = [Int](repeating: 0, count: 256)
         // Sample one in four pixels for the histogram only.
         // Component extraction below always uses the full resolution.
-        var i = 0
-        while i < pixels.count {
-            histogram[Int(pixels[i])] += 1
-            i += 4
+        var samples = 0
+        for y in inset..<(side - inset) {
+            var i = y * side + inset
+            let end = (y + 1) * side - inset
+            while i < end {
+                histogram[Int(pixels[i])] += 1
+                samples += 1
+                i += 4
+            }
         }
         func percentileFromTop(_ count: Int) -> Int {
             var remaining = count
@@ -34,10 +39,15 @@ public struct StudioDots: Sendable {
             }
             return 0
         }
-        let samples = (pixels.count + 3) / 4
         let background = percentileFromTop(samples / 2)
         let high = percentileFromTop(samples * 35 / 10_000)
         let range = high - background
+        // A light desktop can dominate the median around a small dark
+        // window. Meter once inside the centered canvas in that case. Keep
+        // all geometry at full resolution and the same three-cut budget.
+        if range < 40 && inset == 0 {
+            return thresholds(pixels, side: side, inset: side * 5 / 16)
+        }
         guard range >= 40 else { return [] }
         let normal = UInt8(background + range * 70 / 100)
         let bright = UInt8(background + range * 90 / 100)
@@ -229,7 +239,7 @@ public struct StudioDots: Sendable {
     public mutating func read(_ pixels: [UInt8], side: Int) -> String? {
         guard (160...768).contains(side), pixels.count == side * side, visual.utf8.count == 12,
               visual.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) }) else { return nil }
-        for cut in Self.thresholds(pixels) {
+        for cut in Self.thresholds(pixels, side: side) {
             guard let points = Self.rectify(Self.centers(pixels, side, cut: cut)),
                   let (index, word) = decode(points) else { continue }
             chunks[index] = word
