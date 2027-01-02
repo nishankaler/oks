@@ -90,7 +90,7 @@ test('arithmetic is exact and limited to complete unambiguous expressions', () =
     '3plus2',
     '1 divided by 3',
     'thanks, check my mail',
-    '8% of 5',
+    '8%5',
     '5-6-7',
     '2'.repeat(10000),
   ])
@@ -99,6 +99,9 @@ test('arithmetic is exact and limited to complete unambiguous expressions', () =
 
 test('standalone percentages, tips, sale prices and equal splits stay exact', () => {
   for (const [text, answer] of [
+    ['8% of 5', '0.4'],
+    ['17% of 250', '42.5'],
+    ['12.5% of $0.08', '$0.01'],
     ['What is 8% of 5?', '0.4'],
     ['What’s 12.5 percent of 80?', '10'],
     ['Calculate 50% of 9007199254740993', '4503599627370496.5'],
@@ -139,6 +142,7 @@ test('unit conversions share exact ratios and keep the requested unit', () => {
 
 test('ambiguous, contextual and inexact calculations stay with the model', () => {
   for (const text of [
+    '17% of', '17% of 250 then email me', '17% of $0.01', '0.0000001% of 0.00000001',
     '8 % 5', '25% of that', 'which is 20% off?', 'add 5% tax to it', '20% tip on $10 plus tax',
     '1 is what percent of 3?', '0 is what percent of 0?', '101% off $80', '15% tip on $1.01',
     'split $1 among 8 people', 'split 1 3 ways', 'split 5 between 0 people', 'split $100 2.5 ways',
@@ -168,7 +172,8 @@ test('Auto routes complete calculations locally on desktop and paired phone unti
   assert.deepEqual(ctx.requests, [])
   assert.equal((await ctx.send('And half of that?', { id: chat.id })).turn.local, false)
   assert.equal((await ctx.send('2 kg to g', { id: chat.id })).turn.local, false)
-  assert.equal(ctx.requests.length, 2)
+  assert.equal((await ctx.send('17% of 250', { id: chat.id })).turn.local, false)
+  assert.equal(ctx.requests.length, 3)
 })
 
 test('new Auto chats on desktop and iPhone use the normal timeline without provider, credential or tool calls', async (t) => {
@@ -243,11 +248,15 @@ test('brief mobile text replies still validate pairing and respect instructions'
   const options = { tags, answerDetail: 'brief', mode: 'read' }
   const { chat, turn } = await ctx.send('Text only: What is 2 + 2?', options)
   assert.equal(turn.items.at(-1).text, '4')
-  assert.equal(checks, 1)
+  const percent = await ctx.send('Text only: 17% of 250', options)
+  assert.equal(percent.turn.local, true)
+  assert.equal(percent.turn.items.at(-1).text, '42.5')
+  assert.equal(checks, 2)
   assert.equal(chat.memoryOff, true)
+  assert.deepEqual(ctx.reads, [])
   assert.deepEqual(ctx.requests, [])
   ctx.agent.instructions = 'Reply in Spanish.'
-  for (const text of ['What is 2 + 2?', '2 times 3', 'Thanks!'])
+  for (const text of ['What is 2 + 2?', '2 times 3', 'Thanks!', 'Text only: 17% of 250'])
     assert.equal((await ctx.send(text, options)).turn.local, false)
 })
 
@@ -336,10 +345,12 @@ test('project grants and explicit tool attachments preserve the model path', asy
       return ''
     },
   }
-  const tagged = await ctx.send('2+2', { tags })
-  assert.equal(tagged.turn.status, 'completed', tagged.turn.error?.message)
-  assert.equal(tagged.turn.local, false)
-  assert.equal(ctx.requests.length, 2)
+  for (const text of ['2+2', '17% of 250']) {
+    const tagged = await ctx.send(text, { tags })
+    assert.equal(tagged.turn.status, 'completed', tagged.turn.error?.message)
+    assert.equal(tagged.turn.local, false)
+  }
+  assert.equal(ctx.requests.length, 3)
 })
 
 test('Auto ranking preserves tier, price and protocol order even when earlier choices disconnect', () => {

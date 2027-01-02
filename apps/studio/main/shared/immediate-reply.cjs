@@ -71,7 +71,7 @@ function decimal(numerator, denominator, currency = '') {
 const number = '(\\d{1,16}(?:\\.\\d{1,8})?)'
 const ask = "(?:what is|what['’]s|how much is|calculate) +"
 const rate = new RegExp(
-  '^(' + ask + ')?(a +)?' + number + '( *%| +percent) +(of|off|tip on|tip for) +([$£€]?)' + number + '( *\\?)?$',
+  '^(?:' + ask + ')?(a +)?' + number + '(?: *%| +percent) +(of|off|tip on|tip for) +([$£€]?)' + number + '(?: *\\?)?$',
   'i'
 )
 const share = new RegExp('^' + number + ' +is +what +percent(?:age)? +of +' + number + ' *\\??$', 'i')
@@ -88,11 +88,9 @@ function percentage(text) {
     const result = decimal(100n * left * y, right * x)
     return result && result + '%'
   }
-  const [, prefix, article, percent, unit, operation, currency, amount, question] = match
+  const [, article, percent, operation, currency, amount] = match
   const kind = operation.toLowerCase()
   if (article && !kind.startsWith('tip')) return
-  // Keep a bare symbolic fragment such as "8% of 5" on the conversation path.
-  if (kind === 'of' && !prefix && !question && unit.endsWith('%')) return
   const [p, x] = fraction(percent)
   const [value, y] = fraction(amount)
   const scale = 100n * x
