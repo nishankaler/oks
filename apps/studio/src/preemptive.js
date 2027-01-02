@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { call } from './ui'
 import { draftLimit, shortEditLimit, warmRequest } from '../main/shared/preload.cjs'
+import { writingPrefix, writingRequest } from '../main/shared/writing.cjs'
 
 const modes = {
   balanced: { threshold: 0.75, delay: 50, pause: 420, pausedThreshold: 0.08 },
@@ -9,7 +10,7 @@ const modes = {
 
 // Only edits in the live composer can trigger a request. Loading a saved draft,
 // recalling history or switching models must never submit the existing text.
-export function usePreemptive(setting, draft, options, earlyCloud) {
+export function usePreemptive(setting, draft, options, earlyCloud, noFolder) {
   const mode = modes[setting]
   const [early, setEarly] = useState(false)
   const worker = useRef()
@@ -20,6 +21,8 @@ export function usePreemptive(setting, draft, options, earlyCloud) {
     !!options?.hasImages,
     options?.tags || [],
   ])
+  const writingDraft = (value) =>
+    noFolder && options?.model === 'studio:auto' && !options.id && writingPrefix(value.trim(), true)
 
   useLayoutEffect(() => {
     if (!options) return
@@ -125,7 +128,9 @@ export function usePreemptive(setting, draft, options, earlyCloud) {
       }
       started = false
     }
-    reader.onmessage = ({ data }) => {
+    const focused = () =>
+      !document.hidden && document.hasFocus() && !document.documentElement.hasAttribute('data-screen-locked')
+    const score = ({ data }) => {
       if (data.id !== id || input.selectionStart !== draft.length || /\s$/.test(draft)) return
       // Very short greetings and arithmetic can score low even after a pause.
       // Keep the normal confidence thresholds for open-ended fragments.
@@ -139,12 +144,7 @@ export function usePreemptive(setting, draft, options, earlyCloud) {
       if (!confident && !paused && !simple) return
       timer = setTimeout(
         () => {
-          if (
-            document.hidden ||
-            !document.hasFocus() ||
-            document.documentElement.hasAttribute('data-screen-locked')
-          )
-            return
+          if (!focused()) return
           if (!earlyCloud) {
             // Only the warmup hint crosses IPC. The draft and score stay local.
             call(...warmRequest(options)).catch(() => {})
@@ -168,8 +168,20 @@ export function usePreemptive(setting, draft, options, earlyCloud) {
     // A pause in a project edit can cost an entire discarded call.
     // Keep searching while typing and let Send commit the final wording.
     const longEdit = draft.length > shortEditLimit || /[\r\n]/.test(draft)
-    if (options.localOnly || longEdit) reader.postMessage({ reset: true })
-    else reader.postMessage({ ...input, id, pause: mode.pause })
+    // Writing drafts stay on this Mac even if early cloud replies are on.
+    // An unfinished or ineligible request must not fall through to scoring.
+    const writing = writingDraft(draft)
+    const scoring = !writing && !options.localOnly && !longEdit
+    reader.onmessage = scoring ? score : null
+    reader.postMessage(scoring ? { ...input, id, pause: mode.pause } : { reset: true })
+    if (writing && input.selectionStart === draft.length) {
+      timer = setTimeout(() => {
+        const request = { ...options, text: draft.trim() }
+        if (!focused() || !writingRequest(request)) return
+        started = true
+        call('preemptive', 'writing', request).catch(() => {})
+      }, mode.pause)
+    }
     window.addEventListener('blur', cancel)
     document.addEventListener('visibilitychange', cancel)
     document.addEventListener('studio:lockchange', cancel)
@@ -182,6 +194,7 @@ export function usePreemptive(setting, draft, options, earlyCloud) {
   }, [
     mode,
     earlyCloud,
+    noFolder,
     draft,
     options?.localOnly,
     attachmentKey,
@@ -206,8 +219,9 @@ export function usePreemptive(setting, draft, options, earlyCloud) {
   ])
 
   function scoreEdit(event) {
-    if (!worker.current || event.nativeEvent.isComposing) return
     const field = event.currentTarget
+    const writing = writingDraft(field.value)
+    if (!worker.current || event.nativeEvent.isComposing) return writing ? 'local' : undefined
     edit.current = {
       text: field.value,
       at: performance.now(),
@@ -215,6 +229,7 @@ export function usePreemptive(setting, draft, options, earlyCloud) {
       selectionStart: field.selectionStart,
       selectionEnd: field.selectionEnd,
     }
+    if (writing) return 'local'
     return !earlyCloud && options && !options.localOnly &&
       field.value.length <= shortEditLimit && !/[\r\n]/.test(field.value)
   }

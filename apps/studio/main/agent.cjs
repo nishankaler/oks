@@ -976,7 +976,8 @@ class Agent {
       effort === 'default' && !ultrafast && !requestedLimitless &&
       (!options.answerDetail || options.answerDetail === 'brief') && !options.answerCard &&
       (!id || onlyImmediateReplies(chat, turns)) &&
-      immediateReply(text, { followUp: !!id, personalized: !!this.instructions.trim() })
+      (immediateReply(text, { followUp: !!id, personalized: !!this.instructions.trim() }) ||
+        (!id && candidate?.takeWriting?.(this, options)))
     let access
     if (instant) {
       candidate?.cancel()

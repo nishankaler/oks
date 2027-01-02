@@ -2,6 +2,8 @@ const { isDeepStrictEqual } = require('node:util')
 const { setTimeout: delay } = require('node:timers/promises')
 const { draftLimit, shortEditLimit } = require('./shared/preload.cjs')
 const { unsafe } = require('./shared/text-safety.cjs')
+const { LocalWriting } = require('./local-writing.cjs')
+const { writingPrefix } = require('./shared/writing.cjs')
 
 function eligible(options) {
   return (
@@ -175,10 +177,12 @@ class Preemptive {
   drafts = new Map()
 
   constructor({
+    worker,
     now = () => Date.now(),
     timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone,
   } = {}) {
     this.now = now
+    this.writing = new LocalWriting(worker)
     this.timeZone = timeZone
   }
 
@@ -198,8 +202,17 @@ class Preemptive {
   }
 
   cancel(owner) {
+    this.writing.cancel(owner)
     this.drafts.get(owner)?.cancel()
     this.drafts.delete(owner)
+  }
+  reset(owner) {
+    this.cancel(owner)
+    this.writing.close(owner)
+  }
+  prepareWriting(owner, agent, options) {
+    this.drafts.get(owner)?.cancel()
+    return this.writing.prepare(owner, agent, options)
   }
   async start(owner, agent, options) {
     this.cancel(owner)
@@ -207,6 +220,7 @@ class Preemptive {
     // unbilled once dispatched, even if the draft changes immediately.
     if (
       !owner.allowEarly ||
+      (options.model === 'studio:auto' && !options.id && writingPrefix(options.text)) ||
       !eligible(options) ||
       options.text.length > shortEditLimit ||
       /[\r\n]/.test(options.text)
@@ -259,7 +273,9 @@ class Preemptive {
       () => draft.cancel()
     )
   }
-  submit(owner, options) {
+  submit(owner, options, agent) {
+    const writing = this.writing.submit(owner, agent, options)
+    if (writing) return writing
     const sent = performance.now()
     const draft = this.drafts.get(owner)
     this.drafts.delete(owner)

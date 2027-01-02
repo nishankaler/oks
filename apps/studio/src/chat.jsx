@@ -1387,7 +1387,8 @@ export function Chat({
       : preload
         ? { ...message, preload, refs, tags: tags.map(({ kind, id }) => ({ kind, id })), localOnly: true }
         : null,
-    prefs.earlyCloud === true
+    prefs.earlyCloud === true,
+    project?.noFolder === true
   )
   useLayoutEffect(() => {
     setFilesOn(false)
@@ -2395,7 +2396,7 @@ export function Chat({
                   predict.edit(e)
                   const scoring = preemptive.scoreEdit(e)
                   setDraft(e.target.value)
-                  prepareOpenKey(scoring ? undefined : e.target.value)
+                  if (scoring !== 'local') prepareOpenKey(scoring ? undefined : e.target.value)
                   popup(trigger(e.target.value, e.target.selectionStart, shell, project.noFolder))
                 }}
                 onClick={(e) =>
@@ -2942,7 +2943,7 @@ export function Chat({
               if (temporary.enabled) return setDraft(e.target.value)
               const scoring = preemptive.scoreEdit(e)
               setDraft(e.target.value)
-              prepareOpenKey(scoring ? undefined : e.target.value)
+              if (scoring !== 'local') prepareOpenKey(scoring ? undefined : e.target.value)
             }}
             placeholder="Write a message"
           />
