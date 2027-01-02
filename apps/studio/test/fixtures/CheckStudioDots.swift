@@ -20,7 +20,7 @@ import Foundation
         }
         guard let count = first else { print("Incomplete optical capture"); exit(1) }
         print("Decoded desktop animation in", count, "samples. Wrong request rejected.")
-        let points = StudioDots.reveal(1300)
+        let points = StudioDots.reveal(1300, scanMS: 3870, proof: expected)
         precondition(points.count == 72 && points.allSatisfy { $0.opacity == 1 && $0.glow == 0 })
     }
 }

@@ -12,95 +12,113 @@ function ease(t) {
   return t * t * t * (10 + t * (-15 + 6 * t))
 }
 
-// A clockwise turn opens into a staggered spiral, then gathers into the
-// exact resting mark. Keep each point solid and distinct throughout.
-function reveal(ms, layout) {
-  const t = Math.min(1, Math.max(0, ms / 1300))
-  const settle = ease((t - .54) / .46)
-  const scatter = ease((t - .20) / .35) * (1 - settle)
-  const spin = 2 * Math.PI * t - Math.sin(2 * Math.PI * t)
-  return Array.from({ length: 72 }, (_, i) => {
-    const ring = i < 16 ? 0 : i < 40 ? 1 : 2
-    const n = [16, 24, 32][ring], j = i - [0, 16, 40][ring]
-    const [x, y] = layout[i]
-    const target = [152, 193, 232][ring] / 312
-    const size = [24, 13, 8][ring] / 312
-    const slot = 2 * Math.PI * j / n
-    const u = x + (target * Math.cos(slot) - x) * settle
-    const v = y + (target * Math.sin(slot) - y) * settle
-    const a = spin + 1.25 * (u * u + v * v - .38) * scatter
-    return { x: u * Math.cos(a) - v * Math.sin(a), y: u * Math.sin(a) + v * Math.cos(a),
-      r: .031 + (size - .031) * settle }
-  })
+// Five pinpoints per landing site, with independent depth and phase.
+// They stay in the annulus and never carry pairing data.
+function dust(i, time) {
+  const ring = i < 16 ? 0 : i < 40 ? 1 : 2
+  const count = [16, 24, 32][ring], j = i - [0, 16, 40][ring]
+  const slot = 2 * Math.PI * j / count
+  const points = []
+  for (let k = 0; k < 5; k++) {
+    const seed = i + 72 * k + 1
+    const phase = seed * 2.399963229728653
+    const depth = Math.sin(phase * 1.79)
+    const a = slot + .43 * Math.sin(phase * 2.11) + .29 * Math.sin(time * (.67 + .19 * depth) + phase)
+    const rho = .744 + .205 * Math.sin(phase * 1.29 + time * (.76 + .33 * depth)) +
+      .06 * Math.sin(3 * a - time * 1.61 + phase)
+    points.push({ x: rho * Math.cos(a), y: rho * Math.sin(a),
+      r: .0108 + .0046 * depth, light: .43 + .085 * depth })
+  }
+  return points
 }
 
-// Only the public challenge identifier controls the path. The secret is
-// encoded separately. No data is encoded in dot size, color or opacity.
-function motion(id, ms, reduced) {
-  const byte = n => parseInt(id.slice(2 * n, 2 * n + 2), 16) / 255
-  const phase = Math.PI * 2 * byte(0)
-  const tempo = 355 + 30 * byte(1)
-  const seconds = ms / 1000
-  const speed = (byte(2) > .5 ? 1 : -1) * (.055 + .048 * byte(3))
-  const turn = reduced ? 0 : .23 * Math.sin(phase) + speed * seconds +
-    .032 * Math.sin(seconds * 1.2 + phase)
-  const scale = reduced ? 1 : .976 + .023 * Math.sin(seconds * 1.65 + byte(4) * 6.28)
-  const shear = reduced ? 0 : .045 * Math.sin(seconds * 1.14 + phase)
-  return { step: ms / tempo, turn, scale, shear, wave: byte(5) * 6.28 }
+// Keep sampling the live field through the handoff. At t=0 both the
+// position and velocity are unchanged. Only the destination is fixed.
+function reveal(ms, live, order) {
+  const t = Math.min(1, Math.max(0, ms / 1300))
+  if (t === 0) return live
+  const f = ease(t)
+  const spin = 2 * Math.PI * t - Math.sin(2 * Math.PI * t)
+  const points = []
+  const cores = []
+  for (let i = 0; i < 72; i++) {
+    const ring = i < 16 ? 0 : i < 40 ? 1 : 2
+    const n = [16, 24, 32][ring], j = i - [0, 16, 40][ring]
+    const slot = 2 * Math.PI * j / n
+    const target = [152, 193, 232][ring] / 312
+    const size = [24, 13, 8][ring] / 312
+    for (let k = t === 1 ? 5 : 0; k < 6; k++) {
+      const p = live[k === 5 ? 360 + order[i] : 5 * i + k]
+      const delta = Math.atan2(p.y, p.x) - slot
+      const a = slot + spin + (1 - f) * Math.atan2(Math.sin(delta), Math.cos(delta))
+      const d = Math.hypot(p.x, p.y)
+      const rho = d + (target - d) * f
+      const r = k === 5 ? p.r + (size - p.r) * f : p.r
+      const light = p.light + (1 - p.light) * f
+      const output = k === 5 ? cores : points
+      output.push({ x: Math.cos(a) * rho, y: Math.sin(a) * rho, r, light })
+    }
+  }
+  return points.concat(cores)
 }
 
 function scanFrame(frames, id, ms, reduced) {
-  const { step, turn, scale, shear, wave } = motion(id, ms, reduced)
-  const index = Math.floor(step) % 8
-  const next = frames[(index + 1) % 8]
-  const cos = Math.cos(turn), sin = Math.sin(turn)
-  return frames[index].map((d, i) => {
-    // Fixed luminance, opacity and radius. Only the centers move.
-    const offset = .04 * Math.sin(i * .86 + wave)
-    const mix = ease((step % 1 - .04 - offset) / .92)
-    // Drift perpendicular to the data axis so the camera can read points in motion.
-    const phase = ms * .0016 + wave + i * 3.79
-    const reach = i < 13 ? .004 : i < 53 ? .020 : .037
-    const drift = reduced ? 0 : reach * Math.sin(phase)
-    const direction = i * 2.399963229728653
-    const y = d.y + (next[i].y - d.y) * mix + drift * Math.cos(direction)
-    const x = d.x + (next[i].x - d.x) * mix - drift * Math.sin(direction) + shear * y
-    return { x: scale * (x * cos - y * sin), y: scale * (x * sin + y * cos), r: d.r }
-  })
+  const byte = n => parseInt(id.slice(2 * n, 2 * n + 2), 16) / 255
+  const p = ms * Math.PI / (1560 + 140 * byte(0))
+  const z = (1 - Math.cos(p)) / 2
+  const f = z * z * (3 - 2 * z)
+  const move = reduced ? 0 : 1
+  const bend = move * Math.sin(p) ** 4
+  const phase = byte(1) * 6.28
+  const drift = move * .11 * Math.sin(p * .88 + phase)
+  const scale = 1 + move * .035 * Math.sin(p * 1.07 + byte(2) * 6.28)
+  const points = []
+  for (let i = 0; i < 72; i++) points.push(...dust(i, move * ms / 1000))
+  for (const [i, d] of frames[0].entries()) {
+    const next = frames[1][i]
+    const x = d.x + (next.x - d.x) * f
+    const y = d.y + (next.y - d.y) * f
+    const theta = Math.atan2(y, x)
+    const radius = Math.hypot(x, y)
+    const wave = 3 * theta - p * 1.45 + phase
+    const a = theta + drift + bend * (.56 * (radius - .73) + .043 * Math.sin(wave))
+    const rho = scale * radius + bend * .054 * Math.cos(wave + radius * 3)
+    points.push({ x: Math.cos(a) * rho, y: Math.sin(a) * rho, r: d.r, light: 1 })
+  }
+  return points
 }
 
-ipcRenderer.once('scan:draw', (_, { frames, id, revealAt, layout }) => {
+ipcRenderer.once('scan:draw', (_, { frames, id, order, epoch }) => {
   const ctx = document.querySelector('canvas').getContext('2d')
   const reduce = matchMedia('(prefers-reduced-motion: reduce)')
-  const tau = 2 * Math.PI
-  const start = performance.now()
-  const due = start + (revealAt - Date.now())
+  const start = performance.now() - (Date.now() - epoch)
+  let due = Infinity
   const unit = 252
-  function spot(x, y, r) {
-    ctx.beginPath()
-    ctx.arc(x, y, r, 0, tau)
-    ctx.fill()
-  }
-  if (revealAt) {
+  const palette = Array.from({ length: 256 }, (_, k) => 'rgb(' + k + ',' + k + ',' + k + ')')
+  ipcRenderer.once('scan:read', () => {
+    document.querySelector('button').hidden = true
+    document.querySelector('p').textContent = 'Confirm on this Mac.'
+  })
+  ipcRenderer.once('scan:grant', (_, scanMS) => {
+    due = start + scanMS
     document.querySelector('h1').textContent = 'iPhone connected'
     document.querySelector('p').textContent = 'You’re ready to use Studio.'
-    document.querySelector('button').hidden = true
     document.querySelector('canvas').setAttribute('aria-label', 'OpenKey')
-  }
+  })
   function paint(now) {
     const elapsed = now - due
-    if (!revealAt || elapsed < 1350) requestAnimationFrame(paint)
+    if (elapsed < 1300) requestAnimationFrame(paint)
     ctx.setTransform(unit, 0, 0, unit, 312, 312)
     ctx.fillStyle = '#08090b'
     ctx.fillRect(-1.25, -1.25, 2.5, 2.5)
-    ctx.fillStyle = '#fff'
-    if (revealAt) {
-      const ms = reduce.matches ? 1300 : Math.max(0, elapsed)
-      for (const d of reveal(ms, layout)) spot(d.x, d.y, d.r)
-      return
+    const live = scanFrame(frames, id, Math.max(0, now - start), reduce.matches)
+    const dots = elapsed < 0 ? live : reveal(reduce.matches ? 1300 : elapsed, live, order)
+    for (const d of dots) {
+      ctx.fillStyle = palette[Math.round(255 * d.light)]
+      ctx.beginPath()
+      ctx.arc(d.x, d.y, d.r, 0, 2 * Math.PI)
+      ctx.fill()
     }
-    for (const d of scanFrame(frames, id, Math.max(0, now - start), reduce.matches))
-      spot(d.x, d.y, d.r)
   }
   requestAnimationFrame(paint)
 })

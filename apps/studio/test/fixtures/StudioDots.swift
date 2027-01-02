@@ -7,7 +7,7 @@ public struct StudioDots: Sendable {
         public let x, y, r, opacity, glow: Double
     }
     private let visual: String
-    private var chunks = [Int: Int]()
+    private var chunks = [Int: String]()
     public init(visual: String) { self.visual = visual }
 
     private struct Point: Sendable {
@@ -15,14 +15,14 @@ public struct StudioDots: Sendable {
         init(_ x: Double, _ y: Double) { self.x = x; self.y = y }
     }
 
-    // The entire field uses one size and brightness.
+    // Read only the bright cores. The softer pinpoints carry no data.
     private static func centers(_ pixels: [UInt8], _ side: Int) -> [Point] {
         var image = pixels
         var queue = [Int]()
         var components = [(Point, Int)]()
         guard let peak = image.max(), peak > 75 else { return [] }
-        let cut = UInt8(Int(peak) * 61 / 100)
-        let lower = max(4, side * side / 25500), upper = side * side / 280
+        let cut = UInt8(Int(peak) * 62 / 100)
+        let lower = max(3, side * side / 33000), upper = side * side / 280
         for i in image.indices where image[i] >= cut {
             image[i] = 0
             queue.removeAll(keepingCapacity: true)
@@ -55,39 +55,38 @@ public struct StudioDots: Sendable {
         return Array(points.sorted { hypot($0.x - x, $0.y - y) < hypot($1.x - x, $1.y - y) }.prefix(72))
     }
 
-    // The positions and assignment match scan-dots.cjs. No point is
-    // highlighted. The first 13 happen to be on the field's convex hull.
+    // The positions and assignment match scan-dots.cjs. The first 13 points lie on its convex hull.
     private static let field: [Point] = [
-        Point(0.94345, 0.14913), Point(0.89239, 0.44262), Point(0.57344, 0.77429),
-        Point(0.03151, 0.99039), Point(-0.36672, 0.88481), Point(-0.7263, 0.61756),
-        Point(-0.97431, 0.23036), Point(-0.93186, -0.12408), Point(-0.72679, -0.53998),
-        Point(-0.22164, -0.89919), Point(0.13047, -0.95869), Point(0.45849, -0.863),
-        Point(0.89078, -0.45931), Point(0.02928, -0.02389), Point(0.16289, 0.46992),
-        Point(-0.43818, 0.15661), Point(0.38984, -0.36777), Point(0.47837, 0.12604),
-        Point(-0.28232, -0.39358), Point(-0.23476, 0.4946), Point(0.09324, -0.58535),
-        Point(0.70807, -0.15147), Point(-0.55369, -0.18443), Point(0.49056, 0.43351),
-        Point(0.24409, 0.76258), Point(-0.41284, -0.65731), Point(-0.0473, 0.71949),
-        Point(-0.67503, 0.32987), Point(0.59652, -0.57474), Point(-0.09013, 0.25358),
-        Point(-0.01088, -0.32041), Point(-0.25964, -0.08211), Point(0.30097, -0.10027),
-        Point(-0.69503, 0.04782), Point(-0.48924, 0.49317), Point(-0.14248, -0.66597),
-        Point(0.20992, 0.15499), Point(0.70983, 0.25028), Point(0.35125, -0.62211),
-        Point(-0.54208, -0.40606), Point(0.68528, -0.37969), Point(-0.37081, 0.66497),
-        Point(0.50719, -0.09907), Point(0.69417, 0.52789), Point(0.19191, -0.28596),
-        Point(-0.736, -0.32327), Point(0.21351, -0.77575), Point(-0.34848, 0.33078),
-        Point(0.35805, 0.59346), Point(0.71568, 0.05291), Point(0.00909, -0.8011),
-        Point(0.31121, 0.31279), Point(-0.04839, 0.44058), Point(-0.12903, 0.07272),
-        Point(-0.20226, 0.81249), Point(-0.42897, -0.02218), Point(0.08112, 0.29078),
-        Point(-0.87224, 0.08336), Point(-0.36813, -0.22691), Point(-0.11311, -0.47748),
-        Point(-0.75296, -0.14809), Point(-0.12511, -0.18065), Point(0.24827, -0.48285),
-        Point(0.84021, -0.04643), Point(0.09111, 0.83244), Point(-0.26162, 0.19091),
-        Point(0.54248, 0.60523), Point(0.5637, -0.2677), Point(-0.51518, 0.33536),
-        Point(0.81318, -0.27929), Point(0.11052, 0.65797), Point(-0.26844, -0.55207),
+        Point(1.00853, 0.01066), Point(0.85504, 0.44179), Point(0.57243, 0.79623),
+        Point(0.19032, 0.9572), Point(-0.40745, 0.90229), Point(-0.76131, 0.62828),
+        Point(-0.94867, 0.23178), Point(-0.94613, -0.27587), Point(-0.78016, -0.61981),
+        Point(-0.38595, -0.89415), Point(0.13899, -0.98357), Point(0.57581, -0.82611),
+        Point(0.88583, -0.47046), Point(0.19128, -0.42587), Point(-0.46833, 0.01318),
+        Point(-0.03791, 0.48673), Point(0.48611, 0.00032), Point(-0.27629, -0.44424),
+        Point(0.40358, 0.43754), Point(-0.38747, 0.53508), Point(0.5365, -0.43442),
+        Point(-0.60754, -0.30629), Point(-0.0783, -0.71842), Point(-0.63278, 0.29239),
+        Point(-0.09885, 0.78739), Point(-0.7673, -0.03553), Point(0.73472, -0.15766),
+        Point(0.72581, 0.17605), Point(0.27919, -0.70449), Point(0.21281, 0.66461),
+        Point(-0.45645, -0.62839), Point(-0.39357, 0.25364), Point(0.48444, 0.22146),
+        Point(0.61916, 0.54931), Point(0.49982, -0.21917), Point(-0.0316, -0.46955),
+        Point(0.58852, -0.62471), Point(-0.40898, -0.22835), Point(-0.61207, 0.49491),
+        Point(0.194, 0.43074), Point(-0.77523, -0.41207), Point(-0.30107, 0.72175),
+        Point(-0.52108, 0.71164), Point(0.40451, 0.66763), Point(0.67909, 0.35324),
+        Point(0.71514, -0.35525), Point(-0.607, -0.51669), Point(-0.22557, 0.4115),
+        Point(-0.28322, -0.71609), Point(0.09001, -0.79806), Point(-0.74742, 0.14611),
+        Point(0.35457, -0.5292), Point(0.07652, 0.82202), Point(0.82754, 0.02592),
+        Point(0.12482, -0.60294), Point(0.35572, -0.31613), Point(-0.78766, 0.37737),
+        Point(-0.15322, 0.60391), Point(-0.60557, -0.12305), Point(-0.75911, -0.2167),
+        Point(0.2746, 0.81437), Point(0.01239, 0.64647), Point(-0.44657, -0.43724),
+        Point(-0.57406, 0.13874), Point(0.64549, 0.0317), Point(-0.18494, -0.57861),
+        Point(0.72966, -0.52207), Point(-0.17667, -0.84942), Point(0.23637, -0.85915),
+        Point(-0.47122, 0.4011), Point(0.4439, -0.72948), Point(0.89138, -0.13712),
     ]
     private static let order: [Int] = [
-        42, 36, 51, 56, 52, 29, 65, 53, 55, 31, 58, 61, 30, 44, 13, 32, 49, 17,
-        37, 23, 48, 14, 70, 26, 19, 47, 68, 15, 33, 60, 22, 18, 71, 59, 20, 62,
-        38, 16, 67, 21, 63, 0, 1, 43, 66, 2, 24, 64, 3, 54, 4, 41, 34, 5,
-        27, 6, 57, 7, 45, 8, 39, 25, 9, 35, 50, 10, 46, 11, 28, 40, 12, 69,
+        16, 32, 18, 39, 15, 47, 31, 63, 14, 37, 17, 65, 35, 13, 55, 34, 26, 64,
+        44, 43, 29, 52, 61, 57, 19, 69, 23, 50, 58, 59, 21, 62, 48, 22, 49, 54,
+        70, 51, 20, 45, 0, 53, 27, 1, 33, 2, 60, 3, 24, 41, 4, 42, 5, 38,
+        56, 6, 25, 7, 40, 8, 46, 30, 9, 67, 10, 68, 28, 11, 36, 66, 12, 71,
     ]
 
     private static func boundary(_ points: [Point]) -> [Point] {
@@ -163,34 +162,36 @@ public struct StudioDots: Sendable {
         return Array(result.dropFirst(13))
     }
 
-    // Displacement along a different axis per dot carries the bits.
-    // Drift across that axis is decorative. Discard uncertain frames.
-    private func decode(_ points: [Point]) -> (Int, Int)? {
-        var bits = 0
-        for i in 13..<53 {
+    // At each readable pose, 44 points encode two signs each. Discard
+    // ambiguous frames and accept only complete request-scoped halves.
+    private func decode(_ points: [Point]) -> (Int, String)? {
+        var bytes = [Int](repeating: 0, count: 11)
+        for i in 13..<57 {
             let center = Self.field[i]
             var nearest: Point?
-            for p in points where hypot(p.x - center.x, p.y - center.y) < 0.071 {
+            for p in points where hypot(p.x - center.x, p.y - center.y) < 0.073 {
                 guard nearest == nil else { return nil }
                 nearest = p
             }
             guard let p = nearest else { return nil }
             let a = Double(i) * 2.399963229728653
-            let offset = (p.x - center.x) * cos(a) + (p.y - center.y) * sin(a)
-            guard abs(offset) > 0.011 else { return nil }
-            bits = bits * 2 + (offset > 0 ? 1 : 0)
+            let x = p.x - center.x, y = p.y - center.y
+            let u = x * cos(a) + y * sin(a), v = y * cos(a) - x * sin(a)
+            guard abs(u) > 0.007, abs(v) > 0.007 else { return nil }
+            let j = (i - 13) / 4
+            bytes[j] = 4 * bytes[j] + (u > 0 ? 2 : 0) + (v > 0 ? 1 : 0)
         }
-        guard bits >> 35 == 0b10110 else { return nil }
-        let index = (bits >> 32) & 7, word = (bits >> 16) & 65535
+        guard bytes[0] >> 1 == 0b1011010 else { return nil }
+        let index = bytes[0] & 1
         var crc = 65535
-        for byte in visual.utf8.map(Int.init) + [index, word >> 8, word & 255] {
+        for byte in visual.utf8.map(Int.init) + [index] + Array(bytes[1...8]) {
             crc ^= byte << 8
             for _ in 0..<8 {
                 crc = ((crc << 1) ^ ((crc & 32768) == 0 ? 0 : 0x1021)) & 65535
             }
         }
-        guard bits & 65535 == crc else { return nil }
-        return (index, word)
+        guard bytes[9] * 256 + bytes[10] == crc else { return nil }
+        return (index, bytes[1...8].map { String(format: "%02X", $0) }.joined())
     }
 
     /// Pass unmirrored, square, row-major luminance. Never persist frames.
@@ -200,33 +201,113 @@ public struct StudioDots: Sendable {
               let points = Self.rectify(Self.centers(pixels, side)),
               let (index, word) = decode(points) else { return nil }
         chunks[index] = word
-        guard chunks.count == 8 else { return nil }
-        let nonce = (0..<8).map { String(format: "%04X", chunks[$0]!) }.joined()
-        return "OK1:" + visual + ":" + nonce
+        guard let first = chunks[0], let second = chunks[1] else { return nil }
+        return "OK1:" + visual + ":" + first + second
     }
 
-    /// Same normalized coordinates and absolute timeline as the Mac sheet.
-    public static func reveal(_ elapsedMS: Double) -> [Dot] {
-        func ease(_ value: Double) -> Double {
-            let t = max(0, min(1, value))
-            return t * t * t * (10 + t * (-15 + 6 * t))
+    // Locally reconstruct the field from the scanned proof. Only an elapsed
+    // time crosses the wire with the grant. Never send the pattern back.
+    private static func halves(_ proof: String) -> ([Double], [[Int]])? {
+        let parts = proof.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0] == "OK1", parts[1].utf8.count == 12,
+              parts[2].utf8.count == 32 else { return nil }
+        let hex = Array((String(parts[1]) + String(parts[2])).utf8)
+        func digit(_ byte: UInt8) -> Int? {
+            if byte >= 48 && byte <= 57 { return Int(byte) - 48 }
+            if byte >= 65 && byte <= 70 { return Int(byte) - 55 }
+            return nil
         }
-        let t = max(0, min(1, elapsedMS / 1300))
-        let settle = ease((t - 0.54) / 0.46)
-        let scatter = ease((t - 0.20) / 0.35) * (1 - settle)
+        var bytes: [Int] = []
+        for i in stride(from: 0, to: hex.count, by: 2) {
+            guard let a = digit(hex[i]), let b = digit(hex[i+1]) else { return nil }
+            bytes.append(a * 16 + b)
+        }
+        let seed = bytes.prefix(6).map { Double($0) / 255 }
+        var frames: [[Int]] = []
+        for index in 0..<2 {
+            let start = 6 + 8 * index
+            let payload = Array(bytes[start..<(start + 8)])
+            var crc = 65535
+            for byte in parts[1].utf8.map(Int.init) + [index] + payload {
+                crc ^= byte << 8
+                for _ in 0..<8 {
+                    crc = ((crc << 1) ^ ((crc & 32768) == 0 ? 0 : 0x1021)) & 65535
+                }
+            }
+            frames.append([180 + index] + payload + [crc >> 8, crc & 255])
+        }
+        return (seed, frames)
+    }
+
+    private static func center(_ i: Int, _ bytes: [Int]) -> Point {
+        let p = field[i]
+        guard i >= 13 && i < 57 else { return p }
+        let pair = (bytes[(i - 13) / 4] >> (6 - 2 * ((i - 13) % 4))) & 3
+        let u = pair & 2 == 0 ? -0.025 : 0.025
+        let v = pair & 1 == 0 ? -0.025 : 0.025
+        let a = Double(i) * 2.399963229728653
+        return Point(p.x + u * cos(a) - v * sin(a), p.y + u * sin(a) + v * cos(a))
+    }
+
+    /// Evaluate the live source at each display tick, including during the
+    /// spin. The gathering curve starts and ends with zero added velocity.
+    public static func reveal(_ elapsedMS: Double, scanMS: Int, proof: String) -> [Dot] {
+        guard (0...65000).contains(scanMS), elapsedMS.isFinite,
+              let (seed, frames) = halves(proof) else { return [] }
+        let ms = min(1300, max(0, elapsedMS))
+        let time = Double(scanMS) + ms
+        let t = ms / 1300
+        let f = t * t * t * (10 + t * (-15 + 6 * t))
         let spin = 2 * Double.pi * t - sin(2 * Double.pi * t)
-        return (0..<72).map { i in
+        let p = time * Double.pi / (1560 + 140 * seed[0])
+        let z = (1 - cos(p)) / 2
+        let mix = z * z * (3 - 2 * z)
+        let bend = pow(sin(p), 4.0)
+        let phase = seed[1] * 6.28
+        let drift = 0.11 * sin(p * 0.88 + phase)
+        let scale = 1 + 0.035 * sin(p * 1.07 + seed[2] * 6.28)
+        var points: [Dot] = []
+        var cores: [Dot] = []
+        points.reserveCapacity(432)
+        cores.reserveCapacity(72)
+        for i in 0..<72 {
             let ring = i < 16 ? 0 : i < 40 ? 1 : 2
             let n = [16, 24, 32][ring], j = i - [0, 16, 40][ring]
-            let start = field[order[i]]
+            let slot = 2 * Double.pi * Double(j) / Double(n)
             let target = [152.0, 193.0, 232.0][ring] / 312
             let size = [24.0, 13.0, 8.0][ring] / 312
-            let slot = 2 * Double.pi * Double(j) / Double(n)
-            let u = start.x + (target * cos(slot) - start.x) * settle
-            let v = start.y + (target * sin(slot) - start.y) * settle
-            let a = spin + 1.25 * (u * u + v * v - 0.38) * scatter
-            return Dot(x: u * cos(a) - v * sin(a), y: u * sin(a) + v * cos(a),
-                       r: 0.031 + (size - 0.031) * settle, opacity: 1, glow: 0)
+            let r = 0.026 + 0.002 * cos((Double(i) + 0.5) * 2.399963229728653)
+            let first = center(order[i], frames[0]), last = center(order[i], frames[1])
+            let x = first.x + (last.x - first.x) * mix
+            let y = first.y + (last.y - first.y) * mix
+            let angle = atan2(y, x)
+            let radius = hypot(x, y)
+            let wave = 3 * angle - p * 1.45 + phase
+            let theta = angle + drift + bend * (0.56 * (radius - 0.73) + 0.043 * sin(wave))
+            let distance = scale * radius + bend * 0.054 * cos(wave + radius * 3)
+            let delta = atan2(sin(theta - slot), cos(theta - slot))
+            let a = slot + spin + (1 - f) * delta
+            let rho = distance + (target - distance) * f
+            cores.append(Dot(x: cos(a) * rho, y: sin(a) * rho, r: r + (size - r) * f, opacity: 1, glow: 0))
+            if t == 1 { continue }
+            let seconds = time / 1000
+            for k in 0..<5 {
+                let q = Double(i + 72 * k + 1) * 2.399963229728653
+                let depth = sin(q * 1.79)
+                let offset = 0.43 * sin(q * 2.11) + 0.29 * sin(seconds * (0.67 + 0.19 * depth) + q)
+                let radial = 0.205 * sin(q * 1.29 + seconds * (0.76 + 0.33 * depth))
+                let d = 0.744 + radial + 0.06 * sin(3 * (slot + offset) - seconds * 1.61 + q)
+                let direction = slot + spin + (1 - f) * offset
+                let reach = d + (target - d) * f
+                let light = 0.43 + 0.085 * depth
+                points.append(Dot(x: cos(direction) * reach, y: sin(direction) * reach,
+                                  r: 0.0108 + 0.0046 * depth, opacity: light + (1 - light) * f, glow: 0))
+            }
         }
+        if ms == 0 {
+            let raw = cores
+            for (j, index) in order.enumerated() { cores[index] = raw[j] }
+        }
+        return points + cores
     }
 }
