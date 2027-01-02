@@ -110,7 +110,7 @@ async function fixture(t, automaticAccount = false) {
     const verifier = secret()
     proofs.add(digest(verifier))
     const body = { name: 'iPhone', deviceId: id }
-    const response = await call('pair/account', verifier, body, scan ? { 'X-OpenKey-Visual': scan === true ? '3' : scan } : {})
+    const response = await call('pair/account', verifier, body, scan ? { 'X-OpenKey-Visual': scan === true ? '4' : scan } : {})
     return { response, body, verifier, poll: () => call('pair/status', verifier, {}) }
   }
   return { phone, calls, ads, dialogs, workspace, state, toggle, call, request, restart }
@@ -690,6 +690,9 @@ test('scan is request-specific, requires Mac approval, and is consumed once', as
     assert.deepEqual(await call('pair/status', a.verifier, proof), { status: 202, code: a.response.code, verified: true })
   }
   let reveal
+  visual.epoch = Date.now() - 3645
+  let prepared = false
+  visual.prepareGrant = () => { prepared = true }
   visual.onGrant = time => { reveal = time }
   assert.equal(await visual.result, 'scan')
   assert.equal((await call('pair/status', a.verifier, { fallback: true })).status, 400)
@@ -700,6 +703,8 @@ test('scan is request-specific, requires Mac approval, and is consumed once', as
   assert.equal(grant.status, 200)
   assert.equal(grant.revealAt, grant.serverTime + 850)
   assert.equal(grant.revealAt, reveal)
+  assert.equal(grant.scanMS, grant.revealAt - visual.epoch)
+  assert.equal(prepared, true)
   assert.equal((await a.poll()).status, 401)
   assert.equal((await call('pair/status', b.verifier, proof)).status, 400)
   dialogs[1].resolve(true)

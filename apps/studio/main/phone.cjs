@@ -963,7 +963,7 @@ class Phone {
       if (denial()) return send(401)
       if (['POST', 'PATCH'].includes(req.method) && !body) return send(415)
       if (accountPair) return this.account.begin(service, hash(pairingSecret), body, send,
-        req.headers['x-openkey-visual'] === '3')
+        req.headers['x-openkey-visual'] === '4')
       if (pending && (this.pending.get(pairingSecret) !== pending || pending.expires <= Date.now())) return send(401)
       if (cancelPair) {
         if (typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) return send(400)
@@ -1004,6 +1004,10 @@ class Phone {
           }
         }
         if (!pending.approved) return send(202, { code: pending.code, ...pending.visual?.status() })
+        if (pending.visual?.window?.isDestroyed()) {
+          this.account.cancel(pending)
+          return send(401)
+        }
         const deviceToken = token()
         const device = {
           id: pending.deviceId, name: pending.name, created: Date.now(), lastSeen: Date.now(),
@@ -1016,6 +1020,7 @@ class Phone {
         this.streams.delete(device.id)
         this.devices = [...this.devices.filter((row) => row.id !== device.id), device]
         this.save(this.devicesFile, this.devices)
+        pending.visual?.prepareGrant?.()
         if (pending.account) this.account.cancel(pending)
         else this.pending.delete(pairingSecret)
         this.account.refreshRemote()
@@ -1024,6 +1029,8 @@ class Phone {
         if (pending.visual?.status().verified) {
           const serverTime = Date.now()
           timing = { serverTime, revealAt: serverTime + 850 }
+          const epoch = pending.visual.epoch
+          if (Number.isSafeInteger(epoch)) timing.scanMS = timing.revealAt - epoch
           const notify = pending.visual.onGrant
           if (notify) res.once('finish', () => notify(timing.revealAt))
         }

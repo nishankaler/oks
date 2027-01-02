@@ -43,12 +43,12 @@ function visualPair(now = () => performance.now()) {
 
 // No IPC flows back from the web contents. A verified reply must arrive
 // through the same pinned phone request. The native Allow sheet remains final.
-async function showScan(owner, signal, visual, revealAt) {
+async function showScan(owner, signal, visual) {
   if (signal.aborted || owner.isDestroyed()) return
   const { BrowserWindow } = require('electron')
-  if (!revealAt && !visual.image) return visual.result
-  const { layout, frames: encode } = require('./scan-dots.cjs')
-  const frames = revealAt ? undefined : encode(visual.image)
+  if (!visual.image) return visual.status().fallback ? 'code' : undefined
+  const { order, frames: encode } = require('./scan-dots.cjs')
+  const frames = encode(visual.image)
   const win = new BrowserWindow({
     parent: owner, modal: true, show: false, width: 380, height: 460,
     title: 'Connect iPhone', titleBarStyle: 'hidden', resizable: false,
@@ -63,23 +63,43 @@ async function showScan(owner, signal, visual, revealAt) {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', event => event.preventDefault())
   const { promise, resolve } = Promise.withResolvers()
-  const cancel = () => resolve(undefined)
-  signal.addEventListener('abort', cancel, { once: true })
-  win.once('closed', cancel)
-  win.webContents.once('render-process-gone', cancel)
+  let retained = false
+  const close = () => {
+    signal.removeEventListener('abort', close)
+    resolve(undefined)
+    if (!win.isDestroyed()) win.destroy()
+  }
+  signal.addEventListener('abort', close, { once: true })
+  win.once('closed', close)
+  win.webContents.once('render-process-gone', close)
   try {
     const loaded = win.loadFile(path.join(__dirname, 'scan.html')).then(() => {
       if (signal.aborted || win.isDestroyed() || owner.isDestroyed()) return
-      if (revealAt && revealAt + 1650 <= Date.now()) return
-      win.webContents.send('scan:draw', { frames, id: visual?.id, revealAt, layout })
+      visual.epoch = Date.now()
+      win.webContents.send('scan:draw', { frames, id: visual.id, order, epoch: visual.epoch })
       win.show()
-      if (revealAt) return new Promise(done => setTimeout(done, Math.max(0, revealAt + 1650 - Date.now())))
       return visual.result
     })
-    return await Promise.race([loaded, promise])
+    const method = await Promise.race([loaded, promise])
+    if (method !== 'scan') return method
+    if (win.isDestroyed() || signal.aborted) return
+    // Present the native permission sheet on this same window. Never let
+    // the renderer authorize access. Cancellation closes both sheets.
+    win.webContents.send('scan:read')
+    visual.window = win
+    visual.prepareGrant = () => {
+      signal.removeEventListener('abort', close)
+      setTimeout(close, 4200).unref()
+    }
+    visual.onGrant = revealAt => {
+      if (win.isDestroyed() || owner.isDestroyed()) return close()
+      win.webContents.send('scan:grant', revealAt - visual.epoch)
+      setTimeout(close, Math.max(0, revealAt + 1650 - Date.now())).unref()
+    }
+    retained = true
+    return method
   } finally {
-    signal.removeEventListener('abort', cancel)
-    if (!win.isDestroyed()) win.destroy()
+    if (!retained) close()
   }
 }
 

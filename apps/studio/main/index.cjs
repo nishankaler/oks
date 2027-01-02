@@ -2552,7 +2552,9 @@ else {
           owner.show()
           const method = visual ? await require('./visual-pair.cjs').showScan(owner, signal, visual) : 'code'
           if (!method || screenLocked || signal.aborted || owner.isDestroyed()) return false
-          const { response } = await dialog.showMessageBox(owner, {
+          const parent = method === 'scan' ? visual.window : owner
+          if (!parent || parent.isDestroyed()) return false
+          const { response } = await dialog.showMessageBox(parent, {
             type: 'question',
             message: method === 'scan' ? 'Allow this iPhone?' : `Allow iPhone ${code}?`,
             detail: (method === 'scan' ? 'Scan verified. ' : 'Match the code on your phone. ') +
@@ -2562,13 +2564,7 @@ else {
             cancelId: 0,
             signal,
           })
-          if (method === 'scan' && response === 1) {
-            visual.onGrant = revealAt => {
-              if (screenLocked || owner.isDestroyed()) return
-              require('./visual-pair.cjs').showScan(owner, AbortSignal.timeout(3000), null, revealAt).catch(() => {})
-            }
-          }
-          return response === 1 && !screenLocked && !signal.aborted && !owner.isDestroyed()
+          return response === 1 && !screenLocked && !signal.aborted && !owner.isDestroyed() && !parent.isDestroyed()
         },
         grantFullAccess: async (scope) => {
           const granted = await agent.enableFullAccess(scope, async () => true)

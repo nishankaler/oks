@@ -1,5 +1,5 @@
 // Only render disposable challenges. This fixture never opens a real listener.
-const { app, BrowserWindow, nativeTheme } = require('./fixtures/electron.cjs')
+const { app, BrowserWindow, nativeTheme, dialog } = require('./fixtures/electron.cjs')
 const assert = require('node:assert/strict')
 const path = require('node:path')
 const os = require('node:os')
@@ -16,8 +16,7 @@ app.whenReady().then(async () => {
     nativeTheme.themeSource = method === 'scan' ? 'dark' : 'light'
     const controller = new AbortController()
     const challenge = visualPair()
-    const revealAt = Date.now() + 850
-    const response = showScan(parent, controller.signal, challenge, method === 'reveal' ? revealAt : undefined)
+    const response = showScan(parent, controller.signal, challenge)
     const [win] = parent.getChildWindows()
     assert.ok(win)
     for (let i = 0; i < 100 && !win.isVisible(); i++) await delay(30)
@@ -37,7 +36,7 @@ app.whenReady().then(async () => {
           c.width = c.height = 320
           const ctx = c.getContext('2d', { willReadFrequently: true })
           const gray = []
-          const until = performance.now() + 4280
+          const until = performance.now() + 5350
           while (performance.now() < until) {
             ctx.drawImage(document.querySelector('canvas'), 0, 0, 320, 320)
             const { data } = ctx.getImageData(0, 0, 320, 320)
@@ -54,14 +53,38 @@ app.whenReady().then(async () => {
       }
       assert.equal(challenge.submit(method === 'scan' ? { visual: challenge.image } : { fallback: true }), true)
     } else if (method === 'reveal') {
+      assert.ok(challenge.submit({ visual: challenge.image }))
+      assert.equal(await response, 'scan')
+      assert.equal(challenge.window, win)
+      assert.ok(win.isVisible())
+      const review = new AbortController()
+      const sheet = dialog.showMessageBox(win, {
+        message: 'Pairing preview test', buttons: ['Cancel'], cancelId: 0, signal: review.signal,
+      })
+      await delay(480)
+      review.abort()
+      assert.equal((await sheet).response, 0)
+      assert.ok(win.isVisible())
+      challenge.prepareGrant()
+      controller.abort()
+      const revealAt = Date.now() + 850
+      challenge.onGrant(revealAt)
       await delay(Math.max(0, revealAt + 620 - Date.now()))
+      assert.equal(parent.getChildWindows()[0], win)
+      assert.equal(await contents.executeJavaScript("document.querySelector('h1').textContent"), 'iPhone connected')
       const dir = process.env.STUDIO_SCAN_TEST_OUTPUT
       if (dir) fs.writeFileSync(path.join(dir, 'forming.png'), (await contents.capturePage()).toPNG())
       await delay(Math.max(0, revealAt + 1360 - Date.now()))
       if (dir) fs.writeFileSync(path.join(dir, 'mark.png'), (await contents.capturePage()).toPNG())
+      await delay(430)
     } else if (method === 'abort') controller.abort()
     else await contents.executeJavaScript("document.querySelector('button').click()").catch(() => {})
-    assert.equal(await response, ['scan','code'].includes(method) ? method : undefined)
+    assert.equal(await response, method === 'reveal' ? 'scan' : ['scan','code'].includes(method) ? method : undefined)
+    if (method === 'scan') {
+      assert.equal(win, challenge.window)
+      assert.ok(win.isVisible())
+      controller.abort()
+    }
     assert.ok(win.isDestroyed())
     console.log('Passed visual pairing:', method)
   }
