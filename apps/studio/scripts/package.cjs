@@ -47,7 +47,12 @@ async function main() {
           },
         ],
         NSMicrophoneUsageDescription: 'Dictate a draft on this Mac or record a voice draft for your chosen transcription provider.',
-        NSCalendarsFullAccessUsageDescription: 'Studio reads calendar events only when you ask a calendar question.',
+        NSCalendarsFullAccessUsageDescription: 'Studio can read the dates you request and save an event you approve.',
+        NSCalendarsWriteOnlyAccessUsageDescription: 'Studio saves events you approve to your default calendar.',
+        NSRemindersFullAccessUsageDescription: 'Studio can check due reminders and add a reminder you approve.',
+        NSRemindersUsageDescription: 'Studio can check due reminders and add a reminder you approve.',
+        NSAppleEventsUsageDescription: 'Studio asks Mail to find matching inbox subjects only when you approve a search.',
+        NSContactsUsageDescription: 'Studio can look up a named contact’s email address or phone number when you approve.',
         NSCalendarsUsageDescription: 'Studio reads calendar events only when you ask a calendar question.',
         NSLocalNetworkUsageDescription: 'Let your iPhone find and use Studio agents on this Mac over your local network after you approve access.',
         NSBonjourServices: ['_openkey._tcp'],
@@ -92,6 +97,13 @@ async function main() {
     fs.accessSync(path.join(resources, 'app.asar.unpacked/build/StudioDictation'), fs.constants.X_OK)
     const control = path.join(app, 'Contents/Resources/app.asar.unpacked/build/StudioControl')
     fs.accessSync(control, fs.constants.X_OK)
+    if (identity) {
+      const signature = execFileSync('codesign', ['-d', '--entitlements', '-', '--xml', control], {
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      if (!/<key>com\.apple\.security\.automation\.apple-events<\/key>\s*<true\s*\/>/.test(signature))
+        throw Error('StudioControl is missing its Mail automation entitlement.')
+    }
     // Check the actual packaged helper. Status never prompts for permissions.
     const permissions = JSON.parse(
       execFileSync(control, [], {

@@ -17,6 +17,7 @@ import { ReviewTextFiles } from './text-files.jsx'
 import { readTextFiles } from './text-files.mjs'
 import { promptFromURL } from '../main/prompt-link.cjs'
 import { ReplyControls } from './reply-controls'
+import { AnswerBlock } from './answer-card'
 import { markdownEdit, quoteMessage } from './writing.mjs'
 import { markdownProseDirection } from '../main/shared/textDirection.mjs'
 import { cool, warm } from './cold.mjs'
@@ -304,6 +305,7 @@ function MessageReactions({ item, chatId, notice, text }) {
 }
 const Message = memo(function Message({
   item,
+  reply,
   command,
   bot,
   threadId,
@@ -322,6 +324,17 @@ const Message = memo(function Message({
   const [fresh, setFresh] = useState(false)
   const wasLive = useRef(item.live)
   const displayedText = useThrottledMessageText(item.text || '', !!item.live)
+  const components = useMemo(
+    () => ({
+      ...markdown,
+      pre: (props) => (
+        <AnswerBlock code={props.children} reply={reply} live={item.live}>
+          <PredictCode {...props} />
+        </AnswerBlock>
+      ),
+    }),
+    [reply, item.live]
+  )
   useEffect(() => {
     if (wasLive.current && !item.live && bot) setFresh(true)
     wasLive.current = item.live
@@ -332,7 +345,7 @@ const Message = memo(function Message({
     const content = (
       <>
         {result?.preview && <PreviewResult preview={result.preview} />}
-        <Markdown remarkPlugins={[gfm]} components={markdown}>
+        <Markdown remarkPlugins={[gfm]} components={item.type === 'agentMessage' ? components : markdown}>
           {displayedText}
         </Markdown>
         {result?.edits && <EditResult edits={result.edits} command={command} canUndo={canUndo} />}
@@ -666,6 +679,10 @@ export function Chat({
     useChatDisplay()
   const messageCommand = useMessageAction(command)
   const reuseMessage = useMessageAction(reuse)
+  const draftReply = useMessageAction((text) => {
+    if (shell) return notice('Switch to Write message before adding a reply.')
+    window.dispatchEvent(new CustomEvent('studio:insert', { detail: text }))
+  })
   const threadId = active?.id || project?.id
   const previous = composerChoices.current.get(threadId)
   const choices = previous?.project === project?.id ? previous : null
@@ -1851,6 +1868,7 @@ export function Chat({
     ) : (
       <Message
         key={item.id}
+        reply={interim.has(item.id) ? undefined : draftReply}
         item={item}
         detailed={level === 'detailed'}
         bot={bot}

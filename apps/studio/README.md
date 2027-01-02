@@ -138,7 +138,7 @@ Choose a model and leave plan mode. Open the model panel. Hold the effort slider
 
 ## ChatGPT account
 
-On launch, Studio asks the [Codex CLI](https://developers.openai.com/codex/cli/) for the ChatGPT account in `CODEX_HOME` (normally `~/.codex`). A saved Studio sign-in takes precedence. Studio can also find Codex inside the Codex or ChatGPT Mac app. Codex handles the credentials. Studio does not import browser cookies or ChatGPT conversations. You don’t need Codex installed. If Studio can’t find it, connecting downloads OpenAI’s official Codex component (about 150 MB) into Studio’s data folder and checks it against a fixed digest.
+On launch, Studio asks the [Codex CLI](https://developers.openai.com/codex/cli/) for the ChatGPT account in `CODEX_HOME` (normally `~/.codex`). A saved Studio sign-in takes precedence. Studio can also find Codex inside the Codex or ChatGPT Mac app. Codex handles the credentials. Signing in leaves browser cookies and chat history alone. To bring in conversations, choose **Plugins → Import ChatGPT or Claude export**. You don’t need Codex installed. If Studio can’t find it, connecting downloads OpenAI’s official Codex component (about 150 MB) into Studio’s data folder and checks it against a fixed digest.
 
 - Choose a ChatGPT model in the composer or in **Settings → Account**. Local chat requires Codex 0.180 or later for tool isolation. If yours is older, choose **Refresh** and Studio downloads its own copy, which uses the same sign-in. Earlier compatible versions can still report usage.
 - Choose **Disconnect** to stop using the account in Studio. Your Codex sign-in stays active. **Use Codex sign-in** reconnects Studio and restores automatic detection.
@@ -280,6 +280,16 @@ During an approved browser or Mac control turn, press **Control–Option–Escap
 Studio runs the controls locally with Swift and Electron. No Codex, T3 Code, OpenCode or Agent Device installation, hosted browser or external control server is required. Your chosen model still processes tool results. Offline imports can still read older transcripts.
 
 Choose **Settings → Projects → Import from another editor**, or type `/import-editor`, to add recent local projects and MCP connections from VS Code, Cursor, Windsurf, Antigravity or VSCodium. Studio only reads the other editor’s files. Imported connections start turned off. Connections with environment variables, headers or apparent secrets are listed for manual setup instead of copied.
+
+## Bring your chats and plugins
+
+Choose **Plugins → Transfer everything** to copy supported local chats, memory summaries, instructions, skills, plugin data, projects and connection definitions from this Mac. Studio keeps Codex and Claude Code memory summaries in read-only chats. The same button links available apps already authorized through your saved Studio ChatGPT sign-in. Bulk links reconnect on this Mac after Studio verifies the same account, workspace and tools. Disconnecting or disabling an app removes it from automatic reconnection. Signing out clears the selection. Studio checks for duplicates on repeated transfers. Imported servers stay off until approved. The transfer leaves your existing sign-ins and command permissions alone. Use **Settings → Transfer from other apps** to choose individual items.
+
+For online history, download a [ChatGPT export](https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data) or [Claude export](https://support.claude.com/en/articles/9450526-export-your-claude-data) first. Choose **Plugins → Import ChatGPT or Claude export** and select the ZIPs or conversation JSON files together. Studio imports visible text on the selected ChatGPT branch and visible Claude messages. Where present, supported memory, custom instruction and project files become read-only chat notes. They never change global instructions. Uploaded files, voice recordings, hidden reasoning, scripts and provider credentials stay out of the import.
+
+Paired devices can see imported chats. Continuing a chat can share its contents with the model you choose. Studio filters common credential formats. Review sensitive history before importing or sharing it.
+
+The one-click local transfer checks up to 5,000 JSONL sessions per folder, including archived Codex sessions, up to 32 MiB each. The custom picker shows up to 50 recent sessions per provider. The export picker accepts up to 32 files per batch. Classic ZIPs and their combined selected contents can each be up to 256 MiB, with up to 64 MiB per JSON file. For a larger ZIP, extract it and select the supported JSON files directly. Skipped counts include incomplete, unreadable and unsupported records.
 
 ## Plugins, skills and direct connections
 

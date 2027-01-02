@@ -1,0 +1,96 @@
+.answerCard {
+  width: min(100%, 420px);
+  box-sizing: border-box;
+  margin-block: 10px;
+  padding: 15px 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  font-size: 14px;
+  line-height: 1.45;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.answerCard .answerTitle,
+.answerCard .forecastNow,
+.answerCard .ingredients > div,
+.answerCard .answerReplies,
+.answerCard button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.answerCard .answerTitle {
+  font-size: 16px;
+}
+.answerCard small {
+  display: block;
+  font-size: 12px;
+  color: var(--secondary);
+}
+.answerCard > small {
+  margin-top: 3px;
+}
+.answerCard button {
+  font-size: 12px;
+  gap: 4px;
+  white-space: normal;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  padding: 5px 10px;
+}
+.answerCard button:hover {
+  background: var(--hover);
+}
+.answerCard .answerReplies {
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.answerCard .forecastNow {
+  margin-block: 12px;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.answerCard .forecastNow > strong {
+  font-size: 30px;
+  letter-spacing: -0.04em;
+  font-weight: 500;
+}
+.answerCard .forecastNow button {
+  margin-left: auto;
+}
+.answerCard .forecastStrip {
+  display: flex;
+  overflow-x: auto;
+  gap: 16px;
+  padding: 12px 0 6px;
+  border-top: 1px solid var(--border);
+}
+.answerCard .forecastStrip > div {
+  text-align: center;
+  flex: 0 0 max-content;
+  max-width: 110px;
+}
+.answerCard .forecastStrip strong {
+  display: block;
+  margin-block: 4px;
+}
+.answerCard .ingredients {
+  margin-block: 10px;
+}
+.answerCard .ingredients > div {
+  justify-content: space-between;
+  padding-block: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.answerCard .ingredients span + span {
+  color: var(--secondary);
+  text-align: right;
+}
+.answerCard summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.answerCard li + li {
+  margin-top: 6px;
+}

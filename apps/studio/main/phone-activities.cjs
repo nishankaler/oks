@@ -1,6 +1,9 @@
 // The phone owns one Live Activity. Its token is scoped to one execution,
 // independent of the device's ordinary APNs token, and never saved to disk.
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+// Leave room for delayed push delivery or missed 75-second refreshes.
+// A dead Mac must eventually look stale, never like it is still responding.
+const activeSeconds = 5 * 60
 const replySeconds = 150
 const lifetime = 8 * 3600 * 1000
 const reference = Date.UTC(2001, 0, 1)
@@ -14,7 +17,7 @@ function step(operation) {
   if (['diff', 'check', 'test'].includes(operation)) return 'checking'
   if (['edit', 'write', 'create', 'patch', 'format'].includes(operation)) return 'coding'
   if (['plan', 'tasks'].includes(operation)) return 'planning'
-  if (operation === 'connect') return 'connecting'
+  if (operation === 'message' || operation === 'connect') return 'connecting'
   if (operation === 'question') return 'waiting'
   return 'running'
 }
@@ -232,7 +235,7 @@ class PhoneActivities {
       event: end && !offer ? 'end' : 'update',
       'content-state': state,
       ...(offer ? { 'stale-date': timestamp + replySeconds }
-        : end ? { 'dismissal-date': timestamp + (row.completed ? 0 : 8) } : { 'stale-date': timestamp + 120 }),
+        : end ? { 'dismissal-date': timestamp + (row.completed ? 0 : 8) } : { 'stale-date': timestamp + activeSeconds }),
     }
     // A delayed response or retry can also race a newer update on the *same* token.
     const current = () => this.rows.get(row.device.id) === row && row.timestamp === timestamp

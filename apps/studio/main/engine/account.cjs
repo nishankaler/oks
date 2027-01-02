@@ -6,6 +6,30 @@ const { redact } = require('../stream.cjs')
 const { hasStudioAction } = require('../shared/studio-reply.mjs')
 const { complete } = require('../models.cjs')
 
+// The provider adapters publish only public, redacted prose. A final
+// message may include a suffix withheld at an incomplete token boundary.
+function answerStream(run, res, generation, signal) {
+  let sent = ''
+  return {
+    started: () => !!sent,
+    write(content) {
+      if (!content || signal.aborted || generation !== run.steering.generation) return
+      if (!res.headersSent)
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
+      const delta = sent ? { content } : { role: 'assistant', content }
+      sent += content
+      res.write('data: ' + JSON.stringify({ choices: [{ index: 0, delta, finish_reason: null }] }) + '\n\n')
+    },
+    remaining(text) {
+      signal.throwIfAborted()
+      if (generation !== run.steering.generation) return {}
+      if (hasStudioAction(text) || !text.startsWith(sent))
+        throw Error('The model returned an invalid control reply. No action was taken.')
+      return { content: text.slice(sent.length) }
+    },
+  }
+}
+
 // Only explicitly selected, reviewed controls use this text-only transport.
 // A complete response becomes one OpenCode tool request, never a direct action.
 async function controlReply(run, body, res, signal) {
@@ -20,15 +44,7 @@ async function controlReply(run, body, res, signal) {
   // The OpenKey stream filters split secrets and possible control envelopes.
   // Forward plain text now, but only translate a complete validated action.
   const stream = !run.pair.base
-  let sent = ''
-  function publish(content) {
-    if (generation !== run.steering.generation) return
-    if (!res.headersSent)
-      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
-    const delta = sent ? { content } : { role: 'assistant', content }
-    sent += content
-    res.write('data: ' + JSON.stringify({ choices: [{ index: 0, delta, finish_reason: null }] }) + '\n\n')
-  }
+  const answer = answerStream(run, res, generation, signal)
   const text = await complete(
     run.pair,
     {
@@ -39,26 +55,21 @@ async function controlReply(run, body, res, signal) {
       service_tier: body.service_tier,
     },
     signal,
-    stream ? publish : undefined,
+    stream ? answer.write : undefined,
     (value) => {
       run.usage = value
     },
     summary.write
   )
   summary.finish()
-  if (sent) {
-    if (generation !== run.steering.generation) return respond(res, run, {})
-    if (hasStudioAction(text) || !text.startsWith(sent))
-      throw Error('The model returned an invalid control reply. No action was taken.')
-    return respond(res, run, { content: text.slice(sent.length) })
-  }
+  if (answer.started()) return respond(res, run, answer.remaining(text))
   if (generation !== run.steering.generation)
     return respond(res, run, { role: 'assistant', content: 'Pending action canceled after your update.' })
   if (!hasStudioAction(text)) return respond(res, run, { role: 'assistant', content: text })
   const { studio, ...args } = JSON.parse(text)
   const name = 'studio_' + studio
   if (
-    !['computer', 'browser', 'tools', 'app', 'mcp', 'events', 'websearch'].includes(studio) ||
+    !['computer', 'browser', 'tools', 'app', 'apple', 'mcp', 'events', 'websearch'].includes(studio) ||
     !body.tools?.some((tool) => tool.function.name === name)
   )
     throw Error('The requested control is unavailable. No action was taken.')
@@ -353,6 +364,9 @@ async function accountReply(run, body, res, signal) {
   const early = run.step === 1 && run.candidate?.take(run, body)
   const scope =
     !early && !generation && names.length ? (run.accountScope ??= { metrics: run.metrics }) : undefined
+  // Only the account adapter knows whether a delta contains public text.
+  // Tool envelopes, speculative results and repairs remain atomic.
+  const answer = answerStream(run, res, generation, signal)
   const request = async (repair) => {
     const summary = publicSummary(run)
     const reply =
@@ -375,7 +389,7 @@ async function accountReply(run, body, res, signal) {
                 }
               : body,
             signal,
-            undefined,
+            repair ? undefined : answer.write,
             (value) => {
               run.usage = value
             },
@@ -388,13 +402,15 @@ async function accountReply(run, body, res, signal) {
   }
   const decode = (reply, repair) => {
     const delta = { role: 'assistant' }
+    if (answer.started() && generation !== run.steering.generation) return {}
     if (!names.length) delta.content = reply
     else if (generation !== run.steering.generation)
       delta.content = 'Pending action canceled after your update.'
     else {
       const { name, payload, update, onSuccess } = JSON.parse(reply)
       if (typeof payload !== 'string') throw Error()
-      if (name === 'answer') delta.content = payload
+      if (answer.started() && name !== 'answer') throw Error()
+      if (name === 'answer') delta.content = redact(payload)
       else {
         const raw =
           patch && name === 'patch' && /^\*\*\* Begin Patch\r?\n[\s\S]*\n\*\*\* End Patch\s*$/.test(payload)
@@ -429,7 +445,7 @@ async function accountReply(run, body, res, signal) {
           }
       }
     }
-    return delta
+    return answer.started() ? answer.remaining(delta.content) : delta
   }
   // Decode the entire reply before dispatch. After a completed patch only
   // re-request checks. Never guess how to unescape a broken command.
@@ -437,7 +453,14 @@ async function accountReply(run, body, res, signal) {
     const reply = await request(repair)
     try {
       return decode(reply, repair)
-    } catch {
+    } catch (error) {
+      // Never retry a step that has already delivered public prose. A
+      // changed final message cannot become a tool call or a second bill.
+      if (answer.started()) {
+        signal.throwIfAborted()
+        if (!names.length) throw error
+        throw Error('The account response changed during streaming. No action was taken.')
+      }
       const invalid = Error(
         'ChatGPT returned an invalid structured reply. No action from that reply was taken.'
       )

@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
+import Contacts
 import Dispatch
 import EventKit
 import ScreenCaptureKit
@@ -18,24 +19,24 @@ let input =
   (try? JSONSerialization.jsonObject(
     with: FileHandle.standardInput.readDataToEndOfFile()) as? [String: Any]) ?? [:]
 guard let action = input["action"] as? String else { fail("Missing action.") }
+func appleDate(_ value: Any?) -> Date? {
+  let formatter = ISO8601DateFormatter()
+  guard let text = value as? String,
+    text.range(of: #"(?:Z|[+-]\d{2}:\d{2})$"#, options: .regularExpression) != nil
+  else { return nil }
+  formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+  if let value = formatter.date(from: text) { return value }
+  formatter.formatOptions = [.withInternetDateTime]
+  return formatter.date(from: text)
+}
 @MainActor
 @available(macOS 14.0, *)
 func calendarEvents() async -> Never {
-  let formatter = ISO8601DateFormatter()
-  func date(_ value: Any?) -> Date? {
-    guard let text = value as? String,
-      text.range(of: #"(?:Z|[+-]\d{2}:\d{2})$"#, options: .regularExpression) != nil
-    else { return nil }
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let value = formatter.date(from: text) { return value }
-    formatter.formatOptions = [.withInternetDateTime]
-    return formatter.date(from: text)
-  }
-  guard let start = date(input["start"]), let end = date(input["end"]), start < end else {
+  guard let start = appleDate(input["start"]), let end = appleDate(input["end"]), start < end else {
     fail("Provide a valid ISO-8601 calendar range with offsets.")
   }
   let store = EKEventStore()
-  if EKEventStore.authorizationStatus(for: .event) == .notDetermined {
+  if [.notDetermined, .writeOnly].contains(EKEventStore.authorizationStatus(for: .event)) {
     guard (try? await store.requestFullAccessToEvents()) == true else {
       fail("calendar_not_connected")
     }
@@ -47,7 +48,8 @@ func calendarEvents() async -> Never {
     .events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
     .sorted { $0.startDate < $1.startDate }
   finish([
-    "events": events.map { event -> [String: Any] in
+    "truncated": input["operation"] as? String == "events" && events.count > 50,
+    "events": events.prefix(input["operation"] as? String == "events" ? 50 : events.count).map { event -> [String: Any] in
       [
         "title": event.title ?? "",
         "start": ISO8601DateFormatter().string(from: event.startDate),
@@ -69,6 +71,204 @@ if action == "calendar" {
   }
   dispatchMain()
 }
+// Keep private reads narrow. Never return a whole address book, notes, or
+// message history. These requests use the system consent dialogs on this Mac.
+@MainActor
+@available(macOS 14.0, *)
+func personalAction(_ op: String) async throws -> Never {
+  if op == "contact" {
+    guard let name = input["name"] as? String, name.count >= 2,
+      let field = input["field"] as? String, ["phone", "email"].contains(field)
+    else { fail("Name one contact and the detail to find.") }
+    let store = CNContactStore()
+    if CNContactStore.authorizationStatus(for: .contacts) == .notDetermined {
+      guard (try? await store.requestAccess(for: .contacts)) == true else { fail("Check Contacts access on your Mac.") }
+    }
+    guard CNContactStore.authorizationStatus(for: .contacts) == .authorized else {
+      fail("Check Contacts access on your Mac.")
+    }
+    let key = field == "email" ? CNContactEmailAddressesKey : CNContactPhoneNumbersKey
+    let contacts = try store.unifiedContacts(
+      matching: CNContact.predicateForContacts(matchingName: name), keysToFetch: [key as CNKeyDescriptor])
+    guard contacts.count == 1, let contact = contacts.first else {
+      finish(["status": contacts.isEmpty ? "No matching contact." : "More than one match. Ask for a more specific name."])
+    }
+    let values = field == "email"
+      ? contact.emailAddresses.map { String($0.value) }
+      : contact.phoneNumbers.map { $0.value.stringValue }
+    guard values.count == 1 else {
+      finish(["status": values.isEmpty ? "No matching detail." : "Several values. Check Contacts on your Mac."])
+    }
+    finish([field: values[0]])
+  }
+
+  let store = EKEventStore()
+  if op == "addEvent" {
+    guard let title = input["title"] as? String, let start = appleDate(input["start"]),
+      let end = appleDate(input["end"]), end > start else { fail("Check the event title and dates.") }
+    if EKEventStore.authorizationStatus(for: .event) == .notDetermined {
+      guard (try? await store.requestWriteOnlyAccessToEvents()) == true else { fail("Check Calendar access on your Mac.") }
+    }
+    guard [.fullAccess, .writeOnly].contains(EKEventStore.authorizationStatus(for: .event)),
+      let calendar = store.defaultCalendarForNewEvents else { fail("Check Calendar access and the default calendar on your Mac.") }
+    let event = EKEvent(eventStore: store)
+    event.calendar = calendar
+    event.title = title
+    event.startDate = start
+    event.endDate = end
+    try store.save(event, span: .thisEvent)
+    finish(["status": "Calendar event saved."])
+  }
+
+  guard op == "reminders" || op == "addReminder" else { fail("Unknown Apple action.") }
+  if EKEventStore.authorizationStatus(for: .reminder) == .notDetermined {
+    guard (try? await store.requestFullAccessToReminders()) == true else { fail("Check Reminders access on your Mac.") }
+  }
+  guard EKEventStore.authorizationStatus(for: .reminder) == .fullAccess else { fail("Check Reminders access on your Mac.") }
+  if op == "addReminder" {
+    guard let title = input["title"] as? String, let calendar = store.defaultCalendarForNewReminders()
+    else { fail("Check the title and default Reminders list.") }
+    let row = EKReminder(eventStore: store)
+    row.title = title
+    row.calendar = calendar
+    if let due = input["due"] {
+      guard let date = appleDate(due) else { fail("Check the reminder time.") }
+      row.dueDateComponents = Calendar.current.dateComponents([.calendar, .timeZone, .year, .month, .day, .hour, .minute, .second], from: date)
+    }
+    try store.save(row, commit: true)
+    finish(["status": "Reminder saved."])
+  }
+  guard let start = appleDate(input["start"]), let end = appleDate(input["end"]), end > start,
+    end.timeIntervalSince(start) <= 15 * 86400 else { fail("Check the reminder dates.") }
+  let predicate = store.predicateForIncompleteReminders(withDueDateStarting: start, ending: end, calendars: nil)
+  let reminders: [EKReminder]? = await withCheckedContinuation { continuation in
+    store.fetchReminders(matching: predicate) { continuation.resume(returning: $0) }
+  }
+  guard let reminders else { fail("Reminders could not fetch these dates.") }
+  let rows = reminders.compactMap { row -> (Date, String)? in
+    guard let parts = row.dueDateComponents, let due = parts.date ?? Calendar.current.date(from: parts),
+      due >= start, due < end else { return nil }
+    return (due, String((row.title ?? "").prefix(256)))
+  }.sorted { $0.0 < $1.0 }
+  let format = ISO8601DateFormatter()
+  finish(["reminders": rows.prefix(25).map { ["title": $0.1, "due": format.string(from: $0.0)] },
+          "truncated": rows.count > 25, "timeZone": TimeZone.current.identifier])
+}
+
+@MainActor
+final class MessageSheet: NSObject, NSSharingServiceDelegate {
+  // NSSharingService.delegate is weak. The one-operation helper must own
+  // this delegate until the system reports cancellation or completion.
+  static let shared = MessageSheet()
+  let service = NSSharingService(named: .composeMessage)
+  func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) {
+    finish(["status": "Messages sheet completed. Delivery is unverified."])
+  }
+  func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: Error) {
+    fail("Messages was cancelled or unavailable. Do not retry automatically.")
+  }
+  func show(_ body: String) -> Never {
+    guard let service, service.canPerform(withItems: [body]) else { fail("Messages sharing is unavailable.") }
+    service.delegate = self
+    if let recipient = input["recipient"] as? String { service.recipients = [recipient] }
+    service.perform(withItems: [body])
+    NSApplication.shared.run()
+    fail("Check Messages on your Mac. Do not retry automatically.")
+  }
+}
+
+// The only automation target is Mail. Compile a fixed handler and pass the
+// search phrase as a text descriptor. Never interpolate input into source.
+func mailSubjects(_ phrase: String) -> Never {
+  let source = """
+    on openkeysubjects(searchPhrase)
+      set foundSubjects to {}
+      with timeout of 30 seconds
+        tell application id "com.apple.mail"
+          set matchesFound to (get messages of inbox whose subject contains searchPhrase)
+          repeat with messageRef in matchesFound
+            set end of foundSubjects to (get subject of messageRef)
+            if (count of foundSubjects) >= 5 then exit repeat
+          end repeat
+        end tell
+      end timeout
+      return foundSubjects
+    end openkeysubjects
+    """
+  guard let script = NSAppleScript(source: source) else { fail("Mail search is unavailable.") }
+  let event = NSAppleEventDescriptor(
+    eventClass: AEEventClass(kASAppleScriptSuite), eventID: AEEventID(kASSubroutineEvent),
+    targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+  event.setParam(NSAppleEventDescriptor(string: "openkeysubjects"), forKeyword: AEKeyword(keyASSubroutineName))
+  let args = NSAppleEventDescriptor.list()
+  args.insert(NSAppleEventDescriptor(string: phrase), at: 1)
+  event.setParam(args, forKeyword: AEKeyword(keyDirectObject))
+  var error: NSDictionary?
+  let result = script.executeAppleEvent(event, error: &error)
+  guard error == nil, result.descriptorType == typeAEList else {
+    fail("Mail search failed. Check Mail and its Automation permission on the Mac.")
+  }
+  let subjects = (0..<min(result.numberOfItems, 5)).compactMap { index -> String? in
+    guard let text = result.atIndex(index + 1)?.stringValue, text.localizedCaseInsensitiveContains(phrase)
+    else { return nil }
+    return String(text.prefix(200))
+  }
+  finish(["source": "Apple Mail inbox", "subjects": subjects, "limit": 5])
+}
+
+if action == "apple" {
+  guard let op = input["operation"] as? String else { fail("Choose an Apple action.") }
+  if op == "mailSubjects" {
+    guard let query = input["query"] as? String, query.count <= 96,
+      query.unicodeScalars.filter({ CharacterSet.alphanumerics.contains($0) }).count >= 3
+    else { fail("Choose a more specific subject phrase.") }
+    mailSubjects(query)
+  }
+  if op == "messageDraft" {
+    guard let body = input["body"] as? String else { fail("Enter a message.") }
+    MainActor.assumeIsolated {
+      _ = NSApplication.shared
+      MessageSheet.shared.show(body)
+    }
+  }
+  Task { @MainActor in
+    do {
+      if op == "open" || op == "maps" || op == "mailDraft" {
+        let app = op == "maps" ? "Maps" : op == "mailDraft" ? "Mail" : input["app"] as? String ?? ""
+        guard app.range(of: #"^[A-Za-z]{2,32}$"#, options: .regularExpression) != nil
+        else { fail("Choose a system app.") }
+        let target = URL(fileURLWithPath: "/System/Applications/").appendingPathComponent(app + ".app")
+        let config = NSWorkspace.OpenConfiguration()
+        if op == "open" {
+          _ = try await NSWorkspace.shared.openApplication(at: target, configuration: config)
+          finish(["status": "Opened " + app + " on the Mac. No other action was performed."])
+        }
+        var link = URLComponents()
+        if op == "maps" {
+          guard let query = input["query"] as? String else { fail("Choose a location.") }
+          link.scheme = "https"
+          link.host = "maps.apple.com"
+          link.path = "/"
+          link.queryItems = [URLQueryItem(name: "q", value: query)]
+        } else {
+          guard let body = input["body"] as? String else { fail("Enter the email text.") }
+          link.scheme = "mailto"
+          link.path = input["recipient"] as? String ?? ""
+          link.queryItems = [URLQueryItem(name: "subject", value: input["subject"] as? String ?? ""),
+                             URLQueryItem(name: "body", value: body)]
+        }
+        link.percentEncodedQuery = link.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        guard let url = link.url else { fail("Could not prepare the app request.") }
+        _ = try await NSWorkspace.shared.open([url], withApplicationAt: target, configuration: config)
+        finish(["status": op == "maps" ? "Requested a Maps search on the Mac." : "Opened a draft in Mail on the Mac. User must send manually."])
+      }
+      if #available(macOS 14.0, *) { try await personalAction(op) }
+      else { fail("This action needs macOS 14 or later.") }
+    } catch { fail("Check the app and its access in System Settings on your Mac.") }
+  }
+  dispatchMain()
+}
+
 if action == "lockStatus" {
   let session = CGSessionCopyCurrentDictionary() as? [String: Any]
   finish(["locked": session?["CGSSessionScreenIsLocked"] as? Bool ?? false])

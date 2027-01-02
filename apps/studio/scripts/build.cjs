@@ -14,6 +14,7 @@ fs.writeFileSync(
 // Client code can select only a bundled filename from this index. Do not load
 // arbitrary logo URLs, contact analytics hosts or include plugin assets in HTML.
 fs.mkdirSync('build/connectors', { recursive: true })
+fs.writeFileSync('build/phone-art.json', JSON.stringify(require('./phone-art.cjs').phoneArt()))
 for (const file of new Set([
   ...Object.values(require('../assets/connector-art.json')).map((row) => row.file),
   ...Object.values(require('../assets/app-art.json')),

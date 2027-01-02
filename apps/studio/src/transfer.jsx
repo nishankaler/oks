@@ -13,6 +13,8 @@ function summary(counts) {
     ['projects', 'projects'],
     ['connections', 'connections'],
     ['sessions', 'chats'],
+    ['context', 'context notes'],
+    ['connected', 'linked apps'],
     ['skills', 'skills'],
     ['plugins', 'plugins'],
     ['instructions', 'instruction sets'],
@@ -20,12 +22,93 @@ function summary(counts) {
     ['permissions', 'command rules'],
   ]
   const parts = labels.filter(([key]) => counts[key]).map(([key, label]) => `${counts[key]} ${label}`)
-  return parts.length ? `Moved ${parts.join(', ')}.` : 'Everything selected was already in Studio.'
+  const messages = []
+  if (parts.length) messages.push(`Moved ${parts.join(', ')}.`)
+  if (counts.manual) messages.push(`${counts.manual} connections need setup.`)
+  if (counts.skipped) messages.push(`${counts.skipped} skipped.`)
+  if (counts.limited) messages.push('Scanned the first 5,000 sessions per folder.')
+  return messages.join(' ') || 'No new items to transfer.'
 }
 
-export function Transfer({ onDone = () => {}, onEmpty = () => {}, setPrefs, close, modal = false }) {
+export function QuickTransfer({ onConnections, onImported, disabled }) {
+  const [busy, setBusy] = useState('')
+  const [status, setStatus] = useState('')
+  async function run(action) {
+    setBusy(action)
+    setStatus('')
+    try {
+      const [local, apps] = await Promise.allSettled([
+        call('migrate', action),
+        action === 'all' && onConnections ? onConnections() : null,
+      ])
+      if (local.status === 'fulfilled' && !local.value) return
+      const result = local.status === 'fulfilled' ? local.value : {}
+      const linked = apps.status === 'fulfilled' ? apps.value : null
+      const messages = []
+      if (local.status === 'rejected') messages.push(local.reason.message)
+      if (local.status === 'fulfilled' || linked?.connected)
+        messages.push(
+          summary({
+            ...result,
+            connected: linked?.connected,
+            skipped: (result.skipped || 0) + (linked?.skipped || 0),
+          })
+        )
+      if (linked?.signedOut) messages.push('Sign in to ChatGPT in Studio to link your apps.')
+      if (apps.status === 'rejected') messages.push('Check your ChatGPT connection to link apps.')
+      setStatus(messages.join(' '))
+      onImported?.(await call('library'))
+    } catch (error) {
+      setStatus(error.message)
+    } finally {
+      setBusy('')
+    }
+  }
+  return (
+    <section className="quickTransfer" aria-label="Transfer from other apps" aria-busy={!!busy}>
+      <div className="quickTransferActions">
+        <button className="button primary" disabled={disabled || !!busy} onClick={() => run('all')}>
+          {busy === 'all' ? (
+            <>
+              <Spinner /> Transferring…
+            </>
+          ) : (
+            'Transfer everything'
+          )}
+        </button>
+        <button className="button" disabled={disabled || !!busy} onClick={() => run('exports')}>
+          {busy === 'exports' ? (
+            <>
+              <Spinner /> Importing…
+            </>
+          ) : (
+            'Import ChatGPT or Claude export'
+          )}
+        </button>
+      </div>
+      <small>
+        Copy chats, memory notes, projects, instructions and plugins from Codex, Claude Code and other local
+        apps.
+        {onConnections && ' Link authorized ChatGPT apps and reconnect them on this Mac.'} New servers stay
+        off until approved. Paired devices can see imported chats.
+      </small>
+      {status && <div role="status">{status}</div>}
+    </section>
+  )
+}
+
+export function Transfer({
+  onDone = () => {},
+  onEmpty = () => {},
+  onImported,
+  setPrefs,
+  close,
+  modal = false,
+}) {
+  const [custom, setCustom] = useState(false)
   const [state, setState] = useState({ loading: true })
   const [selected, setSelected] = useState({})
+  const [defaults, setDefaults] = useState({})
   const [open, setOpen] = useState({})
   const [progress, setProgress] = useState(false)
   const [result, setResult] = useState(null)
@@ -35,8 +118,15 @@ export function Transfer({ onDone = () => {}, onEmpty = () => {}, setPrefs, clos
       (data) => {
         if (!alive) return
         const items = allItems(data.sources)
-        setSelected(Object.fromEntries(items.map((item) => [item.id, !item.existing])))
-        setOpen(Object.fromEntries(data.sources.map((source) => [source.id, true])))
+        const initial = Object.fromEntries(
+          items.map((item) => [
+            item.id,
+            !item.existing && !item.manual && !['sign-in', 'permission'].includes(item.kind),
+          ])
+        )
+        setDefaults(initial)
+        setSelected(initial)
+        setOpen({})
         setState({ data })
         if (!data.sources.length) onEmpty()
       },
@@ -46,15 +136,20 @@ export function Transfer({ onDone = () => {}, onEmpty = () => {}, setPrefs, clos
       alive = false
     }
   }, [])
-  async function transfer() {
+  async function transfer(action) {
     setProgress(true)
     try {
-      const value = await call(
-        'migrate',
-        'apply',
-        state.data.token,
-        Object.keys(selected).filter((id) => selected[id])
-      )
+      const value =
+        action === 'exports' || !custom
+          ? await call('migrate', action)
+          : await call(
+              'migrate',
+              'apply',
+              state.data.token,
+              Object.keys(selected).filter((id) => selected[id])
+            )
+      if (!value) return
+      onImported?.(value.library)
       if (value.commandAllow?.length || value.commandDeny?.length)
         setPrefs?.((prefs) => ({
           ...prefs,
@@ -81,21 +176,25 @@ export function Transfer({ onDone = () => {}, onEmpty = () => {}, setPrefs, clos
         <Spinner /> Detecting apps…
       </div>
     )
-  if (state.error)
+  if (state.error && !state.data)
     return (
       <div className="transferError" role="alert">
         {state.error}
       </div>
     )
-  if (!state.data.sources.length)
-    return <p className="transferEmpty">No supported apps were found on this Mac.</p>
   return (
     <div className="transfer">
       {!result ? (
         <>
           <p className="transferIntro">
-            Choose what to bring into Studio. Connections are imported disabled.
+            {custom
+              ? 'Transfer the selected items. The list shows up to 50 recent chats per source.'
+              : 'Bring over local chats, memory notes, instructions, plugins and projects. Sign-ins and command permissions stay unchanged.'}{' '}
+            New servers stay off until approved. Paired devices can see imported chats.
           </p>
+          <button className="link" disabled={progress} onClick={() => transfer('exports')}>
+            Import ChatGPT or Claude export
+          </button>
           {state.data.sources.map((source) => (
             <section className="transferSource" key={source.id}>
               <button
@@ -128,9 +227,10 @@ export function Transfer({ onDone = () => {}, onEmpty = () => {}, setPrefs, clos
                             type="checkbox"
                             checked={!!selected[item.id]}
                             disabled={item.existing}
-                            onChange={(event) =>
+                            onChange={(event) => {
+                              setCustom(true)
                               setSelected((old) => ({ ...old, [item.id]: event.target.checked }))
-                            }
+                            }}
                           />
                           <span>{item.label}</span>
                           {item.manual && <small>{item.manual}</small>}
@@ -152,11 +252,26 @@ export function Transfer({ onDone = () => {}, onEmpty = () => {}, setPrefs, clos
             <button className="button" onClick={close || onDone}>
               Cancel
             </button>
-            <button className="button primary" disabled={progress} onClick={transfer}>
+            {custom && (
+              <button
+                className="button"
+                disabled={progress}
+                onClick={() => {
+                  setCustom(false)
+                  setOpen({})
+                  setSelected(defaults)
+                }}
+              >
+                Reset
+              </button>
+            )}
+            <button className="button primary" disabled={progress} onClick={() => transfer('all')}>
               {progress ? (
                 <>
                   <Spinner /> Transferring…
                 </>
+              ) : custom ? (
+                'Transfer selected'
               ) : (
                 'Transfer everything'
               )}

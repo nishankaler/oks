@@ -228,6 +228,61 @@ function followup(previous, server, chat, instructions, history) {
   ]
 }
 
+// OpenCode includes tool schemas even for ordinary conversation. Preview only
+// the string payload of a canonical answer. Never expose tool arguments,
+// onSuccess, updates or an unknown field order. The full step is still checked.
+function answerDelta(delta, schema) {
+  const display = publicDelta(delta)
+  if (!schema || !delta) return display
+  let pending = ''
+  let start = true
+  let done = false
+  let high = ''
+  return (chunk) => {
+    if (done) return
+    pending += chunk
+    if (start) {
+      const prefix = pending.slice(0, 192).match(
+        /^\s*\{\s*"name"\s*:\s*"answer"\s*,\s*(?:"update"\s*:\s*""\s*,\s*)?"payload"\s*:\s*"/
+      )
+      if (!prefix) {
+        if (pending.length >= 192) {
+          pending = ''
+          done = true
+        }
+        return
+      }
+      pending = pending.slice(prefix[0].length)
+      start = false
+    }
+    let end = 0
+    while (end < pending.length) {
+      if (pending[end] === '"') {
+        done = true
+        break
+      }
+      if (pending[end] !== '\\') {
+        end++
+        continue
+      }
+      const next = end + (pending[end + 1] === 'u' ? 6 : 2)
+      if (next > pending.length) break
+      end = next
+    }
+    if (!end) return
+    let text
+    try {
+      text = high + JSON.parse('"' + pending.slice(0, end) + '"')
+    } catch {
+      done = true
+      return
+    }
+    pending = done ? '' : pending.slice(end)
+    high = /[\ud800-\udbff]$/.test(text) ? text.slice(-1) : ''
+    display(high ? text.slice(0, -1) : text)
+  }
+}
+
 async function completeChatGPT(server, row, chat, signal, delta, usage, summary, scope) {
   signal?.throwIfAborted()
   if (server.apps || row.model !== chat.model) throw Error('Select the ChatGPT model again.')
@@ -276,7 +331,7 @@ async function completeChatGPT(server, row, chat, signal, delta, usage, summary,
         finalText = '',
         active = '',
         stream = '',
-        display = publicDelta(delta)
+        display = answerDelta(delta, chat.outputSchema)
       const timeout = setTimeout(
         () => stop(Error('ChatGPT timed out. Submitted requests may still count toward your usage.')),
         600000
@@ -361,7 +416,7 @@ async function completeChatGPT(server, row, chat, signal, delta, usage, summary,
           if (method === 'item/started') {
             active = item.id
             stream = ''
-            display = publicDelta(delta)
+            display = answerDelta(delta, chat.outputSchema)
           } else if (typeof item.text === 'string') finalText = item.text
         }
         if (

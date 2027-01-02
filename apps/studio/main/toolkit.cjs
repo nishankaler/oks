@@ -1,7 +1,8 @@
 const { WorkspaceTools } = require('./workspace-tools.cjs')
 const { Computer, Browsers, descriptions, browserURL, loopback } = require('./control.cjs')
 const { redact } = require('./stream.cjs')
-const { phoneCheck } = require('./phone-plugins.cjs')
+const { selectionCheck, inferred } = require('./phone-plugins.cjs')
+const { connectionLabel } = require('./automatic-connections.cjs')
 const { toolPage, reviewPolicy } = require('./mcp-tools.cjs')
 const { publicApp } = require('./shared/apps.cjs')
 const { fetchWebpage } = require('./webfetch.cjs')
@@ -218,7 +219,7 @@ class Toolkit extends WorkspaceTools {
   }
   async list(query, tags, mode, signal, approve, options = {}) {
     signal.throwIfAborted()
-    const validate = phoneCheck(tags)
+    const validate = selectionCheck(tags)
     validate?.()
     const rows = []
     const q = query.trim().toLowerCase()
@@ -263,6 +264,7 @@ class Toolkit extends WorkspaceTools {
       // ChatGPT sessions keep only selected tool metadata here. Calls still go through direct().
       const reconnect = !row.chatgpt && !this.connections.active.has(row.id)
       if (reconnect) {
+        if (inferred(tags, row.id)) throw Error('Reconnect this service in Plugins.')
         if (mode !== 'edit' && mode !== 'full') continue
         if (
           !options.server &&
@@ -319,12 +321,15 @@ class Toolkit extends WorkspaceTools {
     if (mode !== 'edit' && !fullAccess)
       throw Error('Read only. Enable default permissions to use this tool.')
     signal.throwIfAborted()
-    const validate = phoneCheck(tags)
+    const validate = selectionCheck(tags)
     validate?.()
     if (validate) policy = { ...policy, validate }
     const key = op.studio
     const review = (details, row) =>
-      approve(redact(JSON.stringify(details, null, 2)), false, false, !!row?.chatgpt || !!(row && validate))
+      approve(
+        redact(JSON.stringify(details, null, 2)), false, false, !!row?.chatgpt || !!(row && validate),
+        undefined, connectionLabel(row, details.tool)
+      )
     if (key === 'websearch') {
       const tag = tags.find((t) => t.kind === 'web')
       if (!tag && selectedControl(tags, 'websearch')) {
@@ -385,6 +390,9 @@ class Toolkit extends WorkspaceTools {
       if (row.disabled) throw Error('Enable this server in Settings first.')
       if (key === 'app' && !row.app) throw Error('Use mcp for this selected server.')
       if (typeof op.tool !== 'string' || !op.tool) throw Error('Choose a listed tool.')
+      const automatic = inferred(tags, row.id)
+      if (automatic && (!row.connected || !row.tools.includes(op.tool)))
+        throw Error('Connection changed. Check Plugins and try again.')
       const studio = tags.find(tag => tag.kind === 'connection' && tag.id === op.server)?.robloxStudio
       if (studio && row.tools.includes('list_roblox_studios') && op.tool !== 'list_roblox_studios' &&
           op.arguments?.studio_id !== studio)
@@ -403,7 +411,7 @@ class Toolkit extends WorkspaceTools {
       )
       signal.throwIfAborted()
       validate?.()
-      return this.connections.call(row.id, tool, args, signal, progress, true, checked)
+      return this.connections.call(row.id, tool, args, signal, progress, !automatic, checked)
     }
     if (!Object.hasOwn(descriptions, key) || !selectedControl(tags, key))
       throw Error('Select this tool in the composer first.')

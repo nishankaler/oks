@@ -19,6 +19,9 @@ dialog.showErrorBox = (title, message) => {
 app.commandLine.appendSwitch('disable-gpu-shader-disk-cache')
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-desktop-'))
 process.env.STUDIO_DATA_DIR = data
+process.env.HOME = data
+process.env.STUDIO_TEST_MIGRATE_HOME = data
+process.env.STUDIO_TEST_MIGRATE_SUPPORT = data
 fs.writeFileSync(
   path.join(data, 'studio-connections.json'),
   JSON.stringify([{ id: 'studio-team', name: 'Team', url: providers.Slack, tools: [] }])
@@ -250,6 +253,8 @@ async function test() {
     })()`)
   const has = (label) => 'document.body.innerText.includes(' + JSON.stringify(label) + ')'
   await setTheme('dark')
+  await click('.effortInline[data-value="studio:auto"]')
+  await click('.modelPanel[data-open] .modelRow[data-model="key-test"]')
   await wait('!!document.querySelector(".modelLabel[data-value=key-test]")')
   assert.equal(await evaluate('document.querySelector(".modelLabel").getAttribute("role")'), 'slider')
   assert.equal(await evaluate('document.querySelector(".modelControlWrap .modelName")'), null)
@@ -746,10 +751,10 @@ async function test() {
   await wait('!!document.querySelector(".location [aria-label=Project]")')
   const permission = 'document.querySelector(".contextRingButton")'
   const mode =
-    permission +
+    '(' + permission +
     '.getAttribute("aria-label") === "Permissions: Full Access" ? "full" : ' +
     permission +
-    '.getAttribute("aria-label") === "Permissions: Read Only" ? "read" : "edit"'
+    '.getAttribute("aria-label") === "Permissions: Read Only" ? "read" : "edit")'
   const permissionDisabled = permission + '.disabled'
   const restoreDefault = async () => {
     if ((await evaluate(mode)) !== 'edit') await click('.contextRingButton')
@@ -1020,7 +1025,8 @@ async function test() {
   await click('.modelRow[data-model="model-0"]')
   await wait('document.querySelector(".modelLabel").dataset.value === "model-0"')
   await wait(input + '.title.includes("Limitless needs an abliterated model")')
-  await wait(input + '.getAttribute("aria-label") === "Permissions: Full Access"')
+  // A manual switch in an unsaved draft does not grant the new model Full Access.
+  await wait(input + '.getAttribute("aria-label") === "Permissions: Default"')
   await click('.modelLabel')
   await click('.modelRow[data-model="key-test"]')
   await wait('document.querySelector(".modelLabel").dataset.value === "key-test"')
@@ -1048,7 +1054,16 @@ async function test() {
   await click('.modelRow[data-model="model-0"]')
   await wait('document.querySelector(".modelLabel").dataset.value === "model-0"')
   await wait(input + '.title.includes("Limitless needs an abliterated model")')
-  await wait(input + '.getAttribute("aria-label") === "Permissions: Full Access"')
+  // A manual switch in an unsaved draft does not grant the new model Full Access.
+  await wait(input + '.getAttribute("aria-label") === "Permissions: Default"')
+  // Let the model menu close and restore focus before starting the trusted hold.
+  await delay(500)
+  await mouse('mouseMoved', await buttonPosition())
+  await mouse('mousePressed', await buttonPosition())
+  await wait(holding)
+  await wait(mode + ' === "full"')
+  await mouse('mouseReleased', await buttonPosition())
+  await delay(400)
   await mouse('mousePressed', await buttonPosition())
   await mouse('mouseReleased', await buttonPosition())
   await wait(mode + ' === "edit"')
@@ -1059,7 +1074,7 @@ async function test() {
   await click('.modelLabel')
   await click('.modelRow[data-model="key-test"]')
   await wait('document.querySelector(".modelLabel").dataset.value === "key-test"')
-  await click('.contextRingButton')
+  await wait(input + '.getAttribute("aria-label") === "Permissions: Default"')
   await wait(mode + ' === "edit"')
   await click('.contextRingButton')
   await wait(mode + ' === "read"')
@@ -1314,6 +1329,7 @@ async function test() {
   await evaluate(
     '[...document.querySelectorAll(".side nav button")].find(b => b.innerText.trim() === "Plugins").click()'
   )
+  await click('.browsePlugins')
   await wait(has('Web browser'))
   await wait('!!document.querySelector(".pluginControls .filter input")')
   assert.equal(

@@ -378,6 +378,7 @@ async function test() {
   await run(
     '[...document.querySelectorAll("aside button")].find(b=>b.innerText.trim()==="Plugins").click()'
   )
+  await click('.browsePlugins')
   const filter = '.pluginControls .filter input'
   await wait(el(filter))
   await set('Studio Notes', filter)
@@ -399,6 +400,14 @@ async function test() {
   assert.doesNotMatch(trace(), /mcpServer\/tool\/call/)
   await click('.approval .primary')
   await wait(has('The launch note was found.'))
+  assert.equal(trace().split('mcpServer/tool/call').length, 2)
+  await run(
+    '[...document.querySelectorAll("aside button")].find(b=>b.innerText.trim()==="Plugins").click()'
+  )
+  await click('.linkedApps button.link')
+  await wait(el('.linkedApps button.link') + '?.disabled === false')
+  const bulkFile = path.join(dir, 'linked-chatgpt-apps.json')
+  assert.ok(JSON.parse(fs.readFileSync(bulkFile)).apps.some(([key]) => key === 'fixture-studio-notes'))
   assert.equal(trace().split('mcpServer/tool/call').length, 2)
   await click('.bottomnav button')
   await expandChatGPT()
@@ -444,6 +453,7 @@ async function test() {
   assert.equal((await studio('chatGPTStatus')).connected, false)
   assert.deepEqual(await studio('keys'), [])
   assert.deepEqual((await studio('connections')).rows, [...localApps, linked])
+  assert.equal(fs.existsSync(bulkFile), false)
   assert.ok(!fs.existsSync(path.join(dir, 'chatgpt-enabled')))
   assert.ok(!fs.existsSync(path.join(dir, 'chatgpt-profile', 'fixture-login')))
   fs.writeFileSync(path.join(dir, 'chatgpt-profile', 'deny-save'), 'fixture')

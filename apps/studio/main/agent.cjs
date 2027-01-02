@@ -1,5 +1,6 @@
 const { randomUUID } = require('node:crypto')
 const { cardGuidance } = require('./phone-cards.cjs')
+const { phoneCheck, withConnections, explicitTags } = require('./phone-plugins.cjs')
 const { submitPlan, calendarArgs } = require('./shared/submit-plan.cjs')
 const { traces: replyTraces } = require('./traces.cjs')
 const fs = require('node:fs')
@@ -43,6 +44,7 @@ const { publicTools, appName, appDetail, appNames } = require('./shared/apps.cjs
 // No implicit file context or local project operations in a conversation without a folder.
 // This allowlist also applies to model replies following tool results and queued prompts.
 const chatTools = new Set([
+  'apple',
   'tasks',
   'question',
   'compute',
@@ -332,6 +334,11 @@ class Agent {
     this.instructions = fs.existsSync(this.instructionFile)
       ? fs.readFileSync(this.instructionFile, 'utf8')
       : ''
+  }
+  // Only the desktop Send handler calls this before queueing. Internal
+  // prompts, agent mail and speculative drafts never acquire connections.
+  withConnections(options) {
+    return withConnections(this, options)
   }
   setGrant(threadId, grant) {
     if (grant) this.grants.set(threadId, grant)
@@ -665,6 +672,11 @@ class Agent {
                     ? 'Review command'
                     : 'Review action'
         ).slice(0, 200),
+        ...(params.connection && {
+          action: 'connection',
+          title: redacted(params.connection.title),
+          summary: redacted(params.connection.summary),
+        }),
         form: params.form || null,
       })
       this.emit({
@@ -1131,6 +1143,7 @@ class Agent {
     })
     replyTraces.mark(replyTrace.runId, 'routed', replyTrace.routedAt)
     this.loop({
+      validatePhone: phoneCheck(options.tags),
       directCalendar,
       candidate,
       preloadRequested: !!options.preload,
@@ -1172,6 +1185,7 @@ class Agent {
     return chat
   }
   async loop({
+    validatePhone,
     directCalendar,
     speculation,
     candidate,
@@ -1269,7 +1283,7 @@ class Agent {
           ? 'full'
           : chat.mode
     let allowEdits = unattendedEdits || (autoEdit && !child)
-    const review = async (command, local = false, patch = false, always = false, app) => {
+    const review = async (command, local = false, patch = false, always = false, app, connection) => {
       if (speculation) throw Error('Preemptive drafts cannot request approval.')
       signal.throwIfAborted()
       if ((silent && !always) || (!always && (fullAccess || (patch && allowEdits)))) return
@@ -1282,6 +1296,7 @@ class Agent {
           cwd: root,
           patch,
           app,
+          connection,
           reason: local
             ? 'Run this command as your Mac user? No model request is made.'
             : patch
@@ -1323,7 +1338,8 @@ class Agent {
       content: [{ type: 'text', text }],
       images,
       refs,
-      tags,
+      // Suggestions are scoped to this turn. A retry must resolve its own live selection.
+      tags: explicitTags(tags),
       mentions: mentionTags.map(({ kind, id }) => ({ kind, id })),
     })
     try {
@@ -1444,6 +1460,10 @@ class Agent {
         mode === 'edit' &&
         !tags.some((t) => t.kind === 'builtin')
       const webAvailable = this.tools?.searchChatGPTAvailable?.() || this.tools?.searchWebAvailable?.()
+      const apple = process.platform === 'darwin' && !fileOnly && !cloudOnly && !textOnly &&
+        !child && !unattendedEdits && !draftOnlyTurn && !speculation && mode !== 'read'
+        ? require('./apple.cjs').appleActions(text)
+        : undefined
       const canOfferWeb = !fileOnly && !cloudOnly && !textOnly && mode !== 'read'
       const offered = () => {
         const controls = automatic ? [...tags, ...builtinControls] : [...tags]
@@ -1495,7 +1515,10 @@ class Agent {
       const role = selectedProfile(profile, noFolder, !!identity)
       const guidance = [
         'Permission mode: ' + mode,
-        cardGuidance(answerCard),
+        cardGuidance(answerCard, child || shell || chat.plan || textOnly ? '' : text),
+        apple?.size ? (textControls ? 'Use {"studio":"apple","action":"…"} with fields at top level for ' :
+          'Prefer studio_apple for these requested Mac actions: ') + [...apple].join(', ') +
+          '. Each needs one review. Never retry a declined action or substitute computer use.' : '',
         answerDetail === 'brief' ? 'Unless the user requests otherwise, answer briefly. Lead with the result and keep only essential context.'
           : answerDetail === 'thorough' ? 'Unless the user requests otherwise, give a thorough answer. Check assumptions and include useful examples or caveats when relevant.' : '',
         writing ? 'Answer writing requests directly in Markdown unless external work is necessary.' : '',
@@ -1700,6 +1723,10 @@ class Agent {
           ).slice(0, 2000),
           status: 'inProgress',
         }
+        if (op.studio === 'apple') {
+          item.command = apple?.has(op.action) ? 'Apple · ' + op.action : 'Apple'
+          item.toolType = 'tool'
+        }
         if (op.studio === 'skill') item.command = skillName(op.id)
         if (op.studio === 'connect') item.provider = appName(op.app)
         if (op.studio === 'mcp' || op.studio === 'app')
@@ -1889,7 +1916,8 @@ class Agent {
                 this,
                 chat,
                 op,
-                tags,
+                // Event history is separate from an inferred tool request.
+                explicitTags(tags),
                 approve,
                 signal,
                 fullAccess || limitless,
@@ -2171,6 +2199,7 @@ class Agent {
                 )
                 signal.throwIfAborted()
                 if (retry !== true) throw Error('Action declined.')
+                emit('studio/progress', { message: 'Finish sign-in in your browser' })
                 return request.connect()
               })
               signal.throwIfAborted()
@@ -2220,6 +2249,12 @@ class Agent {
                   status: controlStatus(offered(), mode, automatic),
                 })
               }
+              break
+            case 'apple':
+              if (!apple?.has(op.action)) throw Error('This Apple action is unavailable in the current chat.')
+              result = await require('./apple.cjs').dispatchApple(op, {
+                text, mode, child, unattendedEdits, draftOnlyTurn, signal, approve, validatePhone,
+              })
               break
             case 'calendar_events':
               result = await require('./calendar.cjs').dispatchCalendar(op, {
@@ -2450,6 +2485,7 @@ class Agent {
                     !fileOnly ||
                     ['diff', 'symbols', 'locate', 'compute', 'tasks', 'question'].includes(tool.name)
                 )
+                .filter((tool) => tool.name !== 'apple' || apple?.size)
                 .filter((tool) => tool.name !== 'codex_cloud' || this.codexCloud?.toolAvailable(root))
                 .filter((tool) => tool.name !== 'locate' || (locate && (!excerpts || preload.partial)))
                 .filter((tool) =>

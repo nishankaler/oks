@@ -812,6 +812,7 @@ async function liveApps() {
   await evaluate(
     '[...document.querySelectorAll("aside button")].find(b=>b.innerText.trim()==="Plugins").click()'
   )
+  await click('.browsePlugins')
   await click('.marketRow[data-connection="' + connected.id + '"] .pluginIdentity')
   await click('.marketRow[data-connection="' + connected.id + '"] .connectionManage')
   await click('.appViews button')

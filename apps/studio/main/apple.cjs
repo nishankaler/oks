@@ -1,0 +1,132 @@
+const { resolveCalendarRange } = require('./shared/calendar-range.cjs')
+const { isDraftOnly } = require('./shared/draft-only.cjs')
+const { cloudRequest } = require('./turn-controls.cjs')
+
+const apps = [
+  'Books', 'Calculator', 'Calendar', 'Clock', 'Contacts', 'FaceTime', 'Freeform', 'Home', 'Mail',
+  'Maps', 'Messages', 'Music', 'Notes', 'Photos', 'Podcasts', 'Reminders', 'Shortcuts', 'TV', 'Weather',
+]
+const labels = {
+  events: ['Check Calendar?', 'Read this date range'],
+  addEvent: ['Add calendar event?', 'Save to your default calendar'],
+  reminders: ['Check Reminders?', 'Read upcoming titles and due dates'],
+  addReminder: ['Add reminder?', 'Save to your default list'],
+  contact: ['Check Contacts?', 'Look up one person'],
+  mailSubjects: ['Search Apple Mail?', 'Up to five matching inbox subjects'],
+  mailDraft: ['Draft in Mail?', 'Finish in Mail on your Mac'],
+  messageDraft: ['Draft in Messages?', 'Finish in Messages on your Mac'],
+  maps: ['Search Maps?', 'Open results on your Mac'],
+  open: ['Open app?', 'On your Mac'],
+}
+const fields = {
+  events: ['range', 'days'], reminders: ['range', 'days'],
+  addEvent: ['title', 'start', 'end'], addReminder: ['title', 'due'],
+  contact: ['name', 'field'], mailSubjects: ['query'], mailDraft: ['recipient', 'subject', 'body'],
+  messageDraft: ['recipient', 'body'], maps: ['query'], open: ['app'],
+}
+
+// Derive eligible actions only from the current submitted question. A model,
+// old chat, or tool result cannot turn a lookup into an unrelated action.
+function appleActions(text) {
+  const actions = new Set()
+  if (typeof text !== 'string' || text.length > 4096 || isDraftOnly(text) || cloudRequest(text) ||
+      /^(?:text only:|explain\b|how (?:do|can|to)\b)|\b(?:do not|never|don't|don’t|without|no tools|google calendar|outlook|gmail)\b/i.test(text.trim()))
+    return actions
+  const write = /\b(?:create|add|make|set|book|put)\b|^(?:(?:please|can you|could you) )*schedule\b/i.test(text)
+  if (/\b(?:(?:my |apple |mac |the )?calendar|schedule (?:a |an |my )?(?:meeting|event|appointment))\b/i.test(text))
+    actions.add(write ? 'addEvent' : 'events')
+  if (/\bremind me\b/i.test(text)) actions.add('addReminder')
+  else if (/\breminders?\b/i.test(text)) actions.add(write ? 'addReminder' : 'reminders')
+  if (/\b(?:contacts?|phone number|email address)\b/i.test(text)) actions.add('contact')
+  if (/\b(?:apple mail|mac mail|in mail|in the mail app)\b/i.test(text) &&
+      /\b(?:search|check|look up|list|find|show)\b/i.test(text)) actions.add('mailSubjects')
+  if (/\b(?:draft|compose|write|prepare|send)\b/i.test(text)) {
+    if (/\b(?:apple mail|mac mail|in mail|in the mail app)\b/i.test(text)) actions.add('mailDraft')
+    if (/\b(?:messages|imessage|sms|text message)\b/i.test(text)) actions.add('messageDraft')
+  }
+  if (/\b(?:apple maps|in maps|on maps|mac maps)\b/i.test(text)) actions.add('maps')
+  if (/\b(?:open|launch|start)\b/i.test(text) && apps.some(app => appMentioned(text, app))) actions.add('open')
+  return actions
+}
+function appMentioned(text, app) {
+  return new RegExp('\\b(?:open|launch|start) (?:the )?(?:Apple )?' + app + '\\b', 'i').test(text)
+}
+function clean(value, limit, multiline = false) {
+  if (typeof value !== 'string' || !value.trim() || value.length > limit ||
+      /[\x00-\x09\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(value) || (!multiline && /[\n\u2028\u2029]/u.test(value)))
+    throw Error('Check the text for this Apple action.')
+  return value.trim()
+}
+function instant(value) {
+  const match = /^(\d{4}-\d\d-\d\d)T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)$/.exec(clean(value, 32))
+  if (!match || !Number.isFinite(Date.parse(value)) || !Number.isFinite(Date.parse(match[1])) ||
+      new Date(match[1]).toISOString().slice(0, 10) !== match[1])
+    throw Error('Use a valid ISO timestamp with a time zone offset.')
+  return new Date(value).toISOString()
+}
+
+async function dispatchApple(op, {
+  text, mode, child, unattendedEdits, draftOnlyTurn, signal, approve, validatePhone,
+  platform = process.platform, invoke = require('./control.cjs').computer,
+}) {
+  const action = op.action
+  if (platform !== 'darwin' || !['full', 'edit'].includes(mode) || child || unattendedEdits ||
+      draftOnlyTurn || !appleActions(text).has(action)) throw Error('Ask explicitly for this Mac action.')
+  if (Object.keys(op).some(key => !['studio', 'action', 'progress', ...fields[action]].includes(key)))
+    throw Error('Unexpected argument for this Apple action.')
+  let [title, summary] = labels[action]
+  const request = { action: 'apple', operation: action }
+  if (action === 'events' || action === 'reminders') {
+    Object.assign(request, resolveCalendarRange(op))
+    if (action === 'events') request.action = 'calendar'
+  } else if (action === 'addEvent') {
+    request.title = clean(op.title, 256)
+    request.start = instant(op.start)
+    request.end = instant(op.end)
+    if (request.start >= request.end) throw Error('The event must end after it starts.')
+  } else if (action === 'addReminder') {
+    request.title = clean(op.title, 256)
+    if (op.due !== undefined) request.due = instant(op.due)
+  } else if (action === 'contact') {
+    request.name = clean(op.name, 128)
+    if (!/\p{L}.*\p{L}/u.test(request.name) || !['email', 'phone'].includes(op.field))
+      throw Error('Specify a contact name and either email or phone.')
+    request.field = op.field
+    summary = op.field === 'phone' ? 'Look up one phone number' : 'Look up one email address'
+  } else if (action === 'mailSubjects') {
+    request.query = clean(op.query, 96)
+    if ((request.query.match(/[\p{L}\p{N}]/gu)?.length || 0) < 3 ||
+        !text.toLowerCase().includes(request.query.toLowerCase()) ||
+        !request.query.replace(/\b(?:apple|mail|inbox|subject[s]?|the|and|for|check|search|find|show|list)\b/gi, '').trim())
+      throw Error('Give a specific phrase from your request to search in Apple Mail subjects.')
+  } else if (action === 'mailDraft' || action === 'messageDraft') {
+    request.body = clean(op.body, 4000, true)
+    if (op.recipient !== undefined) {
+      request.recipient = clean(op.recipient, 254)
+      if (!/^[\w.+-]+@[\w.-]+\.[a-z]{2,}$/i.test(request.recipient) &&
+          !(action === 'messageDraft' && /^\+?\d[\d ()-]{3,24}\d$/.test(request.recipient)))
+        throw Error('Provide one email address or Messages phone number.')
+    }
+    if (op.subject !== undefined) request.subject = clean(op.subject, 256)
+  } else if (action === 'maps') {
+    request.query = clean(op.query, 256)
+  } else if (action === 'open') {
+    if (!apps.includes(op.app) || !appMentioned(text, op.app)) throw Error('Name an Apple app to open.')
+    request.app = op.app
+    title = 'Open ' + op.app + '?'
+  }
+  const check = () => {
+    signal.throwIfAborted()
+    validatePhone?.()
+  }
+  check()
+  // Mandatory once-only review, including in Full Access and Limitless.
+  const accepted = await approve(title + '\n' + JSON.stringify(request, null, 2), false, false, true, undefined, { title, summary })
+  if (accepted === false) throw Error('Action declined.')
+  check()
+  const result = await invoke(request, signal)
+  check()
+  return JSON.stringify(result)
+}
+
+module.exports = { appleActions, dispatchApple, apps }

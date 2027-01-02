@@ -33,8 +33,12 @@ async function readBytes(file, limit) {
 
 // Only classic, single-disk ZIPs. Index names without extracting anything.
 // Only requested text entries are decompressed, with an independent output cap.
-async function openArchive(file, kind = 'ZIP') {
-  const zip = await readBytes(file, archiveLimit)
+async function openArchive(
+  file,
+  kind = 'ZIP',
+  { archiveBytes = archiveLimit, entryBytes = textLimit } = {}
+) {
+  const zip = await readBytes(file, archiveBytes)
   const invalid = 'Invalid or unsupported ' + kind + ' archive.'
   let end = zip.length - 22
   const lower = Math.max(0, end - 65535)
@@ -80,7 +84,7 @@ async function openArchive(file, kind = 'ZIP') {
     at = next
   }
   check(at === end, invalid)
-  async function read(name, maxSize = textLimit) {
+  async function read(name, maxSize = entryBytes) {
     const entry = entries.get(name)
     check(entry !== undefined, 'Missing ' + kind + ' contribution file.')
     const method = zip.readUInt16LE(entry + 10)
@@ -90,8 +94,8 @@ async function openArchive(file, kind = 'ZIP') {
     check(
       (method === 0 || method === 8) &&
         length > 0 &&
-        length <= Math.min(textLimit, maxSize) &&
-        compressed <= 2 * textLimit &&
+        length <= Math.min(entryBytes, maxSize) &&
+        compressed <= 2 * entryBytes &&
         offset + 30 <= start &&
         zip.readUInt32LE(offset) === 0x04034b50 &&
         zip.readUInt16LE(offset + 6) === zip.readUInt16LE(entry + 8) &&

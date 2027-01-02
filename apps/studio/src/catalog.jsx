@@ -1,5 +1,7 @@
 import { PluginIcon, pluginWebsite } from './plugin-icon'
 import { connectionStatus, linkedApp } from '../main/shared/apps.cjs'
+import { ConnectorIcon } from './connector-icon'
+import { QuickTransfer } from './transfer'
 import { ToolSets } from './tool-sets'
 import { PluginPacks } from './plugin-packs'
 import { AppLink } from './app-link'
@@ -246,15 +248,33 @@ function PluginDetail({ p, close, refresh, usePlugin, notice, services, connect 
     </Modal>
   )
 }
-export function Plugins({ extensions, usePlugin, insert, notice, projectTools }) {
+export function Plugins({ onImported, extensions, usePlugin, insert, notice, projectTools }) {
   const [query, setQuery] = useState('')
   const [selected, select] = useState(null)
   const [target, connect] = useState(null)
   const [adding, add] = useState(false)
+  const [browsing, browse] = useState(false)
+  const [linking, setLinking] = useState(false)
   const services = useConnections()
-  // Show saved connections immediately while the account directory loads.
+  const active = (services.data?.rows || []).filter((row) => row.connected && !row.disabled)
+  async function linkApps() {
+    setLinking(true)
+    try {
+      const result = await call('linkAvailableApps', crypto.randomUUID())
+      if (result.signedOut) notice('Sign in to ChatGPT in Studio to link your apps.')
+      else if (result.skipped) notice(`${result.connected} linked · ${result.skipped} unavailable`)
+      else notice(result.connected ? `${result.connected} linked on this Mac` : 'No new apps to link.')
+      services.refresh()
+    } catch (error) {
+      notice(error.message, true)
+    } finally {
+      setLinking(false)
+    }
+  }
+  // Wait to load thousands of public listings until the directory is requested.
   // Re-read cached rows after it finishes so concurrent edits stay current.
   useEffect(() => {
+    if (!browsing) return
     let active = true
     call('connections', true).then(
       () => {
@@ -267,11 +287,12 @@ export function Plugins({ extensions, usePlugin, insert, notice, projectTools })
     return () => {
       active = false
     }
-  }, [])
+  }, [browsing])
   const list = useLoad(async () => {
+    if (!browsing) return []
     const [studio, saved] = await Promise.all([call('plugins', true), call('plugins', false)])
     return [...new Map([...studio, ...saved].map((p) => [p.id, p])).values()]
-  })
+  }, [browsing])
   function connected(row) {
     connect(null)
     services.refresh()
@@ -280,28 +301,96 @@ export function Plugins({ extensions, usePlugin, insert, notice, projectTools })
   return (
     <Page
       name="Plugins"
-      description="Add tools, instructions and editor features to Studio. Review permissions before connecting."
+      description="Studio finds the right connected app as you chat. You review each app request."
       action={
-        <>
-          <ToolSets
-            plugins={list.data?.filter((p) => p.installed) || []}
-            connections={services.data?.rows || []}
-            {...{ usePlugin, notice }}
-          />
-          <button className="button primary" onClick={() => add(true)}>
-            <Plus />
-            Add plugin
+        browsing ? (
+          <>
+            <button className="button" onClick={() => browse(false)}>
+              Overview
+            </button>
+            <ToolSets
+              plugins={list.data?.filter((p) => p.installed) || []}
+              connections={services.data?.rows || []}
+              {...{ usePlugin, notice }}
+            />
+            <button className="button" onClick={() => add(true)}>
+              <Plus />
+              Add plugin
+            </button>
+          </>
+        ) : (
+          <button className="button browsePlugins" onClick={() => browse(true)}>
+            Browse plugins
           </button>
-        </>
+        )
       }
     >
-      <PluginPacks
-        {...{ query, setQuery, list, services, usePlugin, insert, connect, notice, projectTools, select }}
-        adding={adding}
-        closeAdd={() => add(false)}
-        extensions={extensions}
-      />
-      <Registry key={query} {...{ query, connect, connected }} />
+      {!browsing && (
+        <>
+          <QuickTransfer
+            disabled={linking}
+            onConnections={() => call('linkAvailableApps', crypto.randomUUID())}
+            onImported={(library) => {
+              onImported(library)
+              services.refresh()
+              list.refresh()
+            }}
+          />
+          <div className="linkedApps">
+            <div className="row">
+              <h3 className="grow">Connected apps{active.length ? ' · ' + active.length : ''}</h3>
+              <button className="link" title="Reconnect these apps on this Mac when Studio opens" disabled={linking} onClick={linkApps}>
+                {linking ? 'Linking…' : 'Link authorized apps'}
+              </button>
+            </div>
+            {services.error && <Load state={services} />}
+            {!active.length && !services.loading && !services.error && (
+              <p className="sub">Link your ChatGPT apps without importing chats or files.</p>
+            )}
+            {active.map((row) => (
+              <button
+                className="linkedApp"
+                key={row.id}
+                onClick={() => {
+                  setQuery(row.name.replace(/ \(ChatGPT\)$/i, ''))
+                  browse(true)
+                }}
+              >
+                <ConnectorIcon
+                  item={{ name: row.name.replace(/ \(ChatGPT\)$/i, ''), provider: row.provider }}
+                  small
+                />
+                <span className="grow">{row.name}</span>
+                <small>
+                  {row.tools.length} {row.tools.length === 1 ? 'tool' : 'tools'}
+                </small>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      {browsing && (
+        <>
+          <PluginPacks
+            {...{
+              query,
+              setQuery,
+              list,
+              services,
+              usePlugin,
+              insert,
+              connect,
+              notice,
+              projectTools,
+              select,
+            }}
+            adding={adding}
+            closeAdd={() => add(false)}
+            extensions={extensions}
+          />
+          <Registry key={query} {...{ query, connect, connected }} />
+        </>
+      )}
       {target && <Connect target={target} close={() => connect(null)} done={connected} />}
       {selected && (
         <PluginDetail

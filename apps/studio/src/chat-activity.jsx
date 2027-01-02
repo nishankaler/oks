@@ -40,6 +40,8 @@ const operations = {
   plugin: [Blocks, 'Loading plugin', 'Loaded plugin'],
   websearch: [Globe, 'Searching the web', 'Searched the web'],
   delegate: [Bot, 'Delegating to', 'Delegated to'],
+  message: [Bot, 'Sending a message', 'Message sent'],
+  orchestrate: [Bot, 'Coordinating agents', 'Coordinated agents'],
   tasks: [ListChecks, 'Updating plan', 'Updated plan'],
   app: [Plug, 'Using', 'Used'],
   mcp: [Plug, 'Calling', 'Called'],
@@ -181,6 +183,8 @@ export function phase(session) {
   }
   if (isCommand(item)) return 'Running command'
   if (item.step) return macStep(item) || 'Using your Mac'
+  if (item.operation === 'message') return 'Sending a message'
+  if (item.operation === 'delegate' || item.operation === 'orchestrate') return 'Coordinating agents'
   if (item.progress) return item.progress
   if (item.operation === 'connect') return session.progress
   if (item.operation === 'skill' && !item.title) return 'Listing skills'

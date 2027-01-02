@@ -157,3 +157,19 @@
   padding-top: 12px;
   border-top: 1px solid var(--line);
 }
+.quickTransfer {
+  display: grid;
+  gap: 8px;
+  padding-block: 8px;
+}
+.quickTransferActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.quickTransfer small {
+  max-width: 78ch;
+  line-height: 1.45;
+  color: var(--muted);
+}

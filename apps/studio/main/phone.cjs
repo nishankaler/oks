@@ -1,4 +1,4 @@
-const { phonePlugins, bindPhoneTurn } = require('./phone-plugins.cjs')
+const { phonePlugins, bindPhoneTurn, suggestPhone } = require('./phone-plugins.cjs')
 const { cardGuidance } = require('./phone-cards.cjs')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -120,7 +120,7 @@ class Phone {
     models,
     crew,
     plugins,
-    phoneConnections, bundledGuides, installGuide,
+    phoneConnections, bundledGuides, installGuide, chatCreated,
     compare,
     sequences,
     usage,
@@ -148,7 +148,7 @@ class Phone {
       models,
       crew,
       plugins,
-      phoneConnections, bundledGuides, installGuide,
+      phoneConnections, bundledGuides, installGuide, chatCreated,
       compare,
       sequences,
       usage,
@@ -484,12 +484,14 @@ class Phone {
   }
   status() {
     const current = new Set(this.addresses())
+    const hosts = (this.servers || []).map((server) => server.address?.()?.address)
+      .filter((host) => current.has(host)).map((host) => host + ':' + this.settings.port)
     return {
       enabled: !!this.network || !!this.servers?.length,
       port: this.settings.port,
       fingerprint: this.fingerprint || '',
-      hosts: (this.servers || []).map((server) => server.address?.()?.address)
-        .filter((host) => current.has(host)).map((host) => host + ':' + this.settings.port),
+      hosts,
+      privateRoutes: require('./phone-routes.cjs').privateRoutes(os.networkInterfaces(), hosts),
       push: { configured: this.pushConfigured(), keyId: this.settings.pushKeyId || '' },
       detectedIPhone: this.detectedIPhone,
       detectedIPad: this.detectedIPad,
@@ -688,7 +690,8 @@ class Phone {
   }
   pairLink() {
     if (!this.network) throw Error('Turn on Phone first.')
-    const hosts = this.status().hosts
+    const { privateRoutes, hosts: all } = this.status()
+    const hosts = [...new Set([...privateRoutes, ...all])].slice(0, 16)
     if (!hosts.length) throw Error('Join a Wi-Fi or Ethernet network, then try pairing again.')
     for (const [key, row] of this.pending) if (row.expires <= Date.now()) this.pending.delete(key)
     const secret = token()
@@ -861,7 +864,7 @@ class Phone {
           throw Error('Phone plugins changed. Review the queued message and reselect its plugins.')
       }
     }
-    if (selectors?.length) bindPhoneTurn(tags, validate)
+    if (tags) bindPhoneTurn(tags, validate)
     return validate
   }
   async handle(req, res) {
@@ -1003,6 +1006,7 @@ class Phone {
       if (route === 'GET /v1/hello')
         return send(200, {
           protocol: 1,
+          privateRoutes: this.status().privateRoutes,
           studio: { name: safeText(this.library.data.name || 'OpenKey Studio', 150), version: this.version },
           capabilities: ['catalog', 'chats', 'events', 'approvals', 'photos', 'turnOptions', 'answerDetail', 'answerCards', 'richCards', 'chatOrganization', 'chatBranches', 'followUps', 'pendingApprovals', 'questions', 'agentRuns', 'agentPermissions',
             ...(this.installGuide ? ['installGuide'] : []),
@@ -1236,10 +1240,11 @@ class Phone {
           const user = items.slice(0, index + 1).reverse().find((item) => item.type === 'userMessage')
           const text = user?.content?.filter((item) => item.type === 'text').map((item) => item.text).join('\n')
           if (!text) return send(422, { error: 'No user message is available to retry.' })
+          const tags = []
           const sent = await this.queue.send({
             id: chat.id, project: chat.project, text, model: body.model || chat.model,
-            mode: chat.mode || 'edit', effort: chat.effort || 'default', tags: [], images: [],
-          }, undefined, this.queuedCheck(row, opening))
+            mode: chat.mode || 'edit', effort: chat.effort || 'default', tags, images: [],
+          }, undefined, this.queuedCheck(row, opening, [], tags))
           return send(202, { id: sent.id })
         }
         if (typeof this.compare !== 'function') return send(404)
@@ -1279,9 +1284,10 @@ class Phone {
           return send(422, { error: 'This model does not accept photos.' })
         const accessToken = await this.accessToken(body.permission, { project: project.id, model }, row.accountScope)
         if (denial()) return send(401)
-        const validate = this.queuedCheck(row, opening, body.pluginIds, turn.tags)
+        const validate = this.queuedCheck(row, opening, turn.selectors ?? body.pluginIds, turn.tags)
         validate()
         const chat = await this.queue.send({ project: project.id, text: turn.text, model, effort, mode: turn.mode, plan: turn.plan, ...turn.presentation, accessToken, limitless: body.permission === 'limitless', tags: turn.tags, images: photos.images })
+        this.chatCreated?.(chat)
         this.replies.started(row, chat)
         this.consumePhotos(photos.rows)
         return send(201, { id: chat.id })
@@ -1294,7 +1300,7 @@ class Phone {
         if (body.permission !== undefined && !['read-only', 'default', 'full-access', 'limitless'].includes(body.permission)) return send(400)
         const photos = this.photosFor(row.id, body.photoIds)
         const permission = body.permission || this.chatPermission(chat)
-        const turn = await this.turnOptions(body, this.library.project(chat.project), permission)
+        const turn = await this.turnOptions(body, this.library.project(chat.project), permission, chat)
         if (denial()) return send(401)
         if (body.delivery !== undefined) {
           if (!['steer', 'queue'].includes(body.delivery))
@@ -1307,7 +1313,7 @@ class Phone {
             return send(202, { queuedId: randomUUID() })
           }
         }
-        const validate = this.queuedCheck(row, opening, body.pluginIds, turn.tags)
+        const validate = this.queuedCheck(row, opening, turn.selectors ?? body.pluginIds, turn.tags)
         validate()
         const bot = this.crew.of(chat.project)
         if (bot) {
@@ -1620,7 +1626,7 @@ class Phone {
     }])).values()]
     return this.catalog()
   }
-  async turnOptions(body, project, permission) {
+  async turnOptions(body, project, permission, chat) {
     const mode = body.mode
     if (body.answerCard !== undefined &&
         (!cardGuidance(body.answerCard) || body.delivery === 'steer' || mode === 'text-only'))
@@ -1655,11 +1661,13 @@ class Phone {
       ...pluginIds.map((id) => plugins.get(id).tag),
       ...skillIds.map((id) => ({ kind: 'skill', id })),
     ]
+    const selectors = suggestPhone(this, safeText, body, project, chatPermission, tags, chat)
     if (chatPermission === 'read' && tags.some((tag) => tag.kind === 'connection'))
       throw failure(422, 'Connections need Default permissions. Check your selection.')
     if (tags.length) await this.agent.tools?.context(tags, project.noFolder ? null : project.root, chatPermission)
     return {
       tags,
+      ...(selectors && { selectors }),
       plan: mode === 'plan',
       mode: chatPermission,
       presentation: {
@@ -1688,6 +1696,7 @@ class Phone {
       summary = 'Run a command in ' + safeText(projectName, 100)
     } else if (detail.action === 'edit') summary = 'Review project file changes'
     else if (detail.action === 'connect') summary = title
+    else if (detail.action === 'connection') summary = safeText(detail.summary || 'Review on your Mac', 80)
     const choices = question
       ? [...new Map(Object.values(form?.properties || {}).flatMap((field) =>
           (field.oneOf || []).map((option) => [
@@ -1707,6 +1716,8 @@ class Phone {
   }
   stream(req, res, deviceId) {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive' })
+    res.flushHeaders?.()
+    if (!this.streams.size) require('./engine/prepare.cjs').phoneReady(this)
     const last = Number(req.headers['last-event-id'] || 0)
     for (const event of this.events.filter((row) => row.id > last)) this.writeEvent(res, event)
     const rows = this.streams.get(deviceId) || new Set()

@@ -35,6 +35,11 @@ const migrationSupport = path.join(data, 'transfer-support')
 process.env.STUDIO_TEST_MIGRATE_HOME = migrationHome
 process.env.STUDIO_TEST_MIGRATE_SUPPORT = migrationSupport
 fs.mkdirSync(path.join(migrationSupport, 'Code/User'), { recursive: true })
+fs.mkdirSync(path.join(migrationHome, '.claude'), { recursive: true })
+fs.writeFileSync(
+  path.join(migrationHome, '.claude/settings.json'),
+  JSON.stringify({ permissions: { allow: ['Bash(echo:*)'] } })
+)
 fs.writeFileSync(
   path.join(migrationSupport, 'Code/User/mcp.json'),
   JSON.stringify({ mcpServers: { fixture: { command: 'node', args: ['fixture-mcp'] } } })
@@ -190,6 +195,11 @@ async function run() {
   await reload(true)
   await click('.studioSetup .transferFooter .primary')
   await wait('document.querySelector(".studioSetup .transferSummary")?.innerText.includes("Moved")')
+  const transferred = JSON.parse(fs.readFileSync(path.join(data, 'migrate-state.json'), 'utf8'))
+  assert.deepEqual(transferred.permissions, [])
+  assert.deepEqual(transferred.signIns, [])
+  const definitions = JSON.parse(fs.readFileSync(path.join(data, 'studio-connections.json'), 'utf8'))
+  assert.ok(definitions.some((row) => row.name === 'fixture' && row.disabled))
   await shot('s7-transfer')
   await click('.studioSetup .transferSummary .primary')
   await wait('!!' + find('.studioSetup .openKeySignIn'))

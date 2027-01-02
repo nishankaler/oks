@@ -2672,3 +2672,35 @@ test('declining a direct Calendar read never calls the helper or retries via a m
   assert.equal(read.mock.callCount(), 0)
   assert.equal(ctx.actions.length, 0)
 })
+
+test('an untagged paired phone can use a native Apple action in No folder with compact review', {
+  skip: process.platform !== 'darwin',
+}, async (t) => {
+  const { bindPhoneTurn } = require('../main/phone-plugins.cjs')
+  const tags = []
+  const checks = []
+  bindPhoneTurn(tags, () => checks.push('check'))
+  const ctx = await harness(t, [], (event) => {
+    const detail = ctx.agent.requestDetails.get(event.id)
+    assert.equal(detail.title, 'Add reminder?')
+    assert.equal(detail.summary, 'Save to your default list')
+    assert.doesNotMatch(JSON.stringify(detail), /Water plants/)
+    checks.push('review')
+    return true
+  })
+  const invoke = t.mock.method(require('../main/control.cjs'), 'computer', async (op) => {
+    assert.deepEqual(op, { action: 'apple', operation: 'addReminder', title: 'Water plants' })
+    checks.push('native')
+    return { status: 'Reminder saved.' }
+  })
+  ctx.agent.engine.run = async ({ tools, execute, instructions }) => {
+    assert.match(instructions, /studio_apple/)
+    const request = await execute('apple', { action: 'addReminder', title: 'Water plants' }, tools())
+    assert.match(request.content[0].text, /Reminder saved/)
+  }
+  const { turn } = await ctx.send({ tags, project: ctx.agent.library.openChat().id, text: 'Remind me to water plants' })
+  assert.equal(turn.status, 'completed', turn.error?.message)
+  assert.equal(invoke.mock.callCount(), 1)
+  assert.deepEqual(checks.slice(-5), ['check', 'review', 'check', 'native', 'check'])
+  assert.equal(ctx.actions.length, 0)
+})

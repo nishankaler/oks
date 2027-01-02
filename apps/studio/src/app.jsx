@@ -701,7 +701,9 @@ function App() {
     return () => {
       call('disableFullAccess', current).catch((e) => notice(e.message, true))
     }
-  }, [current, page, session.grant])
+    // Replacing a model-specific grant via another hold keeps the composer
+    // open. Cleaning up on object identity would revoke the new grant too.
+  }, [current, page, !!session.grant])
   useEffect(() => {
     const park = () => dispatch({ method: 'park', params: { threadId: current } })
     const timer = setTimeout(park, 30000)
@@ -2061,6 +2063,7 @@ function App() {
           {page === 'GitHub' && <GitHub open={openLibrary} notice={notice} />}
           {page === 'Plugins' && (
             <Plugins
+              onImported={setLibrary}
               projectTools={() => runCommand('project-tools')}
               insert={insertText}
               extensions={() => modal('extensions')}
@@ -2338,7 +2341,7 @@ function App() {
       )}
       {dialog === 'transfer' && (
         <Modal title="Transfer from other apps" close={() => modal('')}>
-          <Transfer modal close={() => modal('')} setPrefs={setPrefs} />
+          <Transfer modal onImported={setLibrary} close={() => modal('')} setPrefs={setPrefs} />
         </Modal>
       )}
       {dialog === 'import-t3' && project && (

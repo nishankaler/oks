@@ -11,7 +11,8 @@ function computer(op, signal) {
     const child = execFile(
       binary,
       [],
-      { signal, timeout: 20000, maxBuffer: 8 * 1024 * 1024 },
+      // Give the user time to finish a system compose sheet or consent dialog.
+      { signal, timeout: op.action === 'apple' ? 180000 : 20000, maxBuffer: 8 * 1024 * 1024 },
       (err, out) => {
         if (signal?.aborted) return reject(signal.reason)
         if (['ENOENT', 'ENOEXEC', 'EACCES'].includes(err?.code))

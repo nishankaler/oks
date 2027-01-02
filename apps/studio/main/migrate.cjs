@@ -4,6 +4,8 @@ const os = require('node:os')
 const { createHash, randomUUID } = require('node:crypto')
 const { EditorImports, safeArgs } = require('./editor-import.cjs')
 const { agentTranscript } = require('./session-import.cjs')
+const { readBytes } = require('./plugin-archive.cjs')
+const { importExports, portable } = require('./chat-export.cjs')
 const { restore } = require('./archive.cjs')
 const { validateServer } = require('./integrations.cjs')
 const { parseJSONC } = require('./vscode-import.cjs')
@@ -48,14 +50,12 @@ function tomlValue(value) {
 
 function codexServers(file) {
   if (!fs.existsSync(file) || fs.statSync(file).size > 1024 * 1024) return {}
-  const result = {}
+  const result = Object.create(null)
   let current
   let scope
   for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
     const section =
-      /^\s*\[mcp_servers\.(?:"([^"]+)"|'([^']+)'|([^\].]+))(?:\.(env|headers))?\]\s*(?:#.*)?$/.exec(
-        line
-      )
+      /^\s*\[mcp_servers\.(?:"([^"]+)"|'([^']+)'|([^\].]+))(?:\.(env|headers))?\]\s*(?:#.*)?$/.exec(line)
     if (section) {
       current = section[1] || section[2] || section[3]
       result[current] ||= {}
@@ -160,6 +160,7 @@ function nestedFiles(root, max = 5000) {
       return
     }
     for (const entry of entries) {
+      if (files.length >= max) return
       if (entry.isDirectory()) walk(path.join(dir, entry.name), depth + 1)
       else if (entry.isFile() && /\.jsonl$/i.test(entry.name)) files.push(path.join(dir, entry.name))
     }
@@ -214,7 +215,8 @@ class Migrate {
     if (enabled) this.state.signIns.push(provider)
     this.save()
   }
-  async scan() {
+  async scan({ skipChats = false, quick = false } = {}) {
+    if (this.transferring && !quick) throw Error('Wait for your transfer to finish.')
     this._skillTargets = new Set()
     this._pluginRows = await this.packs.scan()
     const editor = this.editorImports.scan()
@@ -245,7 +247,7 @@ class Migrate {
       for (const group of normalized)
         for (const item of group.items) items.set(item.id, { ...item, source: name })
     }
-    for (const editorRow of editor.editors) {
+    for (const editorRow of this.editorImports.pending.found) {
       const groups = []
       for (const [key, label, kind] of [
         ['projects', 'Projects', 'project'],
@@ -267,7 +269,7 @@ class Migrate {
     const codexConfig = path.join(this.home, '.codex/config.toml')
     const codexData = codexServers(codexConfig)
     const codexRoot = path.join(this.home, '.codex')
-    const codexSessions = this.sessions(path.join(codexRoot, 'sessions'), 'codex')
+    const codexSessions = skipChats ? [] : await this.sessions(path.join(codexRoot, 'sessions'), 'codex')
     source('codex', 'Codex', [
       { label: 'Connections', items: serverItems(codexData.mcp_servers || codexData, 'codex', savedNames) },
       ...this.instructionGroup(path.join(codexRoot, 'AGENTS.md'), 'Codex'),
@@ -287,7 +289,9 @@ class Migrate {
         label: path.basename(root) || root,
         existing: this.library.data.projects.some((row) => row.root === root),
       }))
-    const claudeSessions = this.sessions(path.join(this.home, '.claude/projects'), 'claude')
+    const claudeSessions = skipChats
+      ? []
+      : await this.sessions(path.join(this.home, '.claude/projects'), 'claude')
     const claudeStatus =
       this.claudeStatus ||
       (async () => {
@@ -296,7 +300,7 @@ class Migrate {
         )
         return row?.connected === true
       })
-    const connected = await claudeStatus()
+    const connected = !quick && (await claudeStatus())
     const claudeItems = [
       { label: 'Projects', items: claudeProjects },
       { label: 'Connections', items: serverItems(claudeConfig.mcpServers, 'claude', savedNames) },
@@ -332,6 +336,16 @@ class Migrate {
       { label: 'Skills', items: this.skillItems('OpenCode') },
       { label: 'Plugins', items: await this.plugins('OpenCode') },
     ])
+    if (quick) {
+      const names = new Set(this._pluginRows.map((row) => row.source))
+      for (const name of names) {
+        if (['Codex', 'Codex system', 'Claude Code', 'OpenCode', 'Gemini'].includes(name)) continue
+        source('local:' + name, name, [
+          { label: 'Skills', items: this.skillItems(name) },
+          { label: 'Plugins', items: this.plugins(name) },
+        ])
+      }
+    }
     this.pending = { token: randomUUID(), items, editorToken: editor.token }
     return { token: this.pending.token, sources }
   }
@@ -376,37 +390,36 @@ class Migrate {
     return (
       candidates.find(
         (candidate) =>
-          !this._skillTargets.has(candidate) &&
-          !fs.existsSync(path.join(this.dir, 'skills', candidate))
-      ) ||
-      candidates.at(-1)
+          !this._skillTargets.has(candidate) && !fs.existsSync(path.join(this.dir, 'skills', candidate))
+      ) || candidates.at(-1)
     )
   }
-  sessions(root, source) {
-    const known = new Set(this.state.sessions || [])
-    return nestedFiles(root)
-      .map((file) => {
-        let info
-        try {
-          const stat = fs.statSync(file)
-          if (stat.size > 32 * 1024 * 1024) return null
-          const raw = fs.readFileSync(file, 'utf8')
-          const hash = digest(raw)
-          info = { file, hash, cwd: sessionCwd(raw) }
-          return {
-            id: source + ':session:' + hash,
-            kind: 'session',
-            label: path.basename(file, '.jsonl'),
-            existing: known.has(hash),
-            session: info,
-          }
-        } catch {
-          return null
-        }
-      })
-      .filter(Boolean)
-      .sort((a, b) => fs.statSync(b.session.file).mtimeMs - fs.statSync(a.session.file).mtimeMs)
-      .slice(0, 50)
+  async sessions(root, source) {
+    const known = new Set(this.state.sessions)
+    const rows = []
+    // Sort metadata first. Never load an entire session archive just to
+    // display a preview of the fifty most recent files.
+    const files = nestedFiles(root)
+      .map((file) => ({
+        file,
+        modified: fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs || 0,
+      }))
+      .sort((a, b) => b.modified - a.modified)
+    for (const { file } of files) {
+      if (rows.length === 50) break
+      try {
+        const raw = (await readBytes(file, 32 * 1024 * 1024)).toString('utf8')
+        const hash = digest(raw)
+        rows.push({
+          id: source + ':session:' + hash,
+          kind: 'session',
+          label: path.basename(file, '.jsonl'),
+          existing: known.has(hash),
+          session: { file, hash, cwd: sessionCwd(raw) },
+        })
+      } catch {}
+    }
+    return rows
   }
   instructionGroup(file, source, settings = false) {
     let value
@@ -482,9 +495,138 @@ class Migrate {
       },
     ]
   }
-  async apply(token, ids) {
+  // The one-click action never selects sign-ins, command permissions or
+  // authentication-bearing connection definitions. The renderer supplies no IDs.
+  async all() {
+    if (this.autoSkillImport) await this.autoSkillImport
+    if (this.transferring) throw Error('Wait for your transfer to finish.')
+    this.transferring = true
+    try {
+      const scan = await this.scan({ skipChats: true, quick: true })
+      const matches = [...this.pending.items.values()].filter((item) => !item.existing)
+      const selected = matches.filter((item) => {
+        if (item.manual) return false
+        if (item.kind === 'connection') {
+          const config = JSON.stringify(item.config)
+          return !!config && portable(config) === config
+        }
+        return ['project', 'skill', 'plugin', 'instruction'].includes(item.kind)
+      })
+      const result = await this.apply(
+        scan.token,
+        selected.map((item) => item.id),
+        true
+      )
+      result.manual = matches.filter((item) => item.manual).length
+      // The advanced picker previews recent chats. The full transfer reads
+      // sessions one at a time, yielding to the event loop between reads.
+      const known = new Set(this.state.sessions)
+      const home = await fs.promises.realpath(this.home).catch(() => null)
+      if (!home) return result
+      const memoryFiles = [
+        { file: path.join(home, '.codex/memories/memory_summary.md'), title: 'Codex · Memory summary' },
+        { file: path.join(home, '.codex/memories/MEMORY.md'), title: 'Codex · Memory' },
+      ]
+      for (const folder of ['.codex/sessions', '.codex/archived_sessions', '.claude/projects']) {
+        const root = path.join(home, folder)
+        if ((await fs.promises.realpath(root).catch(() => '')) !== root) continue
+        if (folder === '.claude/projects') {
+          const projects = await fs.promises.readdir(root, { withFileTypes: true }).catch(() => [])
+          for (const project of projects) {
+            if (!project.isDirectory()) continue
+            memoryFiles.push({
+              file: path.join(root, project.name, 'memory/MEMORY.md'),
+              title: 'Claude Code · Project memory',
+            })
+          }
+        }
+        const files = nestedFiles(root, 5001)
+        if (files.length > 5000) result.limited = true
+        for (const file of files.slice(0, 5000)) {
+          try {
+            const raw = (await readBytes(file, 32 * 1024 * 1024)).toString('utf8')
+            const hash = digest(raw)
+            if (known.has(hash)) continue
+            const data = agentTranscript(raw)
+            this.addSession(data, hash, sessionCwd(raw))
+            known.add(hash)
+            result.sessions++
+          } catch (error) {
+            if (['ENOSPC', 'EROFS', 'EDQUOT'].includes(error.code)) throw error
+            result.skipped++
+          }
+        }
+      }
+      // User-facing memory summaries are reference text, never instructions.
+      // Do not follow links in them or copy raw memory databases or logs.
+      result.context = 0
+      for (const { file, title } of memoryFiles) {
+        try {
+          if ((await fs.promises.realpath(file)) !== file) {
+            result.skipped++
+            continue
+          }
+          const text = (await readBytes(file, 480 * 1024)).toString('utf8').trim()
+          if (!text || portable(text) !== text) {
+            result.skipped++
+            continue
+          }
+          const hash = 'memory:' + digest(title + '\n' + text)
+          if (known.has(hash)) continue
+          this.addSession({ format: 'openkey/1', title, turns: [[{ role: 'user', text }]] }, hash)
+          known.add(hash)
+          result.context++
+        } catch (error) {
+          if (['ENOSPC', 'EROFS', 'EDQUOT'].includes(error.code)) throw error
+          if (error.code !== 'ENOENT') result.skipped++
+        }
+      }
+      return result
+    } finally {
+      this.transferring = false
+      this.save()
+    }
+  }
+  async exports(files) {
+    if (!files.length || files.length > 32) throw Error('Choose up to 32 export files.')
+    if (this.autoSkillImport) await this.autoSkillImport
+    if (this.transferring) throw Error('Wait for your transfer to finish.')
+    this.transferring = true
+    try {
+      const known = new Set(this.state.sessions)
+      const result = { sessions: 0, context: 0, skipped: 0 }
+      result.skipped = await importExports(files, (data, context) => {
+        const hash = 'export:' + digest(JSON.stringify(data))
+        if (known.has(hash)) return
+        this.addSession(data, hash)
+        known.add(hash)
+        if (context) result.context++
+        else result.sessions++
+      })
+      return result
+    } finally {
+      this.transferring = false
+      this.save()
+    }
+  }
+  addSession(data, hash, root) {
+    const library = this.library
+    const current = library.data.current
+    const project =
+      (root && library.data.projects.find((row) => row.root === root)) ||
+      library.data.projects.find((row) => row.noFolder) ||
+      library.openChat()
+    if (current) library.data.current = current
+    data.title = portable(data.title)
+    for (const turn of data.turns) for (const message of turn) message.text = portable(message.text)
+    restore(this.agent, project.id, data, true)
+    this.state.sessions.push(hash)
+    if (this.state.sessions.length % 25 === 0) this.save()
+  }
+  async apply(token, ids, quick = false) {
+    if (this.transferring && !quick) throw Error('Wait for your transfer to finish.')
     if (!this.pending || token !== this.pending.token) throw Error('Scan your apps again.')
-    if (!Array.isArray(ids) || ids.length > 1000) throw Error('Choose what to transfer.')
+    if (!Array.isArray(ids) || (!quick && ids.length > 1000)) throw Error('Choose what to transfer.')
     const chosen = [...new Set(ids)].map((id) => this.pending.items.get(id)).filter(Boolean)
     const result = {
       projects: 0,
@@ -495,6 +637,7 @@ class Migrate {
       plugins: 0,
       signIns: 0,
       permissions: 0,
+      skipped: 0,
     }
     const editorIds = new Set(
       this.editorImports.pending.found.flatMap((row) =>
@@ -502,7 +645,7 @@ class Migrate {
       )
     )
     const selectedEditors = chosen.filter((item) => editorIds.has(item.id)).map((item) => item.id)
-    if (selectedEditors.length) {
+    if (!quick && selectedEditors.length) {
       const imported = this.editorImports.apply(this.pending.editorToken, selectedEditors)
       result.projects += imported.projects
       result.connections += imported.servers
@@ -515,7 +658,9 @@ class Migrate {
         const before = this.library.data.projects.some((row) => row.root === root)
         this.library.open(root, { select: false })
         if (!before) result.projects++
-      } catch {}
+      } catch {
+        result.skipped++
+      }
     }
     const configs = chosen
       .filter((item) => item.kind === 'connection' && item.config && !item.existing)
@@ -525,7 +670,10 @@ class Migrate {
       try {
         const pack = await this.packs.inspect(undefined, item.skillFile)
         const skill = pack.instructions.find((row) => row.name === item.label) || pack.instructions[0]
-        if (!skill?.instructions.trim()) continue
+        if (!skill?.instructions.trim() || portable(skill.instructions) !== skill.instructions) {
+          result.skipped++
+          continue
+        }
         const directory = path.join(this.dir, 'skills', item.targetName)
         const file = path.join(directory, 'SKILL.md')
         fs.mkdirSync(directory, { recursive: true, mode: 0o700 })
@@ -538,15 +686,20 @@ class Migrate {
         }
         this.state.skills.push({ id: item.id, name: item.targetName })
         result.skills++
-      } catch {}
+      } catch {
+        result.skipped++
+      }
     }
     for (const item of chosen.filter((row) => row.kind === 'instruction' && !row.existing)) {
       const text = item.text.trim()
       const heading = '## From ' + item.source
       const current = this.agent.instructions || ''
       if (current.includes(text)) continue
-      const next = [current.trim(), heading + '\n\n' + text].filter(Boolean).join('\n\n').slice(0, 12000)
-      if (redact(next) !== next) continue
+      const next = [current.trim(), heading + '\n\n' + text].filter(Boolean).join('\n\n')
+      if (next.length > 12000 || portable(text) !== text || redact(next) !== next) {
+        result.skipped++
+        continue
+      }
       fs.mkdirSync(path.dirname(this.agent.instructionFile), { recursive: true })
       fs.writeFileSync(this.agent.instructionFile + '.tmp', next, { mode: 0o600 })
       fs.renameSync(this.agent.instructionFile + '.tmp', this.agent.instructionFile)
@@ -556,28 +709,31 @@ class Migrate {
     }
     for (const item of chosen.filter((row) => row.kind === 'session' && !row.existing)) {
       try {
-        const raw = fs.readFileSync(item.session.file, 'utf8')
+        const raw = (await readBytes(item.session.file, 32 * 1024 * 1024)).toString('utf8')
         const hash = digest(raw)
-        if ((this.state.sessions || []).includes(hash)) continue
-        const data = agentTranscript(raw)
-        const root = item.session.cwd
-        const project = root && this.library.data.projects.find((row) => row.root === root)
-        restore(this.agent, project?.id || this.library.openChat().id, data)
-        this.state.sessions.push(hash)
+        if (this.state.sessions.includes(hash)) continue
+        if (hash !== item.session.hash) {
+          result.skipped++
+          continue
+        }
+        this.addSession(agentTranscript(raw), hash, item.session.cwd)
         result.sessions++
-      } catch {}
+      } catch {
+        result.skipped++
+      }
     }
     const pluginIds = chosen
       .filter((row) => row.kind === 'plugin' && !row.existing)
       .map((row) => row.pluginId)
-    if (pluginIds.length) {
-      const batch = await this.packs.reviewBatch(pluginIds)
-      if (batch.token) {
+    for (let start = 0; start < pluginIds.length; start += 150) {
+      const batch = await this.packs.reviewBatch(pluginIds.slice(start, start + 150))
+      result.skipped += batch.skipped?.length || 0
+      if (batch.token && batch.rows.length) {
         await this.packs.importBatch(
           { token: batch.token, ids: batch.rows.map((row) => row.id) },
           async () => true
         )
-        result.plugins = batch.rows.length
+        result.plugins += batch.rows.length
       }
     }
     for (const item of chosen.filter((row) => row.kind === 'sign-in' && !row.existing)) {
@@ -604,6 +760,7 @@ class Migrate {
     }
   }
   autoImportSkills() {
+    if (this.transferring) return Promise.resolve(null)
     if (this.autoSkillImport) return this.autoSkillImport
     this.autoSkillImport = this.importSkillsOnce().finally(() => {
       this.autoSkillImport = null
@@ -612,7 +769,7 @@ class Migrate {
   }
   async importSkillsOnce() {
     if (fs.existsSync(this.autoSkillMarker)) return null
-    const scan = await this.scan()
+    const scan = await this.scan({ skipChats: true })
     const chosen = [...this.pending.items.entries()].filter(
       ([, item]) =>
         ['Codex', 'Claude Code'].includes(item.source) &&
@@ -666,7 +823,10 @@ class Migrate {
         fs.rmdirSync(path.dirname(file))
       } catch {}
     }
-    if (digest(fs.existsSync(undo.instructionFile) ? fs.readFileSync(undo.instructionFile, 'utf8') : '') === undo.afterInstructionHash) {
+    if (
+      digest(fs.existsSync(undo.instructionFile) ? fs.readFileSync(undo.instructionFile, 'utf8') : '') ===
+      undo.afterInstructionHash
+    ) {
       if (undo.beforeInstructionFile === null) fs.rmSync(undo.instructionFile, { force: true })
       else {
         fs.mkdirSync(path.dirname(undo.instructionFile), { recursive: true, mode: 0o700 })

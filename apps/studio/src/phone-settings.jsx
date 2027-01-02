@@ -86,6 +86,9 @@ export function PhoneSettings() {
             change={(enabled) => run('account-access', { session: status.account.session, enabled })}
           />
         )}
+        <p>{status.privateRoutes?.length
+          ? 'Private network ready. Keep Studio open and connect your iPhone to the same VPN for remote access.'
+          : 'Away from home? Connect this Mac and your iPhone to the same Tailscale network, then open OpenKey on Wi-Fi.'}</p>
         <p>{status.hosts.length ? 'Addresses: ' + status.hosts.join(', ') : 'Waiting for a network. Phone will retry automatically.'}</p>
         <p>Certificate fingerprint: <code>{status.fingerprint}</code></p>
         <button className="button" onClick={() => run('pair')}>Pair iPhone</button>

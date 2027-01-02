@@ -369,3 +369,31 @@ test('Portable ZIPs use data-only plugin imports with or without an enclosing di
   await assert.rejects(inspect([['SKILL.md', 'a'.repeat(600000), 8]]), /ZIP/)
   assert.deepEqual(fs.readdirSync(root), ['plugin.zip'])
 })
+
+test('chat export ZIP reads only supported JSON entries, leaving plugin ZIP limits unchanged', async (t) => {
+  const { root, write } = fixture(t)
+  const { importExports } = require('../main/chat-export.cjs')
+  const { openArchive } = require('../main/plugin-archive.cjs')
+  const payload = JSON.stringify([
+    { name: 'Portable', chat_messages: [{ sender: 'human', text: 'Hello' }], extra: 'x'.repeat(1024 * 1024) },
+  ])
+  const file = write(
+    'history.zip',
+    vsix([
+      ['bundle/conversations-001.json', payload, 8],
+      ['bundle/credentials.json', 'private'],
+      ['bundle/memories.json', '["Research"]', 8],
+      ['bundle/archive.png', 'photo'],
+    ])
+  )
+  const unsafe = write('traversal.zip', vsix([['../conversations.json', payload, 8]]))
+  const archive = await openArchive(file)
+  await assert.rejects(archive.read('bundle/conversations-001.json'))
+  const records = []
+  assert.equal(await importExports([file, unsafe], (row) => records.push(row)), 1)
+  assert.deepEqual(
+    records.map((row) => row.turns[0][0].text),
+    ['Hello', 'Research']
+  )
+  assert.deepEqual(fs.readdirSync(root).sort(), ['history.zip', 'traversal.zip'])
+})

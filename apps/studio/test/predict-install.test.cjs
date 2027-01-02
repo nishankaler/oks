@@ -6,7 +6,9 @@ const path = require('node:path')
 const { createHash } = require('node:crypto')
 const { install } = require('../main/predict-install.cjs')
 
-function setup(t) {
+function setup(t, gib = 3) {
+  // Installation is simulated, including the volume the fake download lands on.
+  t.mock.method(fs.promises, 'statfs', async () => ({ bavail: gib * 1024 ** 2, bsize: 1024 }))
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'studio model '))
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
   const controller = new AbortController()
@@ -91,5 +93,13 @@ test('unsupported hosts, missing Python and pip failures expose no raw diagnosti
   await assert.rejects(start(), {
     message: 'Couldn’t install MLX. Check your Python installation, macOS version and internet connection.',
   })
+  assert.deepEqual(fs.readdirSync(root), [])
+})
+
+test('low space stops setup before staging or downloading anything', async (t) => {
+  const { root, calls, phases, start } = setup(t, 1)
+  await assert.rejects(start(), /Free up 2 GB/)
+  assert.deepEqual(calls, [])
+  assert.deepEqual(phases, [])
   assert.deepEqual(fs.readdirSync(root), [])
 })

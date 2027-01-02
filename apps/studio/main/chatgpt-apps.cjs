@@ -1,3 +1,5 @@
+const fs = require('node:fs')
+const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { resolveTool } = require('./mcp-tools.cjs')
 const { setTimeout: delay } = require('node:timers/promises')
@@ -144,13 +146,16 @@ async function toolsFor(context, connectorId) {
   return tools
 }
 class ChatGPTApps {
-  constructor({ server, openExternal, changed }) {
+  constructor({ server, openExternal, changed, dir, owner }) {
+    this.owner = owner
+    this.file = dir && path.join(dir, 'linked-chatgpt-apps.json')
     this.server = server
     this.openExternal = openExternal
     this.changed = changed
     this.clear()
   }
   clear() {
+    this.restored = false
     this.session?.abort()
     this.session = new AbortController()
     this.rpc = null
@@ -285,6 +290,103 @@ class ChatGPTApps {
     if (!app) throw Error(unavailable)
     return 'ChatGPT · ' + app.name + ' (' + app.id + ')'
   }
+  // Only the explicit bulk action persists a selection. A saved reference is
+  // never a grant. Recheck account, directory, installation and tools on launch.
+  selection() {
+    const owner = this.owner?.()
+    if (!owner || !this.file) return new Map()
+    try {
+      const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'))
+      if (saved.owner !== owner) return new Map()
+      return new Map(saved.apps.filter(([key, id]) =>
+        typeof key === 'string' && identifier.test(key) &&
+        typeof id === 'string' && /^chatgpt-[a-f0-9-]{36}$/.test(id)))
+    } catch {
+      return new Map()
+    }
+  }
+  saveSelection(apps) {
+    const owner = this.owner?.()
+    if (!this.file || !owner) return
+    if (!apps.size) return fs.rmSync(this.file, { force: true })
+    const temp = this.file + '.' + randomUUID()
+    try {
+      fs.writeFileSync(temp, JSON.stringify({ owner, apps: [...apps] }), { mode: 0o600, flag: 'wx' })
+      fs.renameSync(temp, this.file)
+    } finally {
+      fs.rmSync(temp, { force: true })
+    }
+  }
+  forget(key) {
+    const apps = this.selection()
+    if (apps.delete(key)) this.saveSelection(apps)
+  }
+  async restore() {
+    if (this.restored || !this.owner?.()) return
+    this.restored = true
+    const saved = this.selection()
+    if (!saved.size) return
+    const signal = this.session.signal
+    await this.refresh()
+    signal.throwIfAborted()
+    await this.connectAvailable(signal, saved)
+  }
+  async linkAll(signal = this.session.signal) {
+    const session = this.session.signal
+    const result = await this.connectAvailable(signal)
+    session.throwIfAborted()
+    signal.throwIfAborted()
+    this.saveSelection(new Map(this.rows().filter(row => row.connected).map(row => [row.connectorId, row.id])))
+    return result
+  }
+  // The batch operates only on the current account's already enabled apps.
+  // One installed inventory per batch, with no browser prompts or new grants.
+  async connectAvailable(signal = this.session.signal, saved) {
+    const pending = [...this.directory.values()].filter((app) => app.available && !app.connectionId && (!saved || saved.has(app.id)))
+    if (!pending.length) return { connected: 0, skipped: 0 }
+    const context = await this.context(AbortSignal.any([signal, this.session.signal]))
+    const eligible = await installed(context)
+    const ready = []
+    let next = 0
+    const worker = async () => {
+      while (next < pending.length) {
+        context.signal.throwIfAborted()
+        const app = pending[next++]
+        if (!eligible.has(app.id)) continue
+        try {
+          const tools = await toolsFor(context, app.id)
+          ready.push({ app, tools })
+        } catch {
+          context.signal.throwIfAborted()
+          // One provider going offline must not prevent the rest from linking.
+        }
+      }
+    }
+    await Promise.all([worker(), worker()])
+    context.signal.throwIfAborted()
+    let connected = 0
+    for (const { app, tools } of ready) {
+      if (this.directory.get(app.id) !== app || app.connectionId || !app.available) continue
+      const id = saved?.get(app.id)
+      if (saved && (this.selection().get(app.id) !== id || this.links.has(id))) continue
+      this.attach(app, tools, id)
+      connected++
+    }
+    if (connected) this.changed?.()
+    return { connected, skipped: pending.length - connected }
+  }
+  attach(app, tools, id = 'chatgpt-' + randomUUID()) {
+    const connectorId = app.id
+    this.links.set(id, {
+      id,
+      connectorId,
+      name: app.name + ' (ChatGPT)',
+      disabled: false,
+      controller: new AbortController(),
+      tools,
+    })
+    app.connectionId = id
+  }
   async link(connectorId, signal = this.session.signal, interactive = false) {
     signal.throwIfAborted()
     const selected = this.directory.get(connectorId)
@@ -297,24 +399,14 @@ class ChatGPTApps {
       const tools = await toolsFor(context, connectorId)
       context.signal.throwIfAborted()
       if (app !== this.directory.get(connectorId) || !app.available) throw Error(unavailable)
-      if (!app.connectionId) {
-        const id = 'chatgpt-' + randomUUID()
-        this.links.set(id, {
-          id,
-          connectorId,
-          name: app.name + ' (ChatGPT)',
-          disabled: false,
-          controller: new AbortController(),
-          tools,
-        })
-        app.connectionId = id
-      }
+      if (!app.connectionId) this.attach(app, tools)
     }
     return this.rows().find((row) => row.connectorId === connectorId)
   }
   remove(id) {
     const link = this.links.get(id)
     if (!link) return
+    this.forget(link.connectorId)
     link.controller.abort()
     this.links.delete(id)
     delete this.directory.get(link.connectorId).connectionId
@@ -324,6 +416,7 @@ class ChatGPTApps {
   }
   toggle(id) {
     const link = this.links.get(id)
+    if (!link.disabled) this.forget(link.connectorId)
     link.controller.abort()
     link.controller = new AbortController()
     link.disabled = !link.disabled

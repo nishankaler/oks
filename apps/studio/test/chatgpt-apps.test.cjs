@@ -443,3 +443,87 @@ test('a private connector beyond 5000 apps is discovered without relaxing tool o
   handlers['app/list'] = () => ({ data: [], nextCursor: 'stuck' })
   await assert.rejects(apps.refresh(), /unavailable/)
 })
+
+test('one action links only authorized apps, isolates errors and leaves disabled links disabled', async (t) => {
+  const { apps, app, installed, status, handlers, requests, opened } = fixture(t)
+  const ids = [connectorId, 'second', 'broken', 'disabled', 'unavailable']
+  handlers['app/list'] = () => ({ data: ids.map(id => ({ ...app, id, isEnabled: id !== 'disabled' })) })
+  handlers['app/installed'] = () => ({ apps: ids.map(id => ({ ...installed, id, callable: id !== 'unavailable' })) })
+  handlers['mcpServerStatus/list'] = ({ connectorId: id }) => {
+    if (id === 'broken') throw Error('not reachable')
+    return { data: [{ ...status, tools: { search: { ...status.tools.search, _meta: { connector_id: id } } } }] }
+  }
+  await apps.refresh()
+  assert.deepEqual(await apps.connectAvailable(), { connected: 2, skipped: 1 })
+  assert.deepEqual(apps.rows().map(r => r.connectorId).sort(), [connectorId, 'second'])
+  assert.equal(requests.filter(r => r.method === 'app/installed').length, 2)
+  const first = apps.rows()[0]
+  apps.toggle(first.id)
+  assert.deepEqual(await apps.connectAvailable(), { connected: 0, skipped: 1 })
+  assert.ok(apps.rows().find(r => r.id === first.id).disabled)
+  assert.equal(opened.length, 0)
+  assert.equal(requests.filter(r => r.method === call).length, 0)
+})
+
+test('changing the active account cancels the entire in-flight connection batch', async (t) => {
+  const { apps, handlers, status } = fixture(t)
+  await apps.refresh()
+  handlers['mcpServerStatus/list'] = () => {
+    apps.clear()
+    return { data: [status] }
+  }
+  await assert.rejects(apps.connectAvailable(), { name: 'AbortError' })
+  assert.deepEqual(apps.rows(), [])
+})
+
+test('bulk links revalidate on restart for the same owner, with no tools or credentials on disk', async t => {
+  const { rpc, requests, installed } = fixture(t)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-batch-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const start = (owner = 'profile-a') => new ChatGPTApps({ dir, owner: () => owner, server: async () => rpc })
+  const first = start()
+  await first.refresh()
+  await first.linkAll()
+  const [row] = first.rows()
+  assert.equal(fs.statSync(first.file).mode & 0o777, 0o600)
+  assert.deepEqual(JSON.parse(fs.readFileSync(first.file)), {
+    owner: 'profile-a', apps: [[connectorId, row.id]],
+  })
+  const before = requests.length
+  const other = start('profile-b')
+  await other.restore()
+  assert.equal(requests.length, before)
+  assert.deepEqual(other.rows(), [])
+  installed.callable = false
+  const revoked = start()
+  await revoked.restore()
+  assert.deepEqual(revoked.rows(), [])
+  installed.callable = true
+  const next = start()
+  await next.restore()
+  assert.deepEqual(next.rows(), [row])
+  assert.equal(requests.some(req => req.method === call), false)
+  next.toggle(row.id)
+  const disabled = start()
+  await disabled.restore()
+  assert.deepEqual(disabled.rows(), [])
+  next.toggle(row.id)
+  await next.linkAll()
+  next.remove(row.id)
+  assert.equal(fs.existsSync(first.file), false)
+})
+
+test('single app selection stays session only and clearing bulk links prevents relinking', async t => {
+  const { rpc } = fixture(t)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-batch-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const apps = new ChatGPTApps({ dir, owner: () => 'account', server: async () => rpc })
+  await apps.refresh()
+  await apps.link(connectorId)
+  assert.equal(fs.existsSync(apps.file), false)
+  await apps.linkAll()
+  apps.saveSelection(new Map())
+  apps.clear()
+  await apps.restore()
+  assert.deepEqual(apps.rows(), [])
+})

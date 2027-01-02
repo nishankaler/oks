@@ -600,12 +600,11 @@ const handlers = {
   },
   engineStatus: () => agent.engine.status(),
   prepareOpenKey(projectId, modelId, composing) {
-    // Auto chooses a provider at Send. Its local engine can start now.
     if (typeof modelId !== 'string' || (modelId !== 'studio:auto' && !/^(key|cli|provider|chatgpt)-/.test(modelId))) return
     const project = library.project(projectId)
     // Warming is opportunistic. No draft, attachments or credentials enter it.
     agent.engine.warm(project.root).catch(() => {})
-    if (/^(key|cli)-/.test(modelId)) require('./openkey.cjs').preconnect(composing === true)
+    require('./engine/prepare.cjs').prepareTransport(modelId, () => models.list(), composing === true)
   },
   behavior: (options) => {
     keepAwake = ['agents', 'always'].includes(options.keepAwake)
@@ -957,6 +956,22 @@ const handlers = {
       agent,
       packs: integrations.packs,
     })
+    const transferred = (result) => {
+      if (result.sessions || result.context) phone?.event({ method: 'chat/updated', params: {} })
+      if (result.projects || result.plugins || result.connections || result.skills)
+        phone?.event({ method: 'catalog/changed', params: {} })
+      return { ...result, library: library.data }
+    }
+    if (action === 'all') return transferred(await migration.all())
+    if (action === 'exports') {
+      const { filePaths } = await dialog.showOpenDialog(window, {
+        title: 'Import ChatGPT or Claude exports',
+        properties: ['openFile', 'multiSelections'],
+        filters: [{ name: 'Chat exports', extensions: ['zip', 'json'] }],
+      })
+      if (!filePaths.length) return
+      return transferred(await migration.exports(filePaths))
+    }
     if (action === 'scan') return migration.scan()
     if (action === 'apply') {
       const result = await migration.apply(token, ids)
@@ -1185,6 +1200,16 @@ const handlers = {
     }
   },
   refreshChatGPTApps,
+  linkAvailableApps(requestId) {
+    return connectApp(requestId, async (signal) => {
+      if (!chatgpt.account || chatgpt.local || chatgpt.sessionOnly) return { connected: 0, skipped: 0, signedOut: true }
+      const session = chatgptApps.session.signal
+      // Permissions may have changed in ChatGPT since the directory was opened.
+      await refreshChatGPTApps()
+      session.throwIfAborted()
+      return chatgptApps.linkAll(signal)
+    })
+  },
   linkChatGPTApp(id, requestId) {
     return connectApp(requestId, async (signal) => {
       const app = chatgptApps.list().find((a) => a.id === id && (a.available || a.canInstall))
@@ -1318,6 +1343,7 @@ const handlers = {
       )
     ) {
       checkIdle()
+      chatgptApps.saveSelection(new Map())
       await chatgpt.disconnect()
     }
     return chatgpt.status()
@@ -1790,6 +1816,7 @@ const handlers = {
       options
     ),
   async send(options, source) {
+    options = agent.withConnections(options)
     const candidate = preemptive.submit(source, options)
     source.preload?.clear()
     // Validate plugin attachments before the renderer clears a draft or enqueues it.
@@ -2341,6 +2368,7 @@ else {
         },
         notify: (status, changed) => {
           broadcast({ method: 'chatgpt/status', params: status })
+          if (status.state === 'ready') chatgptApps?.restore().catch(() => {})
           if (changed) broadcast({ method: 'keys/updated', params: {} })
         },
       })
@@ -2359,6 +2387,8 @@ else {
       })
       connections.chatgptApps = chatgptApps = new (require('./chatgpt-apps.cjs').ChatGPTApps)({
         changed: () => connections.changed?.(),
+        dir: data,
+        owner: () => !chatgpt.local && !chatgpt.sessionOnly && chatgpt.account?.id,
         server: () => chatgpt.appServer(),
         openExternal: (url) => shell.openExternal(url),
       })
@@ -2479,6 +2509,7 @@ else {
         crew,
         plugins: () => integrations.plugins(),
         phoneConnections: () => connections.phoneRows(),
+        chatCreated: (chat) => broadcast({ method: 'chat/updated', params: { threadId: chat.id, chat } }),
         bundledGuides: () => integrations.plugins(true),
         installGuide: async (id, valid) => {
           const guide = integrations.plugins(true).find((row) => row.id === id && !row.installed)

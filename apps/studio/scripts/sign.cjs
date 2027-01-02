@@ -48,9 +48,10 @@ function sign(app, identity) {
     const own = file === main || path.basename(file) === 'StudioDictation'
     const helper = path.dirname(file) === path.join(main, 'Contents/Frameworks') && file.endsWith('.app')
     const engine = file === path.join(main, 'Contents/Resources/opencode-cli')
-    if (!own && !helper && finished(current)) continue
-    const access = engine
-      ? ['--entitlements', entitlements('Engine')]
+    const control = file === path.join(main, 'Contents/Resources/app.asar.unpacked/build/StudioControl')
+    if (!own && !helper && !control && finished(current)) continue
+    const access = control || engine
+      ? ['--entitlements', entitlements(control ? 'Control' : 'Engine')]
       : own || helper
         ? ['--entitlements', entitlements('Studio')]
         : current.stdout.includes('<key>')

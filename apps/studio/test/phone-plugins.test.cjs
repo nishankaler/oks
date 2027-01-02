@@ -286,3 +286,28 @@ test('a phone plugin waiting more than fifteen minutes needs a new selection', a
   assert.equal(sent.length, 0)
   assert.equal(queue.rows.get('chat').paused, true)
 })
+
+test('untagged phone requests pin the automatic connection before queue delivery', async t => {
+  const { phone, submit, run, queue, sent, connection } = queuedFixture(t)
+  Object.assign(connection, { name: 'GitHub', connected: true, tools: ['github.fetch_file'] })
+  await submit({ text: 'Search GitHub for my pull requests', pluginIds: [] })
+  const options = queue.rows.get('chat').items[0].options
+  assert.deepEqual(options.tags, [{ kind: 'connection', name: 'GitHub', id: connection.id }])
+  assert.equal(typeof require('../main/phone-plugins.cjs').phoneCheck(options.tags), 'function')
+  phone.fingerprint = 'replacement-host'
+  await run()
+  assert.equal(sent.length, 0)
+  assert.equal(queue.rows.get('chat').paused, true)
+})
+
+test('untagged phone authority only exists on the original in-memory turn', async t => {
+  const { phone, submit, queue } = queuedFixture(t)
+  const { phoneCheck } = require('../main/phone-plugins.cjs')
+  await submit({ pluginIds: [] })
+  const { tags } = queue.rows.get('chat').items[0].options
+  assert.deepEqual(tags, [])
+  assert.equal(phoneCheck([...tags]), undefined)
+  phoneCheck(tags)()
+  phone.devices = []
+  assert.throws(() => phoneCheck(tags)(), /Phone access changed/)
+})

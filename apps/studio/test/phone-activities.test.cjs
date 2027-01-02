@@ -137,7 +137,7 @@ test('Activity progress waits for the last SSE disconnect, coalesces changes and
   assert.equal(first.environment, body.environment)
   const stamp = first.payload.aps.timestamp
   assert.deepEqual(first.payload, { aps: {
-    timestamp: stamp, event: 'update', 'stale-date': stamp + 120,
+    timestamp: stamp, event: 'update', 'stale-date': stamp + 300,
     'content-state': { startedAt: body.startedAt, count: 1, phase: 'working', step: 'researching' },
   } })
   emit('item/started', tool('two', 'test'))
@@ -792,4 +792,20 @@ test('Only the originating phone can answer a regular chat from its activity or 
   assert.equal(phone.questions.current(second, threadId), undefined)
   assert.equal((await submit({ option: 1, questionId: id })).status, 200)
   assert.deepEqual(answers, [{ answer: 'Oak' }])
+})
+
+test('agent messages expose only a connecting stage and ongoing work tolerates late refreshes', async (t) => {
+  const { body, call, emit, live, tick, start } = await fixture(t)
+  start()
+  await call(route, body)
+  emit('item/started', { item: { type: 'commandExecution', id: 'handoff', operation: 'message', command: 'private name' } })
+  tick(1000)
+  const initial = live().at(-1).payload.aps
+  assert.equal(initial['content-state'].step, 'connecting')
+  assert.doesNotMatch(JSON.stringify(initial), /private name/)
+  for (let i = 0; i < 3; i++) tick(76000)
+  assert.ok(live().length >= 4)
+  assert.ok(live().at(-1).payload.aps.timestamp < initial['stale-date'])
+  emit('turn/completed', { turn: { id: 'current', status: 'completed' } })
+  assert.equal(live().at(-1).payload.aps.event, 'end')
 })
