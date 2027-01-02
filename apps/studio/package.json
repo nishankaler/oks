@@ -2,7 +2,7 @@
   "name": "openkey-studio",
   "productName": "OpenKey Studio",
   "studioBundleId": "site.openkey.studio.desktop",
-  "version": "0.8.31",
+  "version": "0.8.32",
   "private": true,
   "description": "OpenKey Studio, an OpenCode desktop workspace for OpenKey",
   "main": "main/index.cjs",
