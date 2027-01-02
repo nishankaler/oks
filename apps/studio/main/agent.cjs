@@ -959,16 +959,18 @@ class Agent {
     const images = validateImages(options.images)
     let turns = id ? this.history(id) : []
     let handoff
-    // Never replace a requested model, conversation context, personal
-    // instructions, custom output format or a pending tool with a shortcut.
+    // A bare expression is a calculator input, including for profiles with
+    // personal notes. Natural language still follows those instructions.
+    const calculator = /^[+*/×÷−=.0-9 -]+$/.test(text)
     const instant = autoRequested && noFolder && !id && !bot && !scheduledName &&
       !shell && !limited && !unattendedEdits && !goal && profile === chatMode &&
-      !candidate && !tags.length && !refs.length && !images.length &&
-      effort === 'default' && !fast && !ultrafast && !requestedLimitless &&
-      !options.answerDetail && !options.answerCard && !this.instructions.trim() &&
+      !candidate?.response && !tags.length && !refs.length && !images.length &&
+      effort === 'default' && !ultrafast && !requestedLimitless &&
+      !options.answerDetail && !options.answerCard && (calculator || !this.instructions.trim()) &&
       immediateReply(text)
     let access
     if (instant) {
+      candidate?.cancel()
       replyTrace.route = 'quick'
     } else if (autoRequested) {
       const request = { noFolder, mode, tags, refs, images, effort, fast, ultrafast }
@@ -1159,6 +1161,13 @@ class Agent {
       profileKind: replyTrace.profileKind,
     })
     replyTraces.mark(replyTrace.runId, 'routed', replyTrace.routedAt)
+    // Only lower the effective effort on a first, simple Auto chat. Keep
+    // the saved preference, explicit selections and subsequent turns intact.
+    const shortChat = autoRequested && !id && !bot && noFolder && profile === chatMode &&
+      !scheduledName && !goal && !tags.length && !refs.length && !images.length &&
+      !options.answerDetail && !options.answerCard && !candidate?.response &&
+      replyTrace.route === 'quick' && effort === 'default' && access?.protocol === 'chatgpt'
+    const quickEffort = shortChat && access.defaultEffort !== 'none' && ['minimal', 'low'].find((level) => access.efforts?.includes(level))
     this.loop({
       validatePhone: phoneCheck(options.tags),
       instant,
@@ -1167,7 +1176,7 @@ class Agent {
       preloadRequested: !!options.preload,
       answerDetail: options.answerDetail,
       answerCard: options.answerCard,
-      chat: autoRequested ? { ...chat, model } : chat,
+      chat: autoRequested ? { ...chat, model, effort: quickEffort || chat.effort } : chat,
       routedModel: autoRequested && !instant ? model : undefined,
       access,
       root: folder,

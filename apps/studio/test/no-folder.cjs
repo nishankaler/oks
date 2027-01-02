@@ -8,6 +8,10 @@ const { setTimeout: delay } = require('node:timers/promises')
 const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'studio-chat-')))
 const root = path.join(dir, 'Project')
 fs.mkdirSync(root)
+if (process.env.STUDIO_TEST_CALCULATOR === '1') {
+  fs.mkdirSync(path.join(dir, 'Personal'))
+  fs.writeFileSync(path.join(dir, 'Personal', 'AGENTS.md'), 'Keep answers concise.')
+}
 process.env.STUDIO_DATA_DIR = dir
 process.env.HOME = dir
 const source = process.env.STUDIO_TEST_ASAR || path.resolve(__dirname, '..')
@@ -149,6 +153,22 @@ async function test() {
   await wait(el('textarea[aria-label=Message]'))
   await wait(has('No folder · Open folder'))
   await wait(el('.modelLabel'))
+  if (process.env.STUDIO_TEST_CALCULATOR === '1') {
+    if ((await run(el('.modelLabel') + '.dataset.value')) !== 'studio:auto') {
+      await click('.modelLabel')
+      await click('.modelModeSwitch button')
+      if (await run('!!document.querySelector(".modelPanel[data-open]")')) await click('.modelLabel')
+    }
+    await wait(el('.modelLabel') + '.dataset.value === "studio:auto"')
+    await set('173 + 268')
+    await click('[aria-label="Send message"]')
+    await wait(has('441'))
+    assert.equal(prompts.length, 0)
+    const trace = await studio('replyTraces', 'summary')
+    assert.equal(trace.spans.firstText.count, 1)
+    console.log('Personalized Auto calculation, zero model requests. First text ms', trace.spans.firstText.median)
+    return
+  }
   await command('theme')
   await click('.modal [aria-label="Dark"]')
   await click('.modal [title="Close"]')

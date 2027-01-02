@@ -246,3 +246,28 @@ test('Auto ranking preserves tier, price and protocol order even when earlier ch
     assert.equal(chooseAutoRow(eligible, route), null)
   }
 })
+
+test('personal notes leave the literal calculator available without overriding natural language or formats', async (t) => {
+  const ctx = session(t)
+  ctx.agent.instructions = 'Reply in Spanish.'
+  for (const fast of [false, true]) {
+    const { turn } = await ctx.send('173 + 268', { fast })
+    assert.equal(turn.items.at(-1).text, '441')
+    assert.equal(turn.local, true)
+  }
+  assert.deepEqual(ctx.requests, [])
+  for (const [text, opts] of [['Calculate 173 + 268', {}], ['173 + 268', { answerCard: 'calc' }]]) {
+    const { turn } = await ctx.send(text, opts)
+    assert.equal(turn.local, false)
+  }
+})
+
+test('short Auto chats use supported lower reasoning effort only on the initial turn', async (t) => {
+  const ctx = session(t)
+  Object.assign(ctx.models[1], { protocol: 'chatgpt', efforts: ['low', 'high'], defaultEffort: 'high' })
+  const first = await ctx.send('What is a tree?')
+  assert.equal(first.turn.effort, 'low')
+  assert.equal(first.chat.effort, 'default')
+  assert.equal((await ctx.send('Explain more', { id: first.chat.id })).turn.effort, 'default')
+  assert.equal((await ctx.send('What is a tree?', { model: 'key-quick' })).turn.effort, 'default')
+})
