@@ -1,4 +1,5 @@
 const { Ajv } = require(process.versions.electron ? '../build/ai-sdk.cjs' : './ai-sdk.mjs')
+const timers = require('node:timers/promises')
 const ajv = new Ajv({ ownProperties: true })
 const validators = new WeakMap()
 
@@ -339,12 +340,31 @@ function agentTools(mode, child, tags, unattendedEdits = false, fullAccess = fal
   if (enabled.includes('browser') || enabled.includes('computer')) tools.push(browser)
   return tools
 }
+function validator(definition) {
+  if (!validators.has(definition)) validators.set(definition, ajv.compile(definition.inputSchema))
+  return validators.get(definition)
+}
+
+// Compile only Studio-owned schemas. The app and MCP definitions are fixed
+// envelopes. Provider schemas and the live permission set never enter this queue.
+let warming
+function warmValidators() {
+  return (warming ??= compileCommon())
+}
+async function compileCommon() {
+  const common = [discover, web, webfetch, browser, computer, ...connections]
+  for (const definition of common) {
+    if (validators.has(definition)) continue
+    await timers.setImmediate(undefined, { ref: false })
+    validator(definition)
+  }
+}
+
 function validateCall(tools, { name, input }) {
   const definition = tools.find((tool) => tool.name === name)
   if (!definition) throw Error('This tool is unavailable in the current chat.')
-  if (!validators.has(definition)) validators.set(definition, ajv.compile(definition.inputSchema))
-  const validate = validators.get(definition)
+  const validate = validator(definition)
   if (!validate(input) || Object.hasOwn(input, 'studio'))
     throw Error('Check the arguments for ' + name + '. ' + ajv.errorsText(validate.errors))
 }
-module.exports = { agentTools, validateCall, projectScope }
+module.exports = { agentTools, validateCall, projectScope, warmValidators }

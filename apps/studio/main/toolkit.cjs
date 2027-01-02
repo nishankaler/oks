@@ -17,6 +17,15 @@ function cachedTools(connections, row) {
   const entry = row.chatgpt ? connections.chatgptApps?.links.get(row.id) : connections.active?.get(row.id)
   if (!entry?.stale && !entry?.updating) return entry?.tools
 }
+function currentNote(cached, row) {
+  return (
+    cached?.id === row.id &&
+    cached.name === row.name &&
+    cached.app === row.app &&
+    cached.length === row.tools.length &&
+    cached.names.every((name, i) => row.tools[i] === name)
+  )
+}
 function connectionNote(row, native) {
   const id = row.id
   const action = row.app ? 'app' : 'mcp'
@@ -54,9 +63,10 @@ class Toolkit extends WorkspaceTools {
     this.siteGrants = new (require('./site-grants.cjs').SiteGrants)(dir)
   }
   // Only warm local metadata. get() may start a server or refresh a stale catalog.
-  prepare(tags, mode, text) {
-    if (!text || !['read', 'edit', 'full'].includes(mode) || !tags.some((t) => t.kind === 'connection'))
-      return
+  prepare(tags, mode, text = '') {
+    if (!['read', 'edit', 'full'].includes(mode)) return
+    const ids = new Set(tags.filter((t) => t.kind === 'connection').map((t) => t.id))
+    if (!ids.size) return
     const terms =
       text
         .slice(-400)
@@ -65,20 +75,23 @@ class Toolkit extends WorkspaceTools {
         ?.slice(-8) || []
     const until = performance.now() + 2
     for (const row of this.connections?.list() || []) {
-      if (row.disabled || !selected(tags, 'connection', row.id)) continue
+      if (row.disabled || !ids.has(row.id)) continue
       if (performance.now() >= until) return
       const tools = cachedTools(this.connections, row)
       if (!tools) continue
-      this.notes.set(tools, {
-        id: row.id,
-        name: row.name,
-        app: row.app,
-        length: row.tools.length,
-        names: row.tools.slice(0, 16),
-        native: connectionNote(row, true),
-        text: connectionNote(row, false),
-      })
+      if (!currentNote(this.notes.get(tools), row)) {
+        this.notes.set(tools, {
+          id: row.id,
+          name: row.name,
+          app: row.app,
+          length: row.tools.length,
+          names: row.tools.slice(0, 16),
+          native: connectionNote(row, true),
+          text: connectionNote(row, false),
+        })
+      }
       for (const [i, tool] of tools.entries()) {
+        if (i >= 16 && !terms.length) break
         if (performance.now() >= until) return
         const cached = this.search.get(tool)
         if (cached?.name === tool.name && cached.description === tool.description) continue
@@ -186,13 +199,7 @@ class Toolkit extends WorkspaceTools {
         const row = this.connections.list().find((r) => r.id === id)
         if (!row || row.disabled) throw Error('Connection unavailable. Select it again in Plugins.')
         const cached = this.notes.get(cachedTools(this.connections, row))
-        const current =
-          cached?.id === id &&
-          cached.name === row.name &&
-          cached.app === row.app &&
-          cached.length === row.tools.length &&
-          cached.names.every((name, i) => row.tools[i] === name)
-        notes.push(current ? cached[native ? 'native' : 'text'] : connectionNote(row, native))
+        notes.push(currentNote(cached, row) ? cached[native ? 'native' : 'text'] : connectionNote(row, native))
         const studio = tags.find(tag => tag.kind === 'connection' && tag.id === id)?.robloxStudio
         if (studio && /^[a-f0-9-]{36}$/i.test(studio) && row.tools.includes('list_roblox_studios')) {
           notes.push(
@@ -399,7 +406,13 @@ class Toolkit extends WorkspaceTools {
         throw Error('Use the Studio window selected in GameDev.')
       const tool = op.tool
       const args = structuredClone(op.arguments ?? {})
-      const checked = reviewPolicy(cachedTools(this.connections, row), tool, policy)
+      // Both review and the subsequent live client lookup can yield. Recheck
+      // the selection at both boundaries, including phone and automatic grants.
+      const check = () => {
+        policy?.validate?.()
+        if (!selected(tags, 'connection', row.id)) throw Error('Select this connection in the composer first.')
+      }
+      const checked = reviewPolicy(cachedTools(this.connections, row), tool, { ...policy, validate: check })
       await review(
         {
           connection: row.name,
@@ -410,7 +423,7 @@ class Toolkit extends WorkspaceTools {
         row
       )
       signal.throwIfAborted()
-      validate?.()
+      check()
       return this.connections.call(row.id, tool, args, signal, progress, !automatic, checked)
     }
     if (!Object.hasOwn(descriptions, key) || !selectedControl(tags, key))

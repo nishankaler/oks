@@ -1356,6 +1356,28 @@ export function Chat({
     !bot && !project?.noFolder && !active?.cwd && localMode !== 'off'
       ? project?.id
       : undefined
+  // No Folder has no file preload. Only a selection change should warm cached
+  // connection metadata, independent of typing and cloud reply preferences.
+  const toolProject =
+    project?.noFolder && !active?.cwd && !bot && !shell && !suspended && !temporary.enabled &&
+    prefs.preemptive !== 'off'
+      ? project.id
+      : undefined
+  const toolMode = plan ? 'read' : mode
+  const toolIds = useMemo(() => {
+    if (!toolProject) return
+    const ids = new Set(tags.filter((tag) => tag.kind === 'connection').map((tag) => tag.id))
+    if (ids.size) return JSON.stringify([...ids].sort())
+  }, [tags, toolProject])
+  useEffect(() => {
+    if (!toolIds) return
+    const handle = requestIdleCallback(() => {
+      if (document.documentElement.hasAttribute('data-screen-locked')) return
+      call('preemptive', 'tools', { project: toolProject, mode: toolMode, ids: JSON.parse(toolIds) })
+        .catch(() => {})
+    })
+    return () => cancelIdleCallback(handle)
+  }, [toolProject, toolMode, toolIds])
   const canStart = canPrepare && writing
   const preload = !!(
     filesOn &&
